@@ -3,27 +3,41 @@
 use crate::args::Args;
 use crate::binds::Action;
 use crate::settings::Settings;
-use crate::city_view::{CityMaterials, Look, cue_color, neon_color};
+use crate::city_view::{CityMaterials, FacadeMaterial, Look, cue_color, neon_color};
 use crate::player::MainCamera;
-use crate::textures::{SkyLook, sky_cubemap};
-use bevy::light::{CascadeShadowConfigBuilder, EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
+use crate::skybox::{SkyLook, Use, sky_cubemap};
+use crate::graphics::Quality;
+use bevy::asset::RenderAssetUsages;
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::{Atmosphere, EnvironmentMapLight, FogVolume, GeneratedEnvironmentMapLight, Skybox, SunDisk, VolumetricFog};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 pub const NAMES: [&str; 3] = ["Day", "Sunset", "Neon Night"];
 
 struct TimeOfDay {
     sky: SkyLook,
+    /// Brightness of the painted sky, and of the clouds behind the atmosphere.
     sky_brightness: f32,
+    backdrop: f32,
     env: f32,
     sun_color: Color,
+    /// Sunlight on the ground without an atmosphere, and above it with one.
     sun_lux: f32,
+    space_lux: f32,
     fog: Color,
     fog_sun: Color,
     /// Distance at which contrast is nearly gone.
     haze: f32,
+    /// Street-level mist for light shafts: colour, density, and light gain.
+    /// Bevy dims in-scattering by the volume's size, so a city-wide one needs a
+    /// very low density and some gain to look like mist instead of smoke.
+    mist: (Color, f32, f32),
     windows: f32,
+    /// Daylight reaching the rooms behind the glass.
+    indoors: f32,
     neon: f32,
     /// Glow of the painted runner cues.
     cue: f32,
@@ -50,13 +64,17 @@ fn preset(i: usize) -> TimeOfDay {
                 city_glow: Vec3::ZERO,
             },
             sky_brightness: 3000.0,
-            env: 1500.0,
+            backdrop: 1500.0,
+            env: 1650.0,
             sun_color: Color::srgb(1.0, 0.955, 0.87),
             sun_lux: 8_600.0,
+            space_lux: 9_600.0,
             fog: Color::srgb(0.60, 0.76, 0.91),
             fog_sun: Color::srgba(1.0, 0.95, 0.85, 0.35),
             haze: 4200.0,
+            mist: (Color::srgb(0.80, 0.90, 1.0), 0.0050, 3.4),
             windows: 0.0,
+            indoors: 0.42,
             neon: 4.0,
             cue: 0.0,
             bloom: 0.09,
@@ -75,38 +93,46 @@ fn preset(i: usize) -> TimeOfDay {
                 city_glow: Vec3::new(0.10, 0.04, 0.02),
             },
             sky_brightness: 1500.0,
+            backdrop: 900.0,
             env: 1050.0,
             sun_color: Color::srgb(1.0, 0.62, 0.33),
             sun_lux: 7_800.0,
+            space_lux: 21_000.0,
             fog: Color::srgb(0.74, 0.43, 0.33),
             fog_sun: Color::srgba(1.0, 0.62, 0.28, 0.8),
             haze: 2600.0,
+            mist: (Color::srgb(1.0, 0.80, 0.62), 0.0075, 3.6),
             windows: 0.75,
+            indoors: 0.16,
             neon: 5.0,
             cue: 0.30,
             bloom: 0.13,
         },
         _ => TimeOfDay {
             sky: SkyLook {
-                zenith: Vec3::new(0.012, 0.018, 0.06),
-                horizon: Vec3::new(0.11, 0.075, 0.23),
-                below: Vec3::new(0.06, 0.05, 0.13),
+                zenith: Vec3::new(0.007, 0.016, 0.050),
+                horizon: Vec3::new(0.060, 0.085, 0.160),
+                below: Vec3::new(0.085, 0.066, 0.062),
                 sun_dir: dir(120.0, 38.0),
                 sun: Vec3::new(0.62, 0.74, 1.0),
                 halo: Vec2::new(0.10, 180.0),
-                cloud: Vec3::new(0.085, 0.07, 0.15),
+                cloud: Vec3::new(0.060, 0.062, 0.105),
                 cover: 0.42,
                 stars: 1.0,
-                city_glow: Vec3::new(0.34, 0.09, 0.30),
+                city_glow: Vec3::new(0.34, 0.15, 0.13),
             },
             sky_brightness: 1000.0,
+            backdrop: 1000.0,
             env: 2900.0,
             sun_color: Color::srgb(0.60, 0.72, 1.0),
-            sun_lux: 1900.0,
-            fog: Color::srgb(0.17, 0.11, 0.30),
+            sun_lux: 2300.0,
+            space_lux: 2300.0,
+            fog: Color::srgb(0.13, 0.14, 0.25),
             fog_sun: Color::srgba(0.5, 0.6, 1.0, 0.08),
             haze: 2000.0,
-            windows: 2.5,
+            mist: (Color::srgb(0.62, 0.62, 0.86), 0.0062, 6.5),
+            windows: 1.9,
+            indoors: 0.015,
             neon: 7.0,
             cue: 0.85,
             bloom: 0.17,
@@ -117,36 +143,66 @@ fn preset(i: usize) -> TimeOfDay {
 #[derive(Resource)]
 pub struct Skies {
     images: Vec<Handle<Image>>,
+    /// Clouds, stars and city glow alone, for behind the atmosphere.
+    backdrops: Vec<Handle<Image>>,
+    lights: Vec<Handle<Image>>,
     pub current: usize,
 }
 
 #[derive(Component)]
 pub struct Sun;
 
-pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, args: Res<Args>, settings: Res<Settings>) {
-    let cubes: Vec<Image> = std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..3).map(|i| s.spawn(move || sky_cubemap(&preset(i).sky, 512))).collect();
+/// Haze pooled in the streets.
+#[derive(Component)]
+pub struct Mist;
+
+#[derive(Component)]
+pub struct Planet;
+
+pub fn setup(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut media: ResMut<Assets<ScatteringMedium>>,
+    args: Res<Args>,
+    settings: Res<Settings>,
+) {
+    let mut cubes: Vec<Image> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..9).map(|i| s.spawn(move || {
+            let (size, purpose) = [(512, Use::Painted), (512, Use::Backdrop), (256, Use::Light)][i / 3];
+            sky_cubemap(&preset(i % 3).sky, size, purpose)
+        })).collect();
         jobs.into_iter().map(|j| j.join().expect("sky thread")).collect()
     });
-    let images = cubes.into_iter().map(|c| images.add(c)).collect();
-    commands.insert_resource(Skies { images, current: args.time.unwrap_or(settings.player.time_of_day) });
+    let lights = cubes.split_off(6).into_iter().map(|c| images.add(c)).collect();
+    let backdrops = cubes.split_off(3).into_iter().map(|c| images.add(c)).collect();
+    let painted = cubes.into_iter().map(|c| images.add(c)).collect();
+    commands.insert_resource(Skies { images: painted, backdrops, lights, current: args.time.unwrap_or(settings.player.time_of_day) });
     commands.spawn((
         Sun,
-        DirectionalLight {
-            shadow_maps_enabled: true,
-            shadow_depth_bias: 0.04,
-            shadow_normal_bias: 2.4,
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            minimum_distance: 0.1,
-            maximum_distance: 420.0,
-            first_cascade_far_bound: 18.0,
-            overlap_proportion: 0.15,
-        }
-        .build(),
+        DirectionalLight { shadow_maps_enabled: true, shadow_depth_bias: 0.04, shadow_normal_bias: 2.4, ..default() },
+        SunDisk { angular_size: 0.012, intensity: 1.0 },
         Transform::default(),
+    ));
+    commands.spawn((Planet, Atmosphere::earth(media.add(ScatteringMedium::earth(256, 256)))));
+    // Thick at street level, gone by the rooftops.
+    let layers = 64u32;
+    let mut data = Vec::new();
+    for _z in 0..4 {
+        for y in 0..layers {
+            let h = 1.0 - (y as f32 + 0.5) / layers as f32;
+            let edge = (h * 8.0).min(1.0) * ((1.0 - h) * 40.0).min(1.0);
+            for _x in 0..4 {
+                data.push(((-h * 3.6).exp() * edge * 255.0) as u8);
+            }
+        }
+    }
+    let size = Extent3d { width: 4, height: layers, depth_or_array_layers: 4 };
+    let density = Image::new(size, TextureDimension::D3, data, TextureFormat::R8Unorm, RenderAssetUsages::RENDER_WORLD);
+    commands.spawn((
+        Mist,
+        FogVolume { density_texture: Some(images.add(density)), ..default() },
+        Transform::from_xyz(0.0, 70.0, 0.0).with_scale(Vec3::new(1500.0, 140.0, 1500.0)),
+        Visibility::Hidden,
     ));
 }
 
@@ -158,53 +214,94 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButto
     }
 }
 
-/// Apply the current preset whenever it, or the camera, is new.
+/// Apply the current time of day whenever it, the camera or the quality is new.
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
     mut commands: Commands,
     skies: Res<Skies>,
+    quality: Res<Quality>,
     fresh: Query<(), Added<MainCamera>>,
     camera: Query<Entity, With<MainCamera>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
+    mut mist: Query<(&mut FogVolume, &mut Visibility), With<Mist>>,
     mats: Res<CityMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
+    mut facades: ResMut<Assets<FacadeMaterial>>,
 ) {
     if !skies.is_changed() && fresh.is_empty() {
         return;
     }
     let t = preset(skies.current);
+    let real = quality.atmosphere;
+    let night = skies.current == 2;
     if let Ok((mut l, mut tf)) = sun.single_mut() {
-        l.color = t.sun_color;
-        l.illuminance = t.sun_lux;
+        // The atmosphere tints sunlight by itself; the moon is ours either way.
+        l.color = if real && skies.current < 2 { Color::WHITE } else { t.sun_color };
+        l.illuminance = if real { t.space_lux } else { t.sun_lux };
         *tf = Transform::IDENTITY.looking_to(-t.sky.sun_dir, Vec3::Y);
     }
+    for (mut m, mut v) in &mut mist {
+        *v = if quality.shafts.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        m.fog_color = t.mist.0;
+        m.density_factor = t.mist.1;
+        m.scattering = 0.55;
+        // Mist, not smoke: it glows with the light it catches.
+        m.absorption = 0.0;
+        m.scattering_asymmetry = 0.35;
+        m.light_intensity = t.mist.2;
+    }
     let image = skies.images[skies.current].clone();
+    // By night the painted glow and stars are the sky; moonlit air adds to it.
+    let (seen, bright) = if real && !night { (skies.backdrops[skies.current].clone(), t.backdrop) } else { (image.clone(), t.sky_brightness) };
     for e in &camera {
+        if let Some(steps) = quality.shafts {
+            commands.entity(e).insert(VolumetricFog {
+                step_count: steps,
+                ambient_color: t.mist.0,
+                ambient_intensity: if night { 0.010 } else { 0.035 },
+                jitter: 0.6,
+            });
+        }
         // Dropping the old result makes Bevy filter the new sky.
         commands.entity(e).remove::<EnvironmentMapLight>().insert((
-            Skybox { image: Some(image.clone()), brightness: t.sky_brightness, ..default() },
-            GeneratedEnvironmentMapLight { environment_map: image.clone(), intensity: t.env, ..default() },
+            Skybox { image: Some(seen.clone()), brightness: bright, ..default() },
+            GeneratedEnvironmentMapLight { environment_map: skies.lights[skies.current].clone(), intensity: t.env, ..default() },
             DistanceFog {
+                // The atmosphere brings its own blue distance; keep a touch of
+                // haze so the far skyline still falls away.
                 color: t.fog,
                 directional_light_color: t.fog_sun,
                 directional_light_exponent: 24.0,
-                falloff: FogFalloff::from_visibility_squared(t.haze),
+                falloff: FogFalloff::from_visibility_squared(if real { t.haze * 1.35 } else { t.haze }),
             },
             Bloom { intensity: t.bloom, ..Bloom::NATURAL },
         ));
     }
-    for (look, handle) in &mats.0 {
+    for (look, handle) in &mats.plain {
         let Some(mut m) = assets.get_mut(handle) else { continue };
-        if let Some(c) = neon_color(*look) {
-            m.emissive = c * t.neon;
-            m.emissive.alpha = 1.0;
+        m.emissive = if let Some(c) = neon_color(*look) {
+            c * t.neon
         } else if let Some(c) = cue_color(*look) {
-            m.emissive = c * t.cue;
-            m.emissive.alpha = 1.0;
-        } else if matches!(look, Look::Concrete | Look::Glass | Look::Brick | Look::Panel) {
-            m.emissive = LinearRgba::rgb(1.0, 1.0, 1.0) * t.windows;
-            m.emissive.alpha = 1.0;
-        }
+            c * t.cue
+        } else if *look == Look::Sign {
+            // Back-lit after dark, plain print by day.
+            LinearRgba::WHITE * (t.windows * 1.1)
+        } else if *look == Look::Skylight {
+            LinearRgba::WHITE * (t.windows * 1.3)
+        } else {
+            if *look == Look::Pool {
+                let k = [0.0, 0.16, 1.0][skies.current];
+                m.base_color = Color::LinearRgba(LinearRgba::rgb(0.62, 0.34, 0.14) * k);
+            }
+            continue;
+        };
+        m.emissive.alpha = 1.0;
+    }
+    for handle in mats.facades.values() {
+        let Some(mut m) = facades.get_mut(handle) else { continue };
+        m.base.emissive = LinearRgba::rgb(1.0, 1.0, 1.0) * t.windows;
+        let mip = (quality.texture as f32 / 8.0).log2();
+        m.extension.power = Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, 0.0);
     }
 }
 

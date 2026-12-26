@@ -1,11 +1,14 @@
 //! Turns the shared city into batched meshes, materials and Avian colliders.
 
-use crate::textures::{self, FACADE_M, Facade, SurfaceMaps};
+use crate::textures::{self, FACADE_M, Kind, SurfaceMaps};
 use avian3d::prelude::*;
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::ShaderRef;
 use shared::city::City;
 use shared::rng::Rng;
 use shared::world::{Role, Shape, Solid, Surface};
@@ -29,11 +32,16 @@ pub enum Look {
     Brick,
     Panel,
     Paint,
-    Metal,
+    Steel,
+    Duct,
     RoofLight,
     RoofDark,
     Asphalt,
     Sidewalk,
+    Grass,
+    Mat,
+    Skylight,
+    Sign,
     CueRed,
     CueOrange,
     CueCyan,
@@ -44,19 +52,26 @@ pub enum Look {
     Beacon,
     /// Baked contact shadows.
     Contact,
+    /// Street light on roads and lower walls, added on top after dark.
+    Pool,
 }
 
-const LOOKS: [Look; 19] = [
+const LOOKS: [Look; 25] = [
     Look::Concrete,
     Look::Glass,
     Look::Brick,
     Look::Panel,
     Look::Paint,
-    Look::Metal,
+    Look::Steel,
+    Look::Duct,
     Look::RoofLight,
     Look::RoofDark,
     Look::Asphalt,
     Look::Sidewalk,
+    Look::Grass,
+    Look::Mat,
+    Look::Skylight,
+    Look::Sign,
     Look::CueRed,
     Look::CueOrange,
     Look::CueCyan,
@@ -66,7 +81,68 @@ const LOOKS: [Look; 19] = [
     Look::NeonAmber,
     Look::Beacon,
     Look::Contact,
+    Look::Pool,
 ];
+
+impl Look {
+    /// The texture set it uses, if any.
+    fn kind(self) -> Option<Kind> {
+        Some(match self {
+            Look::Concrete => Kind::Concrete,
+            Look::Glass => Kind::Glass,
+            Look::Brick => Kind::Brick,
+            Look::Panel => Kind::Panel,
+            Look::Paint => Kind::Paint,
+            Look::Steel => Kind::Steel,
+            Look::Duct => Kind::Duct,
+            Look::RoofLight => Kind::RoofLight,
+            Look::RoofDark => Kind::RoofDark,
+            Look::Asphalt => Kind::Asphalt,
+            Look::Sidewalk => Kind::Sidewalk,
+            Look::Grass => Kind::Grass,
+            Look::Mat => Kind::Mat,
+            Look::Skylight => Kind::Skylight,
+            Look::Sign => Kind::Signs,
+            Look::CueRed | Look::CueOrange | Look::CueCyan | Look::CueYellow => Kind::Cue,
+            _ => return None,
+        })
+    }
+
+    pub fn is_facade(self) -> bool {
+        self <= Look::Panel
+    }
+}
+
+/// Facades extend the standard material with rooms behind their windows.
+pub type FacadeMaterial = ExtendedMaterial<StandardMaterial, Rooms>;
+
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+pub struct Rooms {
+    #[texture(100)]
+    #[sampler(101)]
+    glow: Handle<Image>,
+    #[texture(102)]
+    #[sampler(103)]
+    orm: Handle<Image>,
+    /// Lamp brightness, daylight indoors, mip holding one texel per window.
+    #[uniform(104)]
+    pub power: Vec4,
+}
+
+impl MaterialExtension for Rooms {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://client/facade.wesl".into()
+    }
+}
+
+pub struct CityMaterialsPlugin;
+
+impl Plugin for CityMaterialsPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "facade.wesl");
+        app.add_plugins(MaterialPlugin::<FacadeMaterial>::default());
+    }
+}
 
 /// Paint colour of the runner cues. They glow after dark so routes stay readable.
 pub fn cue_color(l: Look) -> Option<LinearRgba> {
@@ -79,8 +155,14 @@ pub fn cue_color(l: Look) -> Option<LinearRgba> {
     })
 }
 
-#[derive(Resource)]
-pub struct CityMaterials(pub BTreeMap<Look, Handle<StandardMaterial>>);
+/// One material per look; facades live in their own asset type.
+#[derive(Resource, Default)]
+pub struct CityMaterials {
+    pub plain: BTreeMap<Look, Handle<StandardMaterial>>,
+    pub facades: BTreeMap<Look, Handle<FacadeMaterial>>,
+    /// Facade texture size the images were made at.
+    size: usize,
+}
 
 pub fn neon_color(l: Look) -> Option<LinearRgba> {
     Some(match l {
@@ -97,82 +179,93 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
     let v = 0.90 + 0.16 * tint;
     // Gentle hue drift so neighbouring buildings differ.
     let warm = Vec3::new(1.0 + (tint - 0.5) * 0.10, 1.0, 1.0 - (tint - 0.5) * 0.14);
-    match s {
-        Surface::FacadeConcrete => (Look::Concrete, warm * v, 1.0),
-        Surface::FacadeGlass => (Look::Glass, Vec3::new(0.86 + 0.2 * tint, 0.95, 1.08 - 0.12 * tint), 1.0),
-        Surface::FacadeBrick => (Look::Brick, warm * (0.92 + 0.2 * tint), 1.0),
-        Surface::FacadePanel => (Look::Panel, warm * v, 1.0),
-        Surface::Concrete => (Look::Paint, Vec3::new(0.46, 0.47, 0.49), 5.0),
-        Surface::White => (Look::Paint, Vec3::new(0.78, 0.79, 0.80), 5.0),
-        Surface::Grass => (Look::Paint, Vec3::new(0.18, 0.42, 0.13), 3.0),
-        Surface::RunnerRed => (Look::CueRed, Vec3::ONE, 5.0),
-        Surface::RunnerOrange => (Look::CueOrange, Vec3::ONE, 5.0),
-        Surface::RunnerCyan => (Look::CueCyan, Vec3::ONE, 5.0),
-        Surface::RunnerYellow => (Look::CueYellow, Vec3::ONE, 5.0),
-        Surface::MatBlue => (Look::Paint, Vec3::new(0.03, 0.16, 0.62), 5.0),
-        Surface::Metal => (Look::Metal, Vec3::new(0.42, 0.45, 0.48), 2.0),
-        Surface::Duct => (Look::Metal, Vec3::new(0.66, 0.69, 0.71), 2.0),
-        Surface::RoofLight => (Look::RoofLight, Vec3::ONE, 6.0),
-        Surface::RoofDark => (Look::RoofDark, Vec3::ONE, 6.0),
-        Surface::Asphalt => (Look::Asphalt, Vec3::ONE, 8.0),
-        Surface::Sidewalk => (Look::Sidewalk, Vec3::ONE, 12.0),
-        Surface::NeonPink => (Look::NeonPink, Vec3::ONE, 1.0),
-        Surface::NeonCyan => (Look::NeonCyan, Vec3::ONE, 1.0),
-        Surface::NeonAmber => (Look::NeonAmber, Vec3::ONE, 1.0),
-        Surface::Beacon => (Look::Beacon, Vec3::ONE, 1.0),
-    }
+    let (look, color) = match s {
+        Surface::FacadeConcrete => (Look::Concrete, warm * v),
+        Surface::FacadeGlass => (Look::Glass, Vec3::new(0.86 + 0.2 * tint, 0.95, 1.08 - 0.12 * tint)),
+        Surface::FacadeBrick => (Look::Brick, warm * (0.92 + 0.2 * tint)),
+        Surface::FacadePanel => (Look::Panel, warm * v),
+        Surface::Concrete => (Look::Paint, Vec3::new(0.50, 0.505, 0.52)),
+        Surface::White => (Look::Paint, Vec3::new(0.80, 0.81, 0.82)),
+        Surface::Grass => (Look::Grass, Vec3::new(0.16, 0.34, 0.10)),
+        Surface::MatBlue => (Look::Mat, Vec3::new(0.035, 0.17, 0.62)),
+        Surface::Metal => (Look::Steel, Vec3::new(0.46, 0.48, 0.51)),
+        Surface::Duct => (Look::Duct, Vec3::new(0.82, 0.84, 0.86)),
+        Surface::RunnerRed => (Look::CueRed, Vec3::ONE),
+        Surface::RunnerOrange => (Look::CueOrange, Vec3::ONE),
+        Surface::RunnerCyan => (Look::CueCyan, Vec3::ONE),
+        Surface::RunnerYellow => (Look::CueYellow, Vec3::ONE),
+        Surface::RoofLight => (Look::RoofLight, Vec3::ONE),
+        Surface::RoofDark => (Look::RoofDark, Vec3::ONE),
+        Surface::Asphalt => (Look::Asphalt, Vec3::ONE),
+        Surface::Sidewalk => (Look::Sidewalk, Vec3::ONE),
+        Surface::Skylight => (Look::Skylight, Vec3::ONE),
+        Surface::Sign => (Look::Sign, Vec3::ONE),
+        Surface::NeonPink => (Look::NeonPink, Vec3::ONE),
+        Surface::NeonCyan => (Look::NeonCyan, Vec3::ONE),
+        Surface::NeonAmber => (Look::NeonAmber, Vec3::ONE),
+        Surface::Beacon => (Look::Beacon, Vec3::ONE),
+    };
+    (look, color, scale_of(look))
 }
 
-pub fn make_materials(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<StandardMaterial>>) {
-    // Textures are independent of each other: build them on separate threads.
-    let maps: Vec<(Look, Option<SurfaceMaps>)> = std::thread::scope(|s| {
-        let jobs: Vec<_> = LOOKS
-            .iter()
-            .map(|&l| {
-                s.spawn(move || {
-                    let m = match l {
-                        Look::Concrete => Some(textures::facade(Facade::Concrete)),
-                        Look::Glass => Some(textures::facade(Facade::Glass)),
-                        Look::Brick => Some(textures::facade(Facade::Brick)),
-                        Look::Panel => Some(textures::facade(Facade::Panel)),
-                        Look::Paint | Look::CueRed | Look::CueOrange | Look::CueCyan | Look::CueYellow => Some(textures::paint()),
-                        Look::Metal => Some(textures::metal()),
-                        Look::RoofLight => Some(textures::roof(false)),
-                        Look::RoofDark => Some(textures::roof(true)),
-                        Look::Asphalt => Some(textures::ground(false)),
-                        Look::Sidewalk => Some(textures::ground(true)),
-                        _ => None,
-                    };
-                    (l, m)
-                })
-            })
-            .collect();
+/// Metres per texture repeat.
+fn scale_of(look: Look) -> f32 {
+    look.kind().map_or(1.0, |k| k.tile().x)
+}
+
+/// Create the materials, or give the existing ones new textures when the quality
+/// preset asks for another size.
+pub fn make_materials(
+    mut set: ResMut<CityMaterials>,
+    quality: Res<crate::graphics::Quality>,
+    mut images: ResMut<Assets<Image>>,
+    mut plain: ResMut<Assets<StandardMaterial>>,
+    mut facades: ResMut<Assets<FacadeMaterial>>,
+) {
+    if set.size == quality.texture {
+        return;
+    }
+    set.size = quality.texture;
+    let size = quality.texture;
+    let began = std::time::Instant::now();
+    let dir = crate::settings::home().join("cache").join("textures");
+    textures::prune(&dir);
+    let mut kinds: Vec<Kind> = LOOKS.iter().filter_map(|l| l.kind()).collect();
+    kinds.dedup();
+    let maps: Vec<(Kind, SurfaceMaps)> = std::thread::scope(|s| {
+        let dir = &dir;
+        let jobs: Vec<_> = kinds.iter().map(|&k| s.spawn(move || (k, textures::surface(k, size, Some(dir), 4)))).collect();
         jobs.into_iter().map(|j| j.join().expect("texture thread")).collect()
     });
-    let mut out = BTreeMap::new();
-    for (l, m) in maps {
+    let mut handles: Vec<(Kind, [Handle<Image>; 3], Option<Handle<Image>>)> = Vec::new();
+    for (k, m) in maps {
+        handles.push((k, [images.add(m.color), images.add(m.normal), images.add(m.orm)], m.glow.map(|g| images.add(g))));
+    }
+    info!("surfaces at {size} px ready in {:.0} ms", began.elapsed().as_secs_f32() * 1000.0);
+    for l in LOOKS {
         let mut mat = StandardMaterial { perceptual_roughness: 0.85, reflectance: 0.35, ..default() };
-        if let Some(m) = m {
-            mat.base_color_texture = Some(images.add(m.color));
-            if let Some(orm) = m.orm {
-                mat.metallic_roughness_texture = Some(images.add(orm));
-                mat.perceptual_roughness = 1.0;
-                mat.metallic = 1.0;
-                mat.reflectance = 0.5;
+        let mut rooms = None;
+        if let Some(k) = l.kind() {
+            let (_, [color, normal, orm], glow) = handles.iter().find(|h| h.0 == k).expect("every kind was made");
+            mat.base_color_texture = Some(color.clone());
+            mat.normal_map_texture = Some(normal.clone());
+            mat.metallic_roughness_texture = Some(orm.clone());
+            mat.occlusion_texture = Some(orm.clone());
+            mat.emissive_texture = glow.clone();
+            mat.perceptual_roughness = 1.0;
+            mat.metallic = 1.0;
+            mat.reflectance = 0.45;
+            if l.is_facade() {
+                // Coated glass mirrors far more of the sky than plain glass.
+                mat.reflectance = 0.95;
+                rooms = Some(Rooms { glow: glow.clone().expect("facades glow"), orm: orm.clone(), power: Vec4::ZERO });
             }
-            mat.emissive_texture = m.glow.map(|g| images.add(g));
-        }
-        match l {
-            Look::Paint => mat.perceptual_roughness = 0.62,
-            Look::Metal => {
-                mat.perceptual_roughness = 0.42;
-                mat.metallic = 0.75;
+            if l == Look::Skylight {
+                mat.reflectance = 0.9;
             }
-            _ => {}
         }
         if let Some(c) = cue_color(l) {
             mat.base_color = Color::LinearRgba(c);
-            mat.perceptual_roughness = 0.5;
         }
         if let Some(c) = neon_color(l) {
             mat.base_color = Color::LinearRgba(c * 0.8);
@@ -182,36 +275,62 @@ pub fn make_materials(mut commands: Commands, mut images: ResMut<Assets<Image>>,
             mat.alpha_mode = AlphaMode::Blend;
             mat.depth_bias = 40.0;
         }
-        out.insert(l, mats.add(mat));
+        if l == Look::Pool {
+            mat.unlit = true;
+            mat.alpha_mode = AlphaMode::Add;
+            mat.depth_bias = 40.0;
+            mat.fog_enabled = false;
+            mat.base_color = Color::BLACK;
+        }
+        if let Some(extension) = rooms {
+            let m = FacadeMaterial { base: mat, extension };
+            match set.facades.get(&l).cloned() {
+                Some(h) => drop(facades.insert(&h, m)),
+                None => {
+                    set.facades.insert(l, facades.add(m));
+                }
+            }
+        } else {
+            match set.plain.get(&l).cloned() {
+                Some(h) => drop(plain.insert(&h, mat)),
+                None => {
+                    set.plain.insert(l, plain.add(mat));
+                }
+            }
+        }
     }
-    commands.insert_resource(CityMaterials(out));
 }
 
 #[derive(Default)]
 struct Batch {
     pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
+    tan: Vec<[f32; 4]>,
     uv: Vec<[f32; 2]>,
     col: Vec<[f32; 4]>,
     idx: Vec<u32>,
 }
 
 impl Batch {
-    fn quad(&mut self, p: [Vec3; 4], n: Vec3, uv: [Vec2; 4], c: Vec3) {
-        let b = self.pos.len() as u32;
+    /// `t` and `b` point along the texture's u and v.
+    fn quad(&mut self, p: [Vec3; 4], n: Vec3, (t, b): (Vec3, Vec3), uv: [Vec2; 4], c: Vec3) {
+        let hand = if n.cross(t).dot(b) >= 0.0 { 1.0 } else { -1.0 };
+        let first = self.pos.len() as u32;
         for k in 0..4 {
             self.pos.push(p[k].to_array());
             self.nor.push(n.to_array());
+            self.tan.push([t.x, t.y, t.z, hand]);
             self.uv.push(uv[k].to_array());
             self.col.push([c.x, c.y, c.z, 1.0]);
         }
-        self.idx.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+        self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
     }
 
     fn mesh(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tan)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
             .with_inserted_indices(Indices::U32(self.idx))
@@ -283,9 +402,22 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                     let c = n * s.half;
                     let p = [c - ua * hu - va * hv, c + ua * hu - va * hv, c + ua * hu + va * hv, c - ua * hu + va * hv];
                     let top = facade && axis == 1;
-                    let (look, color, scale) =
-                        if top { (if s.tint > 0.45 { Look::RoofLight } else { Look::RoofDark }, Vec3::ONE, 6.0) } else { (look, color, scale) };
-                    let uv = if facade && !top {
+                    // Billboards have art on their two broad faces only.
+                    let art = s.surface == Surface::Sign && s.half[axis] == s.half.min_element();
+                    let (look, color, scale) = if top {
+                        let l = if s.tint > 0.45 { Look::RoofLight } else { Look::RoofDark };
+                        (l, Vec3::ONE, scale_of(l))
+                    } else if s.surface == Surface::Sign && !art {
+                        (Look::Steel, Vec3::splat(0.12), scale_of(Look::Steel))
+                    } else {
+                        (look, color, scale)
+                    };
+                    let mut dirs = (r3 * ua, r3 * -va);
+                    let uv = if art {
+                        let k = ((s.tint * textures::SIGNS as f32) as usize).min(textures::SIGNS - 1);
+                        let o = Vec2::new((k % 2) as f32 * 0.5, (k / 2) as f32 * 0.25);
+                        [Vec2::new(0.0, 0.25), Vec2::new(0.5, 0.25), Vec2::new(0.5, 0.0), Vec2::ZERO].map(|q| q + o)
+                    } else if facade && !top {
                         // Fit whole windows across the wall; floors count from the top so
                         // roof lines are always clean.
                         let cells = (hu * 2.0 / (FACADE_M.x / 8.0)).round().max(1.0) / 8.0;
@@ -294,6 +426,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                         [Vec2::new(0.0, h), Vec2::new(cells, h), Vec2::new(cells, 0.0), Vec2::ZERO].map(|q| q + o)
                     } else {
                         // World-aligned so neighbouring pieces line up.
+                        dirs = (r3 * ua.abs(), r3 * -va.abs());
                         let w = |q: Vec3| {
                             let q = if s.rot == Quat::IDENTITY { q + s.center } else { q };
                             Vec2::new(q.dot(ua.abs()), -q.dot(va.abs())) / scale
@@ -301,7 +434,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                         [w(p[0]), w(p[1]), w(p[2]), w(p[3])]
                     };
                     let b = batches.entry((cx, cz, lay, look)).or_default();
-                    b.quad(p.map(|q| s.center + r3 * q), wn, uv, color);
+                    b.quad(p.map(|q| s.center + r3 * q), wn, dirs, uv, color);
                 }
             }
         }
@@ -320,6 +453,8 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                     let u = if d == d0 { k } else { k + 1 } as f32 / sides as f32 * (TAU * rad / scale).max(1.0).round();
                     b.pos.push((s.center + r3 * (d * rad + Vec3::Y * y)).to_array());
                     b.nor.push((r3 * d).to_array());
+                    let t = r3 * Vec3::new(-d.z, 0.0, d.x);
+                    b.tan.push([t.x, t.y, t.z, if (r3 * d).cross(t).dot(r3 * Vec3::Y) >= 0.0 { 1.0 } else { -1.0 }]);
                     b.uv.push([u, y / scale]);
                     b.col.push([color.x, color.y, color.z, 1.0]);
                 }
@@ -331,6 +466,8 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                     for q in [c, c + e * rad, c + f * rad] {
                         b.pos.push((s.center + r3 * q).to_array());
                         b.nor.push((r3 * Vec3::Y * sign).to_array());
+                        let t = r3 * Vec3::X;
+                        b.tan.push([t.x, t.y, t.z, -sign]);
                         b.uv.push([q.x / scale, q.z / scale]);
                         b.col.push([color.x, color.y, color.z, 1.0]);
                     }
@@ -361,11 +498,11 @@ pub struct Detail(Vec2);
 
 /// Distance LOD. Whole chunks switch at a range where their props are a few
 /// pixels tall and already softened by haze.
-pub fn lod(cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Query<(&Detail, &mut Visibility)>) {
+pub fn lod(quality: Res<crate::graphics::Quality>, cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Query<(&Detail, &mut Visibility)>) {
     let Ok(cam) = cam.single() else { return };
     let eye = Vec2::new(cam.translation.x, cam.translation.z);
     for (d, mut v) in &mut q {
-        let near = eye.distance(d.0) < 370.0;
+        let near = eye.distance(d.0) < quality.detail;
         v.set_if_neq(if near { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
@@ -403,6 +540,7 @@ fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
             for (p, a) in [(at(k, r0), a0), (at(k + 1, r0), a0), (at(k + 1, r1), a1), (at(k, r1), a1)] {
                 b.pos.push(p.to_array());
                 b.nor.push([0.0, 1.0, 0.0]);
+                b.tan.push([1.0, 0.0, 0.0, -1.0]);
                 b.uv.push([0.0, 0.0]);
                 b.col.push([0.01, 0.015, 0.03, a]);
             }
@@ -435,11 +573,80 @@ fn street_paint(batches: &mut BTreeMap<Key, Batch>) {
     }
 }
 
+/// Glow without texture: corners with a brightness each.
+fn glow_quad(batches: &mut BTreeMap<Key, Batch>, p: [Vec3; 4], k: [f32; 4]) {
+    let size = chunk(Layer::Main, Look::Pool);
+    let c = (p[0] + p[2]) * 0.5;
+    let b = batches.entry(((c.x / size).floor() as i32, (c.z / size).floor() as i32, Layer::Main, Look::Pool)).or_default();
+    let i = b.pos.len() as u32;
+    let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+    for (p, k) in p.into_iter().zip(k) {
+        b.pos.push(p.to_array());
+        b.nor.push(n.to_array());
+        b.tan.push([1.0, 0.0, 0.0, 1.0]);
+        b.uv.push([0.0, 0.0]);
+        b.col.push([k, k, k, 1.0]);
+    }
+    b.idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+}
+
+/// Street light climbing the bottom of a building.
+fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
+    if s.role != Role::Building || s.center.y - s.half.y > 1.0 || s.rot != Quat::IDENTITY {
+        return;
+    }
+    let (c, h) = (Vec3::new(s.center.x, 0.0, s.center.z), s.half + Vec3::splat(0.05));
+    let top = (s.center.y + s.half.y).min(26.0);
+    for (n, t) in [(Vec3::X, Vec3::NEG_Z), (Vec3::NEG_X, Vec3::Z), (Vec3::Z, Vec3::X), (Vec3::NEG_Z, Vec3::NEG_X)] {
+        let (out, along) = (c + n * h, t * h);
+        // Three bands approximate the falloff with height.
+        for (y0, y1, a, b) in [(0.0, 0.18, 0.55, 0.30), (0.18, 0.48, 0.30, 0.10), (0.48, 1.0, 0.10, 0.0)] {
+            let (lo, hi) = (Vec3::Y * y0 * top, Vec3::Y * y1 * top);
+            glow_quad(batches, [out - along + lo, out + along + lo, out + along + hi, out - along + hi], [a, a, b, b]);
+        }
+    }
+}
+
+/// Lamp posts along every avenue, each with a pool of light under it.
+fn street_lamps(batches: &mut BTreeMap<Key, Batch>) {
+    use shared::city::{BLOCKS, HALF_EXTENT, PITCH};
+    const EVERY: f32 = 25.0;
+    // Just above the pavement, so one flat disc covers road and kerb.
+    const POOL: f32 = 0.20;
+    let count = (HALF_EXTENT * 2.0 / EVERY) as i32;
+    for k in 0..=BLOCKS {
+        let avenue = (k as f32 - BLOCKS as f32 * 0.5) * PITCH;
+        for i in 0..count {
+            let along = -HALF_EXTENT + (i as f32 + 0.5) * EVERY;
+            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+            for swap in [false, true] {
+                let at = |a: f32, l: f32, y: f32| if swap { Vec3::new(l, y, a) } else { Vec3::new(a, y, l) };
+                let base = avenue + side * 4.3;
+                emit(batches, &Solid::cylinder(at(along, base, 3.4), 0.07, 3.4, Surface::Metal, Role::Decor), 0);
+                emit(batches, &Solid::block(at(along, base - side * 0.8, 6.75), at(0.10, 0.95, 0.05).abs(), Surface::Metal, Role::Decor), 0);
+                emit(batches, &Solid::block(at(along, base - side * 1.4, 6.68), at(0.12, 0.34, 0.03).abs(), Surface::NeonAmber, Role::Decor), 0);
+                let c = at(along, base - side * 1.4, POOL);
+                const N: usize = 14;
+                let rim = |j: usize, r: f32| {
+                    let a = j as f32 / N as f32 * TAU;
+                    c + Vec3::new(a.cos() * r, 0.0, -a.sin() * r)
+                };
+                for j in 0..N {
+                    for (r0, r1, a, b) in [(0.0, 2.6, 0.85, 0.52), (2.6, 5.6, 0.52, 0.14), (5.6, 10.0, 0.14, 0.0)] {
+                        glow_quad(batches, [rim(j, r0), rim(j, r1), rim(j + 1, r1), rim(j + 1, r0)], [a, b, b, a]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City) {
     let mut batches = BTreeMap::new();
     for (i, s) in city.solids.iter().enumerate() {
         emit(&mut batches, s, i);
         contact(&mut batches, s);
+        wall_wash(&mut batches, s);
     }
     for z in &city.features.zips {
         // Two-tone cable: bright enough to read from far away.
@@ -449,8 +656,14 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         emit(&mut batches, &c, 0);
     }
     street_paint(&mut batches);
+    street_lamps(&mut batches);
     for ((cx, cz, layer, look), b) in batches {
-        let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), MeshMaterial3d(mats.0[&look].clone()), Transform::IDENTITY));
+        let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY));
+        if look.is_facade() {
+            e.insert(MeshMaterial3d(mats.facades[&look].clone()));
+        } else {
+            e.insert(MeshMaterial3d(mats.plain[&look].clone()));
+        }
         match layer {
             Layer::Main => {}
             Layer::Detail => {
@@ -460,7 +673,7 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
                 e.insert(NotShadowCaster);
             }
         }
-        if neon_color(look).is_some() || look == Look::Contact {
+        if neon_color(look).is_some() || matches!(look, Look::Contact | Look::Pool) {
             e.insert(NotShadowCaster);
         }
     }

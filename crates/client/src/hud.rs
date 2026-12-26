@@ -75,6 +75,8 @@ pub enum Item {
     /// One line of chat, counted from the newest.
     Chat(u8),
     ChatInput,
+    /// Distance to the nearest bag still hidden.
+    Stash,
     /// Loadout slots: right arm, left arm, back.
     Slot(u8),
     SlotName(u8),
@@ -269,6 +271,13 @@ pub fn setup(mut commands: Commands) {
                     p.spawn((Node { width: px(170), height: px(5), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
                         .with_child((Item::LevelBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
                 });
+                p.spawn((
+                    Item::Stash,
+                    Text::default(),
+                    text(18.0, 700, PALE),
+                    Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
+                    BackgroundColor(Color::NONE),
+                ));
                 p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(19.0, 600, ORANGE)));
             });
             // Chat.
@@ -351,7 +360,7 @@ pub fn update(
     time: Res<Time>,
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
-    (settings, profile): (Res<Settings>, Res<Profile>),
+    (settings, profile, stash): (Res<Settings>, Res<Profile>, Res<crate::stash::Nearest>),
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
@@ -542,6 +551,15 @@ pub fn update(
                 set(text, format!("Level {}{sandbox}", profile.data.level()));
             }
             Item::LevelBar => width(node, level_of(profile.data.xp).1),
+            Item::Stash => {
+                set(text, stash.0.map_or(String::new(), |(r, d)| format!("{} stash  {d:.0} m", crate::stash::name(r))));
+                if let Some(mut b) = bg {
+                    b.0 = if stash.0.is_some() { Color::srgba(0.02, 0.04, 0.08, 0.58) } else { Color::NONE };
+                }
+                if let Some((r, _)) = stash.0 {
+                    paint(color, Color::LinearRgba(crate::stash::color(r).mix(&LinearRgba::WHITE, 0.30)));
+                }
+            }
             Item::Gains => {
                 set(text, profile.gains.iter().map(|g| format!("+{} XP  {}", g.0, g.1)).collect::<Vec<_>>().join("\n"));
                 paint(color, ORANGE.with_alpha(profile.gains.last().map_or(0.0, |g| fade(g.2, 2.8))));

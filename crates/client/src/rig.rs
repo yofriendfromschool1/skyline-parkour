@@ -106,6 +106,7 @@ pub struct RigMeshes {
     rod: Handle<Mesh>,
     wing: Handle<Mesh>,
     suit: Handle<StandardMaterial>,
+    pad: Handle<StandardMaterial>,
     skin: Handle<StandardMaterial>,
     ghost: Handle<StandardMaterial>,
 }
@@ -113,7 +114,7 @@ pub struct RigMeshes {
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     commands.insert_resource(RigMeshes {
         // Unit limb: hangs down one metre from its joint.
-        limb: meshes.add(Capsule3d::new(0.5, 1.0).mesh().longitudes(10).latitudes(6).build()),
+        limb: meshes.add(Capsule3d::new(0.5, 1.0).mesh().longitudes(18).latitudes(8).build()),
         torso: meshes.add(Capsule3d::new(0.17, 0.24).mesh().longitudes(14).latitudes(8).build()),
         pelvis: meshes.add(Sphere::new(0.155).mesh().uv(14, 10)),
         head: meshes.add(Sphere::new(0.125).mesh().uv(18, 14)),
@@ -122,10 +123,11 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         hand: meshes.add(Sphere::new(0.055).mesh().uv(8, 6)),
         pack: meshes.add(Cuboid::new(0.22, 0.28, 0.09)),
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-        ball: meshes.add(Sphere::new(0.5).mesh().uv(12, 8)),
+        ball: meshes.add(Sphere::new(0.5).mesh().uv(20, 14)),
         rod: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(14)),
         wing: meshes.add(crate::viewmodel::wing_mesh()),
-        suit: mats.add(StandardMaterial { base_color: Color::srgb(0.13, 0.14, 0.17), perceptual_roughness: 0.75, ..default() }),
+        suit: mats.add(StandardMaterial { base_color: Color::srgb(0.47, 0.49, 0.54), perceptual_roughness: 0.82, ..default() }),
+        pad: mats.add(StandardMaterial { base_color: Color::srgb(0.13, 0.14, 0.16), perceptual_roughness: 0.42, ..default() }),
         skin: mats.add(StandardMaterial { base_color: Color::srgb(0.86, 0.87, 0.90), perceptual_roughness: 0.6, ..default() }),
         ghost: mats.add(StandardMaterial {
             base_color: Color::srgba(0.35, 0.95, 1.0, 0.20),
@@ -153,6 +155,7 @@ pub fn spawn(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardM
         Skin::Solid(_) | Skin::Legs => (m.suit.clone(), m.skin.clone()),
         _ => (m.ghost.clone(), m.ghost.clone()),
     };
+    let pad = if matches!(skin, Skin::Solid(_) | Skin::Legs) { m.pad.clone() } else { m.ghost.clone() };
     let root = commands.spawn((Transform::default(), Visibility::default(), Drive::default())).id();
     let mut joint = |parent: Entity, at: Vec3| {
         let e = commands.spawn((Transform::from_translation(at), Visibility::default())).id();
@@ -191,21 +194,27 @@ pub fn spawn(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardM
     };
     let whole = skin != Skin::Legs;
     if whole {
-    part(hips, &m.pelvis, &suit, Transform::IDENTITY);
-    part(chest, &m.torso, &light, Transform::from_xyz(0.0, 0.22, 0.0).with_scale(Vec3::new(1.05, 1.0, 0.78)));
-    part(chest, &m.pack, &accent, Transform::from_xyz(0.0, 0.24, 0.155));
-    part(head, &m.head, &suit, Transform::from_xyz(0.0, 0.11, 0.0).with_scale(Vec3::new(1.0, 1.15, 1.08)));
-    part(head, &m.visor, &accent, Transform::from_xyz(0.0, 0.125, -0.095));
-    for (a, f) in [(arm_l, fore_l), (arm_r, fore_r)] {
-        part(a, &m.limb, &light, limb(0.28, 0.052));
-        part(f, &m.limb, &accent, limb(0.25, 0.045));
-        part(f, &m.hand, &suit, Transform::from_xyz(0.0, -0.28, 0.0));
-    }
+        part(hips, &m.pelvis, &suit, Transform::IDENTITY);
+        part(chest, &m.torso, &light, Transform::from_xyz(0.0, 0.22, 0.0).with_scale(Vec3::new(1.05, 1.0, 0.78)));
+        part(chest, &m.pack, &accent, Transform::from_xyz(0.0, 0.24, 0.155));
+        part(head, &m.head, &suit, Transform::from_xyz(0.0, 0.11, 0.0).with_scale(Vec3::new(1.0, 1.15, 1.08)));
+        part(head, &m.visor, &accent, Transform::from_xyz(0.0, 0.125, -0.095));
+        for (a, f) in [(arm_l, fore_l), (arm_r, fore_r)] {
+            part(a, &m.limb, &light, limb(0.28, 0.052));
+            part(f, &m.limb, &accent, limb(0.25, 0.045));
+            part(f, &m.hand, &suit, Transform::from_xyz(0.0, -0.28, 0.0));
+        }
     }
     for (t, s) in [(th_l, sh_l), (th_r, sh_r)] {
         part(t, &m.limb, &suit, limb(0.43, 0.078));
         part(s, &m.limb, &suit, limb(0.41, 0.060));
-        part(s, &m.foot, &accent, Transform::from_xyz(0.0, -0.44, -0.05));
+        // Knee pad, cuff, and a shoe with a toe cap and pale sole.
+        part(s, &m.ball, &pad, Transform::from_xyz(0.0, 0.000, -0.034).with_scale(Vec3::new(0.108, 0.150, 0.088)));
+        part(s, &m.cube, &accent, Transform::from_xyz(0.0, 0.000, -0.0765).with_scale(Vec3::new(0.048, 0.014, 0.008)));
+        part(s, &m.rod, &pad, Transform::from_xyz(0.0, -0.345, 0.0).with_scale(Vec3::new(0.118, 0.050, 0.118)));
+        part(s, &m.foot, &accent, Transform::from_xyz(0.0, -0.435, -0.045).with_scale(Vec3::new(0.94, 0.88, 0.96)));
+        part(s, &m.ball, &accent, Transform::from_xyz(0.0, -0.438, -0.165).with_scale(Vec3::new(0.096, 0.076, 0.110)));
+        part(s, &m.cube, &light, Transform::from_xyz(0.0, -0.476, -0.060).with_scale(Vec3::new(0.106, 0.022, 0.300)));
     }
     commands.entity(root).insert(Rig {
         joints: [hips, chest, head, arm_l, arm_r, fore_l, fore_r, th_l, th_r, sh_l, sh_r],

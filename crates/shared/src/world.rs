@@ -42,6 +42,9 @@ pub enum Surface {
     RunnerCyan,
     RunnerYellow,
     MatBlue,
+    Skylight,
+    /// Billboard art; the solid's tint picks which.
+    Sign,
     NeonPink,
     NeonCyan,
     NeonAmber,
@@ -49,7 +52,7 @@ pub enum Surface {
 }
 
 impl Surface {
-    pub const ALL: [Surface; 22] = [
+    pub const ALL: [Surface; 24] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -68,6 +71,8 @@ impl Surface {
         Surface::RunnerCyan,
         Surface::RunnerYellow,
         Surface::MatBlue,
+        Surface::Skylight,
+        Surface::Sign,
         Surface::NeonPink,
         Surface::NeonCyan,
         Surface::NeonAmber,

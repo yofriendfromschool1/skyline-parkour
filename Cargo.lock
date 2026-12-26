@@ -2326,6 +2326,7 @@ version = "0.1.0"
 dependencies = [
  "avian3d",
  "bevy",
+ "lz4_flex",
  "serde",
  "server",
  "shared",
@@ -3954,6 +3955,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b915f4c80ef3d8d1108ceb52f698129f02f7d9c1b30b82b2c57b7aa391b4735"
 dependencies = [
  "logos-codegen",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd299669dda1653203f6964918007a601ac97198f71d3db01c6037f32f0c15db"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]

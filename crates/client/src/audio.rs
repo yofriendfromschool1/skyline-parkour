@@ -80,8 +80,20 @@ pub enum Sfx {
     Ring,
     Start,
     Finish,
+    /// Stash bag picked up.
+    Bag,
     Respawn,
     Click,
+}
+
+impl Sfx {
+    const ALL: [Sfx; 26] = {
+        use Sfx::*;
+        [
+            Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
+            Finish, Bag, Respawn, Click,
+        ]
+    };
 }
 
 #[derive(Resource)]
@@ -231,6 +243,16 @@ fn synth(s: Sfx) -> Pcm {
                 .map(|(at, f)| (tone(t - at, *f) + 0.35 * tone(t - at, f * 2.0)) * env(t - at, 0.005, 0.38) * 0.24)
                 .sum()
         }),
+        Sfx::Bag => render(1.2, move |t| {
+            // Zipper, then a rising chime.
+            let zip = h.next(5200.0) * env(t, 0.01, 0.07) * (0.55 + 0.45 * (t * 420.0 * TAU).sin());
+            let notes: f32 = [(0.06, 587.3), (0.14, 740.0), (0.22, 880.0), (0.30, 1174.7)]
+                .iter()
+                .filter(|n| t >= n.0)
+                .map(|(at, f)| (tone(t - at, *f) + 0.3 * tone(t - at, f * 3.0)) * env(t - at, 0.004, 0.26) * 0.22)
+                .sum();
+            zip * 0.3 + notes
+        }),
         Sfx::Respawn => {
             let mut p = 0.0;
             render(0.45, move |t| {
@@ -251,11 +273,7 @@ impl Plugin for AudioFx {
 }
 
 fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
-    use Sfx::*;
-    let all = [
-        Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start, Finish, Respawn, Click,
-    ];
-    commands.insert_resource(Sounds(all.into_iter().map(|s| (s, pcm.add(synth(s)))).collect()));
+    commands.insert_resource(Sounds(Sfx::ALL.into_iter().map(|s| (s, pcm.add(synth(s)))).collect()));
     let loops = [
         (Loop::Wind, looped(5.0, 1, |t, h| h.next(520.0 + 160.0 * (t * 1.9).sin()) * (0.8 + 0.2 * (t * 0.7 * TAU / 5.0).sin()))),
         (Loop::Scrape, looped(2.0, 2, |t, h| h.next(2300.0) * (0.7 + 0.3 * (t * 61.0).sin()) * 0.7)),
@@ -378,11 +396,28 @@ mod tests {
 
     #[test]
     fn sounds_are_audible_finite_and_end_quietly() {
-        for s in [Sfx::Step(1), Sfx::Boost, Sfx::Slam, Sfx::Pad, Sfx::Finish, Sfx::Roll, Sfx::Ring] {
+        for s in Sfx::ALL {
             let d = synth(s).0;
             let peak = d.iter().fold(0f32, |m, v| m.max(v.abs()));
             assert!(d.iter().all(|v| v.is_finite()) && (0.05..=1.0).contains(&peak), "{s:?} peak {peak}");
             assert!(d.last().unwrap().abs() < 0.01, "{s:?} ends with a click");
+        }
+    }
+
+    #[test]
+    fn every_sound_used_in_the_game_is_made() {
+        let made: Vec<String> = Sfx::ALL.iter().map(|s| format!("{s:?}")).collect();
+        let sources = [
+            include_str!("audio.rs"), include_str!("menu.rs"), include_str!("loadout_ui.rs"), include_str!("player.rs"), include_str!("session.rs"),
+            include_str!("stash.rs"), include_str!("trials.rs"),
+        ];
+        for text in sources {
+            for name in text.split("Sfx::").skip(1).map(|t| t.split(|c: char| !c.is_alphanumeric()).next().unwrap()) {
+                if name.is_empty() || name == "ALL" || name == "Step" {
+                    continue;
+                }
+                assert!(made.iter().any(|m| m == name), "Sfx::{name} is used but never synthesised");
+            }
         }
     }
 

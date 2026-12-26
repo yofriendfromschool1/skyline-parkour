@@ -146,7 +146,6 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
             midtones: ColorGradingSection { contrast: 1.04, ..default() },
             highlights: ColorGradingSection::default(),
         },
-        Msaa::Sample4,
         Transform::from_xyz(0.0, 60.0, 0.0),
     ));
 }

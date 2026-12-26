@@ -2,7 +2,7 @@
 //! advertises is driven end to end with the real controller.
 
 use shared::bot::{Bot, Leg, Waypoint};
-use shared::city::{BLOCKS, City, District, LinkKind, PITCH};
+use shared::city::{BLOCKS, City, District, LinkKind, PITCH, Rarity};
 use shared::glam::{Vec2, Vec3};
 use shared::movement::{MoveEvent, MoveInput, PlayerSim, STAND, Tuning, ZIP_HANG, yaw_of};
 use shared::trials::{Run, TrialEvent};
@@ -324,4 +324,22 @@ fn courses_do_not_depend_on_luck() {
     });
     let bad: Vec<String> = results.into_iter().filter_map(Result::err).collect();
     assert!(bad.is_empty(), "{} of 56 runs failed\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn stash_bags_can_be_reached_and_stood_on() {
+    let (c, w) = city();
+    let count = |r: Rarity| c.stashes.iter().filter(|s| s.rarity == r).count();
+    println!("{} common, {} rare, {} epic bags", count(Rarity::Common), count(Rarity::Rare), count(Rarity::Epic));
+    assert!(count(Rarity::Common) >= 40 && count(Rarity::Rare) >= 18 && count(Rarity::Epic) >= 5);
+    for s in &c.stashes {
+        assert!(!w.overlaps(STAND, s.pos + Vec3::Y * 0.05), "bag inside something at {}", s.pos);
+        assert!(w.cast_ray(s.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 0.5).is_some(), "bag floats at {}", s.pos);
+        // Within a couple of steps of where a tested line ends.
+        let near = c.links.iter().flat_map(|l| &l.path).chain(c.courses.iter().flat_map(|k| &k.path)).any(|p| p.pos.distance(s.pos) < 3.5);
+        assert!(near, "{:?} bag at {} is not next to any known line", s.rarity, s.pos);
+    }
+    for (i, a) in c.stashes.iter().enumerate() {
+        assert!(c.stashes[i + 1..].iter().all(|b| a.pos.distance(b.pos) > 5.0), "two bags in one place");
+    }
 }

@@ -9,8 +9,10 @@ mod city_view;
 mod collision;
 mod debug;
 mod fx;
+mod graphics;
 mod hud;
 mod laps;
+mod life;
 mod loadout_ui;
 mod menu;
 mod player;
@@ -19,6 +21,8 @@ mod rig;
 mod session;
 mod settings;
 mod sky;
+mod skybox;
+mod stash;
 mod textures;
 mod trials;
 mod viewmodel;
@@ -28,7 +32,6 @@ use settings::{Settings, WindowKind};
 use avian3d::prelude::*;
 use bevy::camera::visibility::RenderLayers;
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
-use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, WindowMode, WindowResolution};
 use city_view::{CityMaterials, CityRes};
@@ -67,9 +70,9 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
         .add_plugins(PhysicsPlugins::default())
-        .add_plugins((audio::AudioFx, laps::LapsPlugin))
+        .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
-        .insert_resource(DirectionalLightShadowMap { size: 2048 })
+        .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(CityRes { city })
         .insert_resource(player)
@@ -86,6 +89,8 @@ fn main() {
         .insert_resource(profile::Profile::load())
         .init_resource::<loadout_ui::Screen>()
         .add_message::<fx::SparkAt>()
+        .init_resource::<stash::Nearest>()
+        .init_resource::<CityMaterials>()
         .init_resource::<debug::Overlay>()
         .init_resource::<debug::ShotIndex>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
@@ -108,7 +113,7 @@ fn main() {
             Update,
             (
                 (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, sky::apply, sky::settle, menu::window).chain().in_set(Phase::World),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply).chain(), sky::settle, menu::window).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
@@ -117,10 +122,10 @@ fn main() {
                 (
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::wings).chain(),
-                    city_view::lod,
+                    (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
                     hud::visibility,
                     (hud::update, hud::labels).run_if(in_state(Screen::Playing)),
-                    (menu::build, loadout_ui::build, (profile::bank, profile::autosave).chain()),
+                    (menu::build, loadout_ui::build, (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain()),
                     audio::react,
                     audio::loops,
                 )

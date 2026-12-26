@@ -1,5 +1,6 @@
 //! Command line.
 
+use crate::settings::Preset;
 use bevy::prelude::*;
 use shared::DEFAULT_PORT;
 use std::path::PathBuf;
@@ -24,6 +25,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --ui <tools|pause|courses|settings|binds|loadout|wallrun|bounce|hang|glide|swing|slide>  Open something for --shot
   --gear <g,l,b[,gs,ls]>  Wear these (numbers from 0), without saving
   --after <seconds>       When to take the screenshot
+  --quality <low|medium|high|ultra>
   --bench <seconds>       Measure frame rate, print it and quit
   --help";
 
@@ -51,6 +53,7 @@ pub struct Args {
     pub follow: usize,
     pub ui: Option<String>,
     pub gear: Vec<u32>,
+    pub quality: Option<Preset>,
     pub after: f32,
     pub bench: Option<f32>,
 }
@@ -97,6 +100,10 @@ pub fn parse() -> Args {
             "--gear" => a.gear = value().split(',').map(|v| num(&flag, v)).collect(),
             "--ui" => a.ui = Some(value()),
             "--follow" => a.follow = num(&flag, &value()),
+            "--quality" => {
+                let v = value();
+                a.quality = Some(Preset::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--quality wants low, medium, high or ultra")));
+            }
             "--after" => a.after = num(&flag, &value()),
             "--bench" => a.bench = Some(num(&flag, &value())),
             "--help" | "-h" => {

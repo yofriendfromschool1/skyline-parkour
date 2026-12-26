@@ -2,7 +2,7 @@
 
 use super::r#gen::{Gen, Lane};
 use super::pieces::Face;
-use super::{Building, District, HALF_EXTENT};
+use super::{Building, District, Fan, HALF_EXTENT};
 use crate::rng::Rng;
 use crate::world::{Role, Solid, Surface};
 use glam::{Quat, Vec2, Vec3};
@@ -64,6 +64,7 @@ impl Gen {
             if bl.tower.is_none() {
                 self.lane_rails(b, &bl, &roof, &mut r);
             }
+            self.shopfront(&bl, &mut r);
         }
     }
 
@@ -175,10 +176,16 @@ impl Gen {
 
     fn prop(&mut self, roof: &mut Roof, district: District, r: &mut Rng) {
         let y = roof.y;
-        let kind = r.below(match district {
-            District::Industrial => 11,
-            _ => 9,
-        });
+        // The first few picks are landmarks; the rest is clutter. Industrial
+        // roofs have two kinds of their own.
+        let kind = if roof.placed.len() < 2 && r.chance(0.55) {
+            11 + r.below(4)
+        } else {
+            r.below(match district {
+                District::Industrial => 11,
+                _ => 9,
+            })
+        };
         let turn = r.chance(0.5);
         let ext = |a: f32, h: f32, b: f32| if turn { Vec3::new(b, h, a) } else { Vec3::new(a, h, b) };
         let push = |g: &mut Gen, p: Vec2, dy: f32, half: Vec3, s: Surface, role: Role| {
@@ -190,7 +197,14 @@ impl Gen {
                 let Some(p) = roof.spot(r, 1.5) else { return };
                 push(self, p, 0.55, ext(1.15, 0.55, 0.8), Surface::White, Role::Prop);
                 push(self, p, 0.55, ext(1.17, 0.4, 0.6), Surface::Metal, Role::Decor);
-                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 1.12, p.y), 0.55, 0.04, Surface::Metal, Role::Decor));
+                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 1.14, p.y), 0.58, 0.05, Surface::Metal, Role::Decor));
+                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 1.17, p.y), 0.52, 0.03, Surface::RoofDark, Role::Decor));
+                self.fans.push(Fan { pos: Vec3::new(p.x, y + 1.22, p.y), radius: 0.50 });
+                // Louvres along the flanks and a pipe down to the roof.
+                for k in 0..4 {
+                    let o = ext(1.18, 0.02, 0.0);
+                    self.solids.push(Solid::block(Vec3::new(p.x, y + 0.28 + k as f32 * 0.17, p.y), Vec3::new(o.x.max(0.5), 0.025, o.z.max(0.5)) + Vec3::new(0.01, 0.0, 0.01), Surface::Metal, Role::Decor));
+                }
             }
             2 => {
                 // Vent cluster.
@@ -265,6 +279,68 @@ impl Gen {
                     self.solids.push(Solid::cylinder(c + Vec3::Y * h, 1.56, 0.08, Surface::RunnerYellow, Role::Decor));
                 }
             }
+            11 => {
+                // Mechanical penthouse: a climbable block with louvres, pipes and
+                // a lift motor room on top.
+                let Some(p) = roof.spot(r, 4.6) else { return };
+                let h = ext(3.2, 1.55, 2.3);
+                push(self, p, 1.55, h, Surface::Concrete, Role::Prop);
+                push(self, p, 3.17, h + Vec3::new(0.14, -1.48, 0.14), Surface::White, Role::Prop);
+                for side in [-1.0f32, 1.0] {
+                    let face = if turn { Vec2::new(side * (h.x + 0.03), 0.0) } else { Vec2::new(0.0, side * (h.z + 0.03)) };
+                    for k in 0..7 {
+                        push(self, p + face, 0.75 + k as f32 * 0.22, ext(1.5, 0.05, 0.05), Surface::Metal, Role::Decor);
+                    }
+                    push(self, p + face, 1.4, ext(1.62, 0.86, 0.02), Surface::RoofDark, Role::Decor);
+                }
+                let q = p + if turn { Vec2::new(0.0, 1.3) } else { Vec2::new(1.3, 0.0) };
+                push(self, q, 3.85, ext(1.1, 0.62, 1.2), Surface::Metal, Role::Prop);
+                let f = p - if turn { Vec2::new(0.0, 1.5) } else { Vec2::new(1.5, 0.0) };
+                self.solids.push(Solid::cylinder(Vec3::new(f.x, y + 3.50, f.y), 0.95, 0.26, Surface::Metal, Role::Prop));
+                self.fans.push(Fan { pos: Vec3::new(f.x, y + 3.80, f.y), radius: 0.86 });
+            }
+            12 => {
+                // Skylight: a low glazed ridge, warm from inside after dark.
+                let Some(p) = roof.spot(r, 3.4) else { return };
+                push(self, p, 0.22, ext(2.7, 0.22, 1.35), Surface::White, Role::Prop);
+                let tilt = |s: f32| if turn { Quat::from_rotation_z(-s * 0.42) } else { Quat::from_rotation_x(s * 0.42) };
+                for side in [-1.0f32, 1.0] {
+                    let o = if turn { Vec2::new(side * 0.62, 0.0) } else { Vec2::new(0.0, side * 0.62) };
+                    self.solids.push(
+                        Solid::block(Vec3::new(p.x + o.x, y + 0.70, p.y + o.y), ext(2.55, 0.035, 0.70), Surface::Skylight, Role::Prop).rotated(tilt(side)),
+                    );
+                }
+                push(self, p, 0.98, ext(2.6, 0.05, 0.06), Surface::Metal, Role::Decor);
+            }
+            13 => {
+                // Cooling tower with a big slow fan.
+                let Some(p) = roof.spot(r, 2.3) else { return };
+                for (dx, dz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    push(self, p + Vec2::new(dx, dz) * 1.05, 0.25, Vec3::new(0.09, 0.25, 0.09), Surface::Metal, Role::Decor);
+                }
+                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 1.6, p.y), 1.5, 1.1, Surface::White, Role::Prop));
+                for h in [0.75, 1.6, 2.45] {
+                    self.solids.push(Solid::cylinder(Vec3::new(p.x, y + h, p.y), 1.55, 0.05, Surface::Metal, Role::Decor));
+                }
+                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 2.86, p.y), 1.1, 0.18, Surface::Metal, Role::Prop));
+                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 3.03, p.y), 1.0, 0.02, Surface::RoofDark, Role::Decor));
+                self.fans.push(Fan { pos: Vec3::new(p.x, y + 3.08, p.y), radius: 0.98 });
+            }
+            14 => {
+                // Billboard on a steel frame, lit from below.
+                let Some(p) = roof.spot(r, 4.2) else { return };
+                let brand = (r.below(8) as f32 + 0.5) / 8.0;
+                push(self, p, 3.9, ext(3.8, 1.9, 0.13), Surface::Sign, Role::Prop);
+                self.solids.last_mut().expect("just added").tint = brand;
+                for s in [-2.6, 0.0, 2.6] {
+                    let o = if turn { Vec2::new(0.0, s) } else { Vec2::new(s, 0.0) };
+                    push(self, p + o, 1.0, Vec3::new(0.10, 1.0, 0.10), Surface::Metal, Role::Prop);
+                    let back = if turn { Vec2::new(0.8, 0.0) } else { Vec2::new(0.0, 0.8) };
+                    let (a, b) = (p + o + back, p + o);
+                    self.cable(Vec3::new(a.x, y, a.y), Vec3::new(b.x, y + 2.6, b.y), 0.05, Surface::Metal);
+                }
+                push(self, p, 1.95, ext(3.8, 0.05, 0.34), Surface::Metal, Role::Decor);
+            }
             _ => {
                 // Big raised pipe: slide under or climb over.
                 let Some(p) = roof.spot(r, 4.4) else { return };
@@ -273,6 +349,37 @@ impl Gen {
                 for s in [-1.0, 1.0] {
                     let o = if turn { Vec2::new(0.0, s * 3.6) } else { Vec2::new(s * 3.6, 0.0) };
                     push(self, p + o, 0.6, ext(0.15, 0.6, 0.5), Surface::Concrete, Role::Prop);
+                }
+            }
+        }
+    }
+
+    /// Street level: lit shop windows under awnings, seen from far above.
+    fn shopfront(&mut self, bl: &Building, r: &mut Rng) {
+        let (c, half) = (bl.center(), (bl.max - bl.min) * 0.5);
+        for side in 0..4 {
+            let f = Face::of(c, half, side);
+            let mut s = -f.half + 1.2;
+            while s < f.half - 4.0 {
+                let w = r.range(2.6, 4.6).min(f.half - 1.0 - s);
+                if r.chance(0.72) {
+                    self.solids.push(f.block([s, s + w], [0.10, 0.16], [0.6, 3.1], Surface::Skylight, Role::Decor));
+                    let cloth = *r.pick(&[Surface::RunnerRed, Surface::White, Surface::RunnerCyan, Surface::RunnerOrange, Surface::Concrete]);
+                    self.solids.push(f.block([s - 0.1, s + w + 0.1], [0.1, 1.25], [3.25, 3.37], cloth, Role::Decor));
+                    if r.chance(0.35) {
+                        let neon = *r.pick(&[Surface::NeonPink, Surface::NeonCyan, Surface::NeonAmber]);
+                        self.solids.push(f.block([s + 0.2, s + w - 0.2], [0.2, 0.26], [3.5, 3.72], neon, Role::Decor));
+                    }
+                }
+                s += w + r.range(0.5, 1.4);
+            }
+        }
+        // Vertical ribs give plain towers some relief without getting in anyone's way.
+        if bl.district != District::Starter {
+            for side in 0..4 {
+                let f = Face::of(c, half, side);
+                for s in [-f.half + 0.12, f.half - 0.12] {
+                    self.solids.push(f.block([s - 0.14, s + 0.14], [0.0, 0.10], [4.6, bl.roof - 0.3], Surface::White, Role::Decor));
                 }
             }
         }

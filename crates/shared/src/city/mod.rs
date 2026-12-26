@@ -132,8 +132,17 @@ pub struct Spawn {
     pub district: District,
 }
 
+/// A spinning fan on a rooftop unit. Decoration only.
+#[derive(Clone, Copy, Debug)]
+pub struct Fan {
+    pub pos: Vec3,
+    pub radius: f32,
+}
+
 pub struct City {
     pub seed: u64,
+    pub fans: Vec<Fan>,
+    pub stashes: Vec<Stash>,
     pub solids: Vec<Solid>,
     pub features: Features,
     pub buildings: Vec<Building>,

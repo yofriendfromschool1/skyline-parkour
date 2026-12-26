@@ -12,3 +12,4 @@ bevy.workspace = true
 avian3d.workspace = true
 serde.workspace = true
 toml = "1"
+lz4_flex = "1.0.0"

@@ -54,7 +54,9 @@ pub struct Gen {
     pub high_points: Vec<(Vec3, usize)>,
     pub spire: usize,
     pub spire_climbs: Vec<(usize, Vec<Waypoint>)>,
-    tower_stages: Vec<(usize, Vec<(f32, f32)>)>,
+    pub tower_stages: Vec<(usize, Vec<(f32, f32)>)>,
+    pub fans: Vec<Fan>,
+    pub stashes: Vec<Stash>,
 }
 
 /// One straight crossing between two facing buildings.
@@ -835,6 +837,59 @@ impl Gen {
         }
     }
 
+    /// Hide stash bags where only movement gets you. Every one sits at the end of a
+    /// line the generator already promises can be done.
+    fn hide_stashes(&mut self) {
+        let world = BoxWorld::new(&self.solids);
+        let mut r = self.rng(0, 0, 88);
+        let mut out: Vec<Stash> = Vec::new();
+        let hide = |out: &mut Vec<Stash>, near: Vec3, rarity: Rarity, apart: f32, r: &mut Rng| {
+            for _ in 0..12 {
+                let p = near + Vec3::new(r.range(-1.0, 1.0), 0.0, r.range(-1.0, 1.0)) * 1.6;
+                let Some(h) = world.cast_ray(p + Vec3::Y * 1.2, Vec3::NEG_Y, 2.0) else { continue };
+                let at = p + Vec3::Y * (1.2 - h.dist);
+                let level = h.normal.y > 0.95 && (at.y - near.y).abs() < 0.6;
+                if level && !world.overlaps(STAND, at + Vec3::Y * 0.05) && out.iter().all(|s| s.pos.distance(at) > apart) {
+                    out.push(Stash { pos: at, rarity });
+                    return true;
+                }
+            }
+            false
+        };
+        // Epic: the crown, each Spire stage, and the end of the alley.
+        let top = Vec3::new(0.0, super::spire::CROWN, -4.6);
+        hide(&mut out, top, Rarity::Epic, 6.0, &mut r);
+        for (_, climb) in self.spire_climbs.clone() {
+            hide(&mut out, climb.last().expect("climbs have steps").pos, Rarity::Epic, 6.0, &mut r);
+        }
+        // Rare: tops of downtown towers and the far ends of crane booms.
+        let mut rare: Vec<Vec3> = self
+            .links
+            .iter()
+            .filter(|l| l.from == l.to && matches!(l.kind, LinkKind::Scaffold | LinkKind::Chimney))
+            .map(|l| l.path.last().expect("paths have steps").pos)
+            .chain(self.links.iter().filter(|l| l.kind == LinkKind::Crane).map(|l| l.path[2].pos))
+            .filter(|p| p.y > 40.0)
+            .collect();
+        // Common: ordinary roofs off the main line.
+        let mut common: Vec<Vec3> = self
+            .links
+            .iter()
+            .filter(|l| l.from != l.to && matches!(l.kind, LinkKind::Climb | LinkKind::Scaffold | LinkKind::Wallrun | LinkKind::Zipline))
+            .map(|l| l.path.last().expect("paths have steps").pos)
+            .collect();
+        for (from, rarity, count, apart) in [(&mut rare, Rarity::Rare, 24, 55.0), (&mut common, Rarity::Common, 50, 70.0)] {
+            let mut left = count;
+            while left > 0 && !from.is_empty() {
+                let p = from.swap_remove(r.below(from.len()));
+                if hide(&mut out, p, rarity, apart, &mut r) {
+                    left -= 1;
+                }
+            }
+        }
+        self.stashes = out;
+    }
+
     // --- courses -------------------------------------------------------------------
 
     /// Fewest-hops route from a roof to whichever reachable open roof lies
@@ -963,11 +1018,13 @@ pub fn generate(seed: u64) -> City {
         spire: 0,
         spire_climbs: Vec::new(),
         tower_stages: Vec::new(),
+        fans: Vec::new(),
+        stashes: Vec::new(),
     };
     g.blocks();
     g.alley();
     g.connect_all();
-    for (b, stages) in std::mem::take(&mut g.tower_stages) {
+    for (b, stages) in g.tower_stages.clone() {
         g.tower_climbs(b, &stages);
     }
     g.spire_tower();
@@ -975,12 +1032,15 @@ pub fn generate(seed: u64) -> City {
     g.street_pads();
     g.long_lines();
     g.furnish();
+    g.hide_stashes();
     g.backdrop();
     g.courses.sort_by_key(|c| District::ALL.iter().position(|d| *d == c.district));
     let order = [District::Starter, District::Downtown, District::Industrial, District::Spire];
     g.spawns.sort_by_key(|s| order.iter().position(|d| *d == s.district));
     City {
         seed,
+        fans: g.fans,
+        stashes: g.stashes,
         features: Features::new(g.pads, g.mats, g.zips),
         solids: g.solids,
         buildings: g.buildings,
