@@ -68,6 +68,49 @@ pub enum Item {
 #[derive(Resource, Default)]
 pub struct Feed(Vec<(Trick, f32)>);
 
+/// One-line lessons, each gone for good once the move has been done.
+const TIPS: [(&str, &[Trick]); 7] = [
+    ("WASD to run, mouse to look, Space to jump", &[]),
+    ("Hold Ctrl and press Space while running: long jump", &[Trick::LongJump]),
+    ("Run at a low wall to vault it. Tap Space as you do for a dash vault", &[Trick::Vault, Trick::DashVault]),
+    ("Hold Space against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
+    ("While climbing, turn away and press Space again: climb boost", &[Trick::Wcb, Trick::DoubleWcb]),
+    ("Jump along a wall and keep Space held to wallrun. Space again kicks off", &[Trick::Wallrun]),
+    ("Tap Ctrl just before a hard landing to roll", &[Trick::Roll]),
+];
+
+#[derive(Resource, Default)]
+pub struct Tips {
+    done: [bool; TIPS.len()],
+    age: f32,
+}
+
+impl Tips {
+    fn update(&mut self, events: &[MoveEvent], dt: f32) -> &'static str {
+        for e in events {
+            for (i, (_, tricks)) in TIPS.iter().enumerate() {
+                let hit = match e {
+                    MoveEvent::Jump => i == 0,
+                    MoveEvent::Trick(t) => tricks.contains(t),
+                    _ => false,
+                };
+                if hit && !self.done[i] {
+                    self.done[i] = true;
+                    self.age = 0.0;
+                }
+            }
+        }
+        self.age += dt;
+        let Some(i) = self.done.iter().position(|d| !d) else { return "" };
+        // Nobody wants to be nagged: move on after a while.
+        if self.age > 25.0 {
+            self.done[i] = true;
+            self.age = 0.0;
+        }
+        if self.age > 1.2 { TIPS[i].0 } else { "" }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct ChatBox {
     pub open: bool,
@@ -218,9 +261,11 @@ pub fn update(
     mut inner: Query<&mut Text, Without<Item>>,
     time: Res<Time>,
     mut shown: Local<f32>,
+    mut tips: ResMut<Tips>,
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
+    let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
     for f in &mut feed.0 {
         f.1 += dt;
     }
@@ -303,6 +348,7 @@ pub fn update(
                 let s = match p.state {
                     MoveState::Dead => "Too far without a roll or a mat".to_string(),
                     MoveState::Stagger => "Press Ctrl just before landing to roll".to_string(),
+                    _ if trials.active.is_none() => tip.to_string(),
                     _ => String::new(),
                 };
                 set(text, s);
@@ -403,6 +449,9 @@ pub fn labels(
             for (i, c) in city.city.courses.iter().enumerate() {
                 let at = c.gates[0];
                 let d = at.distance(player.sim.pos);
+                if d > 380.0 {
+                    continue;
+                }
                 let best = trials.best[i].ms;
                 let detail = if d < 60.0 {
                     if best > 0 { format!("best {}", format_ms(best)) } else { c.blurb.to_string() }

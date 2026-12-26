@@ -281,7 +281,7 @@ pub fn arms(player: Res<Player>, mut q: Query<(&mut Arm, &mut Transform, &mut Vi
     let p = &player.sim;
     *phase = if p.state == MoveState::WallClimb { *phase + dt * 11.0 } else { player.cam.bob };
     for (mut a, mut t, mut vis) in &mut q {
-        *vis = if !args.views.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+        *vis = if !args.views.is_empty() || args.follow > 0 { Visibility::Hidden } else { Visibility::Inherited };
         let (goal, rate) = hand_pose(p.state, a.side, *phase, p.state_t, p.vel.y, p.speed());
         let k = 1.0 - (-rate * dt).exp();
         a.hand = a.hand.lerp(goal, k);

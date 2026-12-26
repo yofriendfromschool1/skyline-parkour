@@ -275,11 +275,14 @@ impl Server {
             let real = (now - p.latest_at).as_secs_f32().max(dt.min(0.25));
             let legal = last.pos.distance(s.pos) <= MAX_SPEED * real + 1.5;
             if last.warp != s.warp || !legal {
-                // Teleported: fine for exploring, but it ends any timed run.
+                // Teleported: fine for exploring, but it ends a timed run unless it
+                // was a respawn at the last ring.
                 if !legal && last.warp == s.warp {
                     s.warp = s.warp.wrapping_add(128);
                 }
-                p.runs.iter_mut().for_each(Run::reset);
+                for (c, run) in p.runs.iter_mut().enumerate() {
+                    run.warped(&self.gates[c], s.pos, dt);
+                }
             } else {
                 for (c, run) in p.runs.iter_mut().enumerate() {
                     let event = run.update(&self.gates[c], last.pos, s.pos, dt);

@@ -20,6 +20,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --windowed <WxH>        Window size (default: borderless fullscreen)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
+  --follow <n>            Chase another player and take n shots
   --after <seconds>       When to take the screenshot
   --bench <seconds>       Measure frame rate, print it and quit
   --help";
@@ -45,6 +46,7 @@ pub struct Args {
     pub windowed: Option<UVec2>,
     pub shot: Option<PathBuf>,
     pub views: Vec<[f32; 5]>,
+    pub follow: usize,
     pub after: f32,
     pub bench: Option<f32>,
 }
@@ -88,6 +90,7 @@ pub fn parse() -> Args {
                 let v: Vec<f32> = value().split(',').map(|p| num(&flag, p)).collect();
                 a.views.push(v.try_into().unwrap_or_else(|_| fail("--view wants x,y,z,yaw,pitch")));
             }
+            "--follow" => a.follow = num(&flag, &value()),
             "--after" => a.after = num(&flag, &value()),
             "--bench" => a.bench = Some(num(&flag, &value())),
             "--help" | "-h" => {
@@ -139,7 +142,6 @@ pub struct Settings {
     pub shake: f32,
     pub vsync: bool,
     pub time: usize,
-    pub gear: usize,
 }
 
 impl Default for Settings {
@@ -153,7 +155,6 @@ impl Default for Settings {
             shake: 1.0,
             vsync: false,
             time: 0,
-            gear: 0,
         }
     }
 }
@@ -178,7 +179,6 @@ impl Settings {
                 "shake" => s.shake = f(0.0, 1.5, s.shake),
                 "vsync" => s.vsync = v == "true",
                 "time" => s.time = v.parse().unwrap_or(0) % 3,
-                "gear" => s.gear = v.parse().unwrap_or(0) % 3,
                 _ => {}
             }
         }
@@ -187,8 +187,8 @@ impl Settings {
 
     pub fn save(&self) {
         let text = format!(
-            "name={}\naddress={}\nsensitivity={}\nfov={}\nvolume={}\nshake={}\nvsync={}\ntime={}\ngear={}\n",
-            self.name, self.address, self.sensitivity, self.fov, self.volume, self.shake, self.vsync, self.time, self.gear
+            "name={}\naddress={}\nsensitivity={}\nfov={}\nvolume={}\nshake={}\nvsync={}\ntime={}\n",
+            self.name, self.address, self.sensitivity, self.fov, self.volume, self.shake, self.vsync, self.time
         );
         let _ = std::fs::create_dir_all(save_dir());
         if let Err(e) = std::fs::write(Self::file(), text) {

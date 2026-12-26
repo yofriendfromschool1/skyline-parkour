@@ -43,6 +43,16 @@ impl Run {
         *self = Self::default();
     }
 
+    /// The player was moved without running. Back to the last ring is the price
+    /// of a fall and the clock keeps going; anywhere else ends the run.
+    pub fn warped(&mut self, gates: &[Vec3], to: Vec3, dt: f32) {
+        if self.next > 0 && to.distance(gates[self.next - 1]) < 4.0 {
+            self.time += dt;
+        } else {
+            self.reset();
+        }
+    }
+
     /// Advance by `dt` while the player moved from `a` to `b`.
     pub fn update(&mut self, gates: &[Vec3], a: Vec3, b: Vec3, dt: f32) -> Option<TrialEvent> {
         if self.next == 0 || (self.next == 1 && passed(a, b, gates[0])) {
@@ -136,6 +146,16 @@ mod tests {
     fn fast_players_cannot_tunnel_through_rings() {
         let (ev, _) = run(300.0, 1.0 / 30.0);
         assert!(matches!(ev.last(), Some(TrialEvent::Finished(_))));
+    }
+
+    #[test]
+    fn falling_costs_time_but_teleporting_ends_the_run() {
+        let g = gates();
+        let mut r = Run { next: 2, time: 5.0, splits: vec![5.0] };
+        r.warped(&g, g[1] + Vec3::Y * 0.05, 1.1);
+        assert!(r.active() && (r.time - 6.1).abs() < 1e-5);
+        r.warped(&g, g[2], 0.1);
+        assert!(!r.active(), "skipping ahead must not keep the run");
     }
 
     #[test]

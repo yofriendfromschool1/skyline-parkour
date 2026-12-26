@@ -234,7 +234,7 @@ pub fn automate(
     }
     if let Some(path) = &args.shot {
         // One picture per view, or a single one of whatever is on screen.
-        let n = args.views.len().max(1);
+        let n = args.views.len().max(args.follow).max(1);
         if *stage >= 1 && *clock > args.after + (*stage - 1) as f32 * 0.9 {
             let i = *stage as usize - 1;
             if i < n {

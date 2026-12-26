@@ -130,7 +130,13 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, args: Re
     commands.insert_resource(Skies { images, current: args.time.unwrap_or(settings.time) });
     commands.spawn((
         Sun,
-        DirectionalLight { shadow_maps_enabled: true, contact_shadows_enabled: true, ..default() },
+        DirectionalLight {
+            shadow_maps_enabled: true,
+            contact_shadows_enabled: true,
+            shadow_depth_bias: 0.06,
+            shadow_normal_bias: 3.4,
+            ..default()
+        },
         CascadeShadowConfigBuilder {
             num_cascades: 4,
             minimum_distance: 0.1,

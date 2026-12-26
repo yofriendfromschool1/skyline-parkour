@@ -190,10 +190,6 @@ pub fn simulate(
         walk: held(&[KeyCode::ShiftLeft]),
         gear: held(&[KeyCode::KeyE]) || (focus.game && mouse.pressed(MouseButton::Right)) || p.gear_tap,
     };
-    // A tap shorter than a tick must still read as release-then-press.
-    if p.jump_tap && !held(&[KeyCode::Space]) {
-        p.jump_tap = false;
-    }
     p.jump_tap = false;
     p.crouch_tap = false;
     p.gear_tap = false;
@@ -231,8 +227,17 @@ pub fn camera(
     settings: Res<Settings>,
     args: Res<Args>,
     shot: Res<crate::debug::ShotIndex>,
+    session: Res<crate::session::Session>,
 ) {
     let Ok((mut tf, mut proj)) = cam.single_mut() else { return };
+    if args.follow > 0 {
+        // Chase camera, for watching how other players look.
+        if let Some(s) = session.remotes.values().filter_map(|r| r.shown).max_by(|a, b| a.vel.length().total_cmp(&b.vel.length())) {
+            let side = look_flat(s.yaw + 0.75 + shot.0 as f32 * 0.5);
+            *tf = Transform::from_translation(s.pos - side * 3.6 + Vec3::Y * 1.9).looking_at(s.pos + Vec3::Y * 0.95, Vec3::Y);
+        }
+        return;
+    }
     if let Some(&[x, y, z, yaw, pitch]) = args.views.get(shot.0) {
         *tf = Transform::from_xyz(x, y, z).with_rotation(Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0));
         if let Projection::Perspective(p) = &mut *proj {
@@ -330,4 +335,67 @@ fn vertical_fov(horizontal: f32, _aspect: f32) -> f32 {
 
 pub fn clear_events(mut player: ResMut<Player>) {
     player.events.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use avian3d::prelude::*;
+    use shared::city::{City, District};
+
+    /// Keyboard in, movement out, through the same systems the game runs.
+    #[test]
+    fn keys_drive_the_player() {
+        let city = City::generate(shared::DEFAULT_SEED);
+        let spawn = city.spawn(District::Starter);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, AssetPlugin::default(), bevy::mesh::MeshPlugin, PhysicsPlugins::default()));
+        // Just the roof underfoot: enough world for this.
+        for s in city.solids.iter().filter(|s| s.collides() && s.center.distance(spawn.pos) < 60.0) {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(s.half.x * 2.0, s.half.y * 2.0, s.half.z * 2.0),
+                Transform::from_translation(s.center).with_rotation(s.rot),
+            ));
+        }
+        app.insert_resource(CityRes { city })
+            .insert_resource(Player::new(spawn.pos, spawn.yaw))
+            .insert_resource(Settings::default())
+            .insert_resource(Focus { game: true })
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, (look, simulate).chain());
+        app.finish();
+        app.cleanup();
+        for _ in 0..40 {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let start = app.world().resource::<Player>().sim.pos;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+        for _ in 0..50 {
+            app.update();
+        }
+        let p = app.world().resource::<Player>();
+        let ahead = (p.sim.pos - start).dot(look_flat(spawn.yaw));
+        assert!(ahead > 1.5 && p.sim.speed() > 7.0, "W moved {ahead} m, now {} m/s", p.sim.speed());
+
+        // A tap that is already released again when the tick runs still jumps.
+        {
+            let mut p = app.world_mut().resource_mut::<Player>();
+            p.jump_tap = true;
+            p.events.clear();
+        }
+        app.update();
+        let p = app.world().resource::<Player>();
+        assert!(p.events.contains(&MoveEvent::Jump) || p.sim.vel.y > 4.0, "tap was lost: {:?}", p.events);
+
+        // Mouse right turns right.
+        let yaw = p.yaw;
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(40.0, 0.0);
+        app.update();
+        let turned = shared::interp::lerp_angle(yaw, app.world().resource::<Player>().yaw, 1.0) - yaw;
+        assert!(turned < -0.01, "{turned}");
+    }
 }

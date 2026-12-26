@@ -53,8 +53,7 @@ fn main() {
         ..default()
     };
 
-    let mut player = player::Player::new(spawn.pos, spawn.yaw);
-    player.gear = [shared::movement::Gear::None, shared::movement::Gear::Hook, shared::movement::Gear::MagGlove][settings.gear];
+    let player = player::Player::new(spawn.pos, spawn.yaw);
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
@@ -74,6 +73,7 @@ fn main() {
         .init_resource::<trials::Trials>()
         .init_resource::<hud::Feed>()
         .init_resource::<hud::ChatBox>()
+        .init_resource::<hud::Tips>()
         .init_resource::<menu::Menu>()
         .init_resource::<debug::Overlay>()
         .init_resource::<debug::ShotIndex>()
