@@ -317,7 +317,7 @@ pub fn build(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.015, 0.035, 0.065, if dense { 0.84 } else { 0.70 })),
+            BackgroundColor(Color::srgba(0.015, 0.035, 0.065, if dense { 0.94 } else { 0.90 })),
         ))
         .with_children(|p| {
             p.spawn((Text::new(title), text(big, 700, Color::WHITE), Pickable::IGNORE));

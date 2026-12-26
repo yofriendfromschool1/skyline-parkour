@@ -9,7 +9,9 @@ use crate::skybox::{SkyLook, Use, sky_cubemap};
 use crate::graphics::Quality;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::atmosphere::ScatteringMedium;
-use bevy::light::{Atmosphere, EnvironmentMapLight, FogVolume, GeneratedEnvironmentMapLight, Skybox, SunDisk, VolumetricFog};
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::light::{Atmosphere, EnvironmentMapLight, FogVolume, GeneratedEnvironmentMapLight, NotShadowCaster, Skybox, SunDisk, VolumetricFog};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -35,6 +37,8 @@ struct TimeOfDay {
     /// Bevy dims in-scattering by the volume's size, so a city-wide one needs a
     /// very low density and some gain to look like mist instead of smoke.
     mist: (Color, f32, f32),
+    /// Water by the shore and at the horizon.
+    sea: (LinearRgba, LinearRgba),
     windows: f32,
     /// Daylight reaching the rooms behind the glass.
     indoors: f32,
@@ -73,6 +77,7 @@ fn preset(i: usize) -> TimeOfDay {
             fog_sun: Color::srgba(1.0, 0.95, 0.85, 0.35),
             haze: 4200.0,
             mist: (Color::srgb(0.80, 0.90, 1.0), 0.0050, 3.4),
+            sea: (LinearRgba::rgb(0.030, 0.095, 0.150), LinearRgba::rgb(0.52, 0.66, 0.74)),
             windows: 0.0,
             indoors: 0.42,
             neon: 4.0,
@@ -102,6 +107,7 @@ fn preset(i: usize) -> TimeOfDay {
             fog_sun: Color::srgba(1.0, 0.62, 0.28, 0.8),
             haze: 2600.0,
             mist: (Color::srgb(1.0, 0.80, 0.62), 0.0075, 3.6),
+            sea: (LinearRgba::rgb(0.120, 0.080, 0.095), LinearRgba::rgb(0.84, 0.62, 0.42)),
             windows: 0.75,
             indoors: 0.16,
             neon: 5.0,
@@ -123,7 +129,7 @@ fn preset(i: usize) -> TimeOfDay {
             },
             sky_brightness: 1000.0,
             backdrop: 1000.0,
-            env: 2900.0,
+            env: 4300.0,
             sun_color: Color::srgb(0.60, 0.72, 1.0),
             sun_lux: 2300.0,
             space_lux: 2300.0,
@@ -131,6 +137,7 @@ fn preset(i: usize) -> TimeOfDay {
             fog_sun: Color::srgba(0.5, 0.6, 1.0, 0.08),
             haze: 2000.0,
             mist: (Color::srgb(0.62, 0.62, 0.86), 0.0062, 6.5),
+            sea: (LinearRgba::rgb(0.007, 0.012, 0.030), LinearRgba::rgb(0.085, 0.065, 0.165)),
             windows: 1.9,
             indoors: 0.015,
             neon: 7.0,
@@ -159,10 +166,44 @@ pub struct Mist;
 #[derive(Component)]
 pub struct Planet;
 
+#[derive(Component)]
+pub struct Sea;
+
+/// Water around the city: deep near the shore, then ever more like the sky it
+/// meets. Unlit, because a mirror this large and this grazing only shimmers.
+fn sea(near: LinearRgba, far: LinearRgba) -> Mesh {
+    const SIDES: u32 = 72;
+    // Radius, and how much of the horizon's colour has taken over.
+    const RINGS: [(f32, f32); 8] =
+        [(820.0, 0.0), (1300.0, 0.10), (2000.0, 0.30), (3200.0, 0.55), (5500.0, 0.78), (9000.0, 0.92), (15_000.0, 0.98), (30_000.0, 1.0)];
+    let (mut pos, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for (k, (r, t)) in RINGS.into_iter().enumerate() {
+        for i in 0..SIDES {
+            let a = i as f32 / SIDES as f32 * std::f32::consts::TAU;
+            pos.push([a.cos() * r, 0.0, a.sin() * r]);
+            let c = near.mix(&far, t);
+            col.push([c.red, c.green, c.blue, 1.0]);
+            if k + 1 < RINGS.len() {
+                let (a0, a1) = (k as u32 * SIDES + i, k as u32 * SIDES + (i + 1) % SIDES);
+                idx.extend([a0, a1 + SIDES, a0 + SIDES, a0, a1, a1 + SIDES]);
+            }
+        }
+    }
+    let up = vec![[0.0, 1.0, 0.0]; pos.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut media: ResMut<Assets<ScatteringMedium>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
     args: Res<Args>,
     settings: Res<Settings>,
 ) {
@@ -184,6 +225,15 @@ pub fn setup(
         Transform::default(),
     ));
     commands.spawn((Planet, Atmosphere::earth(media.add(ScatteringMedium::earth(256, 256)))));
+    // The city is an island. Water carries the view on to the horizon.
+    commands.spawn((
+        Sea,
+        Mesh3d(meshes.add(sea(LinearRgba::BLACK, LinearRgba::BLACK))),
+        MeshMaterial3d(mats.add(StandardMaterial { unlit: true, fog_enabled: false, ..default() })),
+        Transform::from_xyz(0.0, -1.5, 0.0),
+        NotShadowCaster,
+        NoFrustumCulling,
+    ));
     // Thick at street level, gone by the rooftops.
     let layers = 64u32;
     let mut data = Vec::new();
@@ -227,6 +277,8 @@ pub fn apply(
     mats: Res<CityMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
     mut facades: ResMut<Assets<FacadeMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut water: Query<&mut Mesh3d, With<Sea>>,
 ) {
     if !skies.is_changed() && fresh.is_empty() {
         return;
@@ -249,6 +301,9 @@ pub fn apply(
         m.absorption = 0.0;
         m.scattering_asymmetry = 0.35;
         m.light_intensity = t.mist.2;
+    }
+    for mut m in &mut water {
+        m.0 = meshes.add(sea(t.sea.0, t.sea.1));
     }
     let image = skies.images[skies.current].clone();
     // By night the painted glow and stars are the sky; moonlit air adds to it.

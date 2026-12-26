@@ -42,7 +42,7 @@ pub const ORANGE: Color = Color::srgb(1.0, 0.45, 0.12);
 pub const CYAN: Color = Color::srgb(0.25, 0.90, 1.0);
 const PALE: Color = Color::srgb(0.94, 0.97, 1.0);
 const DIM: Color = Color::srgba(0.92, 0.96, 1.0, 0.92);
-const TRACK: Color = Color::srgba(0.02, 0.05, 0.09, 0.42);
+const TRACK: Color = Color::srgba(0.02, 0.05, 0.09, 0.80);
 
 /// Move feed colours: how demanding a technique is.
 fn grade_color(g: Grade) -> Color {
@@ -188,7 +188,15 @@ pub fn setup(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((Item::Hurt, Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::NONE)));
             for i in 0..LABELS {
-                p.spawn((WorldLabel(i), Node { ..abs() }, Text::default(), TextLayout::new(Justify::Center, LineBreak::NoWrap), text(17.0, 600, PALE), Visibility::Hidden));
+                p.spawn((
+                    WorldLabel(i),
+                    Node { padding: UiRect::axes(px(9), px(3)), border_radius: BorderRadius::all(px(5)), ..abs() },
+                    Text::default(),
+                    TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                    text(19.0, 700, PALE),
+                    BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.55)),
+                    Visibility::Hidden,
+                ));
             }
             // Crosshair.
             p.spawn(Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..abs() })
@@ -266,7 +274,11 @@ pub fn setup(mut commands: Commands) {
                         });
                     }
                 });
-                p.spawn(Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|p| {
+                p.spawn((
+                    Node { align_items: AlignItems::Center, column_gap: px(12), padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
+                    BackgroundColor(TRACK),
+                ))
+                .with_children(|p| {
                     p.spawn((Item::Level, Text::default(), text(18.0, 700, PALE)));
                     p.spawn((Node { width: px(170), height: px(5), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
                         .with_child((Item::LevelBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
@@ -522,7 +534,7 @@ pub fn update(
                         2 => p.state == MoveState::Glide || p.overdrive > 0.0,
                         _ => false,
                     };
-                    b.0 = if live { ORANGE.with_alpha(0.55) } else { TRACK };
+                    b.0 = if live { Color::srgba(0.62, 0.20, 0.03, 0.92) } else { TRACK };
                 }
             }
             Item::SlotName(i) => {
@@ -554,7 +566,7 @@ pub fn update(
             Item::Stash => {
                 set(text, stash.0.map_or(String::new(), |(r, d)| format!("{} stash  {d:.0} m", crate::stash::name(r))));
                 if let Some(mut b) = bg {
-                    b.0 = if stash.0.is_some() { Color::srgba(0.02, 0.04, 0.08, 0.58) } else { Color::NONE };
+                    b.0 = if stash.0.is_some() { Color::srgba(0.02, 0.05, 0.09, 0.80) } else { Color::NONE };
                 }
                 if let Some((r, _)) = stash.0 {
                     paint(color, Color::LinearRgba(crate::stash::color(r).mix(&LinearRgba::WHITE, 0.30)));
@@ -630,9 +642,9 @@ pub fn labels(
         let Some(s) = r.shown else { continue };
         let at = s.pos + Vec3::Y * 2.25;
         let d = at.distance(eye);
-        let name = if r.outfit.level > 0 { format!("{}  {}", r.outfit.level, r.name) } else { r.name.clone() };
+        let name = if r.outfit.level > 0 { format!("Lv {}  {}", r.outfit.level, r.name) } else { r.name.clone() };
         let far = if d > 25.0 { format!("{name}\n{d:.0} m") } else { name };
-        wanted.push((at, far, Color::LinearRgba(rig::accent(r.color)).mix(&Color::WHITE, 0.5)));
+        wanted.push((at, far, Color::LinearRgba(rig::accent(r.color)).mix(&Color::WHITE, 0.62)));
     }
     match trials.active {
         Some(c) => {
@@ -662,7 +674,11 @@ pub fn labels(
     }
     wanted.sort_by(|a, b| a.0.distance(eye).total_cmp(&b.0.distance(eye)));
     let gt = GlobalTransform::from(*tf);
-    for (l, mut t, mut n, mut c, mut v, size) in &mut q {
+    let mut placed: Vec<Rect> = Vec::new();
+    let mut slots: Vec<_> = q.iter_mut().collect();
+    // Nearest first, so what is close keeps its place and the rest makes room.
+    slots.sort_by_key(|s| s.0.0);
+    for (l, mut t, mut n, mut c, mut v, size) in slots {
         let screen = wanted.get(l.0).and_then(|w| cam.world_to_viewport(&gt, w.0).ok().map(|p| (p, w)));
         let Some((at, (_, s, color))) = screen else {
             v.set_if_neq(Visibility::Hidden);
@@ -674,7 +690,40 @@ pub fn labels(
         }
         c.set_if_neq(TextColor(*color));
         let half = size.size * size.inverse_scale_factor * 0.5;
-        n.left = px(at.x / ui.0 - half.x);
-        n.top = px(at.y / ui.0 - half.y * 2.0);
+        let spot = make_room(&placed, Rect::from_center_half_size(at / ui.0 - Vec2::Y * half.y, half));
+        placed.push(spot);
+        n.left = px(spot.min.x);
+        n.top = px(spot.min.y);
+    }
+}
+
+/// Move a label up until it is clear of those already placed.
+fn make_room(placed: &[Rect], mut r: Rect) -> Rect {
+    // Each move passes at least one label, so this ends.
+    while let Some(hit) = placed.iter().find(|p| !p.intersect(r).is_empty()) {
+        let lift = r.max.y - hit.min.y + 3.0;
+        r.min.y -= lift;
+        r.max.y -= lift;
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_never_cover_each_other() {
+        let mut rng = shared::rng::Rng::new(3);
+        let mut placed: Vec<Rect> = Vec::new();
+        for _ in 0..40 {
+            let at = Vec2::new(rng.range(0.0, 400.0), rng.range(0.0, 200.0));
+            let r = make_room(&placed, Rect::from_center_half_size(at, Vec2::new(rng.range(30.0, 90.0), 14.0)));
+            assert!(placed.iter().all(|p| p.intersect(r).is_empty()));
+            placed.push(r);
+        }
+        // Nothing in the way: stays put.
+        let free = Rect::new(900.0, 0.0, 950.0, 20.0);
+        assert_eq!(make_room(&placed, free), free);
     }
 }

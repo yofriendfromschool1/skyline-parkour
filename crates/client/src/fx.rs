@@ -177,6 +177,7 @@ pub fn bursts(mut commands: Commands, player: Res<Player>, mut fx: ResMut<FxAsse
             MoveEvent::Land { impact } if *impact > 6.0 => burst((impact * 0.8) as usize, feet, impact * 0.16, 1.2, 0.26, false),
             MoveEvent::HardLanding { .. } => burst(22, feet, 5.0, 2.0, 0.4, false),
             MoveEvent::MatLanding => burst(12, feet, 3.0, 1.0, 0.3, false),
+            MoveEvent::Trick(Trick::Roll) => burst(18, feet, 3.4, 1.5, 0.30, false),
             MoveEvent::Trick(Trick::Springboard) => burst(16, feet, 3.0, 7.0, 0.08, true),
             MoveEvent::Trick(Trick::LongJump | Trick::Slj | Trick::DashVault | Trick::SpeedVault) => burst(9, feet, 2.4, 0.8, 0.2, false),
             MoveEvent::Trick(t) if t.grade() == Grade::Dash => burst(14, feet + Vec3::Y * 0.5, 3.6, 1.0, 0.2, false),

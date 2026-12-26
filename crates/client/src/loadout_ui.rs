@@ -97,7 +97,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                 justify_content: JustifyContent::SpaceBetween,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.012, 0.028, 0.055, 0.80)),
+            BackgroundColor(Color::srgba(0.012, 0.028, 0.055, 0.93)),
         ))
         .with_children(|root| {
             // Header: title, level, sandbox.

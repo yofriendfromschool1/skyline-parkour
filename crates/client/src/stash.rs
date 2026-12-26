@@ -57,7 +57,7 @@ pub fn in_reach(pos: Vec3, bag: Vec3) -> bool {
 /// Canvas satchel: body, flap, side pockets and strap.
 fn canvas() -> Mesh {
     let mut b = Builder::default();
-    let (dark, mid) = ([0.040, 0.044, 0.052], [0.085, 0.092, 0.105]);
+    let (dark, mid) = ([0.115, 0.120, 0.130], [0.230, 0.235, 0.245]);
     b.block(Vec3::ZERO, Vec3::new(0.27, 0.19, 0.11), dark);
     b.block(Vec3::new(0.0, 0.07, 0.115), Vec3::new(0.275, 0.13, 0.02), mid);
     b.block(Vec3::new(0.0, 0.195, 0.0), Vec3::new(0.275, 0.018, 0.13), mid);
@@ -121,9 +121,9 @@ pub fn populate(
         let c = color(r);
         let height = [7.0, 13.0, 24.0][r as usize];
         (
-            mats.add(StandardMaterial { base_color: Color::LinearRgba(c), emissive: c * 9.0, ..default() }),
+            mats.add(StandardMaterial { base_color: Color::LinearRgba(c), emissive: c * 14.0, ..default() }),
             mats.add(StandardMaterial {
-                base_color: Color::LinearRgba(c * 0.42),
+                base_color: Color::LinearRgba(c * 0.55),
                 unlit: true,
                 alpha_mode: AlphaMode::Add,
                 cull_mode: None,

@@ -12,7 +12,7 @@ use shared::rng::Rng;
 use std::path::{Path, PathBuf};
 
 /// Bump when any surface changes, so old cache files are ignored.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Windows per facade tile, and the tile's size in metres.
 pub const CELLS: usize = 8;
@@ -472,7 +472,7 @@ impl Painter {
         let grit = self.fine.fbm(u, v, 256.0);
         let g = self.noise.fbm(u, v, 9.0);
         let patch = smooth(0.60, 0.66, self.noise.fbm(u + 0.6, v + 0.2, 4.0));
-        let k = (0.135 + 0.075 * grit + 0.05 * g) * (1.0 - 0.25 * patch) * (0.62 + 0.38 * lap);
+        let k = (0.175 + 0.085 * grit + 0.06 * g) * (1.0 - 0.25 * patch) * (0.62 + 0.38 * lap);
         Texel {
             color: [k, k * 1.01, k * 1.05],
             rough: 0.90 - 0.28 * patch,

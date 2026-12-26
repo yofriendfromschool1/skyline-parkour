@@ -336,11 +336,13 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<K
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(KeyCode::KeyE, 0.1, 1.2)]),
         "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::ControlLeft, 0.0, 9.0)]),
         "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.0, &[]),
+        // Runs into a stash bag of the default city.
+        "stash" => (Vec3::new(70.2, 24.75, 251.0), Vec3::ZERO, FRAC_PI_2, -0.22, &[(KeyCode::KeyW, 0.0, 9.0)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         _ => return,
     };
     focus.game = true;
-    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand");
+    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
     if (looping && last > k) || (!looping && last < 0.0) {
