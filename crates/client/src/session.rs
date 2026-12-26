@@ -358,7 +358,7 @@ pub fn present(
         if warped {
             r.trail.clear();
         }
-        let hot = st.tier >= 2 && st.vel.length() > 7.0;
+        let hot = st.tier >= 1 && st.vel.length() > 7.0;
         if hot {
             r.trail.push_front(st.pos + Vec3::Y * 1.05);
         } else {

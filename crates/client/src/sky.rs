@@ -98,9 +98,9 @@ fn preset(i: usize) -> TimeOfDay {
                 city_glow: Vec3::new(0.34, 0.09, 0.30),
             },
             sky_brightness: 1000.0,
-            env: 1150.0,
+            env: 2900.0,
             sun_color: Color::srgb(0.60, 0.72, 1.0),
-            sun_lux: 900.0,
+            sun_lux: 1900.0,
             fog: Color::srgb(0.17, 0.11, 0.30),
             fog_sun: Color::srgba(0.5, 0.6, 1.0, 0.08),
             haze: 2000.0,
@@ -132,9 +132,8 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, args: Re
         Sun,
         DirectionalLight {
             shadow_maps_enabled: true,
-            contact_shadows_enabled: true,
-            shadow_depth_bias: 0.06,
-            shadow_normal_bias: 3.4,
+            shadow_depth_bias: 0.04,
+            shadow_normal_bias: 2.4,
             ..default()
         },
         CascadeShadowConfigBuilder {

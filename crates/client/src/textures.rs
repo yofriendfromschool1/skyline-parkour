@@ -175,7 +175,7 @@ pub fn facade(kind: Facade) -> SurfaceMaps {
             }
             let blind = kind != Facade::Glass && w[3] > 0.55 && (v - y0) / (y1 - y0) < w[4] * 0.8;
             if blind {
-                let slat = if (v * cell as f32) as usize % 5 == 0 { 0.8 } else { 1.0 };
+                let slat = if ((v * cell as f32) as usize).is_multiple_of(5) { 0.8 } else { 1.0 };
                 c = [0.52 * slat, 0.51 * slat, 0.47 * slat];
             }
             // Recess shadow along the top and left edges.

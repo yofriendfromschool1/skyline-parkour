@@ -143,7 +143,7 @@ pub struct MoveInput {
 }
 
 /// Every number that shapes the feel. Metres, seconds.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
     pub gravity_up: f32,
     pub gravity_down: f32,
@@ -254,7 +254,7 @@ impl Flow {
         let repeats = self.recent.iter().filter(|r| **r == Some(t)).count();
         self.recent.rotate_right(1);
         self.recent[0] = Some(t);
-        self.meter += t.points() * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
+        self.meter += 1.5 * t.points() * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
         self.chain += 1;
         self.idle = 0.0;
         if self.meter >= 100.0 {
@@ -845,6 +845,7 @@ impl PlayerSim {
         let crouch_buf = self.since_crouch_press < 0.25;
 
         // Transitions out of the current ground state.
+        #[allow(clippy::collapsible_match)] // a guard may not borrow `self` mutably
         match self.state {
             MoveState::Roll if self.state_t > 0.42 => self.enter(MoveState::Run),
             MoveState::Stagger if self.state_t > 0.75 && self.pending.is_none() => self.enter(MoveState::Run),

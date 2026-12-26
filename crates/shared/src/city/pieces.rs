@@ -20,7 +20,7 @@ impl Face {
     /// Side 0..4 = +X, +Z, -X, -Z of a rectangle.
     pub fn of(center: Vec2, half: Vec2, side: usize) -> Self {
         let n = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y][side % 4];
-        Self { o: center + n * half, n, t: Vec2::new(-n.y, n.x), half: if side % 2 == 0 { half.y } else { half.x } }
+        Self { o: center + n * half, n, t: Vec2::new(-n.y, n.x), half: if side.is_multiple_of(2) { half.y } else { half.x } }
     }
 
     /// Same wall, running the other way.

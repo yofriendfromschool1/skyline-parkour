@@ -6,7 +6,6 @@ use crate::collision::AvianWorld;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::AccumulatedMouseMotion;
-use bevy::pbr::ContactShadows;
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use shared::bot::Bot;
@@ -124,7 +123,6 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
             highlights: ColorGradingSection::default(),
         },
         Msaa::Sample4,
-        ContactShadows { linear_steps: 12, thickness: 0.25, length: 0.55 },
         Transform::from_xyz(0.0, 60.0, 0.0),
     ));
 }

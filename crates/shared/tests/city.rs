@@ -71,10 +71,7 @@ fn drive_with(
     Ok(t)
 }
 
-fn parallel<T: Send, R: Send>(items: Vec<T>, f: impl Fn(&T) -> R + Sync) -> Vec<R>
-where
-    T: Sync,
-{
+fn parallel<T: Send + Sync, R: Send>(items: Vec<T>, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let n = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1));
     let mut out: Vec<(usize, R)> = std::thread::scope(|s| {

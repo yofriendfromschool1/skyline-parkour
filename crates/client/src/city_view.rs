@@ -42,9 +42,11 @@ pub enum Look {
     NeonCyan,
     NeonAmber,
     Beacon,
+    /// Baked contact shadows.
+    Contact,
 }
 
-const LOOKS: [Look; 18] = [
+const LOOKS: [Look; 19] = [
     Look::Concrete,
     Look::Glass,
     Look::Brick,
@@ -63,6 +65,7 @@ const LOOKS: [Look; 18] = [
     Look::NeonCyan,
     Look::NeonAmber,
     Look::Beacon,
+    Look::Contact,
 ];
 
 /// Paint colour of the runner cues. They glow after dark so routes stay readable.
@@ -173,6 +176,11 @@ pub fn make_materials(mut commands: Commands, mut images: ResMut<Assets<Image>>,
         }
         if let Some(c) = neon_color(l) {
             mat.base_color = Color::LinearRgba(c * 0.8);
+        }
+        if l == Look::Contact {
+            mat.unlit = true;
+            mat.alpha_mode = AlphaMode::Blend;
+            mat.depth_bias = 40.0;
         }
         out.insert(l, mats.add(mat));
     }
@@ -362,6 +370,47 @@ pub fn lod(cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Query
     }
 }
 
+/// Soft dark skirt where something meets the roof it stands on. Baked rather
+/// than screen-space: Bevy's contact shadows speckle walls lit at a shallow angle.
+fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
+    let low = s.center.y - s.half.y;
+    let (base, reach, dark) = match s.role {
+        // Towers are sunk half a metre into the roof below.
+        Role::Building if low > 2.0 => (low + 0.5, 1.5, 0.50),
+        Role::Prop if s.rot == Quat::IDENTITY && s.half.y > 0.12 && s.half.max_element() < 4.5 => (low, 0.25 + s.half.y.min(1.2) * 0.4, 0.55),
+        _ => return,
+    };
+    let size = chunk(Layer::Detail, Look::Contact);
+    let key = ((s.center.x / size).floor() as i32, (s.center.z / size).floor() as i32, Layer::Detail, Look::Contact);
+    let b = batches.entry(key).or_default();
+    let c = Vec3::new(s.center.x, base + 0.014, s.center.z);
+    let round = s.shape == Shape::Cylinder;
+    let n = if round { 16 } else { 4 };
+    // Corner k of the footprint, grown by `r`.
+    let at = |k: usize, r: f32| {
+        if round {
+            let a = k as f32 / n as f32 * TAU;
+            c + Vec3::new(a.cos(), 0.0, a.sin()) * (s.half.x + r)
+        } else {
+            let (x, z) = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)][k % 4];
+            c + Vec3::new(x * (s.half.x + r), 0.0, z * (s.half.z + r))
+        }
+    };
+    for k in 0..n {
+        // Two bands approximate a smooth falloff.
+        for (r0, r1, a0, a1) in [(0.0, reach * 0.35, dark, dark * 0.36), (reach * 0.35, reach, dark * 0.36, 0.0)] {
+            let i = b.pos.len() as u32;
+            for (p, a) in [(at(k, r0), a0), (at(k + 1, r0), a0), (at(k + 1, r1), a1), (at(k, r1), a1)] {
+                b.pos.push(p.to_array());
+                b.nor.push([0.0, 1.0, 0.0]);
+                b.uv.push([0.0, 0.0]);
+                b.col.push([0.01, 0.015, 0.03, a]);
+            }
+            b.idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+        }
+    }
+}
+
 /// Lane markings and crossings: cheap life for the street far below.
 fn street_paint(batches: &mut BTreeMap<Key, Batch>) {
     use shared::city::{BLOCKS, PITCH, block_center};
@@ -390,6 +439,7 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
     let mut batches = BTreeMap::new();
     for (i, s) in city.solids.iter().enumerate() {
         emit(&mut batches, s, i);
+        contact(&mut batches, s);
     }
     for z in &city.features.zips {
         // Two-tone cable: bright enough to read from far away.
@@ -410,7 +460,7 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
                 e.insert(NotShadowCaster);
             }
         }
-        if neon_color(look).is_some() {
+        if neon_color(look).is_some() || look == Look::Contact {
             e.insert(NotShadowCaster);
         }
     }

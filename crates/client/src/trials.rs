@@ -8,7 +8,7 @@ use crate::session::{NOTICE, Session};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use shared::city::City;
-use shared::movement::{Gear, yaw_of};
+use shared::movement::{Gear, Tuning, yaw_of};
 use shared::protocol::format_ms;
 use shared::trials::*;
 use std::path::PathBuf;
@@ -31,6 +31,8 @@ pub struct Trials {
     pub delta: Option<(f32, f32)>,
     pub result: Option<(String, f32)>,
     pub cues: Vec<Cue>,
+    /// The built-in runner or changed tuning had a hand in this run.
+    assisted: bool,
     dirty: bool,
     seed: u64,
 }
@@ -147,6 +149,17 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
     if let Some(r) = &mut t.result {
         r.1 += dt;
     }
+    // Times are only comparable without gear: rings ignore a geared-up player,
+    // and equipping something mid-run ends it.
+    if player.gear != Gear::None {
+        if t.active.is_some() {
+            session.say("Trial stopped: gear is not allowed in time trials", NOTICE);
+            t.cancel();
+        }
+        player.sim.lock_safe = false;
+        return;
+    }
+    t.assisted |= player.bot.is_some() || player.tune != Tuning::default();
     for c in 0..t.runs.len() {
         // Only one course at a time: others wait until this one ends.
         if t.active.is_some_and(|a| a != c) {
@@ -157,6 +170,7 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
         match ev {
             TrialEvent::Started => {
                 t.active = Some(c);
+                t.assisted = player.bot.is_some() || player.tune != Tuning::default();
                 t.recording.clear();
                 t.delta = None;
                 t.result = None;
@@ -171,7 +185,8 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
             }
             TrialEvent::Finished(time) => {
                 let ms = (time * 1000.0).round() as u32;
-                let best = t.best[c].ms == 0 || ms < t.best[c].ms;
+                let counts = !t.assisted;
+                let best = counts && (t.best[c].ms == 0 || ms < t.best[c].ms);
                 let name = city.city.courses[c].name;
                 let text = if t.best[c].ms > 0 {
                     let d = ms as i64 - t.best[c].ms as i64;
@@ -188,7 +203,9 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
                         warn!("record not saved: {e}");
                     }
                 }
-                if let Some(net) = &mut session.net {
+                if !counts {
+                    session.say("Practice run: not saved (runner or changed tuning)", NOTICE);
+                } else if let Some(net) = &mut session.net {
                     net.finish(c as u8, ms);
                 }
                 t.active = None;
@@ -209,11 +226,6 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
         player.sim.lock_safe = true;
         player.sim.safe_pos = gates[k] + Vec3::Y * 0.05;
         player.sim.safe_yaw = yaw_of(to);
-        // Times are only comparable without gear.
-        if player.gear != Gear::None {
-            player.gear = Gear::None;
-            session.say("Gear is switched off during time trials", NOTICE);
-        }
     } else {
         player.sim.lock_safe = false;
     }
@@ -223,6 +235,7 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
 pub fn go(player: &mut Player, trials: &mut Trials, city: &City, course: usize) {
     let c = &city.courses[course];
     trials.cancel();
+    player.gear = Gear::None;
     player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
 }
 

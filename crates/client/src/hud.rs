@@ -5,6 +5,7 @@ use crate::args::Args;
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use crate::player::{Focus, MainCamera, Player};
+use crate::menu::{Menu, Page};
 use crate::rig;
 use crate::session::{Screen, Session};
 use crate::trials::Trials;
@@ -86,6 +87,11 @@ pub struct Tips {
 }
 
 impl Tips {
+    /// No lessons, for spectating and captures.
+    pub fn silence(&mut self) {
+        self.done = [true; TIPS.len()];
+    }
+
     fn update(&mut self, events: &[MoveEvent], dt: f32) -> &'static str {
         for e in events {
             for (i, (_, tricks)) in TIPS.iter().enumerate() {
@@ -153,7 +159,13 @@ pub fn setup(mut commands: Commands) {
                 .with_child((Item::Feed, Text::default(), text(27.0, 700, PALE)))
                 ;
             p.spawn(Node { width: percent(100), bottom: percent(30), justify_content: JustifyContent::Center, ..abs() })
-                .with_child((Item::Hint, Text::default(), text(22.0, 600, PALE)));
+                .with_child((
+                    Item::Hint,
+                    Text::default(),
+                    text(23.0, 600, PALE),
+                    Node { padding: UiRect::axes(px(20), px(10)), border_radius: BorderRadius::all(px(6)), ..default() },
+                    BackgroundColor(Color::NONE),
+                ));
             // Stamina and health, just under the action.
             p.spawn(Node { width: percent(100), bottom: px(104), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(6), ..abs() })
                 .with_children(|p| {
@@ -208,9 +220,9 @@ pub fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
     }
 }
 
-pub fn visibility(screen: Res<State<Screen>>, args: Res<Args>, mut q: Query<&mut Visibility, With<HudRoot>>) {
+pub fn visibility(screen: Res<State<Screen>>, menu: Res<Menu>, args: Res<Args>, mut q: Query<&mut Visibility, With<HudRoot>>) {
     for mut v in &mut q {
-        *v = if *screen.get() == Screen::Playing && args.views.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if *screen.get() == Screen::Playing && menu.page == Page::Closed && args.views.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
     }
 }
 
@@ -351,6 +363,9 @@ pub fn update(
                     _ if trials.active.is_none() => tip.to_string(),
                     _ => String::new(),
                 };
+                if let Some(mut b) = bg {
+                    b.0 = if s.is_empty() { Color::NONE } else { Color::srgba(0.02, 0.05, 0.09, 0.70) };
+                }
                 set(text, s);
             }
             Item::Clock => {
@@ -453,7 +468,9 @@ pub fn labels(
                     continue;
                 }
                 let best = trials.best[i].ms;
-                let detail = if d < 60.0 {
+                let detail = if player.gear != Gear::None && d < 60.0 {
+                    "press 1 to put gear away and race".to_string()
+                } else if d < 60.0 {
                     if best > 0 { format!("best {}", format_ms(best)) } else { c.blurb.to_string() }
                 } else {
                     format!("{d:.0} m")

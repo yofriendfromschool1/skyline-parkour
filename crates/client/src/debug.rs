@@ -3,7 +3,8 @@
 
 use crate::args::Args;
 use crate::city_view::CityRes;
-use crate::hud::{HudRoot, text};
+use crate::hud::{HudRoot, Tips, text};
+use crate::menu::{Menu, Page};
 use crate::player::{Focus, Player};
 use crate::session::{Screen, Session};
 use crate::trials::{self, Trials};
@@ -214,6 +215,7 @@ pub fn automate(
     mut frames: Local<Vec<f32>>,
     mut shot: ResMut<ShotIndex>,
     mut laps: ResMut<crate::laps::Laps>,
+    (mut tools, mut menu, mut keys, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<ButtonInput<KeyCode>>, ResMut<Focus>, ResMut<Tips>),
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
@@ -225,12 +227,33 @@ pub fn automate(
     *clock += time.delta_secs().min(0.1);
     if *stage == 0 && *clock > 0.6 {
         *stage = 1;
+        if args.follow > 0 {
+            tips.silence();
+        }
         if let Some(b) = args.bot {
             let c = &city.city.courses[b];
             trials.cancel();
             player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
             player.bot = Some(Bot::new(c.path.clone(), c.path[0].pos));
         }
+        match args.ui.as_deref() {
+            Some("tools") => tools.open = true,
+            Some("pause") => menu.open(Page::Pause),
+            Some("courses") => menu.open(Page::Courses),
+            Some("settings") => menu.open(Page::Settings),
+            Some("swing") => {
+                let s = city.city.spawn(District::Spire);
+                player.teleport(s.pos, s.yaw + 0.5);
+                player.gear = shared::movement::Gear::Hook;
+            }
+            _ => {}
+        }
+    }
+    if args.ui.as_deref() == Some("swing") && *stage >= 1 {
+        // Hold the hook button and look up at the tower.
+        focus.game = true;
+        player.pitch = 0.55;
+        keys.press(KeyCode::KeyE);
     }
     if let Some(path) = &args.shot {
         // One picture per view, or a single one of whatever is on screen.

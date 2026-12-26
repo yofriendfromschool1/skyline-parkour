@@ -138,7 +138,7 @@ mod tests {
             assert_eq!(ev[0], TrialEvent::Started);
             let TrialEvent::Finished(t) = ev[2] else { panic!("{ev:?}") };
             // From leaving ring 0 to touching ring 2.
-            assert!((t - (60.0 - 2.0 * 3.14) / 10.0).abs() < 0.08, "{t}");
+            assert!((t - (60.0 - 2.0 * (GATE_RADIUS - 0.06)) / 10.0).abs() < 0.08, "{t}");
         }
     }
 
