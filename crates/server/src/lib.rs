@@ -1,1 +1,463 @@
+//! Skyline game server: one UDP socket, one thread, no engine.
+//!
+//! Movement is simulated by each client (that is what makes it feel instant), so
+//! the server's job is to relay it fairly: check it is plausible, stamp it, send
+//! compact snapshots, and own everything shared (names, chat, leaderboards).
 
+use shared::city::City;
+use shared::glam::Vec3;
+use shared::protocol::*;
+use shared::trials::{Run, TrialEvent};
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub seed: u64,
+    /// Snapshots per second.
+    pub hz: u32,
+    pub max_players: usize,
+    /// Where leaderboards are kept between restarts, if anywhere.
+    pub board: Option<PathBuf>,
+    /// Drop a player after this much silence.
+    pub timeout: Duration,
+    pub quiet: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            seed: shared::DEFAULT_SEED,
+            hz: 60,
+            max_players: 32,
+            board: None,
+            timeout: Duration::from_secs(6),
+            quiet: false,
+        }
+    }
+}
+
+/// Faster than any legal move, including pads and terminal falls.
+const MAX_SPEED: f32 = 85.0;
+/// Allowed gap between a claimed trial time and what the server measured.
+const TRIAL_SLACK: f32 = 0.6;
+const BOARD_SIZE: usize = 10;
+
+struct Player {
+    id: PlayerId,
+    addr: SocketAddr,
+    token: u32,
+    name: String,
+    color: u8,
+    heard: Instant,
+    /// Newest accepted state with the sender's clock.
+    latest: Option<(u32, PlayerState)>,
+    latest_at: Instant,
+    channel: Reliable<ServerEvent, ClientEvent>,
+    runs: Vec<Run>,
+    /// When each current run started, by our clock.
+    run_began: Vec<Instant>,
+    /// Finishes measured here, waiting for the client's claim.
+    measured: HashMap<u8, f32>,
+    chat_tokens: f32,
+}
+
+pub struct Server {
+    socket: UdpSocket,
+    cfg: Config,
+    players: Vec<Player>,
+    gates: Vec<Vec<Vec3>>,
+    course_names: Vec<&'static str>,
+    boards: Vec<Vec<BoardEntry>>,
+    next_id: PlayerId,
+    tick: u32,
+}
+
+impl Server {
+    pub fn bind(addr: impl ToSocketAddrs, cfg: Config) -> std::io::Result<Self> {
+        let socket = UdpSocket::bind(addr)?;
+        socket.set_nonblocking(true)?;
+        let city = City::generate(cfg.seed);
+        let mut s = Self {
+            socket,
+            players: Vec::new(),
+            gates: city.courses.iter().map(|c| c.gates.clone()).collect(),
+            course_names: city.courses.iter().map(|c| c.name).collect(),
+            boards: vec![Vec::new(); city.courses.len()],
+            next_id: 1,
+            tick: 0,
+            cfg,
+        };
+        s.load_board();
+        Ok(s)
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.socket.local_addr().expect("bound socket has an address")
+    }
+
+    pub fn player_count(&self) -> usize {
+        self.players.len()
+    }
+
+    fn say(&self, text: impl std::fmt::Display) {
+        if !self.cfg.quiet {
+            println!("{text}");
+        }
+    }
+
+    /// Serve until `stop` is set.
+    pub fn run(&mut self, stop: &AtomicBool) {
+        let step = Duration::from_secs_f64(1.0 / self.cfg.hz.clamp(10, 128) as f64);
+        let mut next = Instant::now() + step;
+        while !stop.load(Ordering::Relaxed) {
+            self.receive();
+            let now = Instant::now();
+            if now >= next {
+                self.broadcast();
+                next += step;
+                if now > next + step * 5 {
+                    // Fell behind (sleep, debugger): do not try to catch up.
+                    next = now + step;
+                }
+            }
+            std::thread::sleep(next.saturating_duration_since(Instant::now()).min(Duration::from_millis(1)));
+        }
+        self.save_board();
+    }
+
+    fn receive(&mut self) {
+        let mut buf = [0u8; 2048];
+        // Bounded so a flood cannot starve the tick.
+        for _ in 0..4096 {
+            match self.socket.recv_from(&mut buf) {
+                Ok((n, from)) => {
+                    if let Some(p) = decode::<ClientPacket>(&buf[..n]) {
+                        self.handle(from, p);
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn transmit(&self, to: SocketAddr, p: &ServerPacket) {
+        let _ = self.socket.send_to(&encode(p), to);
+    }
+
+    fn handle(&mut self, from: SocketAddr, packet: ClientPacket) {
+        match packet {
+            ClientPacket::Hello { proto, name } => self.hello(from, proto, &name),
+            ClientPacket::Bye { token } => {
+                if let Some(i) = self.find(from, token) {
+                    self.drop_player(i, "left");
+                }
+            }
+            ClientPacket::Play { token, time, state, ack, events } => {
+                let Some(i) = self.find(from, token) else { return };
+                let p = &mut self.players[i];
+                p.heard = Instant::now();
+                p.channel.acked(ack);
+                if let Some(s) = state {
+                    self.accept_state(i, time, s.into());
+                }
+                let events = self.players[i].channel.accept(events);
+                for e in events {
+                    self.client_event(i, e);
+                }
+            }
+        }
+    }
+
+    fn find(&mut self, from: SocketAddr, token: u32) -> Option<usize> {
+        let i = self.players.iter().position(|p| p.token == token)?;
+        // Same secret from a new address: a NAT moved the player's port.
+        self.players[i].addr = from;
+        Some(i)
+    }
+
+    fn hello(&mut self, from: SocketAddr, proto: u16, name: &str) {
+        if proto != PROTOCOL {
+            self.transmit(from, &ServerPacket::Reject(format!("version mismatch: server speaks {PROTOCOL}, you speak {proto}")));
+            return;
+        }
+        // A repeated hello means our welcome got lost: send it again.
+        let known = self.players.iter().find(|p| p.addr == from).map(|p| (p.id, p.token, p.color));
+        let (id, token, color) = match known {
+            Some(k) => k,
+            None => {
+                if self.players.len() >= self.cfg.max_players {
+                    self.transmit(from, &ServerPacket::Reject("server is full".into()));
+                    return;
+                }
+                self.join(from, name)
+            }
+        };
+        self.transmit(from, &ServerPacket::Welcome { id, token, seed: self.cfg.seed, hz: self.cfg.hz as u8, color });
+    }
+
+    fn join(&mut self, addr: SocketAddr, name: &str) -> (PlayerId, u32, u8) {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let base = Some(clean(name, MAX_NAME)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Runner{id}"));
+        let taken = |n: &str| self.players.iter().any(|p| p.name == n);
+        let mut name = base.clone();
+        let mut k = 2;
+        while taken(&name) {
+            name = format!("{}{k}", base.chars().take(MAX_NAME - 2).collect::<String>());
+            k += 1;
+        }
+        // First free accent colour, so small rooms never have twins.
+        let color = (0..=u8::MAX).find(|c| self.players.iter().all(|p| p.color != *c)).unwrap_or(0);
+        let mut channel = Reliable::default();
+        for p in &self.players {
+            channel.push(ServerEvent::Joined { id: p.id, name: p.name.clone(), color: p.color });
+        }
+        for (course, top) in self.boards.iter().enumerate().filter(|b| !b.1.is_empty()) {
+            channel.push(ServerEvent::Board { course: course as u8, top: top.clone() });
+        }
+        let now = Instant::now();
+        let token = secret();
+        self.say(format_args!("+ {name} (#{id}) from {addr}"));
+        self.players.push(Player {
+            id,
+            addr,
+            token,
+            name: name.clone(),
+            color,
+            heard: now,
+            latest: None,
+            latest_at: now,
+            channel,
+            runs: vec![Run::default(); self.gates.len()],
+            run_began: vec![now; self.gates.len()],
+            measured: HashMap::new(),
+            chat_tokens: 4.0,
+        });
+        // Everyone hears about it, the newcomer included (that is how they learn
+        // the name they ended up with).
+        self.announce(ServerEvent::Joined { id, name, color });
+        (id, token, color)
+    }
+
+    fn announce(&mut self, ev: ServerEvent) {
+        for p in &mut self.players {
+            p.channel.push(ev.clone());
+        }
+    }
+
+    fn drop_player(&mut self, i: usize, why: &str) {
+        let p = self.players.remove(i);
+        self.say(format_args!("- {} (#{}) {why}", p.name, p.id));
+        self.announce(ServerEvent::Left { id: p.id });
+    }
+
+    fn accept_state(&mut self, i: usize, time: u32, mut s: PlayerState) {
+        let p = &mut self.players[i];
+        if !s.pos.is_finite() || !s.vel.is_finite() || s.pos.abs().max_element() > 4000.0 {
+            return;
+        }
+        s.vel = s.vel.clamp_length_max(MAX_SPEED);
+        let now = Instant::now();
+        if let Some((last_time, last)) = p.latest {
+            if time <= last_time {
+                return; // late or duplicated
+            }
+            let dt = (time - last_time) as f32 / 1000.0;
+            // Trust neither clock alone: use whichever says more time went by.
+            let real = (now - p.latest_at).as_secs_f32().max(dt.min(0.25));
+            let legal = last.pos.distance(s.pos) <= MAX_SPEED * real + 1.5;
+            if last.warp != s.warp || !legal {
+                // Teleported: fine for exploring, but it ends any timed run.
+                if !legal && last.warp == s.warp {
+                    s.warp = s.warp.wrapping_add(128);
+                }
+                p.runs.iter_mut().for_each(Run::reset);
+            } else {
+                for (c, run) in p.runs.iter_mut().enumerate() {
+                    let event = run.update(&self.gates[c], last.pos, s.pos, dt);
+                    if run.time == 0.0 {
+                        p.run_began[c] = now;
+                    }
+                    if let Some(TrialEvent::Finished(t)) = event {
+                        // A slowed-down sender clock would shrink the time: the run
+                        // cannot be shorter than what passed here.
+                        let real = (now - p.run_began[c]).as_secs_f32();
+                        if t > real * 0.97 - TRIAL_SLACK {
+                            p.measured.insert(c as u8, t);
+                        }
+                    }
+                }
+            }
+        }
+        p.latest = Some((time, s));
+        p.latest_at = now;
+    }
+
+    fn client_event(&mut self, i: usize, ev: ClientEvent) {
+        match ev {
+            ClientEvent::Chat(text) => {
+                let p = &mut self.players[i];
+                let text = clean(&text, MAX_CHAT);
+                if text.is_empty() || p.chat_tokens < 1.0 {
+                    return;
+                }
+                p.chat_tokens -= 1.0;
+                let (from, name) = (p.id, p.name.clone());
+                self.say(format_args!("<{name}> {text}"));
+                self.announce(ServerEvent::Chat { from, text });
+            }
+            ClientEvent::Finish { course, ms } => {
+                let p = &mut self.players[i];
+                let Some(real) = p.measured.remove(&course) else { return };
+                if (real - ms as f32 / 1000.0).abs() > TRIAL_SLACK {
+                    let name = p.name.clone();
+                    self.say(format_args!("! {name}: claimed {ms} ms on course {course}, measured {real:.2} s"));
+                    return;
+                }
+                let name = p.name.clone();
+                self.record(course as usize, name, ms);
+            }
+        }
+    }
+
+    fn record(&mut self, course: usize, name: String, ms: u32) {
+        let label = self.course_names[course];
+        let board = &mut self.boards[course];
+        let first = board.first().is_none_or(|b| ms < b.ms);
+        match board.iter_mut().find(|b| b.name == name) {
+            Some(b) if b.ms <= ms => return,
+            Some(b) => b.ms = ms,
+            None => board.push(BoardEntry { name: name.clone(), ms }),
+        }
+        board.sort_by_key(|b| b.ms);
+        board.truncate(BOARD_SIZE);
+        let top = board.clone();
+        self.announce(ServerEvent::Board { course: course as u8, top });
+        let text = if first { format!("{name} set a new record on {label}: {}", format_ms(ms)) } else { format!("{name} finished {label} in {}", format_ms(ms)) };
+        self.say(&text);
+        self.announce(ServerEvent::Notice(text));
+        self.save_board();
+    }
+
+    fn broadcast(&mut self) {
+        self.tick += 1;
+        let now = Instant::now();
+        while let Some(i) = self.players.iter().position(|p| now - p.heard > self.cfg.timeout || p.channel.backlog() > 2000) {
+            self.drop_player(i, "timed out");
+        }
+        let refill = 1.0 / self.cfg.hz as f32;
+        for p in &mut self.players {
+            p.chat_tokens = (p.chat_tokens + refill).min(4.0);
+        }
+        let entries: Vec<Entry> = self
+            .players
+            .iter()
+            .filter_map(|p| p.latest.map(|(time, s)| Entry { id: p.id, time, state: s.into() }))
+            .collect();
+        for p in &self.players {
+            let mut events = p.channel.pending(600);
+            let (echo, held) = p.latest.map_or((0, 0), |l| (l.0, (now - p.latest_at).as_millis().min(60_000) as u16));
+            // Split the room so each datagram stays below the MTU.
+            let mut others = entries.iter().filter(|e| e.id != p.id).copied().peekable();
+            let mut first = true;
+            while first || others.peek().is_some() {
+                let room = if events.is_empty() { 26 } else { 12 };
+                let players: Vec<Entry> = others.by_ref().take(room).collect();
+                let packet = ServerPacket::Snapshot {
+                    tick: self.tick,
+                    echo: if first { echo } else { 0 },
+                    held,
+                    ack: p.channel.ack(),
+                    events: std::mem::take(&mut events),
+                    players,
+                };
+                let data = encode(&packet);
+                debug_assert!(data.len() <= MAX_PACKET, "{} byte packet", data.len());
+                let _ = self.socket.send_to(&data, p.addr);
+                first = false;
+            }
+        }
+    }
+
+    // --- leaderboard file: one `course<TAB>ms<TAB>name` line per entry ---------
+
+    fn load_board(&mut self) {
+        let Some(text) = self.cfg.board.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+        for line in text.lines() {
+            let mut f = line.splitn(3, '\t');
+            if let (Some(c), Some(ms), Some(name)) = (f.next(), f.next(), f.next())
+                && let Some(i) = self.course_names.iter().position(|n| *n == c)
+                && let Ok(ms) = ms.parse()
+            {
+                self.boards[i].push(BoardEntry { name: clean(name, MAX_NAME), ms });
+            }
+        }
+        for b in &mut self.boards {
+            b.sort_by_key(|e| e.ms);
+            b.truncate(BOARD_SIZE);
+        }
+    }
+
+    fn save_board(&self) {
+        let Some(path) = &self.cfg.board else { return };
+        let mut text = String::new();
+        for (c, b) in self.course_names.iter().zip(&self.boards) {
+            for e in b {
+                text += &format!("{c}\t{}\t{}\n", e.ms, e.name);
+            }
+        }
+        if let Err(e) = std::fs::write(path, text) {
+            eprintln!("could not save leaderboard to {}: {e}", path.display());
+        }
+    }
+}
+
+/// Unpredictable session token without pulling in a crypto crate: std seeds its
+/// hasher from the operating system.
+fn secret() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    (h.finish() as u32).max(1)
+}
+
+/// A server running on its own thread; stops when dropped.
+pub struct Hosted {
+    pub addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Hosted {
+    pub fn start(addr: impl ToSocketAddrs, cfg: Config) -> std::io::Result<Self> {
+        let mut server = Server::bind(addr, cfg)?;
+        let addr = server.local_addr();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::Builder::new().name("skyline-server".into()).spawn(move || server.run(&flag))?;
+        Ok(Self { addr, stop, thread: Some(thread) })
+    }
+
+    /// Stop and report whether the server thread ended without panicking.
+    pub fn shutdown(mut self) -> bool {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.take().is_none_or(|t| t.join().is_ok())
+    }
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}

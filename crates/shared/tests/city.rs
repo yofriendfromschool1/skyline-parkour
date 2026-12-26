@@ -5,6 +5,7 @@ use shared::bot::{Bot, Leg, Waypoint};
 use shared::city::{BLOCKS, City, District, LinkKind, PITCH};
 use shared::glam::{Vec2, Vec3};
 use shared::movement::{MoveEvent, MoveInput, PlayerSim, STAND, Tuning, ZIP_HANG, yaw_of};
+use shared::trials::{Run, TrialEvent};
 use shared::world::{Capsule, CollisionWorld, Role, Solid};
 use shared::{BoxWorld, DEFAULT_SEED, SIM_DT};
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,16 @@ fn patience(w: &Waypoint) -> f32 {
 
 /// Run a path; `Ok(seconds)` or a description of where it went wrong.
 fn drive(city: &City, world: &BoxWorld, path: &[Waypoint], limit: f32) -> Result<f32, String> {
+    drive_with(city, world, path, limit, |_, _| ())
+}
+
+fn drive_with(
+    city: &City,
+    world: &BoxWorld,
+    path: &[Waypoint],
+    limit: f32,
+    mut watch: impl FnMut(Vec3, Vec3),
+) -> Result<f32, String> {
     let start = path[0].pos;
     let mut p = PlayerSim::new(start + Vec3::Y * 0.05, yaw_of(path[1].pos - start));
     let mut bot = Bot::new(path.to_vec(), start);
@@ -37,7 +48,9 @@ fn drive(city: &City, world: &BoxWorld, path: &[Waypoint], limit: f32) -> Result
     let mut t = 0.0;
     while !bot.done() {
         let input = bot.think(&p, world, SIM_DT);
+        let before = p.pos;
         p.step(&input, world, &city.features, &tune, SIM_DT);
+        watch(before, p.pos);
         t += SIM_DT;
         let died = p.events.contains(&MoveEvent::Died);
         p.events.clear();
@@ -209,11 +222,20 @@ fn every_advertised_link_can_be_run() {
 #[test]
 fn courses_can_be_finished_through_every_gate() {
     let (c, w) = city();
-    let results = parallel((0..c.courses.len()).collect(), |&i| drive(c, w, &c.courses[i].path, 400.0));
+    let results = parallel((0..c.courses.len()).collect(), |&i| {
+        let course = &c.courses[i];
+        let (mut run, mut time) = (Run::default(), None);
+        drive_with(c, w, &course.path, 400.0, |a, b| {
+            if let Some(TrialEvent::Finished(t)) = run.update(&course.gates, a, b, SIM_DT) {
+                time = Some(t);
+            }
+        })?;
+        time.ok_or_else(|| format!("reached the end but missed ring {} of {}", run.next, course.gates.len()))
+    });
     let mut bad = vec![];
     for (course, r) in c.courses.iter().zip(results) {
         match r {
-            Ok(t) => println!("{:<26} {} gates, bot time {t:.1} s", course.name, course.gates.len()),
+            Ok(t) => println!("{:<26} {} gates, timed run {t:.1} s", course.name, course.gates.len()),
             Err(e) => bad.push(format!("{}: {e}", course.name)),
         }
         for g in &course.gates {

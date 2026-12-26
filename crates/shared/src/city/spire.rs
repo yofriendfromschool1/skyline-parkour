@@ -232,7 +232,7 @@ impl Gen {
         path.push(wp(38.5, 0.6, y, Leg::Run));
         path.push(wp(71.0, 0.0, y, Leg::Corridor(1.0)));
         deck(self, 67.5, 84.0, y);
-        gates.push(f.at(71.0, 0.0, y));
+        gates.push(f.at(79.0, 0.0, y));
         // 3: vault rail into a long jump.
         self.solids.push(f.block([75.0, 75.4], [-W, W], [y, y + 0.95], Surface::RunnerOrange, Role::Route));
         path.push(wp(80.0, 0.0, y, Leg::Run));
@@ -250,7 +250,7 @@ impl Gen {
         path.push(wp(109.5, -0.6, y, Leg::Run));
         path.push(wp(143.5, 0.0, y, Leg::Corridor(-1.0)));
         deck(self, 140.0, 154.5, y);
-        gates.push(f.at(143.5, 0.0, y));
+        gates.push(f.at(146.5, 0.0, y));
         // 6: chimney.
         let top = y + 12.0;
         self.solids.push(f.block([149.0, 149.6], [-W, W], [y + 2.4, top + 1.6], Surface::Concrete, Role::Route));

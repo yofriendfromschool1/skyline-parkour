@@ -1,0 +1,280 @@
+//! Real server, real sockets, headless clients running the real controller.
+
+use server::{Config, Hosted};
+use shared::bot::Bot;
+use shared::city::{City, District};
+use shared::glam::Vec3;
+use shared::interp::Track;
+use shared::movement::{MoveInput, MoveState, PlayerSim, Tuning, yaw_of};
+use shared::net::{NetClient, NetEvent, Status, Weather};
+use shared::protocol::{PlayerId, PlayerState};
+use shared::trials::{Run, TrialEvent};
+use shared::{BoxWorld, SIM_DT};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+fn city() -> &'static (City, BoxWorld) {
+    static C: OnceLock<(City, BoxWorld)> = OnceLock::new();
+    C.get_or_init(|| {
+        let c = City::generate(shared::DEFAULT_SEED);
+        let w = c.world();
+        (c, w)
+    })
+}
+
+fn host() -> Hosted {
+    Hosted::start("127.0.0.1:0", Config { quiet: true, timeout: Duration::from_millis(900), ..Default::default() }).unwrap()
+}
+
+/// A headless player: controller, bot, network and remote playback.
+struct Peer {
+    net: NetClient,
+    sim: PlayerSim,
+    bot: Bot,
+    tracks: HashMap<PlayerId, Track>,
+    log: Vec<NetEvent>,
+    seen_states: HashSet<MoveState>,
+    clock: Instant,
+    ticks: u64,
+    warp: u8,
+}
+
+impl Peer {
+    fn join(host: &Hosted, name: &str, course: usize, weather: Weather) -> Self {
+        let path = city().0.courses[course].path.clone();
+        let net = NetClient::connect(host.addr, name).unwrap().with_weather(weather);
+        Self {
+            net,
+            sim: PlayerSim::new(path[0].pos + Vec3::Y * 0.05, yaw_of(path[1].pos - path[0].pos)),
+            bot: Bot::new(path.clone(), path[0].pos),
+            tracks: HashMap::new(),
+            log: vec![],
+            seen_states: HashSet::new(),
+            clock: Instant::now(),
+            ticks: 0,
+            warp: 0,
+        }
+    }
+
+    fn state(&self) -> PlayerState {
+        PlayerState {
+            pos: self.sim.pos,
+            vel: self.sim.vel,
+            yaw: self.sim.yaw,
+            pitch: self.sim.pitch,
+            state: self.sim.state,
+            tier: self.sim.flow.tier,
+            warp: self.warp,
+            hook: None,
+        }
+    }
+
+    /// Catch up with real time, sending at 60 Hz. `play` lets the bot run.
+    fn pump(&mut self, play: bool) {
+        let (c, w) = city();
+        let due = (self.clock.elapsed().as_secs_f64() * shared::SIM_HZ) as u64;
+        while self.ticks < due {
+            self.ticks += 1;
+            let input = if play { self.bot.think(&self.sim, w, SIM_DT) } else { MoveInput { yaw: self.sim.yaw, ..Default::default() } };
+            self.sim.step(&input, w, &c.features, &Tuning::default(), SIM_DT);
+            self.sim.events.clear();
+            for t in self.tracks.values_mut() {
+                t.advance(SIM_DT as f64);
+            }
+            if self.ticks.is_multiple_of(2) {
+                self.net.send(Some(self.state()));
+            }
+        }
+        let now = self.clock.elapsed().as_secs_f64();
+        for ev in self.net.poll() {
+            if let NetEvent::State { id, time, state } = &ev {
+                self.tracks.entry(*id).or_default().push(*time, now, *state);
+                self.seen_states.insert(state.state);
+            } else {
+                self.log.push(ev);
+            }
+        }
+    }
+
+    fn heard(&self, f: impl Fn(&NetEvent) -> bool) -> bool {
+        self.log.iter().any(f)
+    }
+}
+
+fn wait(max: f32, what: &str, peers: &mut [&mut Peer], play: bool, mut f: impl FnMut(&[&mut Peer]) -> bool) {
+    let t = Instant::now();
+    while !f(peers) {
+        for p in peers.iter_mut() {
+            p.pump(play);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(t.elapsed().as_secs_f32() < max, "timed out waiting for: {what}");
+    }
+}
+
+#[test]
+fn two_clients_play_together() {
+    let host = host();
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, Weather::default());
+
+    // Join: both connect, get the same city, and learn each other's names.
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| {
+        p.iter().all(|p| p.net.status() == Status::Connected && p.net.players.len() == 2)
+    });
+    assert_ne!(a.net.id, b.net.id);
+    assert!(a.heard(|e| matches!(e, NetEvent::Joined { name, .. } if name == "Bo")));
+    assert!(b.heard(|e| matches!(e, NetEvent::Joined { name, .. } if name == "Ada")));
+    let seed = |p: &Peer| p.log.iter().find_map(|e| if let NetEvent::Connected { seed, .. } = e { Some(*seed) } else { None });
+    assert_eq!(seed(&a), Some(shared::DEFAULT_SEED));
+    assert_eq!(seed(&a), seed(&b));
+    let colors: HashSet<u8> = a.net.players.values().map(|p| p.1).collect();
+    assert_eq!(colors.len(), 2, "players share an accent colour");
+
+    // Movement: Ada runs the beginner course while Bo watches.
+    let start = a.sim.pos;
+    let id = a.net.id;
+    wait(20.0, "Bo to see Ada run and jump", &mut [&mut a, &mut b], true, |p| {
+        p[0].sim.pos.distance(start) > 45.0 && p[1].seen_states.contains(&MoveState::Air)
+    });
+    let shown = b.tracks.get_mut(&id).expect("Bo never saw Ada").advance(0.0).unwrap();
+    let error = shown.pos.distance(a.sim.pos);
+    println!("Bo sees Ada {error:.2} m behind, rtt {:.1} ms", b.net.stats.rtt_ms);
+    assert!(error < 3.0, "replicated position is {error} m off");
+    assert!(b.seen_states.contains(&MoveState::Run), "{:?}", b.seen_states);
+
+    // Chat reaches everyone, sender included, exactly once and in order.
+    a.net.chat("race you to the spire");
+    a.net.chat("  go!\n ");
+    wait(3.0, "chat", &mut [&mut a, &mut b], false, |p| {
+        p.iter().all(|p| p.heard(|e| matches!(e, NetEvent::Chat { text, .. } if text == "go!")))
+    });
+    let lines: Vec<(&str, &str)> = b
+        .log
+        .iter()
+        .filter_map(|e| if let NetEvent::Chat { name, text, .. } = e { Some((name.as_str(), text.as_str())) } else { None })
+        .collect();
+    assert_eq!(lines, [("Ada", "race you to the spire"), ("Ada", "go!")]);
+
+    // Clean disconnect.
+    let gone = a.net.id;
+    a.net.leave();
+    wait(3.0, "leave notice", &mut [&mut b], false, |p| p[0].heard(|e| matches!(e, NetEvent::Left { id, name } if *id == gone && name == "Ada")));
+    assert_eq!(b.net.players.len(), 1);
+    assert_eq!(b.net.status(), Status::Connected);
+    drop(b);
+    assert!(host.shutdown(), "server thread panicked");
+}
+
+#[test]
+fn stays_smooth_at_200ms_round_trip() {
+    let host = host();
+    let bad = Weather { delay: Duration::from_millis(50), jitter: Duration::from_millis(20), loss: 0.03 };
+    let mut a = Peer::join(&host, "Far", 1, bad);
+    let mut b = Peer::join(&host, "Away", 1, bad);
+    wait(8.0, "join over a bad link", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let id = a.net.id;
+    // Watch Ada through Bo's jitter buffer while she wallruns.
+    let mut last: Option<PlayerState> = None;
+    let (mut worst, mut frames) = (0f32, 0);
+    let t = Instant::now();
+    while t.elapsed().as_secs_f32() < 6.0 {
+        a.pump(true);
+        b.pump(false);
+        if let Some(track) = b.tracks.get_mut(&id)
+            && let Some(s) = track.advance(0.0)
+        {
+            if t.elapsed().as_secs_f32() > 2.0 && let Some(l) = last {
+                worst = worst.max(s.pos.distance(l.pos));
+                frames += 1;
+            }
+            last = Some(s);
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    println!("rtt {:.0} ms, worst movement between {frames} frames: {worst:.2} m", b.net.stats.rtt_ms);
+    assert!((90.0..230.0).contains(&b.net.stats.rtt_ms), "{}", b.net.stats.rtt_ms);
+    assert!(frames > 200 && worst < 1.2, "remote player jumped {worst} m in one frame");
+    // Reliable events still arrive.
+    a.net.chat("made it");
+    wait(5.0, "chat over a bad link", &mut [&mut a, &mut b], false, |p| p[1].heard(|e| matches!(e, NetEvent::Chat { text, .. } if text == "made it")));
+}
+
+#[test]
+fn silent_players_time_out_and_bad_input_is_survived() {
+    let host = host();
+    let mut a = Peer::join(&host, "Same", 0, Weather::default());
+    let mut b = Peer::join(&host, "Same", 0, Weather::default());
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let names: HashSet<String> = a.net.players.values().map(|p| p.0.clone()).collect();
+    assert_eq!(names.len(), 2, "duplicate names were not resolved: {names:?}");
+
+    // Junk, truncated packets and impossible states must not hurt anyone.
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut rng = shared::rng::Rng::new(1);
+    for n in 0..400 {
+        let junk: Vec<u8> = [0x5B, 0xA7].into_iter().chain((0..n % 90).map(|_| rng.next_u64() as u8)).collect();
+        raw.send_to(&junk, host.addr).unwrap();
+    }
+    b.sim.pos = Vec3::splat(f32::NAN);
+    b.net.send(Some(b.state()));
+
+    // Bo's process "dies": no goodbye, just silence.
+    let gone = b.net.id;
+    wait(4.0, "timeout", &mut [&mut a], false, |p| p[0].heard(|e| matches!(e, NetEvent::Left { id, .. } if *id == gone)));
+    assert!(a.tracks.get_mut(&gone).and_then(|t| t.advance(0.0)).is_none_or(|s| s.pos.is_finite()));
+    std::mem::forget(b.net);
+    assert!(host.shutdown(), "server thread panicked");
+}
+
+#[test]
+fn leaderboard_accepts_real_runs_and_rejects_claims() {
+    let host = host();
+    let mut a = Peer::join(&host, "Racer", 0, Weather::default());
+    wait(5.0, "join", &mut [&mut a], false, |p| p[0].net.players.len() == 1);
+    // A made-up time is ignored.
+    a.net.finish(0, 1_000);
+    // A real run, timed the way the game does it but fast-forwarded: packets are
+    // stamped with simulated time, a few of them per real millisecond.
+    let (c, w) = city();
+    let course = &c.courses[1];
+    assert_eq!(course.district, District::Downtown);
+    let path = course.path.clone();
+    a.sim = PlayerSim::new(path[0].pos + Vec3::Y * 0.05, yaw_of(path[1].pos - path[0].pos));
+    a.bot = Bot::new(path.clone(), path[0].pos);
+    a.warp += 1;
+    let base = a.net.clock_ms() + 50;
+    let (mut run, mut done, mut ticks) = (Run::default(), None, 0u32);
+    while done.is_none() {
+        let before = a.sim.pos;
+        let input = a.bot.think(&a.sim, w, SIM_DT);
+        a.sim.step(&input, w, &c.features, &Tuning::default(), SIM_DT);
+        a.sim.events.clear();
+        ticks += 1;
+        if let Some(TrialEvent::Finished(t)) = run.update(&course.gates, before, a.sim.pos, SIM_DT) {
+            done = Some(t);
+        }
+        if ticks.is_multiple_of(2) || done.is_some() {
+            a.net.send_at(Some(a.state()), base + (ticks as f32 * SIM_DT * 1000.0) as u32);
+        }
+        if ticks.is_multiple_of(16) {
+            a.log.extend(a.net.poll().into_iter().filter(|e| !matches!(e, NetEvent::State { .. })));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(a.bot.leg_t < 9.0 && !a.bot.done(), "bot stuck on leg {} at ring {}", a.bot.next, run.next);
+    }
+    let ms = (done.unwrap() * 1000.0) as u32;
+    a.net.finish(1, ms);
+    let t = Instant::now();
+    while !a.heard(|e| matches!(e, NetEvent::Board { course: 1, .. })) {
+        a.net.send(None);
+        a.log.extend(a.net.poll());
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(t.elapsed().as_secs_f32() < 3.0, "no leaderboard update");
+    }
+    let top = a.log.iter().find_map(|e| if let NetEvent::Board { course: 1, top } = e { Some(top.clone()) } else { None }).unwrap();
+    println!("board: {top:?}");
+    assert_eq!((top[0].name.as_str(), top[0].ms), ("Racer", ms));
+    assert!(!a.heard(|e| matches!(e, NetEvent::Board { course: 0, .. })), "fake time was accepted");
+}

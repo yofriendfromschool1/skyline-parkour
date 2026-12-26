@@ -4,12 +4,12 @@
 
 pub mod bot;
 pub mod city;
-// pub mod interp;
+pub mod interp;
 pub mod movement;
-// pub mod net;
-// pub mod protocol;
+pub mod net;
+pub mod protocol;
 pub mod rng;
-// pub mod trials;
+pub mod trials;
 pub mod world;
 
 pub use glam;
