@@ -1,0 +1,280 @@
+//! F1 overlay: performance, network, position, live tuning and teleports. Also
+//! the automation used for screenshots and benchmarks.
+
+use crate::args::Args;
+use crate::city_view::CityRes;
+use crate::hud::{HudRoot, text};
+use crate::player::{Focus, Player};
+use crate::session::{Screen, Session};
+use crate::trials::{self, Trials};
+use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use shared::bot::Bot;
+use shared::city::District;
+use shared::movement::Tuning;
+
+#[derive(Resource, Default)]
+pub struct Overlay {
+    pub open: bool,
+    pick: usize,
+    timer: f32,
+}
+
+/// Which `--view` is on screen.
+#[derive(Resource, Default)]
+pub struct ShotIndex(pub usize);
+
+#[derive(Component)]
+pub struct Panel;
+
+#[derive(Component)]
+pub struct PanelText;
+
+type Field = (&'static str, f32, fn(&mut Tuning) -> &mut f32);
+
+/// The handful of numbers worth playing with live: name, step, accessor.
+const FIELDS: [Field; 12] = [
+    ("run speed", 0.2, |t| &mut t.run_speed),
+    ("jump velocity", 0.2, |t| &mut t.jump_vy),
+    ("gravity up", 0.5, |t| &mut t.gravity_up),
+    ("gravity down", 0.5, |t| &mut t.gravity_down),
+    ("long jump speed", 0.2, |t| &mut t.long_min),
+    ("climb velocity", 0.2, |t| &mut t.climb_vy),
+    ("climb boost up", 0.2, |t| &mut t.wcb_vy),
+    ("climb boost out", 0.2, |t| &mut t.wcb_out),
+    ("wallrun time", 0.1, |t| &mut t.wallrun_time),
+    ("wallrun gravity", 0.2, |t| &mut t.wallrun_gravity),
+    ("wall kick out", 0.2, |t| &mut t.kick_out),
+    ("roll window", 0.05, |t| &mut t.roll_window),
+];
+
+pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
+    let Ok(root) = root.single() else { return };
+    let panel = commands
+        .spawn((
+            Panel,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(24),
+                top: px(24),
+                padding: UiRect::all(px(16)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.03, 0.06, 0.80)),
+            Visibility::Hidden,
+        ))
+        .with_child((PanelText, Text::default(), text(17.0, 500, Color::srgb(0.88, 0.95, 1.0))))
+        .id();
+    commands.entity(root).add_child(panel);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn overlay(
+    mut o: ResMut<Overlay>,
+    keys: Res<ButtonInput<KeyCode>>,
+    focus: Res<Focus>,
+    mut player: ResMut<Player>,
+    mut trials: ResMut<Trials>,
+    session: Res<Session>,
+    city: Res<CityRes>,
+    diag: Res<DiagnosticsStore>,
+    mut panel: Query<&mut Visibility, With<Panel>>,
+    mut label: Query<&mut Text, With<PanelText>>,
+    time: Res<Time>,
+    mut worst: Local<f32>,
+) {
+    if keys.just_pressed(KeyCode::F1) {
+        o.open = !o.open;
+        o.timer = 0.0;
+    }
+    if focus.game && keys.just_pressed(KeyCode::KeyR) {
+        player.sim.respawn();
+        if trials.active.is_none() {
+            let (p, y) = (player.sim.pos, player.sim.yaw);
+            player.teleport(p, y);
+        }
+    }
+    if focus.game && keys.just_pressed(KeyCode::Backspace) {
+        // Restart the current course, or the nearest one.
+        let here = player.sim.pos;
+        let c = trials.active.unwrap_or_else(|| {
+            (0..city.city.courses.len())
+                .min_by(|a, b| {
+                    let d = |i: usize| city.city.courses[i].gates[0].distance(here);
+                    d(*a).total_cmp(&d(*b))
+                })
+                .unwrap_or(0)
+        });
+        trials::go(&mut player, &mut trials, &city.city, c);
+    }
+    for mut v in &mut panel {
+        v.set_if_neq(if o.open { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    *worst = worst.max(time.delta_secs());
+    if !o.open {
+        return;
+    }
+    if focus.game {
+        for (k, d) in [KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8].into_iter().zip(District::ALL) {
+            if keys.just_pressed(k) {
+                trials.cancel();
+                let s = city.city.spawn(d);
+                player.teleport(s.pos, s.yaw);
+            }
+        }
+        if keys.just_pressed(KeyCode::F9) {
+            // Watch the built-in runner do the nearest course.
+            let here = player.sim.pos;
+            if let Some(c) = city.city.courses.iter().min_by(|a, b| a.gates[0].distance(here).total_cmp(&b.gates[0].distance(here))) {
+                player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
+                player.bot = Some(Bot::new(c.path.clone(), c.path[0].pos));
+            }
+        }
+        let n = FIELDS.len();
+        if keys.just_pressed(KeyCode::BracketLeft) {
+            o.pick = (o.pick + n - 1) % n;
+        }
+        if keys.just_pressed(KeyCode::BracketRight) {
+            o.pick = (o.pick + 1) % n;
+        }
+        let d = keys.just_pressed(KeyCode::Equal) as i32 - keys.just_pressed(KeyCode::Minus) as i32;
+        if d != 0 {
+            let (_, step, get) = FIELDS[o.pick];
+            let v = get(&mut player.tune);
+            *v = (*v + step * d as f32).max(0.0);
+            o.timer = 0.0;
+        }
+        if keys.just_pressed(KeyCode::Digit0) {
+            player.tune = Tuning::default();
+            o.timer = 0.0;
+        }
+    }
+    o.timer -= time.delta_secs();
+    if o.timer > 0.0 {
+        return;
+    }
+    o.timer = 0.2;
+    let get = |p| diag.get(p).and_then(|d| d.smoothed()).unwrap_or(0.0);
+    let p = &player.sim;
+    let place = city.city.district_at(p.pos).map_or("Outskirts", District::name);
+    let net = session.net.as_ref().map_or("offline".to_string(), |n| {
+        let s = &n.stats;
+        let secs = (n.clock_ms() as f32 / 1000.0).max(1.0);
+        format!(
+            "ping {:.0} ms   loss {:.1}%   in {:.1} kB/s   out {:.1} kB/s\n{} players   {}",
+            s.rtt_ms,
+            s.loss * 100.0,
+            s.bytes_in as f32 / secs / 1000.0,
+            s.bytes_out as f32 / secs / 1000.0,
+            n.players.len(),
+            n.server()
+        )
+    });
+    let mut s = format!(
+        "{:.0} FPS   {:.2} ms   worst {:.1} ms   {:.0} entities\n{net}\n\n{place}   seed {}\n{:.1}  {:.1}  {:.1}\n{}   {:.1} m/s   up {:.1}   stamina {:.0}%\n\n",
+        get(&FrameTimeDiagnosticsPlugin::FPS),
+        get(&FrameTimeDiagnosticsPlugin::FRAME_TIME),
+        *worst * 1000.0,
+        get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT),
+        city.city.seed,
+        p.pos.x,
+        p.pos.y,
+        p.pos.z,
+        p.state.label(),
+        p.speed(),
+        p.vel.y,
+        p.stamina * 100.0,
+    );
+    *worst = 0.0;
+    for (i, (name, _, get)) in FIELDS.iter().enumerate() {
+        let v = *get(&mut player.tune);
+        s += &format!("{} {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " });
+    }
+    s += "[ ] pick    - = change    0 reset\n\nF5 Starter   F6 Downtown   F7 Industrial   F8 Spire\nF9 watch the runner    R respawn    Backspace restart trial";
+    for mut t in &mut label {
+        t.0 = s.clone();
+    }
+}
+
+/// `--bot`, `--shot` and `--bench`.
+#[allow(clippy::too_many_arguments)]
+pub fn automate(
+    mut commands: Commands,
+    args: Res<Args>,
+    screen: Res<State<Screen>>,
+    mut player: ResMut<Player>,
+    mut trials: ResMut<Trials>,
+    city: Res<CityRes>,
+    time: Res<Time<Real>>,
+    mut exit: MessageWriter<AppExit>,
+    mut clock: Local<f32>,
+    mut stage: Local<u32>,
+    mut frames: Local<Vec<f32>>,
+    mut shot: ResMut<ShotIndex>,
+    mut laps: ResMut<crate::laps::Laps>,
+) {
+    if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
+        return;
+    }
+    let ready = *screen.get() == Screen::Playing || args.launch == crate::args::Launch::Menu;
+    if !ready {
+        return;
+    }
+    *clock += time.delta_secs().min(0.1);
+    if *stage == 0 && *clock > 0.6 {
+        *stage = 1;
+        if let Some(b) = args.bot {
+            let c = &city.city.courses[b];
+            trials.cancel();
+            player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
+            player.bot = Some(Bot::new(c.path.clone(), c.path[0].pos));
+        }
+    }
+    if let Some(path) = &args.shot {
+        // One picture per view, or a single one of whatever is on screen.
+        let n = args.views.len().max(1);
+        if *stage >= 1 && *clock > args.after + (*stage - 1) as f32 * 0.9 {
+            let i = *stage as usize - 1;
+            if i < n {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                let file = if n > 1 { path.with_file_name(format!("{name}-{i}.png")) } else { path.clone() };
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                *stage += 1;
+            } else {
+                exit.write(AppExit::Success);
+            }
+        }
+        // Switch a little after each capture so it is not cut short.
+        let due = (*stage as usize).saturating_sub(1);
+        if due > 0 && *clock > args.after + (due - 1) as f32 * 0.9 + 0.3 {
+            shot.0 = due.min(n - 1);
+        }
+    }
+    if let Some(secs) = args.bench {
+        // Skip start-up hitches: pipelines compile during the first seconds.
+        if *clock > 5.5 {
+            if frames.is_empty() {
+                laps.reset();
+            }
+            frames.push(time.delta_secs());
+        }
+        if *clock > 5.5 + secs && !frames.is_empty() {
+            let mut f = std::mem::take(&mut *frames);
+            f.sort_by(f32::total_cmp);
+            let mean = f.iter().sum::<f32>() / f.len() as f32;
+            let at = |q: f32| f[((f.len() - 1) as f32 * q) as usize];
+            println!(
+                "bench: {} frames, avg {:.0} fps, median {:.0}, 1% low {:.0}, worst {:.1} ms",
+                f.len(),
+                1.0 / mean,
+                1.0 / at(0.5),
+                1.0 / at(0.99),
+                at(1.0) * 1000.0
+            );
+            println!("ms per frame, mean/worst: {}", laps.report());
+            exit.write(AppExit::Success);
+        }
+    }
+}

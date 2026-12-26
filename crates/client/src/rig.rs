@@ -1,0 +1,396 @@
+//! Articulated runner figure, posed procedurally from movement state. Used for
+//! other players, ghosts and the local player's own shadow.
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::prelude::*;
+use shared::movement::MoveState;
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+/// Accent colours handed out by the server, in join order.
+pub const ACCENTS: [(f32, f32, f32); 10] = [
+    (1.0, 0.10, 0.06),
+    (0.02, 0.62, 0.95),
+    (1.0, 0.56, 0.02),
+    (0.16, 0.80, 0.24),
+    (0.78, 0.14, 0.90),
+    (1.0, 0.18, 0.50),
+    (0.02, 0.78, 0.66),
+    (0.95, 0.82, 0.05),
+    (0.36, 0.30, 1.0),
+    (0.92, 0.92, 0.95),
+];
+
+pub fn accent(i: u8) -> LinearRgba {
+    let (r, g, b) = ACCENTS[i as usize % ACCENTS.len()];
+    LinearRgba::rgb(r, g, b)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Joint {
+    Hips,
+    Chest,
+    Head,
+    ArmL,
+    ArmR,
+    ForeL,
+    ForeR,
+    ThighL,
+    ThighR,
+    ShinL,
+    ShinR,
+}
+
+const JOINTS: usize = 11;
+
+/// Joint angles in radians plus where the hips are.
+#[derive(Clone, Copy, Debug)]
+struct Pose {
+    hips: Vec3,
+    /// Pitch, yaw, roll per joint.
+    rot: [Vec3; JOINTS],
+}
+
+#[derive(Component)]
+pub struct Rig {
+    joints: [Entity; JOINTS],
+    pose: Pose,
+    phase: f32,
+    lean: f32,
+    last_yaw: f32,
+}
+
+/// What the rig needs to know each frame.
+#[derive(Clone, Copy, Debug)]
+pub struct RigInput {
+    pub state: MoveState,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub since: f32,
+}
+
+/// Latest input for a rig; systems elsewhere fill this in.
+#[derive(Component)]
+pub struct Drive(pub RigInput);
+
+impl Default for Drive {
+    fn default() -> Self {
+        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0 })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Skin {
+    Solid(LinearRgba),
+    Ghost,
+    /// Only seen by the sun: the local player's shadow.
+    Shadow,
+}
+
+#[derive(Resource)]
+pub struct RigMeshes {
+    limb: Handle<Mesh>,
+    torso: Handle<Mesh>,
+    pelvis: Handle<Mesh>,
+    head: Handle<Mesh>,
+    visor: Handle<Mesh>,
+    foot: Handle<Mesh>,
+    hand: Handle<Mesh>,
+    pack: Handle<Mesh>,
+    suit: Handle<StandardMaterial>,
+    skin: Handle<StandardMaterial>,
+    ghost: Handle<StandardMaterial>,
+}
+
+pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    commands.insert_resource(RigMeshes {
+        // Unit limb: hangs down one metre from its joint.
+        limb: meshes.add(Capsule3d::new(0.5, 1.0).mesh().longitudes(10).latitudes(6).build()),
+        torso: meshes.add(Capsule3d::new(0.17, 0.24).mesh().longitudes(14).latitudes(8).build()),
+        pelvis: meshes.add(Sphere::new(0.155).mesh().uv(14, 10)),
+        head: meshes.add(Sphere::new(0.125).mesh().uv(18, 14)),
+        visor: meshes.add(Cuboid::new(0.20, 0.055, 0.09)),
+        foot: meshes.add(Cuboid::new(0.10, 0.08, 0.26)),
+        hand: meshes.add(Sphere::new(0.055).mesh().uv(8, 6)),
+        pack: meshes.add(Cuboid::new(0.22, 0.28, 0.09)),
+        suit: mats.add(StandardMaterial { base_color: Color::srgb(0.13, 0.14, 0.17), perceptual_roughness: 0.75, ..default() }),
+        skin: mats.add(StandardMaterial { base_color: Color::srgb(0.86, 0.87, 0.90), perceptual_roughness: 0.6, ..default() }),
+        ghost: mats.add(StandardMaterial {
+            base_color: Color::srgba(0.35, 0.95, 1.0, 0.20),
+            emissive: LinearRgba::rgb(0.05, 0.7, 1.0) * 0.5,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }),
+    });
+}
+
+/// Spawn a rig and return its root. The root sits at the feet.
+pub fn spawn(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMaterial>, skin: Skin) -> Entity {
+    let accent = match skin {
+        Skin::Solid(c) => mats.add(StandardMaterial {
+            base_color: Color::LinearRgba(c),
+            // Enough glow to pick someone out across a night skyline.
+            emissive: c * 0.35,
+            perceptual_roughness: 0.5,
+            ..default()
+        }),
+        _ => m.ghost.clone(),
+    };
+    let (suit, light) = match skin {
+        Skin::Solid(_) => (m.suit.clone(), m.skin.clone()),
+        _ => (m.ghost.clone(), m.ghost.clone()),
+    };
+    let root = commands.spawn((Transform::default(), Visibility::default(), Drive::default())).id();
+    let mut joint = |parent: Entity, at: Vec3| {
+        let e = commands.spawn((Transform::from_translation(at), Visibility::default())).id();
+        commands.entity(parent).add_child(e);
+        e
+    };
+    let hips = joint(root, Vec3::Y * 0.95);
+    let chest = joint(hips, Vec3::Y * 0.10);
+    let head = joint(chest, Vec3::Y * 0.52);
+    let (arm_l, arm_r) = (joint(chest, Vec3::new(-0.21, 0.40, 0.0)), joint(chest, Vec3::new(0.21, 0.40, 0.0)));
+    let (fore_l, fore_r) = (joint(arm_l, Vec3::Y * -0.28), joint(arm_r, Vec3::Y * -0.28));
+    let (th_l, th_r) = (joint(hips, Vec3::new(-0.095, -0.05, 0.0)), joint(hips, Vec3::new(0.095, -0.05, 0.0)));
+    let (sh_l, sh_r) = (joint(th_l, Vec3::Y * -0.43), joint(th_r, Vec3::Y * -0.43));
+
+    let mut part = |parent: Entity, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, tf: Transform| {
+        let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), tf));
+        match skin {
+            Skin::Ghost => {
+                e.insert((NotShadowCaster, NotShadowReceiver));
+            }
+            Skin::Shadow => {
+                e.insert(RenderLayers::layer(1));
+            }
+            Skin::Solid(_) => {}
+        }
+        let id = e.id();
+        commands.entity(parent).add_child(id);
+    };
+    let limb = |len: f32, r: f32| {
+        // The unit capsule is 2 m tall with radius 0.5.
+        Transform::from_xyz(0.0, -len * 0.5, 0.0).with_scale(Vec3::new(r * 2.0, len * 0.5 + r * 0.4, r * 2.0))
+    };
+    part(hips, &m.pelvis, &suit, Transform::IDENTITY);
+    part(chest, &m.torso, &light, Transform::from_xyz(0.0, 0.22, 0.0).with_scale(Vec3::new(1.05, 1.0, 0.78)));
+    part(chest, &m.pack, &accent, Transform::from_xyz(0.0, 0.24, 0.155));
+    part(head, &m.head, &suit, Transform::from_xyz(0.0, 0.11, 0.0).with_scale(Vec3::new(1.0, 1.15, 1.08)));
+    part(head, &m.visor, &accent, Transform::from_xyz(0.0, 0.125, -0.095));
+    for (a, f) in [(arm_l, fore_l), (arm_r, fore_r)] {
+        part(a, &m.limb, &light, limb(0.28, 0.052));
+        part(f, &m.limb, &accent, limb(0.25, 0.045));
+        part(f, &m.hand, &suit, Transform::from_xyz(0.0, -0.28, 0.0));
+    }
+    for (t, s) in [(th_l, sh_l), (th_r, sh_r)] {
+        part(t, &m.limb, &suit, limb(0.43, 0.078));
+        part(s, &m.limb, &suit, limb(0.41, 0.060));
+        part(s, &m.foot, &accent, Transform::from_xyz(0.0, -0.44, -0.05));
+    }
+    commands.entity(root).insert(Rig {
+        joints: [hips, chest, head, arm_l, arm_r, fore_l, fore_r, th_l, th_r, sh_l, sh_r],
+        pose: Pose { hips: Vec3::Y * 0.95, rot: [Vec3::ZERO; JOINTS] },
+        phase: 0.0,
+        lean: 0.0,
+        last_yaw: 0.0,
+    });
+    root
+}
+
+/// Target pose for a moment of movement. Forward is -Z; positive pitch on a limb
+/// swings it backward, so forward swings are negative... except that joints hang
+/// down, where rotating about +X brings the tip forward (-Z).
+fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
+    use Joint::*;
+    let mut p = Pose { hips: Vec3::Y * 0.95, rot: [Vec3::ZERO; JOINTS] };
+    let speed = Vec2::new(d.vel.x, d.vel.z).length();
+    let (s, c) = phase.sin_cos();
+    let mut set = |j: Joint, pitch: f32, yaw: f32, roll: f32| p.rot[j as usize] = Vec3::new(pitch, yaw, roll);
+    let mut hips = Vec3::Y * 0.95;
+    match d.state {
+        MoveState::Idle | MoveState::Dead | MoveState::Stagger => {
+            let breathe = (d.since * 1.8).sin() * 0.02;
+            let slump = if d.state == MoveState::Idle { 0.0 } else { 0.7 };
+            hips.y -= 0.02 + slump * 0.32;
+            set(Chest, -0.04 - slump * 0.7 + breathe, 0.0, 0.0);
+            set(Head, 0.04 + d.pitch * 0.6 - slump * 0.3, 0.0, 0.0);
+            set(ArmL, 0.10 + slump * 0.7, 0.0, -0.13);
+            set(ArmR, 0.10 + slump * 0.7, 0.0, 0.13);
+            set(ForeL, 0.35, 0.0, 0.0);
+            set(ForeR, 0.35, 0.0, 0.0);
+            set(ThighL, 0.06 + slump * 1.1, 0.0, -0.05);
+            set(ThighR, 0.02 + slump * 0.9, 0.0, 0.05);
+            set(ShinL, -0.08 - slump * 1.7, 0.0, 0.0);
+            set(ShinR, -0.04 - slump * 1.5, 0.0, 0.0);
+        }
+        MoveState::Run | MoveState::Crouch | MoveState::WallrunL | MoveState::WallrunR => {
+            let k = (speed / 10.0).clamp(0.15, 1.25);
+            let stride = 0.95 * k;
+            let crouch = if d.state == MoveState::Crouch { 1.0 } else { 0.0 };
+            hips.y += -0.05 * k + (phase * 2.0).cos().abs() * 0.055 * k - crouch * 0.36;
+            let wall = match d.state {
+                MoveState::WallrunL => 1.0,
+                MoveState::WallrunR => -1.0,
+                _ => 0.0,
+            };
+            set(Hips, -0.10 * k, s * 0.12 * k, wall * -0.42 + lean);
+            set(Chest, -0.16 * k - crouch * 0.6, -s * 0.24 * k, wall * 0.10);
+            set(Head, 0.18 * k + crouch * 0.4 + d.pitch * 0.4, s * 0.10 * k, wall * 0.18 - lean * 0.6);
+            // Arms oppose legs; the arm next to a wall reaches out to it.
+            let reach = |side: f32| if wall * side > 0.0 { 1.15 } else { 0.0 };
+            set(ArmL, -s * 0.95 * k + 0.1, 0.0, -0.14 - reach(1.0));
+            set(ArmR, s * 0.95 * k + 0.1, 0.0, 0.14 + reach(-1.0));
+            set(ForeL, 1.35 - reach(1.0) * 0.8, 0.0, 0.0);
+            set(ForeR, 1.35 - reach(-1.0) * 0.8, 0.0, 0.0);
+            set(ThighL, s * stride + 0.22 * k + crouch * 0.8, 0.0, 0.0);
+            set(ThighR, -s * stride + 0.22 * k + crouch * 0.8, 0.0, 0.0);
+            // Knees fold while the leg swings through.
+            set(ShinL, -(0.25 + 1.25 * (c * 0.5 + 0.5)) * k.min(1.0) - crouch * 0.9, 0.0, 0.0);
+            set(ShinR, -(0.25 + 1.25 * (-c * 0.5 + 0.5)) * k.min(1.0) - crouch * 0.9, 0.0, 0.0);
+        }
+        MoveState::Air => {
+            // Tucked on the way up, reaching for the ground on the way down.
+            let fall = ((-d.vel.y) / 12.0).clamp(-0.7, 1.0);
+            let flail = if d.vel.y < -14.0 { (d.since * 13.0).sin() * 0.35 } else { 0.0 };
+            set(Hips, -0.12, 0.0, lean);
+            set(Chest, -0.14 - fall * 0.08, 0.0, 0.0);
+            set(Head, 0.12 + d.pitch * 0.4, 0.0, 0.0);
+            set(ArmL, 0.55 + fall * 0.7 + flail, 0.0, -0.75 - fall * 0.65);
+            set(ArmR, -0.35 + fall * 0.9 - flail, 0.0, 0.75 + fall * 0.65);
+            set(ForeL, 0.55, 0.0, 0.0);
+            set(ForeR, 0.65, 0.0, 0.0);
+            set(ThighL, 1.15 - fall * 0.55, 0.0, -0.05);
+            set(ThighR, -0.25 + fall * 0.45, 0.0, 0.05);
+            set(ShinL, -1.05 + fall * 0.55, 0.0, 0.0);
+            set(ShinR, -0.95 + fall * 0.45, 0.0, 0.0);
+        }
+        MoveState::Slide => {
+            hips.y = 0.32;
+            set(Hips, 0.95, 0.0, 0.10);
+            set(Chest, -0.35, 0.0, 0.0);
+            set(Head, -0.40, 0.0, 0.0);
+            set(ArmL, -0.75, 0.0, -0.55);
+            set(ArmR, 0.75, 0.0, 0.35);
+            set(ForeL, 0.25, 0.0, 0.0);
+            set(ForeR, 0.85, 0.0, 0.0);
+            set(ThighL, 0.45, 0.0, 0.0);
+            set(ThighR, 1.05, 0.0, 0.0);
+            set(ShinL, -0.10, 0.0, 0.0);
+            set(ShinR, -1.35, 0.0, 0.0);
+        }
+        MoveState::Roll => {
+            // Ball up; the spin itself is applied to the hips afterwards.
+            hips.y = 0.48;
+            set(Chest, -1.10, 0.0, 0.0);
+            set(Head, -0.75, 0.0, 0.0);
+            set(ArmL, 1.35, 0.0, 0.2);
+            set(ArmR, 1.35, 0.0, -0.2);
+            set(ForeL, 1.4, 0.0, 0.0);
+            set(ForeR, 1.4, 0.0, 0.0);
+            set(ThighL, 2.0, 0.0, 0.0);
+            set(ThighR, 2.0, 0.0, 0.0);
+            set(ShinL, -2.2, 0.0, 0.0);
+            set(ShinR, -2.2, 0.0, 0.0);
+        }
+        MoveState::Vault => {
+            hips.y = 0.72;
+            set(Hips, -0.30, 0.0, 0.55);
+            set(Chest, -0.35, 0.0, -0.15);
+            set(Head, 0.45, 0.0, -0.35);
+            set(ArmL, 0.55, 0.0, -0.10);
+            set(ArmR, -0.7, 0.0, 0.95);
+            set(ForeL, 0.10, 0.0, 0.0);
+            set(ForeR, 0.7, 0.0, 0.0);
+            set(ThighL, 1.45, 0.0, 0.25);
+            set(ThighR, 1.15, 0.0, 0.45);
+            set(ShinL, -0.95, 0.0, 0.0);
+            set(ShinR, -0.55, 0.0, 0.0);
+        }
+        MoveState::Mantle => {
+            let k = (d.since * 3.2).min(1.0);
+            set(Chest, -0.25, 0.0, 0.0);
+            set(Head, 0.45, 0.0, 0.0);
+            set(ArmL, 2.7 - k * 1.9, 0.0, -0.15);
+            set(ArmR, 2.7 - k * 1.9, 0.0, 0.15);
+            set(ForeL, 0.35 + k * 0.5, 0.0, 0.0);
+            set(ForeR, 0.35 + k * 0.5, 0.0, 0.0);
+            set(ThighL, 0.35 + k * 1.2, 0.0, 0.0);
+            set(ThighR, 0.05, 0.0, 0.0);
+            set(ShinL, -0.7 - k * 0.8, 0.0, 0.0);
+            set(ShinR, -0.35, 0.0, 0.0);
+        }
+        MoveState::WallClimb => {
+            set(Hips, 0.08, 0.0, s * 0.06);
+            set(Chest, -0.02, s * 0.12, 0.0);
+            set(Head, 0.55, 0.0, 0.0);
+            set(ArmL, 2.35 + s * 0.55, 0.0, -0.18);
+            set(ArmR, 2.35 - s * 0.55, 0.0, 0.18);
+            set(ForeL, 0.65 - s * 0.45, 0.0, 0.0);
+            set(ForeR, 0.65 + s * 0.45, 0.0, 0.0);
+            set(ThighL, 0.75 - s * 0.7, 0.0, 0.0);
+            set(ThighR, 0.75 + s * 0.7, 0.0, 0.0);
+            set(ShinL, -1.05 + s * 0.4, 0.0, 0.0);
+            set(ShinR, -1.05 - s * 0.4, 0.0, 0.0);
+        }
+        MoveState::Zipline | MoveState::Swing => {
+            let sway = (d.since * 3.0).sin() * 0.08;
+            let drag = (speed / 22.0).min(1.0);
+            set(Hips, 0.35 * drag + sway, 0.0, lean);
+            set(Chest, 0.05, 0.0, 0.0);
+            set(Head, 0.05 + d.pitch * 0.3, 0.0, 0.0);
+            // Reach straight up in the world, whatever the body does.
+            let up = 2.95 - 0.35 * drag;
+            set(ArmL, up, 0.0, -0.08);
+            set(ArmR, if d.state == MoveState::Swing { 0.4 } else { up }, 0.0, 0.10);
+            set(ForeL, 0.12, 0.0, 0.0);
+            set(ForeR, if d.state == MoveState::Swing { 0.9 } else { 0.12 }, 0.0, 0.0);
+            set(ThighL, 0.35 + sway, 0.0, 0.0);
+            set(ThighR, 0.10 - sway, 0.0, 0.0);
+            set(ShinL, -0.75, 0.0, 0.0);
+            set(ShinR, -0.45, 0.0, 0.0);
+        }
+    }
+    p.hips = hips;
+    p
+}
+
+pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: Query<&mut Transform, Without<Rig>>, time: Res<Time>) {
+    let dt = time.delta_secs().min(0.05);
+    for (mut rig, drive, mut root) in &mut rigs {
+        let d = drive.0;
+        let speed = Vec2::new(d.vel.x, d.vel.z).length();
+        let cadence = match d.state {
+            MoveState::WallClimb => 11.0,
+            _ => 3.6 + speed * 0.95,
+        };
+        rig.phase = (rig.phase + cadence * dt).rem_euclid(TAU * 8.0);
+        // Bank into turns.
+        let turn = (d.yaw - rig.last_yaw + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+        rig.last_yaw = d.yaw;
+        let want = (turn / dt.max(1e-3) * 0.05).clamp(-0.35, 0.35) * (speed / 8.0).min(1.0);
+        rig.lean += (want - rig.lean) * (1.0 - (-7.0 * dt).exp());
+        let goal = target(&d, rig.phase, rig.lean);
+        let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide);
+        let k = 1.0 - (-(if quick { 26.0 } else { 16.0 }) * dt).exp();
+        rig.pose.hips = rig.pose.hips.lerp(goal.hips, k);
+        for j in 0..JOINTS {
+            rig.pose.rot[j] = rig.pose.rot[j].lerp(goal.rot[j], k);
+        }
+        // Face the way the body travels on walls, otherwise where it looks.
+        root.rotation = Quat::from_rotation_y(d.yaw);
+        for j in 0..JOINTS {
+            let Ok(mut t) = joints.get_mut(rig.joints[j]) else { continue };
+            let r = rig.pose.rot[j];
+            t.rotation = Quat::from_euler(EulerRot::YXZ, r.y, r.x, r.z);
+            if j == Joint::Hips as usize {
+                t.translation = rig.pose.hips;
+                if d.state == MoveState::Roll {
+                    let spin = (d.since / 0.42).min(1.0) * TAU;
+                    t.rotation = Quat::from_rotation_x(-spin);
+                }
+            }
+        }
+        let _ = FRAC_PI_2;
+    }
+}

@@ -1,0 +1,433 @@
+//! The connection to a server, embedded or remote, and the players on it.
+
+use crate::args::{Args, Launch, Settings, with_port};
+use crate::city_view::{CityMaterials, CityPart, CityRes, spawn_city};
+use crate::player::{MainCamera, Player};
+use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
+use crate::trials::Trials;
+use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use server::{Config, Hosted};
+use shared::city::{City, District};
+use shared::interp::Track;
+use shared::movement::MoveState;
+use shared::net::{NetClient, NetEvent, Weather};
+use shared::protocol::{BoardEntry, PlayerId, PlayerState};
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
+
+#[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Screen {
+    #[default]
+    Menu,
+    Playing,
+}
+
+pub struct Remote {
+    pub name: String,
+    pub color: u8,
+    pub track: Track,
+    pub shown: Option<PlayerState>,
+    root: Entity,
+    ribbon: Entity,
+    rope: Entity,
+    trail: VecDeque<Vec3>,
+    state: MoveState,
+    since: f32,
+}
+
+/// Lines for the chat box: text, colour, age in seconds.
+#[derive(Clone)]
+pub struct Line {
+    pub text: String,
+    pub color: Color,
+    pub age: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct Session {
+    pub net: Option<NetClient>,
+    hosted: Option<Hosted>,
+    pub remotes: HashMap<PlayerId, Remote>,
+    pub color: u8,
+    pub feed: Vec<Line>,
+    pub boards: HashMap<u8, Vec<BoardEntry>>,
+    /// Shown on the menu after a failed or lost connection.
+    pub problem: Option<String>,
+    pub label: String,
+    send_timer: f32,
+    retry: f32,
+    remote_address: Option<String>,
+}
+
+pub const NOTICE: Color = Color::srgb(1.0, 0.78, 0.30);
+
+impl Session {
+    pub fn say(&mut self, text: impl Into<String>, color: Color) {
+        self.feed.push(Line { text: text.into(), color, age: 0.0 });
+        if self.feed.len() > 40 {
+            self.feed.remove(0);
+        }
+    }
+
+    /// Start a session. Solo and hosted games run the same server in-process.
+    pub fn open(&mut self, launch: Launch, args: &Args, settings: &Settings) {
+        self.problem = None;
+        self.net = None;
+        self.hosted = None;
+        self.boards.clear();
+        self.remote_address = None;
+        let cfg = Config {
+            seed: args.seed.unwrap_or(shared::DEFAULT_SEED),
+            board: Some(crate::args::save_dir().join("leaderboard.tsv")),
+            quiet: true,
+            ..default()
+        };
+        let target = match launch {
+            Launch::Menu => return,
+            Launch::Solo | Launch::Host => {
+                let bind = if launch == Launch::Host { format!("0.0.0.0:{}", shared::DEFAULT_PORT) } else { "127.0.0.1:0".into() };
+                let _ = std::fs::create_dir_all(crate::args::save_dir());
+                match Hosted::start(bind.as_str(), cfg) {
+                    Ok(h) => {
+                        let port = h.addr.port();
+                        self.hosted = Some(h);
+                        self.label = if launch == Launch::Host { format!("Hosting on UDP {port}") } else { "Solo".into() };
+                        format!("127.0.0.1:{port}")
+                    }
+                    Err(e) => {
+                        self.problem = Some(format!("Could not host: {e}"));
+                        return;
+                    }
+                }
+            }
+            Launch::Join => {
+                let a = with_port(if args.connect.is_empty() { &settings.address } else { &args.connect });
+                self.label = a.clone();
+                self.remote_address = Some(a.clone());
+                a
+            }
+        };
+        self.dial(&target, args, settings);
+    }
+
+    fn dial(&mut self, target: &str, args: &Args, settings: &Settings) {
+        let name = args.name.as_deref().unwrap_or(&settings.name);
+        match NetClient::connect(target, name) {
+            Ok(n) => {
+                let delay = Duration::from_millis(args.lag);
+                self.net = Some(n.with_weather(Weather { delay, jitter: delay / 5, loss: if args.lag > 0 { 0.01 } else { 0.0 } }));
+            }
+            Err(e) => self.problem = Some(format!("Cannot reach {target}: {e}")),
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.net = None;
+        self.hosted = None;
+        self.feed.clear();
+    }
+}
+
+#[derive(Resource)]
+pub struct RemoteAssets {
+    ribbon: Handle<StandardMaterial>,
+    rope: Handle<StandardMaterial>,
+    rope_mesh: Handle<Mesh>,
+}
+
+impl RemoteAssets {
+    pub fn rope_parts(&self) -> (Mesh3d, MeshMaterial3d<StandardMaterial>) {
+        (Mesh3d(self.rope_mesh.clone()), MeshMaterial3d(self.rope.clone()))
+    }
+}
+
+pub fn setup(mut commands: Commands, mut mats: ResMut<Assets<StandardMaterial>>, mut meshes: ResMut<Assets<Mesh>>) {
+    commands.insert_resource(RemoteAssets {
+        ribbon: mats.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            cull_mode: None,
+            fog_enabled: false,
+            ..default()
+        }),
+        rope: mats.add(StandardMaterial {
+            base_color: Color::srgb(0.1, 0.9, 1.0),
+            emissive: LinearRgba::rgb(0.05, 0.8, 1.0) * 6.0,
+            ..default()
+        }),
+        rope_mesh: meshes.add(Cylinder::new(0.02, 1.0).mesh().resolution(6)),
+    });
+}
+
+/// Pump the socket and turn network events into world changes.
+#[allow(clippy::too_many_arguments)]
+pub fn receive(
+    mut commands: Commands,
+    mut session: ResMut<Session>,
+    mut player: ResMut<Player>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    city_mats: Res<CityMaterials>,
+    rig_meshes: Res<RigMeshes>,
+    assets: Res<RemoteAssets>,
+    mut city: ResMut<CityRes>,
+    parts: Query<Entity, With<CityPart>>,
+    mut next: ResMut<NextState<Screen>>,
+    mut trials: ResMut<Trials>,
+    time: Res<Time>,
+    args: Res<Args>,
+    settings: Res<Settings>,
+) {
+    let s = &mut *session;
+    for l in &mut s.feed {
+        l.age += time.delta_secs();
+    }
+    let Some(net) = &mut s.net else {
+        // A lost remote game keeps running locally while we try again.
+        if let Some(addr) = s.remote_address.clone() {
+            s.retry -= time.delta_secs();
+            if s.retry <= 0.0 {
+                s.retry = 10.0;
+                s.dial(&addr, &args, &settings);
+            }
+        }
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let (events, me) = (net.poll(), net.id);
+    for ev in events {
+        match ev {
+            NetEvent::Connected { seed, color, .. } => {
+                let again = s.problem.take().is_some();
+                s.color = color;
+                if seed != city.city.seed {
+                    for e in &parts {
+                        commands.entity(e).despawn();
+                    }
+                    city.city = City::generate(seed);
+                    spawn_city(&mut commands, &mut meshes, &city_mats, &city.city);
+                    trials.load(&city.city);
+                }
+                if !again {
+                    let sp = city.city.spawn(District::Starter);
+                    player.teleport(sp.pos, sp.yaw);
+                    s.feed.clear();
+                }
+                next.set(Screen::Playing);
+                let label = s.label.clone();
+                s.say(format!("Connected: {label}"), NOTICE);
+                s.say("T to chat, F1 for tools, Esc for the menu", Color::srgb(0.8, 0.85, 0.9));
+            }
+            NetEvent::Rejected(why) => {
+                s.problem = Some(why);
+                s.net = None;
+                s.remote_address = None;
+                break;
+            }
+            NetEvent::Lost => {
+                s.problem = Some("No answer from the server".into());
+                s.net = None;
+                s.retry = 2.0;
+                for (_, r) in s.remotes.drain() {
+                    for e in [r.root, r.ribbon, r.rope] {
+                        commands.entity(e).despawn();
+                    }
+                }
+                s.say("Connection lost - still running locally, retrying", NOTICE);
+                break;
+            }
+            NetEvent::Joined { id, name, color } => {
+                if id == me {
+                    continue;
+                }
+                let c = rig::accent(color);
+                s.feed.push(Line { text: format!("{name} joined"), color: Color::LinearRgba(c), age: 0.0 });
+                let root = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Solid(c));
+                commands.entity(root).insert(Visibility::Hidden);
+                let ribbon = commands
+                    .spawn((
+                        Mesh3d(meshes.add(empty_ribbon())),
+                        MeshMaterial3d(assets.ribbon.clone()),
+                        Transform::IDENTITY,
+                        Visibility::Hidden,
+                        NotShadowCaster,
+                        bevy::camera::visibility::NoCpuCulling,
+                    ))
+                    .id();
+                let rope = commands
+                    .spawn((
+                        Mesh3d(assets.rope_mesh.clone()),
+                        MeshMaterial3d(assets.rope.clone()),
+                        Transform::IDENTITY,
+                        Visibility::Hidden,
+                        NotShadowCaster,
+                    ))
+                    .id();
+                let r = Remote {
+                    name,
+                    color,
+                    track: Track::default(),
+                    shown: None,
+                    root,
+                    ribbon,
+                    rope,
+                    trail: VecDeque::new(),
+                    state: MoveState::Idle,
+                    since: 0.0,
+                };
+                if let Some(old) = s.remotes.insert(id, r) {
+                    for e in [old.root, old.ribbon, old.rope] {
+                        commands.entity(e).despawn();
+                    }
+                }
+            }
+            NetEvent::Left { id, name } => {
+                if let Some(r) = s.remotes.remove(&id) {
+                    for e in [r.root, r.ribbon, r.rope] {
+                        commands.entity(e).despawn();
+                    }
+                    s.feed.push(Line { text: format!("{name} left"), color: Color::srgb(0.65, 0.7, 0.75), age: 0.0 });
+                }
+            }
+            NetEvent::State { id, time, state } => {
+                if let Some(r) = s.remotes.get_mut(&id) {
+                    r.track.push(time, now, state);
+                }
+            }
+            NetEvent::Chat { from, name, text } => {
+                let c = if from == me { s.color } else { s.remotes.get(&from).map_or(9, |r| r.color) };
+                s.feed.push(Line { text: format!("{name}: {text}"), color: Color::LinearRgba(rig::accent(c)).mix(&Color::WHITE, 0.45), age: 0.0 });
+            }
+            NetEvent::Notice(t) => s.feed.push(Line { text: t, color: NOTICE, age: 0.0 }),
+            NetEvent::Board { course, top } => {
+                s.boards.insert(course, top);
+            }
+        }
+    }
+}
+
+/// Send our own state at 60 Hz.
+pub fn send(mut session: ResMut<Session>, player: Res<Player>, screen: Res<State<Screen>>, time: Res<Time>) {
+    session.send_timer += time.delta_secs();
+    if session.send_timer < 1.0 / 60.0 {
+        return;
+    }
+    session.send_timer = (session.send_timer - 1.0 / 60.0).min(1.0 / 60.0);
+    let state = (*screen.get() == Screen::Playing).then(|| player.net_state());
+    if let Some(net) = &mut session.net {
+        net.send(state);
+    }
+}
+
+/// Play back every remote player through their jitter buffer.
+pub fn present(
+    mut session: ResMut<Session>,
+    mut rigs: Query<(&mut Transform, &mut Visibility, &mut Drive), Without<MainCamera>>,
+    mut others: Query<(&mut Transform, &mut Visibility), (Without<Drive>, Without<MainCamera>)>,
+    ribbons: Query<&Mesh3d>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Query<&Transform, With<MainCamera>>,
+    time: Res<Time>,
+) {
+    let dt = time.delta_secs();
+    let eye = camera.single().map_or(Vec3::ZERO, |c| c.translation);
+    for r in session.remotes.values_mut() {
+        let last = r.shown;
+        r.shown = r.track.advance(dt as f64);
+        let Some(st) = r.shown else { continue };
+        if st.state != r.state {
+            r.state = st.state;
+            r.since = 0.0;
+        }
+        r.since += dt;
+        let warped = last.is_none_or(|l| l.warp != st.warp || l.pos.distance(st.pos) > 12.0);
+        if let Ok((mut tf, mut vis, mut drive)) = rigs.get_mut(r.root) {
+            tf.translation = st.pos;
+            *vis = Visibility::Inherited;
+            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since };
+        }
+        if let Ok((mut tf, mut vis)) = others.get_mut(r.rope) {
+            *vis = place_rope(&mut tf, st.pos + Vec3::Y * 1.75, st.hook);
+        }
+
+        // Speed ribbon at high combo.
+        if warped {
+            r.trail.clear();
+        }
+        let hot = st.tier >= 2 && st.vel.length() > 7.0;
+        if hot {
+            r.trail.push_front(st.pos + Vec3::Y * 1.05);
+        } else {
+            r.trail.pop_back();
+        }
+        r.trail.truncate(70);
+        if let Ok((_, mut vis)) = others.get_mut(r.ribbon) {
+            *vis = if r.trail.len() > 3 { Visibility::Inherited } else { Visibility::Hidden };
+        }
+        if r.trail.len() > 3
+            && let Ok(m) = ribbons.get(r.ribbon)
+            && let Some(mut mesh) = meshes.get_mut(&m.0)
+        {
+            let c = rig::accent(r.color);
+            fill_ribbon(&mut mesh, r.trail.make_contiguous(), eye, c, 0.10 + 0.05 * st.tier as f32);
+        }
+    }
+}
+
+/// Stretch a unit cylinder between a hand and a hook.
+pub fn place_rope(tf: &mut Transform, hand: Vec3, hook: Option<Vec3>) -> Visibility {
+    let Some(h) = hook else { return Visibility::Hidden };
+    let d = h - hand;
+    if d.length() < 0.05 {
+        return Visibility::Hidden;
+    }
+    tf.translation = (hand + h) * 0.5;
+    tf.rotation = Quat::from_rotation_arc(Vec3::Y, d.normalize());
+    tf.scale = Vec3::new(1.0, d.length(), 1.0);
+    Visibility::Inherited
+}
+
+pub fn empty_ribbon() -> Mesh {
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    fill_ribbon(&mut m, &[Vec3::ZERO; 4], Vec3::Y, LinearRgba::BLACK, 0.0);
+    m
+}
+
+/// Camera-facing strip along `points`, fading toward the tail.
+pub fn fill_ribbon(mesh: &mut Mesh, points: &[Vec3], eye: Vec3, c: LinearRgba, width: f32) {
+    let n = points.len();
+    let (mut pos, mut col, mut idx) = (Vec::with_capacity(n * 2), Vec::with_capacity(n * 2), Vec::with_capacity(n * 6));
+    for i in 0..n {
+        let along = points[(i + 1).min(n - 1)] - points[i.saturating_sub(1)];
+        let side = along.cross(eye - points[i]).normalize_or(Vec3::Y) * width * (1.0 - i as f32 / n as f32);
+        let k = (1.0 - i as f32 / n as f32).powi(2) * (i as f32 / 4.0).min(1.0) * 0.55;
+        for s in [side, -side] {
+            pos.push((points[i] + s).to_array());
+            col.push([c.red * k, c.green * k, c.blue * k, 1.0]);
+        }
+        if i + 1 < n {
+            let b = i as u32 * 2;
+            idx.extend([b, b + 1, b + 2, b + 1, b + 3, b + 2]);
+        }
+    }
+    let count = pos.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; count]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+    mesh.insert_indices(Indices::U32(idx));
+}
+
+/// Drop everyone when returning to the menu.
+pub fn leave(mut commands: Commands, mut session: ResMut<Session>) {
+    for (_, r) in session.remotes.drain() {
+        for e in [r.root, r.ribbon, r.rope] {
+            commands.entity(e).despawn();
+        }
+    }
+    session.remote_address = None;
+    session.close();
+}

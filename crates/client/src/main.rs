@@ -1,1 +1,139 @@
-fn main() {}
+//! Skyline: multiplayer rooftop parkour.
+
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
+
+mod args;
+mod audio;
+mod city_view;
+mod collision;
+mod debug;
+mod fx;
+mod hud;
+mod laps;
+mod menu;
+mod player;
+mod rig;
+mod session;
+mod sky;
+mod textures;
+mod trials;
+
+use args::{Launch, Settings};
+use avian3d::prelude::*;
+use bevy::camera::visibility::RenderLayers;
+use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
+use bevy::light::DirectionalLightShadowMap;
+use bevy::prelude::*;
+use bevy::window::{MonitorSelection, PresentMode, WindowMode, WindowResolution};
+use city_view::{CityMaterials, CityRes};
+use session::{Screen, Session};
+use shared::city::{City, District};
+
+/// Work that must see this tick's movement before the frame is drawn.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+enum Phase {
+    Input,
+    World,
+    Camera,
+    Show,
+    End,
+}
+
+fn main() {
+    let args = args::parse();
+    let settings = Settings::load();
+    let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
+    let spawn = city.spawn(District::Starter);
+
+    let window = Window {
+        title: "Skyline".into(),
+        mode: if args.windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
+        resolution: args.windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
+        present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
+        ..default()
+    };
+
+    let mut player = player::Player::new(spawn.pos, spawn.yaw);
+    player.gear = [shared::movement::Gear::None, shared::movement::Gear::Hook, shared::movement::Gear::MagGlove][settings.gear];
+
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+        .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
+        .add_plugins(PhysicsPlugins::default())
+        .add_plugins((audio::AudioFx, laps::LapsPlugin))
+        .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
+        .insert_resource(DirectionalLightShadowMap { size: 2048 })
+        .insert_resource(GlobalAmbientLight::NONE)
+        .insert_resource(CityRes { city })
+        .insert_resource(player)
+        .insert_resource(args)
+        .insert_resource(settings)
+        .init_state::<Screen>()
+        .init_resource::<Session>()
+        .init_resource::<player::Focus>()
+        .init_resource::<trials::Trials>()
+        .init_resource::<hud::Feed>()
+        .init_resource::<hud::ChatBox>()
+        .init_resource::<menu::Menu>()
+        .init_resource::<debug::Overlay>()
+        .init_resource::<debug::ShotIndex>()
+        .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
+        .add_systems(
+            Startup,
+            (
+                (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup, hud::setup),
+                (build_city, trials::setup, fx::setup, fx::rope, debug::setup, light_layers),
+                launch,
+            )
+                .chain(),
+        )
+        .add_systems(OnEnter(Screen::Menu), (session::leave, menu::enter_menu))
+        .add_systems(OnEnter(Screen::Playing), menu::enter_game)
+        .add_systems(
+            FixedUpdate,
+            (city_view::rest_physics, (player::simulate, trials::tick).chain().run_if(in_state(Screen::Playing))),
+        )
+        .add_systems(
+            Update,
+            (
+                (hud::scale, menu::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, sky::apply, sky::settle, menu::present_mode).chain().in_set(Phase::World),
+                (
+                    player::camera.run_if(in_state(Screen::Playing)),
+                    menu::backdrop.run_if(in_state(Screen::Menu)),
+                )
+                    .in_set(Phase::Camera),
+                (
+                    (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::arms).run_if(in_state(Screen::Playing)),
+                    rig::animate,
+                    city_view::lod,
+                    hud::visibility,
+                    (hud::update, hud::labels).run_if(in_state(Screen::Playing)),
+                    menu::build,
+                    audio::react,
+                    audio::loops,
+                )
+                    .in_set(Phase::Show),
+                player::clear_events.in_set(Phase::End),
+            ),
+        )
+        .run();
+}
+
+fn build_city(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<CityMaterials>, city: Res<CityRes>) {
+    city_view::spawn_city(&mut commands, &mut meshes, &mats, &city.city);
+}
+
+/// The sun also lights layer 1, where only the player's own body lives: it
+/// casts a shadow without ever blocking the camera.
+fn light_layers(mut commands: Commands, sun: Query<Entity, With<sky::Sun>>) {
+    for e in &sun {
+        commands.entity(e).insert(RenderLayers::from_layers(&[0, 1]));
+    }
+}
+
+fn launch(args: Res<args::Args>, settings: Res<Settings>, mut session: ResMut<Session>) {
+    if args.launch != Launch::Menu {
+        session.open(args.launch, &args, &settings);
+    }
+}

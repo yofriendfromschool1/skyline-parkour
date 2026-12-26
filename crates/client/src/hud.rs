@@ -1,0 +1,433 @@
+//! Heads-up display: speed, flow, stamina, move feed, trial clock, chat and
+//! labels floating over players and start gates.
+
+use crate::args::Args;
+use crate::city_view::CityRes;
+use crate::collision::AvianWorld;
+use crate::player::{Focus, MainCamera, Player};
+use crate::rig;
+use crate::session::{Screen, Session};
+use crate::trials::Trials;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::prelude::*;
+use bevy::text::{FontWeight, LineBreak};
+use shared::movement::*;
+use shared::protocol::{MAX_CHAT, format_ms};
+use shared::trials::GATE_LIFT;
+use shared::world::CollisionWorld;
+
+/// Fonts already on the player's machine; the built-in one is the last resort.
+pub fn font() -> FontSource {
+    FontSource::List(vec![
+        FontSource::Families("Bahnschrift, DIN Alternate, Roboto Condensed, Segoe UI, Helvetica Neue, Noto Sans, Arial".into()),
+        FontSource::default(),
+    ])
+}
+
+pub fn text(size: f32, weight: u16, color: Color) -> impl Bundle {
+    (
+        TextFont { font: font(), font_size: FontSize::Px(size), weight: FontWeight(weight), ..default() },
+        TextColor(color),
+        TextShadow { offset: Vec2::splat((size * 0.05).max(1.0)), color: Color::srgba(0.0, 0.02, 0.05, 0.75) },
+    )
+}
+
+pub const ORANGE: Color = Color::srgb(1.0, 0.45, 0.12);
+pub const CYAN: Color = Color::srgb(0.25, 0.90, 1.0);
+const PALE: Color = Color::srgb(0.94, 0.97, 1.0);
+const DIM: Color = Color::srgba(0.92, 0.96, 1.0, 0.92);
+const TRACK: Color = Color::srgba(0.02, 0.05, 0.09, 0.42);
+
+#[derive(Component)]
+pub struct HudRoot;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    Speed,
+    Tier,
+    FlowBar,
+    StaminaBar,
+    StaminaTrack,
+    HealthBar,
+    HealthTrack,
+    Feed,
+    Clock,
+    Delta,
+    Goal,
+    /// One line of chat, counted from the newest.
+    Chat(u8),
+    ChatInput,
+    Gear(u8),
+    Dot,
+    Hurt,
+    Hint,
+}
+
+/// Recent moves, newest last, with their age.
+#[derive(Resource, Default)]
+pub struct Feed(Vec<(Trick, f32)>);
+
+#[derive(Resource, Default)]
+pub struct ChatBox {
+    pub open: bool,
+    pub text: String,
+}
+
+/// Pool of labels pinned to world positions.
+#[derive(Component)]
+pub struct WorldLabel(usize);
+const LABELS: usize = 40;
+const CHAT_ROWS: u8 = 9;
+
+fn abs() -> Node {
+    Node { position_type: PositionType::Absolute, ..default() }
+}
+
+pub fn setup(mut commands: Commands) {
+    commands
+        .spawn((HudRoot, Node { width: percent(100), height: percent(100), ..abs() }, Visibility::Hidden, Pickable::IGNORE))
+        .with_children(|p| {
+            p.spawn((Item::Hurt, Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::NONE)));
+            for i in 0..LABELS {
+                p.spawn((WorldLabel(i), Node { ..abs() }, Text::default(), TextLayout::new(Justify::Center, LineBreak::NoWrap), text(17.0, 600, PALE), Visibility::Hidden));
+            }
+            // Crosshair.
+            p.spawn(Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..abs() })
+                .with_child((
+                    Item::Dot,
+                    Node { width: px(5), height: px(5), border_radius: BorderRadius::MAX, ..default() },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
+                ));
+            // Trial clock.
+            p.spawn(Node { width: percent(100), top: px(34), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
+                p.spawn((Item::Clock, Text::default(), text(54.0, 700, PALE)));
+                p.spawn((Item::Delta, Text::default(), text(27.0, 600, CYAN)));
+                p.spawn((Item::Goal, Text::default(), text(19.0, 500, DIM)));
+            });
+            // Move feed.
+            p.spawn(Node { width: percent(100), bottom: px(148), justify_content: JustifyContent::Center, ..abs() })
+                .with_child((Item::Feed, Text::default(), text(27.0, 700, PALE)))
+                ;
+            p.spawn(Node { width: percent(100), bottom: percent(30), justify_content: JustifyContent::Center, ..abs() })
+                .with_child((Item::Hint, Text::default(), text(22.0, 600, PALE)));
+            // Stamina and health, just under the action.
+            p.spawn(Node { width: percent(100), bottom: px(104), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(6), ..abs() })
+                .with_children(|p| {
+                    for (track, bar, color) in [
+                        (Item::HealthTrack, Item::HealthBar, Color::srgb(1.0, 0.24, 0.20)),
+                        (Item::StaminaTrack, Item::StaminaBar, CYAN),
+                    ] {
+                        p.spawn((track, Node { width: px(300), height: px(7), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
+                            .with_child((bar, Node { width: percent(100), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(color)));
+                    }
+                });
+            // Speed and flow.
+            p.spawn(Node { right: px(54), bottom: px(44), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
+                p.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(8), ..default() }).with_children(|p| {
+                    p.spawn((Item::Speed, Text::default(), text(84.0, 700, PALE)));
+                    p.spawn((Text::new("m/s"), text(25.0, 500, DIM)));
+                });
+                p.spawn((Item::Tier, Text::default(), text(25.0, 700, ORANGE)));
+                p.spawn((Node { width: px(270), height: px(9), margin: UiRect::top(px(6)), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
+                    .with_child((Item::FlowBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
+            });
+            // Gear hotbar.
+            p.spawn(Node { right: px(54), top: px(38), column_gap: px(8), ..abs() }).with_children(|p| {
+                for (i, name) in ["1  Free", "2  Swing Hook", "3  Mag-Glove"].into_iter().enumerate() {
+                    p.spawn((Item::Gear(i as u8), Node { padding: UiRect::axes(px(13), px(7)), border_radius: BorderRadius::all(px(5)), ..default() }, BackgroundColor(TRACK)))
+                        .with_child((Text::new(name), text(18.0, 600, PALE)));
+                }
+            });
+            // Chat.
+            p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, row_gap: px(4), ..abs() }).with_children(|p| {
+                for i in (0..CHAT_ROWS).rev() {
+                    p.spawn((Item::Chat(i), Text::default(), text(20.0, 500, PALE)));
+                }
+                p.spawn((
+                    Item::ChatInput,
+                    Node { padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(5)), ..default() },
+                    BackgroundColor(Color::srgba(0.02, 0.05, 0.09, 0.72)),
+                    Visibility::Hidden,
+                ))
+                .with_child((Text::default(), text(20.0, 500, PALE)));
+            });
+        });
+}
+
+/// Keep the layout the same size on every resolution.
+pub fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
+    if let Ok(w) = windows.single() {
+        let s = (w.height() / 1080.0).clamp(0.45, 3.0);
+        if (ui.0 - s).abs() > 0.005 {
+            ui.0 = s;
+        }
+    }
+}
+
+pub fn visibility(screen: Res<State<Screen>>, args: Res<Args>, mut q: Query<&mut Visibility, With<HudRoot>>) {
+    for mut v in &mut q {
+        *v = if *screen.get() == Screen::Playing && args.views.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
+    }
+}
+
+pub fn chat_input(mut chat: ResMut<ChatBox>, mut keys: MessageReader<KeyboardInput>, mut session: ResMut<Session>, focus: Res<Focus>) {
+    for k in keys.read() {
+        if k.state != ButtonState::Pressed {
+            continue;
+        }
+        if !chat.open {
+            if focus.game && !k.repeat && matches!(k.key_code, KeyCode::KeyT | KeyCode::Enter) {
+                chat.open = true;
+                chat.text.clear();
+            }
+            continue;
+        }
+        match &k.logical_key {
+            Key::Enter => {
+                if let Some(net) = &mut session.net {
+                    net.chat(&chat.text);
+                }
+                chat.open = false;
+            }
+            Key::Escape => chat.open = false,
+            Key::Backspace => {
+                chat.text.pop();
+            }
+            _ => {
+                if let Some(t) = &k.text
+                    && chat.text.chars().count() < MAX_CHAT
+                {
+                    chat.text.extend(t.chars().filter(|c| !c.is_control()));
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn update(
+    player: Res<Player>,
+    trials: Res<Trials>,
+    session: Res<Session>,
+    city: Res<CityRes>,
+    chat: Res<ChatBox>,
+    world: AvianWorld,
+    mut feed: ResMut<Feed>,
+    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&Children>), Without<ChildOfInput>>,
+    mut inner: Query<&mut Text, Without<Item>>,
+    time: Res<Time>,
+    mut shown: Local<f32>,
+) {
+    let dt = time.delta_secs();
+    let p = &player.sim;
+    for f in &mut feed.0 {
+        f.1 += dt;
+    }
+    for e in &player.events {
+        if let MoveEvent::Trick(t) = e {
+            feed.0.push((*t, 0.0));
+        }
+    }
+    if p.flow.chain == 0 && feed.0.last().is_some_and(|f| f.1 > 2.2) {
+        feed.0.clear();
+    }
+    let extra = feed.0.len().saturating_sub(5);
+    feed.0.drain(..extra);
+
+    // The number is smoothed a touch so it can be read at a glance.
+    *shown += (p.vel.length() - *shown) * (1.0 - (-14.0 * dt).exp());
+    let fade = |age: f32, hold: f32| (1.0 - (age - hold) / 0.8).clamp(0.0, 1.0);
+
+    for (item, text, node, bg, color, vis, kids) in &mut items {
+        let set = |t: Option<Mut<Text>>, s: String| {
+            if let Some(mut t) = t
+                && t.0 != s
+            {
+                t.0 = s;
+            }
+        };
+        let width = |n: Option<Mut<Node>>, k: f32| {
+            if let Some(mut n) = n {
+                n.width = percent(k.clamp(0.0, 1.0) * 100.0);
+            }
+        };
+        let show = |v: Option<Mut<Visibility>>, on: bool| {
+            if let Some(mut v) = v {
+                v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+            }
+        };
+        let paint = |c: Option<Mut<TextColor>>, k: Color| {
+            if let Some(mut c) = c {
+                c.set_if_neq(TextColor(k));
+            }
+        };
+        match item {
+            Item::Speed => {
+                set(text, format!("{:.1}", *shown));
+                let k = ((*shown - 9.0) / 11.0).clamp(0.0, 1.0);
+                paint(color, PALE.mix(&ORANGE, k));
+            }
+            Item::Tier => {
+                let f = &p.flow;
+                set(text, if f.tier > 0 { format!("FLOW x{}   {} moves", f.tier + 1, f.chain) } else if f.chain > 0 { format!("{} move{}", f.chain, if f.chain == 1 { "" } else { "s" }) } else { String::new() });
+            }
+            Item::FlowBar => {
+                width(node, p.flow.meter / 100.0);
+                if let Some(mut b) = bg {
+                    b.0 = ORANGE.mix(&CYAN, p.flow.tier as f32 / MAX_TIER as f32);
+                }
+            }
+            Item::StaminaBar => {
+                width(node, p.stamina);
+                if let Some(mut b) = bg {
+                    b.0 = if p.stamina < 0.22 { Color::srgb(1.0, 0.35, 0.2) } else { CYAN };
+                }
+            }
+            Item::StaminaTrack => show(vis, p.stamina < 0.995),
+            Item::HealthBar => width(node, p.health / 100.0),
+            Item::HealthTrack => show(vis, p.health < 99.5),
+            Item::Hurt => {
+                if let Some(mut b) = bg {
+                    let k = if p.state == MoveState::Dead { 0.55 } else { (1.0 - p.health / 100.0) * 0.28 };
+                    b.0 = Color::srgba(0.45, 0.0, 0.02, k);
+                }
+            }
+            Item::Feed => {
+                let s = feed.0.iter().map(|f| f.0.label()).collect::<Vec<_>>().join("  \u{2192}  ");
+                set(text, s);
+                let a = feed.0.last().map_or(0.0, |f| fade(f.1, 1.8));
+                paint(color, PALE.with_alpha(a));
+            }
+            Item::Hint => {
+                let s = match p.state {
+                    MoveState::Dead => "Too far without a roll or a mat".to_string(),
+                    MoveState::Stagger => "Press Ctrl just before landing to roll".to_string(),
+                    _ => String::new(),
+                };
+                set(text, s);
+            }
+            Item::Clock => {
+                let s = match (trials.time(), &trials.result) {
+                    (Some(t), _) => format_ms((t * 1000.0) as u32),
+                    (None, Some((r, age))) if *age < 7.0 => r.clone(),
+                    _ => String::new(),
+                };
+                set(text, s);
+            }
+            Item::Delta => {
+                let d = trials.delta.filter(|d| d.1 < 3.0 && trials.active.is_some());
+                set(text, d.map_or(String::new(), |d| format!("{}{:.2}", if d.0 < 0.0 { "-" } else { "+" }, d.0.abs())));
+                if let Some(d) = d {
+                    paint(color, if d.0 < 0.0 { Color::srgb(0.35, 1.0, 0.5) } else { Color::srgb(1.0, 0.45, 0.35) });
+                }
+            }
+            Item::Goal => {
+                let s = trials.active.map_or(String::new(), |c| {
+                    let course = &city.city.courses[c];
+                    let best = trials.best[c].ms;
+                    let best = if best > 0 { format!("   best {}", format_ms(best)) } else { String::new() };
+                    format!("{}   ring {}/{}{best}", course.name, trials.next_gate(), course.gates.len() - 1)
+                });
+                set(text, s);
+            }
+            Item::Gear(i) => {
+                if let Some(mut b) = bg {
+                    b.0 = if player.gear as u8 == *i { Color::srgba(0.95, 0.38, 0.08, 0.88) } else { TRACK };
+                }
+            }
+            Item::Dot => {
+                if let Some(mut b) = bg {
+                    let hook = player.gear == Gear::Hook && {
+                        let eye = p.pos + Vec3::Y * p.eye_height();
+                        world.cast_ray(eye, look_dir(player.yaw, player.pitch), player.tune.hook_range).is_some()
+                    };
+                    b.0 = if hook { CYAN } else { Color::srgba(1.0, 1.0, 1.0, 0.75) };
+                }
+            }
+            Item::Chat(i) => {
+                let line = session.feed.iter().rev().nth(*i as usize).filter(|l| chat.open || l.age < 10.0);
+                set(text, line.map_or(String::new(), |l| l.text.clone()));
+                if let Some(l) = line {
+                    paint(color, l.color.with_alpha(if chat.open { 1.0 } else { fade(l.age, 8.5) }));
+                }
+            }
+            Item::ChatInput => {
+                show(vis, chat.open);
+                if let Some(k) = kids
+                    && let Ok(mut t) = inner.get_mut(k[0])
+                {
+                    let s = format!("Say: {}_", chat.text);
+                    if t.0 != s {
+                        t.0 = s;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Never constructed: only keeps the two `Text` queries above disjoint.
+#[derive(Component)]
+pub struct ChildOfInput;
+
+/// Names over players, titles over start gates, distance to the next ring.
+#[allow(clippy::too_many_arguments)]
+pub fn labels(
+    session: Res<Session>,
+    trials: Res<Trials>,
+    city: Res<CityRes>,
+    player: Res<Player>,
+    camera: Query<(&Camera, &Transform), With<MainCamera>>,
+    ui: Res<UiScale>,
+    mut q: Query<(&WorldLabel, &mut Text, &mut Node, &mut TextColor, &mut Visibility, &ComputedNode)>,
+) {
+    let Ok((cam, tf)) = camera.single() else { return };
+    let eye = tf.translation;
+    let mut wanted: Vec<(Vec3, String, Color)> = Vec::new();
+    for r in session.remotes.values() {
+        let Some(s) = r.shown else { continue };
+        let at = s.pos + Vec3::Y * 2.25;
+        let d = at.distance(eye);
+        let far = if d > 25.0 { format!("{}\n{d:.0} m", r.name) } else { r.name.clone() };
+        wanted.push((at, far, Color::LinearRgba(rig::accent(r.color)).mix(&Color::WHITE, 0.5)));
+    }
+    match trials.active {
+        Some(c) => {
+            let g = &city.city.courses[c].gates;
+            if let Some(at) = g.get(trials.next_gate()) {
+                wanted.push((*at + Vec3::Y * (GATE_LIFT + 2.9), format!("{:.0} m", at.distance(player.sim.pos)), ORANGE));
+            }
+        }
+        None => {
+            for (i, c) in city.city.courses.iter().enumerate() {
+                let at = c.gates[0];
+                let d = at.distance(player.sim.pos);
+                let best = trials.best[i].ms;
+                let detail = if d < 60.0 {
+                    if best > 0 { format!("best {}", format_ms(best)) } else { c.blurb.to_string() }
+                } else {
+                    format!("{d:.0} m")
+                };
+                wanted.push((at + Vec3::Y * (GATE_LIFT + 3.1), format!("{}\n{detail}", c.name), Color::srgb(0.45, 1.0, 0.88)));
+            }
+        }
+    }
+    wanted.sort_by(|a, b| a.0.distance(eye).total_cmp(&b.0.distance(eye)));
+    let gt = GlobalTransform::from(*tf);
+    for (l, mut t, mut n, mut c, mut v, size) in &mut q {
+        let screen = wanted.get(l.0).and_then(|w| cam.world_to_viewport(&gt, w.0).ok().map(|p| (p, w)));
+        let Some((at, (_, s, color))) = screen else {
+            v.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        v.set_if_neq(Visibility::Inherited);
+        if t.0 != *s {
+            t.0 = s.clone();
+        }
+        c.set_if_neq(TextColor(*color));
+        let half = size.size * size.inverse_scale_factor * 0.5;
+        n.left = px(at.x / ui.0 - half.x);
+        n.top = px(at.y / ui.0 - half.y * 2.0);
+    }
+}
