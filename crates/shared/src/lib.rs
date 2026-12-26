@@ -2,8 +2,8 @@
 //! rules, the wire protocol and the time-trial courses. No Bevy in here, so all
 //! of it runs headless in `cargo test`.
 
-// pub mod bot;
-// pub mod city;
+pub mod bot;
+pub mod city;
 // pub mod interp;
 pub mod movement;
 // pub mod net;

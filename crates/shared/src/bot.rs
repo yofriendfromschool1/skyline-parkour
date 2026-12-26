@@ -1,0 +1,258 @@
+//! A simple runner that follows waypoints with the real controller. Tests use it
+//! to prove links and courses are possible; the client uses it for `--bot`.
+
+use crate::movement::{MoveInput, MoveState, PlayerSim, look_flat, yaw_of};
+use crate::world::CollisionWorld;
+use glam::{Vec2, Vec3};
+
+/// How to get *to* a waypoint from the previous one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leg {
+    Run,
+    /// Jump at the edge. Rolls on landing if the drop needs it.
+    Jump,
+    LongJump,
+    /// Jump at a wall, climb it and pull up.
+    Climb,
+    /// Jump straight for a platform edge above.
+    Ledge,
+    /// Alternate climb boosts between two walls.
+    Chimney,
+    /// Jump at the edge and run along the wall on the given side (+1 right).
+    Wallrun(f32),
+    /// Bounce along a canyon with walls on both sides; first wall as above.
+    Corridor(f32),
+    Zip,
+    Pad,
+    /// Touch down from a flight (pad or cable), no jump.
+    Land,
+    /// Slide under something on the way.
+    Slide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Waypoint {
+    pub pos: Vec3,
+    pub leg: Leg,
+}
+
+impl Waypoint {
+    pub fn new(pos: Vec3, leg: Leg) -> Self {
+        Self { pos, leg }
+    }
+}
+
+pub struct Bot {
+    pub path: Vec<Waypoint>,
+    pub next: usize,
+    /// Seconds spent on the current leg.
+    pub leg_t: f32,
+    from: Vec3,
+    yaw: f32,
+    tap: bool,
+    airborne: bool,
+    slide_t: f32,
+    kicked: bool,
+    /// Jump is being held since the last take-off.
+    held: bool,
+    backing: bool,
+}
+
+fn flat(v: Vec3) -> Vec3 {
+    Vec3::new(v.x, 0.0, v.z)
+}
+
+impl Bot {
+    pub fn new(path: Vec<Waypoint>, start: Vec3) -> Self {
+        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: false, held: false, backing: false }
+    }
+
+    pub fn done(&self) -> bool {
+        self.next >= self.path.len()
+    }
+
+    /// Input for this tick. Call once per simulation step.
+    pub fn think(&mut self, p: &PlayerSim, world: &impl CollisionWorld, dt: f32) -> MoveInput {
+        self.leg_t += dt;
+        self.arrive(p);
+        let Some(wp) = self.path.get(self.next).copied() else {
+            return MoveInput { yaw: self.yaw, ..Default::default() };
+        };
+        let to = flat(wp.pos - p.pos);
+        let dist = to.length();
+        let mut input = MoveInput { wish: Vec2::Y, ..Default::default() };
+        if dist > 0.3 {
+            self.yaw = yaw_of(to);
+        }
+        if !p.grounded {
+            self.airborne = true;
+        }
+
+        // Ease off before a sharp turn on a small roof.
+        if let Some(after) = self.path.get(self.next + 1)
+            && p.grounded
+            && wp.leg != Leg::Zip
+        {
+            // Platforms overhead are grabbed from a jog, not a sprint.
+            if after.leg == Leg::Ledge && after.pos.y > wp.pos.y + 1.5 && dist < 3.0 && p.speed() > 3.5 {
+                input.wish.y = 0.0;
+            }
+            let turn = to.normalize_or_zero().dot(flat(after.pos - wp.pos).normalize_or_zero());
+            if turn < 0.6 && dist < p.speed() * 0.45 {
+                input.wish.y = if p.speed() > 5.0 { 0.0 } else { 0.5 };
+            }
+        }
+
+        let ahead = look_flat(self.yaw);
+        let lead = 0.3 + p.speed() * 0.045;
+        let at_edge = p.grounded && world.cast_ray(p.pos + ahead * lead + Vec3::Y * 0.5, Vec3::NEG_Y, 1.5).is_none();
+        let mut jump = false;
+        match wp.leg {
+            Leg::Run | Leg::Pad | Leg::Land => {}
+            Leg::Jump => jump = at_edge || (!p.grounded && self.held),
+            Leg::LongJump => {
+                jump = at_edge || (!p.grounded && self.held);
+                input.crouch = at_edge;
+            }
+            Leg::Climb => jump = at_edge || (!p.grounded && self.held) || dist < 2.2,
+            Leg::Ledge => {
+                let rise = wp.pos.y - p.pos.y;
+                // Ran underneath the platform: back out for another go.
+                if p.grounded && rise > 1.2 {
+                    self.backing = if self.backing { dist < 3.5 } else { dist < 2.3 };
+                } else {
+                    self.backing = false;
+                }
+                if self.backing {
+                    let away = flat(self.from - wp.pos).normalize_or_zero();
+                    let floor = world.cast_ray(p.pos + away * 0.7 + Vec3::Y * 0.5, Vec3::NEG_Y, 1.0).is_some();
+                    self.backing = floor;
+                    if floor {
+                        self.yaw = yaw_of(away);
+                        input.wish.y = 0.6;
+                    }
+                }
+                // Wait until any old momentum has turned toward the platform.
+                let turned = p.vel.dot(ahead) > 0.5;
+                jump = !self.backing && rise > 0.5 && ((dist < 4.4 && turned) || !p.grounded);
+            }
+            Leg::Chimney if p.grounded => {
+                // Walk up to the pillar, then a fresh press starts the climb.
+                input.wish.y = if p.speed() > 5.0 { 0.0 } else { 1.0 };
+                let face = world.cast_ray(p.pos + Vec3::Y * 1.15, ahead, 0.75).is_some();
+                jump = face && !self.held;
+            }
+            Leg::Chimney => {
+                jump = true;
+                match p.wall_normal() {
+                    Some(n) if p.state == MoveState::WallClimb => {
+                        self.yaw = yaw_of(-n);
+                        // Nearly at the exit ledge: just finish the climb.
+                        let topping = wp.pos.y - p.pos.y < 3.4 && to.dot(-n) > 0.0;
+                        if p.state_t > 0.62 && !topping {
+                            self.yaw = yaw_of(n);
+                            // Release for one tick, then press: a clean boost.
+                            jump = self.tap;
+                            self.tap = !self.tap;
+                        }
+                    }
+                    _ if !p.grounded && wp.pos.y > p.pos.y + 0.2 => {
+                        // Keep flying at the opposite wall.
+                        let v = flat(p.vel);
+                        if v.length() > 1.0 {
+                            self.yaw = yaw_of(v);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Leg::Wallrun(side) => {
+                let line = flat(wp.pos - self.from).normalize_or_zero();
+                if p.state.is_wallrun() {
+                    self.yaw = yaw_of(line);
+                    let left = flat(wp.pos - p.pos).dot(line);
+                    jump = p.state_t < 0.1;
+                    // Kick only when the run alone will not make it; kicks throw wide.
+                    let low = p.pos.y < wp.pos.y + 0.9;
+                    if p.state_t > 0.3 && ((left < 6.0 && low) || (p.state_t > 1.45 && left > 3.0)) {
+                        jump = self.tap;
+                        self.tap = !self.tap;
+                    }
+                } else if p.grounded {
+                    self.yaw = yaw_of(to);
+                    jump = at_edge;
+                } else {
+                    self.yaw = yaw_of(line) - side * 0.18;
+                    jump = true;
+                    if p.flow.chain > 0 && p.wall_normal().is_none() && self.leg_t > 1.2 {
+                        self.yaw = yaw_of(to);
+                    }
+                }
+            }
+            Leg::Corridor(side) => {
+                let line = flat(wp.pos - self.from).normalize_or_zero();
+                let left = flat(wp.pos - p.pos).dot(line);
+                if p.state.is_wallrun() {
+                    self.yaw = yaw_of(line);
+                    jump = p.state_t < 0.1;
+                    if p.state_t > 0.3 && (p.state_t > 0.95 || left < 7.0) {
+                        jump = self.tap;
+                        self.tap = !self.tap;
+                    }
+                } else if p.grounded {
+                    self.yaw = yaw_of(line) - side * 0.12;
+                    jump = at_edge;
+                } else if self.airborne && p.vel.y > -11.0 && left > 7.0 {
+                    let lean = if self.kicked { 0.0 } else { side * 0.2 };
+                    self.yaw = yaw_of(line) - lean;
+                    jump = true;
+                }
+                self.kicked |= p.state.is_wallrun();
+            }
+            Leg::Zip => {
+                jump = p.grounded && dist < 2.6;
+            }
+            Leg::Slide => {
+                if self.slide_t <= 0.0 && dist < 5.5 && p.speed() > 6.0 {
+                    self.slide_t = 0.9;
+                }
+                self.slide_t -= dt;
+                input.crouch = self.slide_t > 0.0;
+            }
+        }
+        input.jump = jump;
+        self.held = jump;
+
+        // Time the roll: crouch goes down shortly before impact.
+        if !p.grounded && p.vel.y < -12.0 && !input.crouch {
+            let look = -p.vel.y * 0.13;
+            input.crouch = world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, look + 0.2).is_some();
+        }
+        input.yaw = self.yaw;
+        input
+    }
+
+    fn arrive(&mut self, p: &PlayerSim) {
+        let Some(wp) = self.path.get(self.next) else { return };
+        let d = wp.pos - p.pos;
+        let near = flat(d).length();
+        let line = flat(wp.pos - self.from).normalize_or_zero();
+        let passed = flat(d).dot(line) < 0.0 && near < 6.0;
+        let level = d.y.abs() < 0.8;
+        let reached = match wp.leg {
+            Leg::Zip => p.state == MoveState::Zipline,
+            Leg::Pad => p.vel.y > 9.0,
+            Leg::Run | Leg::Slide => (near < 0.9 || (passed && near < 2.5)) && d.y.abs() < 1.6,
+            Leg::Land => p.grounded && level && self.airborne && near < 14.0,
+            _ => p.grounded && level && self.airborne && (near < 1.6 || passed || near < 5.0),
+        };
+        if reached {
+            self.from = p.pos;
+            self.next += 1;
+            self.leg_t = 0.0;
+            self.airborne = false;
+            self.tap = false;
+            self.kicked = false;
+        }
+    }
+}

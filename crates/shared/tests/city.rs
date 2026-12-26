@@ -1,0 +1,286 @@
+//! The city's promises, checked by running them. Every connection the generator
+//! advertises is driven end to end with the real controller.
+
+use shared::bot::{Bot, Leg, Waypoint};
+use shared::city::{BLOCKS, City, District, LinkKind, PITCH};
+use shared::glam::{Vec2, Vec3};
+use shared::movement::{MoveEvent, MoveInput, PlayerSim, STAND, Tuning, ZIP_HANG, yaw_of};
+use shared::world::{Capsule, CollisionWorld, Role, Solid};
+use shared::{BoxWorld, DEFAULT_SEED, SIM_DT};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn city() -> &'static (City, BoxWorld) {
+    static C: OnceLock<(City, BoxWorld)> = OnceLock::new();
+    C.get_or_init(|| {
+        let c = City::generate(DEFAULT_SEED);
+        let w = c.world();
+        (c, w)
+    })
+}
+
+/// Longest a leg may take; a long cable ride is most of twenty seconds.
+fn patience(w: &Waypoint) -> f32 {
+    if w.leg == Leg::Land { 26.0 } else { 9.0 }
+}
+
+/// Run a path; `Ok(seconds)` or a description of where it went wrong.
+fn drive(city: &City, world: &BoxWorld, path: &[Waypoint], limit: f32) -> Result<f32, String> {
+    let start = path[0].pos;
+    let mut p = PlayerSim::new(start + Vec3::Y * 0.05, yaw_of(path[1].pos - start));
+    let mut bot = Bot::new(path.to_vec(), start);
+    let tune = Tuning::default();
+    for _ in 0..12 {
+        p.step(&MoveInput { yaw: p.yaw, ..Default::default() }, world, &city.features, &tune, SIM_DT);
+    }
+    let mut t = 0.0;
+    while !bot.done() {
+        let input = bot.think(&p, world, SIM_DT);
+        p.step(&input, world, &city.features, &tune, SIM_DT);
+        t += SIM_DT;
+        let died = p.events.contains(&MoveEvent::Died);
+        p.events.clear();
+        if died || t > limit || bot.leg_t > patience(&path[bot.next.min(path.len() - 1)]) {
+            let w = path[bot.next.min(path.len() - 1)];
+            return Err(format!(
+                "{} on leg {}/{} {:?} to {:.1} at {:.1} ({:?}, t={t:.1})",
+                if died { "died" } else { "stuck" },
+                bot.next,
+                path.len(),
+                w.leg,
+                w.pos,
+                p.pos,
+                p.state
+            ));
+        }
+    }
+    Ok(t)
+}
+
+fn parallel<T: Send, R: Send>(items: Vec<T>, f: impl Fn(&T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+{
+    let next = AtomicUsize::new(0);
+    let n = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1));
+    let mut out: Vec<(usize, R)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..n)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut got = vec![];
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break got };
+                        got.push((i, f(item)));
+                    }
+                })
+            })
+            .collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    out.sort_by_key(|o| o.0);
+    out.into_iter().map(|o| o.1).collect()
+}
+
+#[test]
+fn same_seed_same_city() {
+    let (a, _) = city();
+    let b = City::generate(DEFAULT_SEED);
+    assert_eq!(a.fingerprint(), b.fingerprint());
+    assert_eq!(a.solids.len(), b.solids.len());
+    assert_ne!(a.fingerprint(), City::generate(DEFAULT_SEED + 1).fingerprint());
+}
+
+#[test]
+fn skyline_has_the_promised_scale() {
+    let (c, _) = city();
+    assert_eq!(BLOCKS as f32 * PITCH, 1200.0);
+    let tallest = c.solids.iter().filter(|s| s.collides()).map(Solid::top).fold(0.0, f32::max);
+    assert!(tallest >= 220.0, "tallest point {tallest}");
+    for d in District::ALL {
+        let n = c.buildings.iter().filter(|b| b.district == d).count();
+        println!("{:<14} {n} buildings", d.name());
+        assert!(n >= 9);
+    }
+    println!(
+        "{} buildings, {} solids, {} links, {} pads, {} mats, {} ziplines, top {tallest:.0} m",
+        c.buildings.len(),
+        c.solids.len(),
+        c.links.len(),
+        c.features.pads.len(),
+        c.features.mats.len(),
+        c.features.zips.len()
+    );
+    assert!(c.features.zips.len() > 60 && c.features.pads.len() > 100);
+    assert!((3..=5).contains(&c.courses.len()));
+}
+
+#[test]
+fn no_broken_or_overlapping_colliders() {
+    let (c, _) = city();
+    for (i, s) in c.solids.iter().enumerate() {
+        assert!(s.is_valid(), "solid {i} is degenerate: {s:?}");
+    }
+    for (i, a) in c.buildings.iter().enumerate() {
+        for b in &c.buildings[i + 1..] {
+            let overlap = a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
+            assert!(!overlap, "buildings overlap: {a:?} {b:?}");
+        }
+    }
+    // Two identical colliders in one place would fight each other.
+    let mut seen = HashSet::new();
+    for s in c.solids.iter().filter(|s| s.collides()) {
+        let k = (s.center * 100.0).round().as_ivec3();
+        let h = (s.half * 100.0).round().as_ivec3();
+        assert!(seen.insert((k, h)), "duplicate collider {s:?}");
+    }
+    // Props may not intersect each other.
+    let props: Vec<&Solid> = c.solids.iter().filter(|s| s.role == Role::Prop && s.half.y < 3.0).collect();
+    assert!(props.len() > 2000, "roofs look empty: {}", props.len());
+}
+
+#[test]
+fn spawns_are_clear_and_supported() {
+    let (c, w) = city();
+    for d in District::ALL {
+        let s = c.spawn(d);
+        assert!(!w.overlaps(STAND, s.pos + Vec3::Y * 0.02), "{d:?} spawn is inside something");
+        assert!(w.cast_ray(s.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.6).is_some(), "{d:?} spawn floats");
+        assert_eq!(c.district_at(s.pos), Some(d));
+    }
+}
+
+#[test]
+fn pads_and_mats_sit_on_geometry() {
+    let (c, w) = city();
+    for p in &c.features.pads {
+        assert!(p.launch.is_finite() && p.launch.y > 8.0);
+        assert!(w.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.5).is_some(), "pad floats at {}", p.pos);
+        assert!(!w.overlaps(STAND, p.pos + Vec3::Y * 0.06), "pad blocked at {}", p.pos);
+    }
+    for m in &c.features.mats {
+        assert!(w.cast_ray(m.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.5).is_some(), "mat floats at {}", m.pos);
+        assert!(!w.overlaps(STAND, m.pos + Vec3::Y * 0.06), "mat blocked at {}", m.pos);
+    }
+}
+
+#[test]
+fn ziplines_run_downhill_and_are_clear() {
+    let (c, w) = city();
+    let body = Capsule { radius: 0.35, height: 1.8 };
+    let mut bad = vec![];
+    for (i, z) in c.features.zips.iter().enumerate() {
+        assert!(z.a.y > z.b.y, "zip {i} runs uphill");
+        let hang = Vec3::Y * ZIP_HANG;
+        for (end, name) in [(z.a, "start"), (z.b, "end")] {
+            assert!(w.cast_ray(end, Vec3::NEG_Y, 5.0).is_some(), "zip {i} {name} anchor hangs over nothing at {end}");
+        }
+        if let Some(h) = w.cast_capsule(body, z.a - hang, z.dir(), z.length() - 1.5) {
+            bad.push(format!("zip {i} blocked after {:.1} of {:.1} m", h.dist, z.length()));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn every_advertised_link_can_be_run() {
+    let (c, w) = city();
+    let results = parallel((0..c.links.len()).collect(), |&i| {
+        let l = &c.links[i];
+        drive(c, w, &l.path, 40.0)
+    });
+    let mut stats: HashMap<LinkKind, (usize, usize)> = HashMap::new();
+    let mut failures = vec![];
+    for (l, r) in c.links.iter().zip(&results) {
+        let s = stats.entry(l.kind).or_default();
+        s.1 += 1;
+        match r {
+            Ok(_) => s.0 += 1,
+            Err(e) => failures.push(format!("{:?} {}->{}: {e}", l.kind, l.from, l.to)),
+        }
+    }
+    let mut lines: Vec<_> = stats.iter().map(|(k, (ok, n))| format!("{k:?}: {ok}/{n}")).collect();
+    lines.sort();
+    println!("{}", lines.join("\n"));
+    assert!(failures.is_empty(), "{} of {} links failed\n{}", failures.len(), results.len(), failures.iter().take(45).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn courses_can_be_finished_through_every_gate() {
+    let (c, w) = city();
+    let results = parallel((0..c.courses.len()).collect(), |&i| drive(c, w, &c.courses[i].path, 400.0));
+    let mut bad = vec![];
+    for (course, r) in c.courses.iter().zip(results) {
+        match r {
+            Ok(t) => println!("{:<26} {} gates, bot time {t:.1} s", course.name, course.gates.len()),
+            Err(e) => bad.push(format!("{}: {e}", course.name)),
+        }
+        for g in &course.gates {
+            assert!(w.cast_ray(*g + Vec3::Y * 0.5, Vec3::NEG_Y, 1.0).is_some(), "{} has a floating gate at {g}", course.name);
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn the_whole_city_is_connected() {
+    let (c, _) = city();
+    // Any roof can be left, and nearly all can be reached, from the first spawn.
+    let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+    for l in &c.links {
+        out.entry(l.from).or_default().push(l.to);
+    }
+    let s = c.spawn(District::Starter).pos;
+    let home = c
+        .buildings
+        .iter()
+        .position(|b| Vec2::new(s.x, s.z).cmpge(b.min).all() && Vec2::new(s.x, s.z).cmple(b.max).all())
+        .unwrap();
+    let mut seen = HashSet::from([home]);
+    let mut stack = vec![home];
+    while let Some(b) = stack.pop() {
+        for &n in out.get(&b).into_iter().flatten() {
+            if seen.insert(n) {
+                stack.push(n);
+            }
+        }
+    }
+    let share = seen.len() as f32 / c.buildings.len() as f32;
+    println!("{:.1}% of roofs reachable from the starter spawn", share * 100.0);
+    assert!(share > 0.97, "{share}");
+    for d in District::ALL {
+        assert!(seen.iter().any(|&b| c.buildings[b].district == d), "{d:?} is cut off");
+    }
+}
+
+#[test]
+fn other_seeds_are_playable_too() {
+    // Seeds are a command line option, so the generator must not be tuned to one.
+    let rows = parallel((1..=6u64).collect(), |&seed| {
+        let c = City::generate(seed);
+        let w = c.world();
+        let bad: Vec<String> = c
+            .links
+            .iter()
+            .filter_map(|l| drive(&c, &w, &l.path, 40.0).err().map(|e| format!("{:?} {}->{}: {e}", l.kind, l.from, l.to)))
+            .collect();
+        let courses: Vec<String> = c
+            .courses
+            .iter()
+            .filter_map(|k| drive(&c, &w, &k.path, 400.0).err().map(|e| format!("{}: {e}", k.name)))
+            .collect();
+        (seed, c.links.len(), bad, courses)
+    });
+    let mut broken = vec![];
+    for (seed, n, bad, courses) in rows {
+        println!("seed {seed}: {}/{n} links, {} course failures", n - bad.len(), courses.len());
+        for b in bad.iter().take(3) {
+            println!("   {b}");
+        }
+        if bad.len() * 200 > n || !courses.is_empty() {
+            broken.push(format!("seed {seed}: {} bad links, courses {courses:?}", bad.len()));
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}

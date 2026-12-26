@@ -711,7 +711,22 @@ impl PlayerSim {
     fn probe_ledge(&self, world: &impl CollisionWorld, dir: Vec3, reach: f32, max_h: f32) -> Option<Ledge> {
         // Start with a small upward offset so kerbs do not register as walls.
         let feet = self.pos + Vec3::Y * 0.12;
-        let hit = world.cast_capsule(Capsule { height: 1.0, ..self.cap }, feet, dir, reach)?;
+        // A tall probe finds thin platforms overhead; if what it finds cannot be
+        // climbed (a lintel, say) look again at body height only.
+        let tall = (max_h > 1.5).then(|| self.probe_ledge_with(world, feet, dir, reach, max_h, max_h - 0.1));
+        tall.flatten().or_else(|| self.probe_ledge_with(world, feet, dir, reach, max_h, 1.0))
+    }
+
+    fn probe_ledge_with(
+        &self,
+        world: &impl CollisionWorld,
+        feet: Vec3,
+        dir: Vec3,
+        reach: f32,
+        max_h: f32,
+        probe_h: f32,
+    ) -> Option<Ledge> {
+        let hit = world.cast_capsule(Capsule { height: probe_h, ..self.cap }, feet, dir, reach)?;
         let normal = flat(hit.normal).try_normalize()?;
         if hit.normal.y.abs() > 0.4 || normal.dot(dir) > -0.45 {
             return None;
@@ -751,13 +766,17 @@ impl PlayerSim {
         let entry = self.speed();
         let into = -l.normal;
         let height = l.top - self.pos.y;
-        let up = Vec3::new(self.pos.x, l.top + 0.05, self.pos.z);
+        // Hold the body just off the face so rising along it is a clean motion.
+        let base = self.pos + Vec3::Y * 0.02 + l.normal * (0.05 - l.gap).max(0.0);
+        let up = Vec3::new(base.x, l.top + 0.05, base.z);
         // Travel along the player's own heading so vaults never yank the aim.
         let heading = flat(self.vel).try_normalize().filter(|h| h.dot(into) > 0.5).unwrap_or(into);
         let across = (l.gap + self.cap.radius * 2.0 + l.thin.unwrap_or(0.15)) / heading.dot(into).max(0.5);
         let over = up + heading * across;
-        if world.overlaps(LOW, over)
-            || sweep(world, LOW, &mut { self.pos }, Vec3::Y, (height + 0.05).max(0.01)).is_some()
+        // The world is static, so checking both legs once is enough: after this
+        // the motion cannot be interrupted halfway up a wall.
+        if world.cast_capsule(LOW, base, Vec3::Y, (height + 0.05).max(0.01)).is_some()
+            || world.cast_capsule(LOW, up, heading, across).is_some()
         {
             return false;
         }
@@ -788,19 +807,7 @@ impl PlayerSim {
             let len = to.length();
             let step = (path.speed[path.next] * budget).min(len);
             if len > 1e-4 {
-                let dir = to / len;
-                match sweep(world, self.cap, &mut self.pos, dir, step) {
-                    // Something is in the way after all: let go, keep physics honest.
-                    Some(h) if h.dist < step * 0.5 && h.normal.dot(dir) < -0.3 => {
-                        self.pos += dir * h.dist;
-                        self.path = None;
-                        self.vel = Vec3::Y * 1.0;
-                        self.enter(MoveState::Air);
-                        return;
-                    }
-                    Some(h) => self.pos += dir * h.dist,
-                    None => self.pos += dir * step,
-                }
+                self.pos += to / len * step;
             }
             if len - step < 1e-3 {
                 path.next += 1;
@@ -1437,11 +1444,16 @@ impl PlayerSim {
             if world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 0.9).is_some() && self.vel.y < 2.0 {
                 continue;
             }
+            // Something solid just ahead is a ledge or a dead end, not a run.
+            let ahead = along.normalize();
+            if world.cast_capsule(self.cap, self.pos + Vec3::Y * 0.1 + wall.normal * 0.05, ahead, 2.2).is_some() {
+                continue;
+            }
             self.wall = Some(wall);
             self.spent_run = Some(wall);
             self.spent_climb = None;
-            let s = speed.max(tune.wallrun_min);
-            self.vel = along.normalize() * s + Vec3::Y * self.vel.y.clamp(2.8, 4.4);
+            let s = speed.max(tune.wallrun_min - 1.6);
+            self.vel = ahead * s + Vec3::Y * self.vel.y.clamp(2.8, 4.4);
             self.since_jump_press = LONG_AGO;
             self.enter(state);
             self.trick(Trick::Wallrun);
@@ -1464,6 +1476,16 @@ impl PlayerSim {
         let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
         let speed = along.length();
         let along = along.normalize_or_zero();
+        // A ledge at the end of the run is a grab, not a crash.
+        if wish.dot(along) > 0.3
+            && let Some(l) = self.probe_ledge(world, along, 0.4, 2.3)
+            && l.top - self.pos.y > 0.3
+            && self.start_path(world, l, None, 6.0)
+        {
+            self.wall = None;
+            self.trick(Trick::Ledge);
+            return;
+        }
         // Ease up to wallrun speed; faster entries bleed only slightly.
         let speed = if speed < tune.wallrun_min { speed + 8.0 * dt } else { speed - 0.5 * dt };
         let vy = self.vel.y - tune.wallrun_gravity * dt;
@@ -1570,6 +1592,8 @@ impl PlayerSim {
         let dir = z.dir() * ride.sign;
         ride.speed += (7.0 - dir.y * 14.0) * dt;
         ride.speed = ride.speed.min(tune.zip_speed.max(ride.speed - 6.0 * dt));
+        // Brake into the end post so the landing stays on the roof.
+        ride.speed = ride.speed.min(11.0 + (z.length() - ride.t).max(0.0) * 0.8);
         ride.t += ride.speed * ride.sign * dt;
         let target = z.a + z.dir() * ride.t - Vec3::Y * ZIP_HANG;
         // Ease onto the cable instead of snapping.
@@ -1595,7 +1619,7 @@ impl PlayerSim {
         if hop || done {
             self.zip = None;
             self.since_zip = 0.0;
-            self.vel = flat(dir * ride.speed) * if hop { 1.0 } else { 0.72 } + Vec3::Y * if hop { 7.2 } else { 3.4 };
+            self.vel = flat(dir * ride.speed) * if hop { 1.0 } else { 0.85 } + Vec3::Y * if hop { 7.2 } else { 3.4 };
             self.leave_ground();
         }
     }
