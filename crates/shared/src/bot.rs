@@ -75,6 +75,22 @@ impl Bot {
     pub fn think(&mut self, p: &PlayerSim, world: &impl CollisionWorld, dt: f32) -> MoveInput {
         self.leg_t += dt;
         self.arrive(p);
+        // Missed a step up: go back to whichever waypoint this floor belongs to.
+        if p.grounded
+            && self.airborne
+            && self.leg_t > 0.6
+            && self.path.get(self.next).is_some_and(|w| w.pos.y - p.pos.y > 3.5 && matches!(w.leg, Leg::Ledge | Leg::Chimney))
+            && let Some(back) = (0..self.next).rev().take(12).find(|&i| {
+                let d = self.path[i].pos - p.pos;
+                d.y.abs() < 0.7 && flat(d).length() < 5.0
+            })
+        {
+            self.next = back;
+            self.from = p.pos;
+            self.leg_t = 0.0;
+            self.airborne = false;
+            self.backing = false;
+        }
         let Some(wp) = self.path.get(self.next).copied() else {
             return MoveInput { yaw: self.yaw, ..Default::default() };
         };
@@ -194,7 +210,8 @@ impl Bot {
                     let left = flat(wp.pos - p.pos).dot(line);
                     jump = p.state_t < 0.1;
                     // Kick only when the run alone will not make it; kicks throw wide.
-                    let low = p.pos.y < wp.pos.y + 0.9;
+                    let time = (left - 1.5).max(0.0) / p.speed().max(5.0);
+                    let low = p.pos.y + p.vel.y * time - 2.1 * time * time < wp.pos.y - 0.25;
                     if p.state_t > 0.3 && ((left < 6.0 && low) || (p.state_t > 1.45 && left > 3.0)) {
                         jump = self.tap;
                         self.tap = !self.tap;

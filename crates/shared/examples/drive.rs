@@ -19,7 +19,8 @@ fn main() {
     for w in &path {
         println!("wp {:?} {:.2}", w.leg, w.pos);
     }
-    let mut p = PlayerSim::new(path[0].pos + Vec3::Y * 0.05, yaw_of(path[1].pos - path[0].pos));
+    let nudge = std::env::var("NUDGE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let mut p = PlayerSim::new(path[0].pos + Vec3::new(nudge, 0.05, 0.0), yaw_of(path[1].pos - path[0].pos));
     let mut bot = Bot::new(path, p.pos);
     let (mut last, mut t, tune) = (MoveState::Dead, 0.0, Tuning::default());
     let every = std::env::var("EVERY").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(24);

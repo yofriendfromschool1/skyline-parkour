@@ -7,6 +7,7 @@ use crate::city_view::CityRes;
 use crate::hud::{ChatBox, HudRoot, Tips, text};
 use crate::menu::{Menu, Page};
 use crate::player::{Focus, Player};
+use crate::profile::Profile;
 use crate::session::{Screen, Session};
 use crate::settings::Settings;
 use crate::trials::{self, Trials};
@@ -15,6 +16,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use shared::bot::Bot;
 use shared::city::District;
+use shared::loadout::{BackGear, Glove, LeftGear, Loadout};
 use shared::movement::Tuning;
 
 #[derive(Resource, Default)]
@@ -80,6 +82,7 @@ pub fn overlay(
     focus: Res<Focus>,
     mut player: ResMut<Player>,
     mut trials: ResMut<Trials>,
+    mut profile: ResMut<Profile>,
     session: Res<Session>,
     city: Res<CityRes>,
     diag: Res<DiagnosticsStore>,
@@ -111,7 +114,7 @@ pub fn overlay(
                 })
                 .unwrap_or(0)
         });
-        trials::go(&mut player, &mut trials, &city.city, c);
+        trials::go(&mut player, &mut trials, &mut profile, &city.city, c);
     }
     for mut v in &mut panel {
         v.set_if_neq(if o.open { Visibility::Inherited } else { Visibility::Hidden });
@@ -223,6 +226,7 @@ pub fn automate(
     mut shot: ResMut<ShotIndex>,
     mut laps: ResMut<crate::laps::Laps>,
     (mut tools, mut menu, mut keys, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<ButtonInput<KeyCode>>, ResMut<Focus>, ResMut<Tips>),
+    mut profile: ResMut<Profile>,
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
@@ -234,8 +238,19 @@ pub fn automate(
     *clock += time.delta_secs().min(0.1);
     if *stage == 0 && *clock > 0.6 {
         *stage = 1;
-        if args.follow > 0 {
+        if args.follow > 0 || args.ui.is_some() {
             tips.silence();
+        }
+        if !args.gear.is_empty() {
+            let g = |i: usize| args.gear.get(i).copied().unwrap_or(0);
+            profile.data.sandbox = true;
+            profile.data.loadout = Loadout {
+                glove: Glove::from_index(g(0)),
+                left: LeftGear::from_index(g(1)),
+                back: BackGear::from_index(g(2)),
+                glove_skin: g(3) as u8,
+                left_skin: g(4) as u8,
+            };
         }
         if let Some(b) = args.bot {
             let c = &city.city.courses[b];
@@ -248,21 +263,16 @@ pub fn automate(
             Some("pause") => menu.open(Page::Pause),
             Some("courses") => menu.open(Page::Courses),
             Some("settings") => menu.open(Page::Settings),
+            Some("loadout") => menu.open(Page::Loadout),
             Some("binds") => menu.open(Page::Keybinds),
             Some("graphics") => menu.open(Page::Graphics),
-            Some("swing") => {
-                let s = city.city.spawn(District::Spire);
-                player.teleport(s.pos, s.yaw + 0.5);
-                player.gear = shared::movement::Gear::Hook;
-            }
             _ => {}
         }
     }
-    if args.ui.as_deref() == Some("swing") && *stage >= 1 {
-        // Hold the hook button and look up at the tower.
-        focus.game = true;
-        player.pitch = 0.55;
-        keys.press(KeyCode::KeyE);
+    if *stage >= 1
+        && let Some(scene) = args.ui.as_deref()
+    {
+        play_scene(scene, *clock - 0.6, &mut player, &mut keys, &mut focus);
     }
     if let Some(path) = &args.shot {
         // One picture per view, or a single one of whatever is on screen.
@@ -308,5 +318,38 @@ pub fn automate(
             println!("ms per frame, mean/worst: {}", laps.report());
             exit.write(AppExit::Success);
         }
+    }
+}
+
+/// Short looping situations for pictures of the hands and gear. All of them
+/// start in Wallrun Alley, which every city has.
+fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<KeyCode>, focus: &mut Focus) {
+    use std::f32::consts::FRAC_PI_2;
+    const LOOP: f32 = 1.6;
+    // Start, velocity, yaw off the alley's direction, pitch, held keys with times.
+    type Held = &'static [(KeyCode, f32, f32)];
+    let (at, vel, yaw, pitch, held): (Vec3, Vec3, f32, f32, Held) = match scene {
+        "wallrun" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.0, 3.0, 0.0), -0.12, -0.04, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::Space, 0.0, 0.3)]),
+        "bounce" => (Vec3::new(152.0, 67.6, -298.0), Vec3::new(9.0, 1.0, 0.0), 0.35, 0.0, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::KeyE, 0.10, 0.2)]),
+        "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(KeyCode::ControlLeft, 0.0, 0.25), (KeyCode::KeyE, 0.05, 99.0)]),
+        "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(KeyCode::KeyW, 0.0, 99.0), (KeyCode::KeyQ, 0.1, 0.2)]),
+        "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(KeyCode::KeyE, 0.1, 1.2)]),
+        "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::ControlLeft, 0.0, 9.0)]),
+        "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.0, &[]),
+        "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
+        _ => return,
+    };
+    focus.game = true;
+    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand");
+    let k = if looping { t.rem_euclid(LOOP) } else { t };
+    let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
+    if (looping && last > k) || (!looping && last < 0.0) {
+        player.teleport(at, -FRAC_PI_2);
+        player.sim.vel = vel;
+    }
+    player.yaw = -FRAC_PI_2 + yaw;
+    player.pitch = pitch;
+    for (key, from, to) in held {
+        if (*from..*to).contains(&k) { keys.press(*key) } else { keys.release(*key) }
     }
 }

@@ -3,12 +3,13 @@
 use crate::args::save_dir;
 use crate::city_view::CityRes;
 use crate::player::Player;
+use crate::profile::Profile;
 use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
 use crate::session::{NOTICE, Session};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use shared::city::City;
-use shared::movement::{Gear, Tuning, yaw_of};
+use shared::movement::{Tuning, yaw_of};
 use shared::protocol::format_ms;
 use shared::trials::*;
 use std::path::PathBuf;
@@ -31,6 +32,8 @@ pub struct Trials {
     pub delta: Option<(f32, f32)>,
     pub result: Option<(String, f32)>,
     pub cues: Vec<Cue>,
+    /// Fair finishes waiting to be paid out: course, personal best?
+    pub finished: Vec<(usize, bool)>,
     /// The built-in runner or changed tuning had a hand in this run.
     assisted: bool,
     dirty: bool,
@@ -151,7 +154,7 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
     }
     // Times are only comparable without gear: rings ignore a geared-up player,
     // and equipping something mid-run ends it.
-    if player.gear != Gear::None {
+    if !player.loadout.trial_legal() {
         if t.active.is_some() {
             session.say("Trial stopped: gear is not allowed in time trials", NOTICE);
             t.cancel();
@@ -203,6 +206,9 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
                         warn!("record not saved: {e}");
                     }
                 }
+                if counts {
+                    t.finished.push((c, best));
+                }
                 if !counts {
                     session.say("Practice run: not saved (runner or changed tuning)", NOTICE);
                 } else if let Some(net) = &mut session.net {
@@ -232,10 +238,15 @@ pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<Ci
 }
 
 /// Go to a course's start line.
-pub fn go(player: &mut Player, trials: &mut Trials, city: &City, course: usize) {
+pub fn go(player: &mut Player, trials: &mut Trials, profile: &mut Profile, city: &City, course: usize) {
     let c = &city.courses[course];
     trials.cancel();
-    player.gear = Gear::None;
+    // Rings only count without active gear, so put it away.
+    if !profile.data.loadout.trial_legal() {
+        profile.data.loadout.left = default();
+        profile.data.loadout.back = default();
+        profile.touch();
+    }
     player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
 }
 

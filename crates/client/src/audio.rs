@@ -71,6 +71,10 @@ pub enum Sfx {
     Kick,
     Grab,
     Hook,
+    /// Coil discharge.
+    Mag,
+    /// Canopy snapping open.
+    Wing,
     Miss,
     Zip,
     Ring,
@@ -199,6 +203,19 @@ fn synth(s: Sfx) -> Pcm {
             let zing = tone(t, 1500.0 - 1700.0 * t) * 0.22 + tone(t, 2260.0 - 2400.0 * t) * 0.12;
             zing * env(t, 0.003, 0.11) + h.next(5000.0) * env(t, 0.002, 0.05) * 0.4
         }),
+        Sfx::Mag => {
+            let mut p = 0.0;
+            render(0.6, move |t| {
+                p += (95.0 + 900.0 * (-t * 26.0).exp()) / RATE as f32;
+                // Buzzing discharge over a low thump.
+                let buzz = ((p * TAU * 3.0).sin() * 3.0).tanh() * env(t, 0.001, 0.06) * 0.5;
+                let crackle = h.next(7000.0) * env(t, 0.001, 0.09) * (0.5 + 0.5 * tone(t, 73.0)).powi(3) * 1.1;
+                (p * TAU).sin() * env(t, 0.002, 0.12) * 0.9 + buzz + crackle
+            })
+        }
+        Sfx::Wing => render(0.5, move |t| {
+            h.next(900.0 + 2500.0 * env(t, 0.03, 0.08)) * env(t, 0.012, 0.11) * 1.2 + tone(t, 70.0) * env(t, 0.004, 0.06) * 0.6
+        }),
         Sfx::Miss => render(0.14, move |t| tone(t, 240.0 - 500.0 * t) * env(t, 0.003, 0.04) * 0.4),
         Sfx::Zip => render(0.22, move |t| (tone(t, 880.0) * 0.25 + tone(t, 1333.0) * 0.2 + h.next(4200.0) * 0.4) * env(t, 0.002, 0.05)),
         Sfx::Ring => render(0.7, move |t| {
@@ -236,7 +253,7 @@ impl Plugin for AudioFx {
 fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
     use Sfx::*;
     let all = [
-        Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Miss, Zip, Ring, Start, Finish, Respawn, Click,
+        Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start, Finish, Respawn, Click,
     ];
     commands.insert_resource(Sounds(all.into_iter().map(|s| (s, pcm.add(synth(s)))).collect()));
     let loops = [
@@ -279,6 +296,9 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::MatLanding => out(Sfx::Slam, 0.55, 1.35),
             MoveEvent::Died => out(Sfx::Slam, 1.0, 0.75),
             MoveEvent::Respawned => out(Sfx::Respawn, 0.7, 1.0),
+            MoveEvent::Spark(_) => {}
+            MoveEvent::GearDenied => out(Sfx::Miss, 0.5, 0.85),
+            MoveEvent::Overdrive => out(Sfx::Pad, 0.6, 1.4),
             MoveEvent::HookFired(_) => out(Sfx::Hook, 0.7, vary),
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
@@ -308,7 +328,17 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::Roll => out(Sfx::Roll, 0.85, vary),
                 Trick::Springboard => out(Sfx::Pad, 0.75, 1.0),
                 Trick::Zipline => out(Sfx::Zip, 0.7, 1.0),
-                Trick::Swing => {}
+                Trick::MagBounce | Trick::MagBoost | Trick::MagJump => out(Sfx::Mag, 0.8, vary),
+                Trick::MagDash | Trick::MagVaultDash => {
+                    out(Sfx::Mag, 0.7, 1.25);
+                    out(Sfx::Dash, 0.7, 1.05);
+                }
+                Trick::GrappleDash | Trick::GrappleWallDash | Trick::Downshift => out(Sfx::Dash, 0.8, 0.9),
+                Trick::GrappleHigh | Trick::StimHop => out(Sfx::Boost, 0.8, 1.15),
+                Trick::RailHang | Trick::Clamp => out(Sfx::Grab, 0.8, 0.7),
+                Trick::Glide | Trick::FallCancel => out(Sfx::Wing, 0.75, vary),
+                // The shot itself makes the noise.
+                Trick::Grapple => {}
             },
         }
     }

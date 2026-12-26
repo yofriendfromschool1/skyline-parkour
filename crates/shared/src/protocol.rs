@@ -8,7 +8,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 3;
+pub const PROTOCOL: u16 = 4;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
@@ -27,8 +27,10 @@ pub struct PlayerState {
     pub tier: u8,
     /// Bumped on every respawn or teleport, so nobody interpolates across one.
     pub warp: u8,
-    /// Swing hook anchor, to draw the rope.
+    /// Grappler anchor, to draw the cable.
     pub hook: Option<Vec3>,
+    /// Gear, colours, level and active effects: a packed [`crate::loadout::Outfit`].
+    pub outfit: u32,
 }
 
 /// Quantised [`PlayerState`]: 4 mm positions, about 25 bytes on the wire.
@@ -42,6 +44,7 @@ pub struct WireState {
     tier: u8,
     warp: u8,
     hook: Option<[i16; 3]>,
+    outfit: u32,
 }
 
 const POS_Q: f32 = 256.0;
@@ -60,6 +63,7 @@ impl From<PlayerState> for WireState {
             tier: s.tier,
             warp: s.warp,
             hook: s.hook.map(|h| (h * HOOK_Q).round().as_i16vec3().to_array()),
+            outfit: s.outfit,
         }
     }
 }
@@ -77,6 +81,7 @@ impl From<WireState> for PlayerState {
             tier: w.tier,
             warp: w.warp,
             hook: w.hook.map(|h| v(h, HOOK_Q)),
+            outfit: w.outfit,
         }
     }
 }
@@ -242,6 +247,7 @@ mod tests {
             tier: 4,
             warp: 9,
             hook: Some(Vec3::new(100.0, 210.0, -300.0)),
+            outfit: 0x07FF_FFFF,
         }
     }
 
@@ -251,7 +257,7 @@ mod tests {
         assert!(a.pos.distance(b.pos) < 0.005);
         assert!(a.vel.distance(b.vel) < 0.03);
         assert!((a.yaw - b.yaw).abs() < 0.001 && (a.pitch - b.pitch).abs() < 0.02);
-        assert_eq!((a.state, a.tier, a.warp), (b.state, b.tier, b.warp));
+        assert_eq!((a.state, a.tier, a.warp, a.outfit), (b.state, b.tier, b.warp, b.outfit));
         assert!(a.hook.unwrap().distance(b.hook.unwrap()) < 0.1);
     }
 

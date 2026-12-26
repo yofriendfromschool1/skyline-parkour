@@ -63,7 +63,23 @@ tricks! {
     DropDash, "DROP DASH", 52.0, Dash;
     SpringboardDash, "SPRINGBOARD DASH", 42.0, Dash;
     DropdownDash, "DROPDOWN DASH", 62.0, Dash;
-    Swing, "SWING", 25.0, Gear;
+    MagBounce, "MAG BOUNCE", 26.0, Gear;
+    MagDash, "MAG DASH", 40.0, Gear;
+    /// Climb boost straight into a bounce.
+    MagBoost, "MAG BOOST", 46.0, Gear;
+    /// Static long jump straight into a bounce.
+    MagJump, "MAG JUMP", 42.0, Gear;
+    MagVaultDash, "MAG VAULT DASH", 50.0, Gear;
+    RailHang, "RAIL HANG", 12.0, Gear;
+    Clamp, "CLAMP", 12.0, Gear;
+    Grapple, "GRAPPLE", 22.0, Gear;
+    GrappleDash, "GRAPPLE DASH", 40.0, Gear;
+    GrappleHigh, "GRAPPLE HIGH JUMP", 36.0, Gear;
+    GrappleWallDash, "GRAPPLE WALLRUN DASH", 52.0, Gear;
+    Glide, "GLIDE", 14.0, Gear;
+    FallCancel, "FALL CANCEL", 20.0, Gear;
+    Downshift, "DOWNSHIFT", 30.0, Gear;
+    StimHop, "STIM HOP", 24.0, Gear;
 }
 
 pub const MAX_TIER: u8 = 5;
@@ -81,11 +97,11 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub fn add(&mut self, t: Trick) {
+    pub fn add(&mut self, t: Trick, bonus: f32) {
         let repeats = self.recent.iter().filter(|r| **r == Some(t)).count();
         self.recent.rotate_right(1);
         self.recent[0] = Some(t);
-        let gain = t.points() * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
+        let gain = t.points() * bonus * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
         self.meter += gain;
         self.score += gain * (1.0 + self.tier as f32 * 0.25);
         self.chain += 1;

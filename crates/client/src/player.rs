@@ -2,7 +2,9 @@
 
 use crate::args::Args;
 use crate::binds::Action;
+use crate::profile::Profile;
 use crate::settings::Settings;
+use crate::trials::Trials;
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use bevy::camera::Hdr;
@@ -11,6 +13,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use shared::bot::Bot;
+use shared::loadout::{LeftGear, Loadout};
 use shared::movement::*;
 use shared::protocol::PlayerState;
 use std::f32::consts::{PI, TAU};
@@ -36,9 +39,10 @@ pub struct Player {
     /// Moves done this frame, for sound, effects and the HUD.
     pub events: Vec<MoveEvent>,
     pub bot: Option<Bot>,
-    pub gear: Gear,
+    pub loadout: Loadout,
     /// Compact velocity readout on the HUD.
     pub readout: bool,
+    level: u32,
     // Input latched between fixed ticks so quick taps are never missed.
     taps: Taps,
     /// Angle still to sweep in a smooth quickturn.
@@ -57,8 +61,9 @@ impl Player {
             prev: pos,
             events: Vec::new(),
             bot: None,
-            gear: Gear::None,
+            loadout: Loadout::default(),
             readout: false,
+            level: 1,
             taps: Taps::default(),
             turning: 0.0,
             cam: CameraFeel::default(),
@@ -90,6 +95,7 @@ impl Player {
             tier: self.sim.flow.tier,
             warp: self.warp,
             hook: self.sim.hook.map(|h| h.anchor),
+            outfit: self.sim.outfit(self.level).pack(),
         }
     }
 }
@@ -154,6 +160,7 @@ pub fn look(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
+    mut profile: ResMut<Profile>,
 ) {
     if !focus.game {
         return;
@@ -187,9 +194,11 @@ pub fn look(
     taps.crouch |= hit(Action::Crouch);
     taps.left |= hit(Action::UseLeftArmGear);
     taps.back |= hit(Action::UseBackGear);
-    for (k, g) in [(KeyCode::Digit1, Gear::None), (KeyCode::Digit2, Gear::Hook), (KeyCode::Digit3, Gear::MagGlove)] {
-        if keys.just_pressed(k) {
-            player.gear = g;
+    // Number keys swap the left arm without opening the loadout.
+    for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4].into_iter().zip(LeftGear::ALL) {
+        if keys.just_pressed(k) && profile.data.has_left(*g) && profile.data.loadout.left != *g {
+            profile.data.loadout.left = *g;
+            profile.touch();
         }
     }
 }
@@ -203,6 +212,8 @@ pub fn simulate(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     settings: Res<Settings>,
+    profile: Res<Profile>,
+    trials: Res<Trials>,
     mut settle: Local<u32>,
 ) {
     // Give the collider trees a moment after a city swap.
@@ -229,7 +240,10 @@ pub fn simulate(
         back: held(Action::UseBackGear) || taps.back,
         quickturn: taps.quickturn,
     };
-    p.sim.gear = p.gear;
+    p.loadout = profile.data.loadout;
+    p.sim.loadout = p.loadout;
+    p.sim.even = trials.active.is_some();
+    p.level = profile.data.level();
 
     if let Some(bot) = &mut p.bot {
         if bot.done() {
@@ -298,6 +312,11 @@ pub fn camera(
                 p.cam.dip_v += 0.9;
                 p.cam.punch = 1.0;
             }
+            MoveEvent::Spark(_) => {
+                p.cam.dip_v += 1.4;
+                p.cam.punch = 0.8;
+            }
+            MoveEvent::HookFired(_) => p.cam.punch = 0.5,
             MoveEvent::Trick(Trick::LongJump | Trick::Slj | Trick::Springboard | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
             MoveEvent::Trick(Trick::WallKick) => p.cam.dip_v += 0.7,
             _ => {}
@@ -334,6 +353,7 @@ pub fn camera(
     let lean = match p.sim.state {
         MoveState::WallrunL => -12.0,
         MoveState::WallrunR => 12.0,
+        MoveState::Glide => -p.sim.vel.dot(right) * 1.1,
         MoveState::Slide => 2.5,
         MoveState::Swing | MoveState::Zipline => -p.sim.vel.dot(right) * 0.5,
         _ => -p.sim.vel.dot(right) * 0.22,
@@ -403,6 +423,8 @@ mod tests {
             .insert_resource(Player::new(spawn.pos, spawn.yaw))
             .insert_resource(Settings::default())
             .insert_resource(Focus { game: true })
+            .init_resource::<Profile>()
+            .init_resource::<Trials>()
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()

@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use server::{Config, Hosted};
 use shared::city::{City, District};
 use shared::interp::Track;
+use shared::loadout::Outfit;
 use shared::movement::MoveState;
 use shared::net::{NetClient, NetEvent, Weather};
 use shared::protocol::{BoardEntry, PlayerId, PlayerState};
@@ -38,6 +39,7 @@ pub struct Remote {
     trail: VecDeque<Vec3>,
     state: MoveState,
     since: f32,
+    pub outfit: Outfit,
 }
 
 /// Lines for the chat box: text, colour, age in seconds.
@@ -253,7 +255,7 @@ pub fn receive(
                 let c = rig::accent(color);
                 s.feed.push(Line { text: format!("{name} joined"), color: Color::LinearRgba(c), age: 0.0 });
                 let root = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Solid(c));
-                commands.entity(root).insert(Visibility::Hidden);
+                commands.entity(root).insert((Visibility::Hidden, rig::Dress::default()));
                 let ribbon = commands
                     .spawn((
                         Mesh3d(meshes.add(empty_ribbon())),
@@ -284,6 +286,7 @@ pub fn receive(
                     trail: VecDeque::new(),
                     state: MoveState::Idle,
                     since: 0.0,
+                    outfit: Outfit::default(),
                 };
                 if let Some(old) = s.remotes.insert(id, r) {
                     for e in [old.root, old.ribbon, old.rope] {
@@ -331,6 +334,8 @@ pub fn send(mut session: ResMut<Session>, player: Res<Player>, screen: Res<State
 
 /// Play back every remote player through their jitter buffer.
 pub fn present(
+    mut commands: Commands,
+    mut sparks: MessageWriter<crate::fx::SparkAt>,
     mut session: ResMut<Session>,
     mut rigs: Query<(&mut Transform, &mut Visibility, &mut Drive), Without<MainCamera>>,
     mut others: Query<(&mut Transform, &mut Visibility), (Without<Drive>, Without<MainCamera>)>,
@@ -350,6 +355,18 @@ pub fn present(
             r.since = 0.0;
         }
         r.since += dt;
+        // New clothes, or a mag discharge?
+        let o = Outfit::unpack(st.outfit);
+        if o != r.outfit {
+            if o.loadout != r.outfit.loadout {
+                commands.entity(r.root).insert(rig::Dress(o.loadout));
+            }
+            if o.active.zaps != r.outfit.active.zaps {
+                let glow = shared::loadout::skin(o.loadout.left_skin).glow;
+                sparks.write(crate::fx::SparkAt { pos: st.pos + Vec3::Y * 1.1, color: glow });
+            }
+            r.outfit = o;
+        }
         let warped = last.is_none_or(|l| l.warp != st.warp || l.pos.distance(st.pos) > 12.0);
         if let Ok((mut tf, mut vis, mut drive)) = rigs.get_mut(r.root) {
             tf.translation = st.pos;

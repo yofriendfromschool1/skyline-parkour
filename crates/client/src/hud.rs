@@ -7,6 +7,7 @@ use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use crate::player::{Focus, MainCamera, Player};
 use crate::menu::{Menu, Page};
+use crate::profile::Profile;
 use crate::rig;
 use crate::session::{Screen, Session};
 use crate::settings::Settings;
@@ -15,10 +16,11 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::text::{FontWeight, LineBreak};
+use shared::loadout::{BackGear, LeftGear};
 use shared::movement::*;
+use shared::progress::level_of;
 use shared::protocol::{MAX_CHAT, format_ms};
 use shared::trials::GATE_LIFT;
-use shared::world::CollisionWorld;
 
 /// Fonts already on the player's machine; the built-in one is the last resort.
 pub fn font() -> FontSource {
@@ -73,7 +75,17 @@ pub enum Item {
     /// One line of chat, counted from the newest.
     Chat(u8),
     ChatInput,
-    Gear(u8),
+    /// Loadout slots: right arm, left arm, back.
+    Slot(u8),
+    SlotName(u8),
+    SlotBar(u8),
+    Level,
+    LevelBar,
+    Gains,
+    /// Crosshair ticks: a wall to run on the left or right, an edge above.
+    Side(u8),
+    Edge,
+    Lock,
     Dot,
     /// Ring round the crosshair: dash and boost timing.
     Cue,
@@ -184,6 +196,11 @@ pub fn setup(mut commands: Commands) {
                         Node { width: px(5), height: px(5), border_radius: BorderRadius::MAX, ..default() },
                         BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
                     ));
+                    for (i, x) in [-34.0, 34.0].into_iter().enumerate() {
+                        p.spawn((Item::Side(i as u8), Node { width: px(3), height: px(22), margin: UiRect::left(px(x * 2.0)), border_radius: BorderRadius::MAX, ..abs() }, BackgroundColor(Color::NONE)));
+                    }
+                    p.spawn((Item::Edge, Node { width: px(22), height: px(3), margin: UiRect::bottom(px(68)), border_radius: BorderRadius::MAX, ..abs() }, BackgroundColor(Color::NONE)));
+                    p.spawn((Item::Lock, Node { width: px(34), height: px(34), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(8)), ..abs() }, BorderColor::all(Color::NONE)));
                     p.spawn((Item::Cue, Node { border: UiRect::all(px(3)), border_radius: BorderRadius::MAX, ..abs() }, BorderColor::all(Color::NONE)));
                 });
             // Trial clock.
@@ -231,12 +248,28 @@ pub fn setup(mut commands: Commands) {
                 p.spawn((Node { width: px(270), height: px(9), margin: UiRect::top(px(6)), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
                     .with_child((Item::FlowBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
             });
-            // Gear hotbar.
-            p.spawn(Node { right: px(54), top: px(38), column_gap: px(8), ..abs() }).with_children(|p| {
-                for (i, name) in ["1  Free", "2  Swing Hook", "3  Mag-Glove"].into_iter().enumerate() {
-                    p.spawn((Item::Gear(i as u8), Node { padding: UiRect::axes(px(13), px(7)), border_radius: BorderRadius::all(px(5)), ..default() }, BackgroundColor(TRACK)))
-                        .with_child((Text::new(name), text(18.0, 600, PALE)));
-                }
+            // Loadout: three slots with their keys and charge.
+            p.spawn(Node { right: px(54), top: px(36), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(10), ..abs() }).with_children(|p| {
+                p.spawn(Node { column_gap: px(9), ..default() }).with_children(|p| {
+                    for i in 0..3 {
+                        p.spawn((
+                            Item::Slot(i),
+                            Node { padding: UiRect::new(px(13), px(13), px(7), px(7)), flex_direction: FlexDirection::Column, row_gap: px(5), border_radius: BorderRadius::all(px(5)), ..default() },
+                            BackgroundColor(TRACK),
+                        ))
+                        .with_children(|p| {
+                            p.spawn((Item::SlotName(i), Text::default(), text(18.0, 600, PALE)));
+                            p.spawn((Node { width: percent(100), height: px(3), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12))))
+                                .with_child((Item::SlotBar(i), Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(CYAN)));
+                        });
+                    }
+                });
+                p.spawn(Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|p| {
+                    p.spawn((Item::Level, Text::default(), text(18.0, 700, PALE)));
+                    p.spawn((Node { width: px(170), height: px(5), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
+                        .with_child((Item::LevelBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
+                });
+                p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(19.0, 600, ORANGE)));
             });
             // Chat.
             p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, row_gap: px(4), ..abs() }).with_children(|p| {
@@ -318,10 +351,11 @@ pub fn update(
     time: Res<Time>,
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
-    settings: Res<Settings>,
+    (settings, profile): (Res<Settings>, Res<Profile>),
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
+    let near = p.senses(&world, &player.tune);
     let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
     for f in &mut feed.0 {
         f.1 += dt;
@@ -472,18 +506,66 @@ pub fn update(
                 });
                 set(text, s);
             }
-            Item::Gear(i) => {
+            Item::Slot(i) => {
                 if let Some(mut b) = bg {
-                    b.0 = if player.gear as u8 == *i { Color::srgba(0.95, 0.38, 0.08, 0.88) } else { TRACK };
+                    let live = match i {
+                        1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing),
+                        2 => p.state == MoveState::Glide || p.overdrive > 0.0,
+                        _ => false,
+                    };
+                    b.0 = if live { ORANGE.with_alpha(0.55) } else { TRACK };
+                }
+            }
+            Item::SlotName(i) => {
+                let l = &player.loadout;
+                let name = match i {
+                    0 => l.glove.name().to_string(),
+                    1 if l.left == LeftGear::None => "Gearless +20%".to_string(),
+                    1 => format!("{}  {}", settings.binds.short(Action::UseLeftArmGear), l.left.name()),
+                    _ if l.back == BackGear::None => "No back gear".to_string(),
+                    _ => format!("{}  {}", settings.binds.short(Action::UseBackGear), l.back.name()),
+                };
+                set(text, name);
+            }
+            Item::SlotBar(i) => width(
+                node,
+                match i {
+                    0 => 1.0,
+                    1 if player.loadout.left == LeftGear::None => 0.0,
+                    1 => 1.0 - p.left_cooldown(),
+                    _ if player.loadout.back == BackGear::None => 0.0,
+                    _ => p.back_charge(&player.tune),
+                },
+            ),
+            Item::Level => {
+                let sandbox = if profile.data.sandbox { "  sandbox" } else { "" };
+                set(text, format!("Level {}{sandbox}", profile.data.level()));
+            }
+            Item::LevelBar => width(node, level_of(profile.data.xp).1),
+            Item::Gains => {
+                set(text, profile.gains.iter().map(|g| format!("+{} XP  {}", g.0, g.1)).collect::<Vec<_>>().join("\n"));
+                paint(color, ORANGE.with_alpha(profile.gains.last().map_or(0.0, |g| fade(g.2, 2.8))));
+            }
+            Item::Side(i) => {
+                if let Some(mut b) = bg {
+                    b.0 = if near.sides[*i as usize] { CYAN.with_alpha(0.95) } else { Color::NONE };
+                }
+            }
+            Item::Edge => {
+                if let Some(mut b) = bg {
+                    b.0 = if near.ledge { PALE.with_alpha(0.95) } else { Color::NONE };
+                }
+            }
+            Item::Lock => {
+                let on = near.target.is_some() || near.grip;
+                if let Some(mut b) = border {
+                    let c = if near.grip { grade_color(Grade::Gear) } else { CYAN };
+                    b.set_if_neq(BorderColor::all(if on { c.with_alpha(0.95) } else { Color::NONE }));
                 }
             }
             Item::Dot => {
                 if let Some(mut b) = bg {
-                    let hook = player.gear == Gear::Hook && {
-                        let eye = p.pos + Vec3::Y * p.eye_height();
-                        world.cast_ray(eye, look_dir(player.yaw, player.pitch), player.tune.hook_range).is_some()
-                    };
-                    b.0 = if hook { CYAN } else { Color::srgba(1.0, 1.0, 1.0, 0.75) };
+                    b.0 = if near.target.is_some() { CYAN } else { Color::srgba(1.0, 1.0, 1.0, 0.80) };
                 }
             }
             Item::Chat(i) => {
@@ -530,7 +612,8 @@ pub fn labels(
         let Some(s) = r.shown else { continue };
         let at = s.pos + Vec3::Y * 2.25;
         let d = at.distance(eye);
-        let far = if d > 25.0 { format!("{}\n{d:.0} m", r.name) } else { r.name.clone() };
+        let name = if r.outfit.level > 0 { format!("{}  {}", r.outfit.level, r.name) } else { r.name.clone() };
+        let far = if d > 25.0 { format!("{name}\n{d:.0} m") } else { name };
         wanted.push((at, far, Color::LinearRgba(rig::accent(r.color)).mix(&Color::WHITE, 0.5)));
     }
     match trials.active {
@@ -548,8 +631,8 @@ pub fn labels(
                     continue;
                 }
                 let best = trials.best[i].ms;
-                let detail = if player.gear != Gear::None && d < 60.0 {
-                    "press 1 to put gear away and race".to_string()
+                let detail = if !player.loadout.trial_legal() && d < 60.0 {
+                    "put active gear away to race".to_string()
                 } else if d < 60.0 {
                     if best > 0 { format!("best {}", format_ms(best)) } else { c.blurb.to_string() }
                 } else {

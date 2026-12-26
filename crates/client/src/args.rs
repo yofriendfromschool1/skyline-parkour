@@ -21,7 +21,8 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|binds|swing>  Open something for --shot
+  --ui <tools|pause|courses|settings|binds|loadout|wallrun|bounce|hang|glide|swing|slide>  Open something for --shot
+  --gear <g,l,b[,gs,ls]>  Wear these (numbers from 0), without saving
   --after <seconds>       When to take the screenshot
   --bench <seconds>       Measure frame rate, print it and quit
   --help";
@@ -49,6 +50,7 @@ pub struct Args {
     pub views: Vec<[f32; 5]>,
     pub follow: usize,
     pub ui: Option<String>,
+    pub gear: Vec<u32>,
     pub after: f32,
     pub bench: Option<f32>,
 }
@@ -92,6 +94,7 @@ pub fn parse() -> Args {
                 let v: Vec<f32> = value().split(',').map(|p| num(&flag, p)).collect();
                 a.views.push(v.try_into().unwrap_or_else(|_| fail("--view wants x,y,z,yaw,pitch")));
             }
+            "--gear" => a.gear = value().split(',').map(|v| num(&flag, v)).collect(),
             "--ui" => a.ui = Some(value()),
             "--follow" => a.follow = num(&flag, &value()),
             "--after" => a.after = num(&flag, &value()),
@@ -119,7 +122,7 @@ impl Args {
     /// Screenshots, benchmarks and bot runs: leave the player's mouse, settings
     /// and saves alone.
     pub fn automated(&self) -> bool {
-        self.shot.is_some() || self.bench.is_some()
+        self.shot.is_some() || self.bench.is_some() || !self.gear.is_empty()
     }
 }
 

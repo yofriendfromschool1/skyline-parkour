@@ -111,6 +111,20 @@ pub struct Course {
     pub path: Vec<Waypoint>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Rarity {
+    Common,
+    Rare,
+    Epic,
+}
+
+/// A hidden stash bag. `pos` is the surface it sits on.
+#[derive(Clone, Copy, Debug)]
+pub struct Stash {
+    pub pos: Vec3,
+    pub rarity: Rarity,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Spawn {
     pub pos: Vec3,

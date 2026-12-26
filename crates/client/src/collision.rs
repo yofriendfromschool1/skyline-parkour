@@ -150,16 +150,17 @@ mod tests {
                     p.step(&MoveInput { yaw: p.yaw, ..default() }, &avian, &f.0.features, &Tuning::default(), SIM_DT);
                 }
                 let mut t = 0.0;
-                while !bot.done() {
+                while !bot.done() && bot.leg_t < 26.0 {
                     let i = bot.think(&p, &avian, SIM_DT);
                     p.step(&i, &avian, &f.0.features, &Tuning::default(), SIM_DT);
                     p.events.clear();
                     t += SIM_DT;
-                    assert!(bot.leg_t < 26.0, "{}: stuck on leg {} at {}", course.name, bot.next, p.pos);
                 }
-                done.0.push(format!("{}: {t:.1} s on Avian", course.name));
+                let end = if bot.done() { "finished".to_string() } else { format!("STUCK on leg {} at {:.1} in {:?}", bot.next, p.pos, p.state) };
+                done.0.push(format!("{}: {end} after {t:.1} s on Avian", course.name));
             }
         });
         assert_eq!(report.len(), 4, "not every course was run");
+        assert!(report.iter().all(|r| r.contains("finished")), "{}", report.join("\n"));
     }
 }

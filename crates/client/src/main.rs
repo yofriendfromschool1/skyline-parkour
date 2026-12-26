@@ -11,14 +11,17 @@ mod debug;
 mod fx;
 mod hud;
 mod laps;
+mod loadout_ui;
 mod menu;
 mod player;
+mod profile;
 mod rig;
 mod session;
 mod settings;
 mod sky;
 mod textures;
 mod trials;
+mod viewmodel;
 
 use args::Launch;
 use settings::{Settings, WindowKind};
@@ -80,6 +83,9 @@ fn main() {
         .init_resource::<hud::ChatBox>()
         .init_resource::<hud::Tips>()
         .init_resource::<menu::Menu>()
+        .insert_resource(profile::Profile::load())
+        .init_resource::<loadout_ui::Screen>()
+        .add_message::<fx::SparkAt>()
         .init_resource::<debug::Overlay>()
         .init_resource::<debug::ShotIndex>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
@@ -87,7 +93,7 @@ fn main() {
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup, hud::setup),
-                (build_city, trials::setup, fx::setup, fx::rope, debug::setup, light_layers),
+                (build_city, trials::setup, fx::setup, viewmodel::setup, fx::rope, debug::setup, light_layers),
                 launch,
             )
                 .chain(),
@@ -101,7 +107,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (hud::scale, menu::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
                 (session::receive, session::send, session::present, trials::gates, trials::ghost, sky::apply, sky::settle, menu::window).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
@@ -109,12 +115,12 @@ fn main() {
                 )
                     .in_set(Phase::Camera),
                 (
-                    (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::arms).run_if(in_state(Screen::Playing)),
-                    rig::animate,
+                    (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body).run_if(in_state(Screen::Playing)),
+                    (rig::attire, rig::animate, rig::wings).chain(),
                     city_view::lod,
                     hud::visibility,
                     (hud::update, hud::labels).run_if(in_state(Screen::Playing)),
-                    menu::build,
+                    (menu::build, loadout_ui::build, (profile::bank, profile::autosave).chain()),
                     audio::react,
                     audio::loops,
                 )

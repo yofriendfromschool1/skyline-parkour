@@ -6,6 +6,7 @@ use crate::binds::{Action, Bind, Rebind, SLOTS};
 use crate::city_view::CityRes;
 use crate::hud::{CYAN, ChatBox, ORANGE, text};
 use crate::player::{Focus, MainCamera, Player};
+use crate::profile::Profile;
 use crate::session::{Screen, Session};
 use crate::settings::{FPS_CAPS, Preset, RESOLUTIONS, Settings, WindowKind};
 use crate::sky::{NAMES, Skies};
@@ -32,6 +33,7 @@ pub enum Page {
     Graphics,
     Sound,
     Courses,
+    Loadout,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,7 +185,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
     let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, sky)] };
     let back = r(Act::Back, "Back", "");
     match page {
-        Page::Closed => vec![],
+        Page::Closed | Page::Loadout => vec![],
         Page::Main => vec![
             r(Act::Solo, "Play solo", ""),
             r(Act::Host, "Host a game", "UDP 7777"),
@@ -195,6 +197,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         ],
         Page::Pause => vec![
             r(Act::Resume, "Resume", ""),
+            r(Act::Open(Page::Loadout), "Loadout", ""),
             r(Act::Open(Page::Courses), "Time trials", ""),
             r(Act::Open(Page::Settings), "Settings", ""),
             r(Act::Leave, "Leave to main menu", &session.label),
@@ -282,7 +285,7 @@ pub fn build(
     for e in &old {
         commands.entity(e).despawn();
     }
-    if menu.page == Page::Closed {
+    if matches!(menu.page, Page::Closed | Page::Loadout) {
         return;
     }
     let (title, sub) = match menu.page {
@@ -410,7 +413,7 @@ pub fn input(
     mut player: ResMut<Player>,
     mut trials: ResMut<Trials>,
     mut skies: ResMut<Skies>,
-    (city, args, sounds): (Res<CityRes>, Res<Args>, Res<Sounds>),
+    (city, args, sounds, mut profile): (Res<CityRes>, Res<Args>, Res<Sounds>, ResMut<Profile>),
     (screen, mut next, mut exit): (Res<State<Screen>>, ResMut<NextState<Screen>>, MessageWriter<AppExit>),
     mut chat: ResMut<ChatBox>,
     mut was_open: Local<bool>,
@@ -559,7 +562,7 @@ pub fn input(
         Act::Name | Act::Address => menu.editing = true,
         Act::Open(p) => menu.open(p),
         Act::Back => match menu.page {
-            Page::Pause => menu.open(Page::Closed),
+            Page::Pause | Page::Loadout => menu.open(Page::Closed),
             Page::Main => {}
             Page::Gameplay | Page::Keybinds | Page::Graphics | Page::Sound => menu.open(Page::Settings),
             _ => menu.open(home),
@@ -570,7 +573,7 @@ pub fn input(
             next.set(Screen::Menu);
         }
         Act::Course(i) => {
-            trials::go(&mut player, &mut trials, &city.city, i);
+            trials::go(&mut player, &mut trials, &mut profile, &city.city, i);
             menu.open(Page::Closed);
         }
         Act::Quit => {

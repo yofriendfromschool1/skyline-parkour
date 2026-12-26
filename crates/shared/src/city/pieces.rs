@@ -229,6 +229,7 @@ impl Gen {
             // Wallruns need a longer run-up on the balcony before them.
             let exit = match seq.get(i + 1) {
                 Some(Piece::Wallrun) => 6.2,
+                Some(Piece::Turn) if matches!(seq.get(i + 2), Some(Piece::Pad)) => 5.6,
                 Some(Piece::Turn) => 4.6,
                 _ => 5.0,
             };
@@ -240,7 +241,8 @@ impl Gen {
                 Piece::Pad => self.pad_piece(f, s, y, rise, exit),
                 Piece::Turn => {
                     f = f.flip();
-                    s = -s;
+                    // A pad needs its whole disc on the balcony, not over the edge.
+                    s = -s - if matches!(seq.get(i + 1), Some(Piece::Pad)) { 2.6 } else { 0.0 };
                     continue;
                 }
             };

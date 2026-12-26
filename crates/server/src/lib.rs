@@ -6,6 +6,7 @@
 
 use shared::city::City;
 use shared::glam::Vec3;
+use shared::loadout::Outfit;
 use shared::protocol::*;
 use shared::trials::{Run, TrialEvent};
 use std::collections::HashMap;
@@ -284,7 +285,13 @@ impl Server {
                     run.warped(&self.gates[c], s.pos, dt);
                 }
             } else {
+                // Active gear and timed runs do not mix.
+                let fair = Outfit::unpack(s.outfit).loadout.trial_legal();
                 for (c, run) in p.runs.iter_mut().enumerate() {
+                    if !fair {
+                        run.reset();
+                        continue;
+                    }
                     let event = run.update(&self.gates[c], last.pos, s.pos, dt);
                     if run.time == 0.0 {
                         p.run_began[c] = now;
@@ -372,7 +379,7 @@ impl Server {
             let mut others = entries.iter().filter(|e| e.id != p.id).copied().peekable();
             let mut first = true;
             while first || others.peek().is_some() {
-                let room = if events.is_empty() { 26 } else { 12 };
+                let room = if events.is_empty() { 24 } else { 11 };
                 let players: Vec<Entry> = others.by_ref().take(room).collect();
                 let packet = ServerPacket::Snapshot {
                     tick: self.tick,

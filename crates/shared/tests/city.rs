@@ -168,6 +168,13 @@ fn pads_and_mats_sit_on_geometry() {
         assert!(p.launch.is_finite() && p.launch.y > 8.0);
         assert!(w.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.5).is_some(), "pad floats at {}", p.pos);
         assert!(!w.overlaps(STAND, p.pos + Vec3::Y * 0.06), "pad blocked at {}", p.pos);
+        // The rim too: an overhanging pad blocks whoever climbs up below it. Look
+        // past the pad's own disc at the floor.
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let rim = p.pos + Vec3::new(a.cos(), 0.0, a.sin()) * (p.radius + 0.18);
+            assert!(w.cast_ray(rim + Vec3::Y * 0.2, Vec3::NEG_Y, 0.6).is_some(), "pad at {} overhangs an edge", p.pos);
+        }
     }
     for m in &c.features.mats {
         assert!(w.cast_ray(m.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.5).is_some(), "mat floats at {}", m.pos);
@@ -302,4 +309,19 @@ fn other_seeds_are_playable_too() {
         }
     }
     assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
+#[test]
+fn courses_do_not_depend_on_luck() {
+    // The same run from starts a few centimetres apart. A course that only works
+    // from the exact start has a trap in it somewhere.
+    let (c, w) = city();
+    let jobs: Vec<(usize, u32)> = (0..c.courses.len()).flat_map(|i| (0..14).map(move |k| (i, k))).collect();
+    let results = parallel(jobs, |&(i, k)| {
+        let mut path = c.courses[i].path.clone();
+        path[0].pos += Vec3::new((k % 4) as f32 * 0.031, 0.0, (k / 4) as f32 * 0.043);
+        drive(c, w, &path, 400.0).map_err(|e| format!("{} start {k}: {e}", c.courses[i].name))
+    });
+    let bad: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+    assert!(bad.is_empty(), "{} of 56 runs failed\n{}", bad.len(), bad.join("\n"));
 }

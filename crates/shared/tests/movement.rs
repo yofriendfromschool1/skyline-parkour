@@ -1,106 +1,13 @@
 //! Movement tests. Every one runs the real controller against real collision
 //! geometry, one fixed tick at a time.
 
+mod common;
+use common::*;
 use shared::glam::{Quat, Vec2, Vec3};
 use shared::movement::*;
 use shared::world::*;
-use shared::{BoxWorld, SIM_DT};
+use shared::SIM_DT;
 use std::f32::consts::{FRAC_PI_2, PI};
-
-struct Lab {
-    world: BoxWorld,
-    features: Features,
-    p: PlayerSim,
-    input: MoveInput,
-    tune: Tuning,
-    log: Vec<MoveEvent>,
-    t: f32,
-}
-
-fn slab(min: [f32; 3], max: [f32; 3]) -> Solid {
-    Solid::from_min_max(min.into(), max.into(), Surface::Concrete, Role::Building)
-}
-
-/// Floor whose top is y=0, running toward -Z (the direction yaw 0 faces).
-fn runway(len: f32) -> Solid {
-    slab([-30.0, -2.0, -len], [30.0, 0.0, 10.0])
-}
-
-impl Lab {
-    fn new(solids: &[Solid], start: Vec3) -> Self {
-        Self::with(solids, Features::default(), start)
-    }
-    fn with(solids: &[Solid], features: Features, start: Vec3) -> Self {
-        for s in solids {
-            assert!(s.is_valid());
-        }
-        let mut lab = Self {
-            world: BoxWorld::new(solids),
-            features,
-            p: PlayerSim::new(start, 0.0),
-            input: MoveInput::default(),
-            tune: Tuning::default(),
-            log: vec![],
-            t: 0.0,
-        };
-        lab.run(0.1);
-        lab
-    }
-    fn tick(&mut self) {
-        self.p.step(&self.input, &self.world, &self.features, &self.tune, SIM_DT);
-        self.t += SIM_DT;
-        self.log.append(&mut self.p.events);
-        assert!(self.p.pos.is_finite() && self.p.vel.is_finite(), "NaN in {:?}", self.p.state);
-        // The invariant behind every test: the body never ends a tick inside a wall.
-        assert!(
-            self.world.depenetrate(self.p.capsule(), self.p.pos).length() < 0.03,
-            "clipped by {} in {:?} at {}",
-            self.world.depenetrate(self.p.capsule(), self.p.pos).length(),
-            self.p.state,
-            self.p.pos
-        );
-    }
-    fn run(&mut self, secs: f32) {
-        for _ in 0..(secs / SIM_DT).round() as usize {
-            self.tick();
-        }
-    }
-    fn until(&mut self, max: f32, mut f: impl FnMut(&PlayerSim) -> bool) -> f32 {
-        let start = self.t;
-        while !f(&self.p) {
-            self.tick();
-            assert!(self.t - start < max, "timed out in {:?} at {} vel {}", self.p.state, self.p.pos, self.p.vel);
-        }
-        self.t - start
-    }
-    fn forward(&mut self) -> &mut Self {
-        self.input.wish = Vec2::Y;
-        self
-    }
-    fn tap_jump(&mut self) {
-        self.input.jump = false;
-        self.tick();
-        self.input.jump = true;
-        self.tick();
-        self.input.jump = false;
-    }
-    /// Press the wall-exit jump with the view turned `away` radians off the wall.
-    fn kick(&mut self, yaw: f32) {
-        self.input.yaw = yaw;
-        self.tap_jump();
-    }
-    fn tricks(&self) -> Vec<Trick> {
-        self.log.iter().filter_map(|e| if let MoveEvent::Trick(t) = e { Some(*t) } else { None }).collect()
-    }
-    fn did(&self, t: Trick) -> bool {
-        self.log.contains(&MoveEvent::Trick(t))
-    }
-    fn full_speed(solids: &[Solid]) -> Self {
-        let mut lab = Self::new(solids, Vec3::new(0.0, 0.05, 5.0));
-        lab.forward().run(1.6);
-        lab
-    }
-}
 
 #[test]
 fn sprint_ramps_up_smoothly_and_stops_quickly() {
@@ -266,16 +173,6 @@ fn ledge_grab_pulls_up() {
     assert!(l.did(Trick::Ledge));
 }
 
-fn wall_lab() -> Lab {
-    let wall = slab([-20.0, 0.0, -14.0], [20.0, 40.0, -10.0]);
-    let mut l = Lab::new(&[runway(200.0), wall], Vec3::new(0.0, 0.05, 0.0));
-    l.forward();
-    l.input.jump = false;
-    l.until(3.0, |p| p.pos.z < -8.6);
-    l.input.jump = true;
-    l
-}
-
 #[test]
 fn wall_climb_height() {
     let mut l = wall_lab();
@@ -351,19 +248,6 @@ fn double_wall_climb_scales_a_chimney() {
     assert!(l.did(Trick::DoubleWcb));
     assert!(peak > 15.0, "{peak}");
     assert!(peak < 40.0, "stamina should limit an endless climb: {peak}");
-}
-
-fn wallrun_lab(right: bool) -> Lab {
-    let s: f32 = if right { 1.0 } else { -1.0 };
-    let (a, b) = (s * 1.6, s * 5.0);
-    let wall = slab([a.min(b), -40.0, -90.0], [a.max(b), 30.0, -6.0]);
-    let floor = slab([-10.0, -2.0, -6.0], [10.0, 0.0, 14.0]);
-    let pit = slab([-50.0, -42.0, -120.0], [50.0, -40.0, 20.0]);
-    let mut l = Lab::new(&[wall, floor, pit], Vec3::new(0.0, 0.05, 12.0));
-    l.forward().until(3.0, |p| p.pos.z < -4.4);
-    l.input.yaw = -s * 0.22;
-    l.input.jump = true;
-    l
 }
 
 #[test]
@@ -565,41 +449,6 @@ fn zipline_carries_and_releases() {
     assert!(l.p.pos.z < -84.0, "fell off early at {}", l.p.pos);
     l.until(3.0, |p| p.grounded);
     assert_eq!(l.p.health, 100.0);
-}
-
-#[test]
-fn hook_swings_and_flings() {
-    let beam = slab([-10.0, 18.0, -30.0], [10.0, 20.0, -24.0]);
-    let course = [slab([-5.0, -2.0, -8.0], [5.0, 0.0, 10.0]), beam, slab([-50.0, -42.0, -200.0], [50.0, -40.0, 50.0])];
-    let mut l = Lab::new(&course, Vec3::new(0.0, 0.05, 6.0));
-    l.p.gear = Gear::Hook;
-    l.forward().until(3.0, |p| p.pos.z < -7.0);
-    l.tap_jump();
-    l.input.pitch = 0.75;
-    l.run(0.2);
-    l.input.left = true;
-    l.tick();
-    assert_eq!(l.p.state, MoveState::Swing, "{:?}", l.log);
-    l.run(1.2);
-    l.input.left = false;
-    l.run(0.05);
-    assert_eq!(l.p.state, MoveState::Air);
-    assert!(l.p.vel.length() > 10.0 && l.p.pos.y > -8.0, "{} {}", l.p.pos, l.p.vel);
-}
-
-#[test]
-fn mag_glove_climbs_higher() {
-    let climb = |gear| {
-        let mut l = wall_lab();
-        l.p.gear = gear;
-        let mut peak = 0f32;
-        for _ in 0..360 {
-            l.tick();
-            peak = peak.max(l.p.pos.y);
-        }
-        peak
-    };
-    assert!(climb(Gear::MagGlove) > climb(Gear::None) + 3.0);
 }
 
 #[test]
@@ -1094,5 +943,6 @@ fn combos_bank_their_score_when_they_end() {
     l.input.charge = false;
     l.until(12.0, |p| p.flow.chain == 0);
     let banked = l.log.iter().find_map(|e| if let MoveEvent::Banked { score, chain } = e { Some((*score, *chain)) } else { None });
-    assert_eq!(banked, Some((25.0, 1)));
+    let (score, chain) = banked.expect("nothing banked");
+    assert!((score - 30.0).abs() < 0.01 && chain == 1, "25 points plus the gearless bonus, got {score}");
 }

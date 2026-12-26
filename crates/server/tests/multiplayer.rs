@@ -5,6 +5,7 @@ use shared::bot::Bot;
 use shared::city::{City, District};
 use shared::glam::Vec3;
 use shared::interp::Track;
+use shared::loadout::{BackGear, Glove, LeftGear, Loadout, Outfit};
 use shared::movement::{MoveInput, MoveState, PlayerSim, Tuning, yaw_of};
 use shared::net::{NetClient, NetEvent, Status, Weather};
 use shared::protocol::{PlayerId, PlayerState};
@@ -38,6 +39,13 @@ struct Peer {
     clock: Instant,
     ticks: u64,
     warp: u8,
+    level: u32,
+    /// Newest raw state heard from each player.
+    last: HashMap<PlayerId, PlayerState>,
+    /// Held inputs over time, instead of the bot.
+    script: Option<fn(f32, &mut MoveInput)>,
+    script_t: f32,
+    scripted: Option<fn(f32, &mut MoveInput)>,
 }
 
 impl Peer {
@@ -54,6 +62,11 @@ impl Peer {
             clock: Instant::now(),
             ticks: 0,
             warp: 0,
+            level: 1,
+            last: HashMap::new(),
+            script: None,
+            script_t: 0.0,
+            scripted: None,
         }
     }
 
@@ -66,7 +79,8 @@ impl Peer {
             state: self.sim.state,
             tier: self.sim.flow.tier,
             warp: self.warp,
-            hook: None,
+            hook: self.sim.hook.map(|h| h.anchor),
+            outfit: self.sim.outfit(self.level).pack(),
         }
     }
 
@@ -76,7 +90,14 @@ impl Peer {
         let due = (self.clock.elapsed().as_secs_f64() * shared::SIM_HZ) as u64;
         while self.ticks < due {
             self.ticks += 1;
-            let input = if play { self.bot.think(&self.sim, w, SIM_DT) } else { MoveInput { yaw: self.sim.yaw, ..Default::default() } };
+            let mut input = if play { self.bot.think(&self.sim, w, SIM_DT) } else { MoveInput { yaw: self.sim.yaw, ..Default::default() } };
+            if let Some(f) = self.script.take() {
+                (self.scripted, self.script_t) = (Some(f), 0.0);
+            }
+            if let Some(f) = self.scripted {
+                self.script_t += SIM_DT;
+                f(self.script_t, &mut input);
+            }
             self.sim.step(&input, w, &c.features, &Tuning::default(), SIM_DT);
             self.sim.events.clear();
             for t in self.tracks.values_mut() {
@@ -91,6 +112,7 @@ impl Peer {
             if let NetEvent::State { id, time, state } = &ev {
                 self.tracks.entry(*id).or_default().push(*time, now, *state);
                 self.seen_states.insert(state.state);
+                self.last.insert(*id, *state);
             } else {
                 self.log.push(ev);
             }
@@ -277,4 +299,50 @@ fn leaderboard_accepts_real_runs_and_rejects_claims() {
     println!("board: {top:?}");
     assert_eq!((top[0].name.as_str(), top[0].ms), ("Racer", ms));
     assert!(!a.heard(|e| matches!(e, NetEvent::Board { course: 0, .. })), "fake time was accepted");
+}
+
+#[test]
+fn gear_and_abilities_are_seen_by_others() {
+    let host = host();
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, Weather::default());
+    a.level = 23;
+    a.sim.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::MagRail, back: BackGear::Glider, glove_skin: 5, left_skin: 7 };
+    let worn = a.sim.loadout;
+    let id = |p: &Peer| p.net.id;
+    wait(5.0, "Bo to see Ada's gear", &mut [&mut a, &mut b], false, |p| {
+        let ada = id(p[0]);
+        p[1].last.get(&ada).is_some_and(|s| {
+            let o = Outfit::unpack(s.outfit);
+            o.loadout == worn && o.level == 23
+        })
+    });
+
+    // A mag discharge in midair beside a tall wall, then the glider.
+    let (c, _) = city();
+    let tower = c.solids.iter().find(|s| s.role == shared::world::Role::Building && s.half.y > 30.0 && s.collides()).unwrap();
+    let side = tower.center + Vec3::new(tower.half.x + 0.8, tower.half.y * 0.4, 0.0);
+    a.sim.teleport(side, std::f32::consts::FRAC_PI_2);
+    a.warp += 1;
+    a.script = Some(|t, i| {
+        i.left = (0.05..0.2).contains(&t);
+        i.back = (0.5..0.6).contains(&t);
+    });
+    let ada = a.net.id;
+    let before = Outfit::unpack(b.last[&ada].outfit).active.zaps;
+    wait(4.0, "the discharge", &mut [&mut a, &mut b], false, |p| Outfit::unpack(p[1].last[&ada].outfit).active.zaps != before);
+    wait(4.0, "the glider", &mut [&mut a, &mut b], false, |p| {
+        let s = &p[1].last[&ada];
+        s.state == MoveState::Glide && Outfit::unpack(s.outfit).active.gliding
+    });
+
+    // The winch: its anchor travels too, so the cable can be drawn.
+    a.sim.loadout.left = LeftGear::Grappler;
+    a.sim.teleport(side + Vec3::X * 12.0, std::f32::consts::FRAC_PI_2);
+    a.warp += 1;
+    a.script = Some(|t, i| i.left = t > 0.05);
+    wait(4.0, "the cable", &mut [&mut a, &mut b], false, |p| {
+        p[1].last[&ada].hook.is_some_and(|h| h.distance(p[1].last[&ada].pos) > 3.0)
+    });
+    assert!(host.shutdown(), "server thread panicked");
 }
