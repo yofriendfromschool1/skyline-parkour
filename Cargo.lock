@@ -2326,8 +2326,10 @@ version = "0.1.0"
 dependencies = [
  "avian3d",
  "bevy",
+ "serde",
  "server",
  "shared",
+ "toml",
 ]
 
 [[package]]

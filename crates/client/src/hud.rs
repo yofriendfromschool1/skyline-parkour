@@ -2,12 +2,14 @@
 //! labels floating over players and start gates.
 
 use crate::args::Args;
+use crate::binds::{Action, Bind, Binds};
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use crate::player::{Focus, MainCamera, Player};
 use crate::menu::{Menu, Page};
 use crate::rig;
 use crate::session::{Screen, Session};
+use crate::settings::Settings;
 use crate::trials::Trials;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -70,15 +72,28 @@ pub enum Item {
 pub struct Feed(Vec<(Trick, f32)>);
 
 /// One-line lessons, each gone for good once the move has been done.
+/// `{X}` is replaced by the key bound to action X.
 const TIPS: [(&str, &[Trick]); 7] = [
-    ("WASD to run, mouse to look, Space to jump", &[]),
-    ("Hold Ctrl and press Space while running: long jump", &[Trick::LongJump]),
-    ("Run at a low wall to vault it. Tap Space as you do for a dash vault", &[Trick::Vault, Trick::DashVault]),
-    ("Hold Space against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
-    ("While climbing, turn away and press Space again: climb boost", &[Trick::Wcb, Trick::DoubleWcb]),
-    ("Jump along a wall and keep Space held to wallrun. Space again kicks off", &[Trick::Wallrun]),
-    ("Tap Ctrl just before a hard landing to roll", &[Trick::Roll]),
+    ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
+    ("Hold {Charge} and press {UpMovement} while running: long jump", &[Trick::LongJump]),
+    ("Run at a low wall to vault it. Tap {UpMovement} as you do for a dash vault", &[Trick::Vault, Trick::DashVault]),
+    ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
+    ("While climbing, turn away and press {UpMovement} again: climb boost", &[Trick::Wcb, Trick::DoubleWcb]),
+    ("Jump along a wall and keep {UpMovement} held to wallrun. Press it again to kick off", &[Trick::Wallrun]),
+    ("Tap {Charge} just before a hard landing to roll", &[Trick::Roll]),
 ];
+
+/// Fill in the player's own keys.
+fn with_keys(text: &str, binds: &Binds) -> String {
+    let mut out = text.to_string();
+    for a in Action::ALL {
+        let mark = format!("{{{}}}", a.id());
+        if out.contains(&mark) {
+            out = out.replace(&mark, binds.short(*a));
+        }
+    }
+    out
+}
 
 #[derive(Resource, Default)]
 pub struct Tips {
@@ -226,13 +241,13 @@ pub fn visibility(screen: Res<State<Screen>>, menu: Res<Menu>, args: Res<Args>, 
     }
 }
 
-pub fn chat_input(mut chat: ResMut<ChatBox>, mut keys: MessageReader<KeyboardInput>, mut session: ResMut<Session>, focus: Res<Focus>) {
+pub fn chat_input(mut chat: ResMut<ChatBox>, mut keys: MessageReader<KeyboardInput>, mut session: ResMut<Session>, focus: Res<Focus>, settings: Res<Settings>) {
     for k in keys.read() {
         if k.state != ButtonState::Pressed {
             continue;
         }
         if !chat.open {
-            if focus.game && !k.repeat && matches!(k.key_code, KeyCode::KeyT | KeyCode::Enter) {
+            if focus.game && !k.repeat && (k.key_code == KeyCode::Enter || settings.binds.get(Action::Chat).contains(&Bind::Key(k.key_code))) {
                 chat.open = true;
                 chat.text.clear();
             }
@@ -274,6 +289,7 @@ pub fn update(
     time: Res<Time>,
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
+    settings: Res<Settings>,
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
@@ -359,8 +375,8 @@ pub fn update(
             Item::Hint => {
                 let s = match p.state {
                     MoveState::Dead => "Too far without a roll or a mat".to_string(),
-                    MoveState::Stagger => "Press Ctrl just before landing to roll".to_string(),
-                    _ if trials.active.is_none() => tip.to_string(),
+                    MoveState::Stagger => with_keys("Tap {Charge} just before landing to roll", &settings.binds),
+                    _ if trials.active.is_none() => with_keys(tip, &settings.binds),
                     _ => String::new(),
                 };
                 if let Some(mut b) = bg {

@@ -1,6 +1,8 @@
 //! Local player: input, the 120 Hz controller, and the first-person camera.
 
-use crate::args::{Args, Settings};
+use crate::args::Args;
+use crate::binds::Action;
+use crate::settings::Settings;
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use bevy::camera::Hdr;
@@ -11,6 +13,7 @@ use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use shared::bot::Bot;
 use shared::movement::*;
 use shared::protocol::PlayerState;
+use std::f32::consts::{PI, TAU};
 
 #[derive(Component)]
 pub struct MainCamera;
@@ -35,9 +38,9 @@ pub struct Player {
     pub bot: Option<Bot>,
     pub gear: Gear,
     // Input latched between fixed ticks so quick taps are never missed.
-    jump_tap: bool,
-    crouch_tap: bool,
-    gear_tap: bool,
+    taps: Taps,
+    /// Angle still to sweep in a smooth quickturn.
+    turning: f32,
     pub cam: CameraFeel,
 }
 
@@ -53,9 +56,8 @@ impl Player {
             events: Vec::new(),
             bot: None,
             gear: Gear::None,
-            jump_tap: false,
-            crouch_tap: false,
-            gear_tap: false,
+            taps: Taps::default(),
+            turning: 0.0,
             cam: CameraFeel::default(),
         }
     }
@@ -89,6 +91,17 @@ impl Player {
     }
 }
 
+/// Presses waiting for the next tick.
+#[derive(Clone, Copy, Default)]
+struct Taps {
+    jump: bool,
+    charge: bool,
+    crouch: bool,
+    left: bool,
+    back: bool,
+    quickturn: bool,
+}
+
 #[derive(Default)]
 pub struct CameraFeel {
     eye: f32,
@@ -109,7 +122,7 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
         MainCamera,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
-            fov: settings.fov.to_radians() * 0.7,
+            fov: settings.view.fov.to_radians() * 0.7,
             near: 0.04,
             far: 4000.0,
             ..default()
@@ -135,19 +148,37 @@ pub fn look(
     focus: Res<Focus>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    time: Res<Time>,
 ) {
     if !focus.game {
         return;
     }
+    let hit = |a: Action| settings.binds.just_pressed(a, &keys, &mouse);
     if player.bot.is_none() {
-        let k = settings.sensitivity * 0.01f32.to_radians();
-        player.yaw = (player.yaw - motion.delta.x * k).rem_euclid(std::f32::consts::TAU);
-        player.pitch = (player.pitch - motion.delta.y * k).clamp(-1.54, 1.54);
+        let k = settings.controls.sensitivity * 0.01f32.to_radians();
+        let flip = if settings.controls.invert_y { -1.0 } else { 1.0 };
+        player.yaw = (player.yaw - motion.delta.x * k).rem_euclid(TAU);
+        player.pitch = (player.pitch - motion.delta.y * k * flip).clamp(-1.54, 1.54);
         player.cam.sway += motion.delta * 0.0006;
+        if hit(Action::Quickturn180) {
+            player.taps.quickturn = true;
+            if settings.controls.smooth_quickturn {
+                player.turning = PI;
+            } else {
+                player.yaw = (player.yaw + PI).rem_euclid(TAU);
+            }
+        }
+        // The smooth version still finishes in about a tenth of a second.
+        let sweep = player.turning.min((player.turning * 22.0 + 3.0) * time.delta_secs());
+        player.turning -= sweep;
+        player.yaw = (player.yaw + sweep).rem_euclid(TAU);
     }
-    player.jump_tap |= keys.just_pressed(KeyCode::Space);
-    player.crouch_tap |= keys.any_just_pressed([KeyCode::ControlLeft, KeyCode::KeyC]);
-    player.gear_tap |= keys.just_pressed(KeyCode::KeyE) || mouse.just_pressed(MouseButton::Right);
+    let taps = &mut player.taps;
+    taps.jump |= hit(Action::UpMovement);
+    taps.charge |= hit(Action::Charge);
+    taps.crouch |= hit(Action::Crouch);
+    taps.left |= hit(Action::UseLeftArmGear);
+    taps.back |= hit(Action::UseBackGear);
     for (k, g) in [(KeyCode::Digit1, Gear::None), (KeyCode::Digit2, Gear::Hook), (KeyCode::Digit3, Gear::MagGlove)] {
         if keys.just_pressed(k) {
             player.gear = g;
@@ -163,6 +194,7 @@ pub fn simulate(
     focus: Res<Focus>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    settings: Res<Settings>,
     mut settle: Local<u32>,
 ) {
     // Give the collider trees a moment after a city swap.
@@ -174,23 +206,21 @@ pub fn simulate(
         return;
     }
     let p = &mut *player;
-    let held = |k: &[KeyCode]| focus.game && keys.any_pressed(k.iter().copied());
-    let axis = |a: &[KeyCode], b: &[KeyCode]| held(a) as i32 as f32 - held(b) as i32 as f32;
+    let held = |a: Action| focus.game && settings.binds.pressed(a, &keys, &mouse);
+    let axis = |a: Action, b: Action| held(a) as i32 as f32 - held(b) as i32 as f32;
+    let taps = std::mem::take(&mut p.taps);
     let mut input = MoveInput {
-        wish: Vec2::new(
-            axis(&[KeyCode::KeyD, KeyCode::ArrowRight], &[KeyCode::KeyA, KeyCode::ArrowLeft]),
-            axis(&[KeyCode::KeyW, KeyCode::ArrowUp], &[KeyCode::KeyS, KeyCode::ArrowDown]),
-        ),
+        wish: Vec2::new(axis(Action::MoveRight, Action::MoveLeft), axis(Action::MoveForward, Action::MoveBack)),
         yaw: p.yaw,
         pitch: p.pitch,
-        jump: held(&[KeyCode::Space]) || p.jump_tap,
-        crouch: held(&[KeyCode::ControlLeft, KeyCode::KeyC]) || p.crouch_tap,
-        walk: held(&[KeyCode::ShiftLeft]),
-        gear: held(&[KeyCode::KeyE]) || (focus.game && mouse.pressed(MouseButton::Right)) || p.gear_tap,
+        jump: held(Action::UpMovement) || taps.jump,
+        charge: held(Action::Charge) || taps.charge,
+        crouch: held(Action::Crouch) || taps.crouch,
+        walk: held(Action::Walk),
+        left: held(Action::UseLeftArmGear) || taps.left,
+        back: held(Action::UseBackGear) || taps.back,
+        quickturn: taps.quickturn,
     };
-    p.jump_tap = false;
-    p.crouch_tap = false;
-    p.gear_tap = false;
     p.sim.gear = p.gear;
 
     if let Some(bot) = &mut p.bot {
@@ -239,14 +269,14 @@ pub fn camera(
     if let Some(&[x, y, z, yaw, pitch]) = args.views.get(shot.0) {
         *tf = Transform::from_xyz(x, y, z).with_rotation(Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0));
         if let Projection::Perspective(p) = &mut *proj {
-            p.fov = vertical_fov(settings.fov, p.aspect_ratio);
+            p.fov = vertical_fov(settings.view.fov, p.aspect_ratio);
         }
         return;
     }
     let dt = time.delta_secs().min(0.05);
     let p = &mut *player;
     let feet = p.smooth_pos(fixed.overstep_fraction());
-    let shake = settings.shake;
+    let (shake, lean_k, bob_k) = (settings.view.shake, settings.view.roll, settings.view.bob);
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
     for e in &p.events {
         match e {
@@ -286,7 +316,7 @@ pub fn camera(
     if running || wall {
         c.bob += dt * (4.4 + speed * 0.62);
     }
-    let amp = if running { (speed / 11.0).min(1.2) } else if wall { 0.8 } else { 0.0 } * shake;
+    let amp = if running { (speed / 11.0).min(1.2) } else if wall { 0.8 } else { 0.0 } * bob_k;
     let bob = Vec2::new(c.bob.cos() * 0.022, (c.bob * 2.0).sin() * 0.030) * amp;
 
     // Lean: twelve degrees away from a wall, a little into strafes and slides.
@@ -298,7 +328,7 @@ pub fn camera(
         MoveState::Swing | MoveState::Zipline => -p.sim.vel.dot(right) * 0.5,
         _ => -p.sim.vel.dot(right) * 0.22,
     };
-    c.roll += (lean.to_radians() - c.roll) * ease(if wall { 11.0 } else { 8.0 });
+    c.roll += (lean.to_radians() * lean_k - c.roll) * ease(if wall { 11.0 } else { 8.0 });
 
     // Rolling tips the view forward and back instead of spinning it.
     let tuck = if p.sim.state == MoveState::Roll {
@@ -316,7 +346,8 @@ pub fn camera(
     // Field of view opens up with speed and flow.
     let v = p.sim.vel.length();
     let boost = ((v - 8.0) / 14.0).clamp(0.0, 1.0);
-    let want = settings.fov + (boost * boost * (3.0 - 2.0 * boost) * 17.0 + p.sim.flow.tier as f32 * 0.6) * shake.min(1.0);
+    let k = (boost * boost * (3.0 - 2.0 * boost) + p.sim.flow.tier as f32 * 0.03).min(1.0);
+    let want = settings.view.fov + (settings.view.fov_max - settings.view.fov) * k;
     if c.fov == 0.0 {
         c.fov = want;
     }
@@ -382,7 +413,7 @@ mod tests {
         // A tap that is already released again when the tick runs still jumps.
         {
             let mut p = app.world_mut().resource_mut::<Player>();
-            p.jump_tap = true;
+            p.taps.jump = true;
             p.events.clear();
         }
         app.update();

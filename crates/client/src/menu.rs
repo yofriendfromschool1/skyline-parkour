@@ -1,19 +1,23 @@
 //! Main menu, pause menu and settings. Mouse or keyboard.
 
-use crate::args::{Args, Launch, Settings};
+use crate::args::{Args, Launch};
 use crate::audio::{Sfx, Sounds, play};
+use crate::binds::{Action, Bind, Rebind, SLOTS};
 use crate::city_view::CityRes;
 use crate::hud::{CYAN, ChatBox, ORANGE, text};
 use crate::player::{Focus, MainCamera, Player};
 use crate::session::{Screen, Session};
+use crate::settings::{FPS_CAPS, Preset, RESOLUTIONS, Settings, WindowKind};
 use crate::sky::{NAMES, Skies};
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::mouse::MouseButtonInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow};
+use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 use shared::protocol::{MAX_NAME, format_ms};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
@@ -23,6 +27,10 @@ pub enum Page {
     Main,
     Pause,
     Settings,
+    Gameplay,
+    Keybinds,
+    Graphics,
+    Sound,
     Courses,
 }
 
@@ -40,16 +48,37 @@ enum Act {
     Leave,
     Course(usize),
     Adjust(Knob),
+    Bind(Action),
+    ResetBinds,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Knob {
     Sensitivity,
+    InvertY,
+    Quickturn,
     Fov,
-    Volume,
+    FovMax,
+    Roll,
+    Bob,
     Shake,
-    Vsync,
     Time,
+    Preset,
+    Window,
+    Resolution,
+    Vsync,
+    FpsCap,
+    Master,
+    Wind,
+    Sfx,
+}
+
+/// One line of a page: what it does, its name, and up to two values.
+#[derive(Clone, Debug, PartialEq)]
+struct Entry {
+    act: Act,
+    label: String,
+    values: Vec<String>,
 }
 
 #[derive(Resource, Default)]
@@ -57,8 +86,11 @@ pub struct Menu {
     pub page: Page,
     selected: usize,
     editing: bool,
+    /// Waiting for the next key or button for this action and slot.
+    capture: Option<(Action, usize)>,
+    note: Option<String>,
     dirty: bool,
-    rows: Vec<(Act, String, String)>,
+    rows: Vec<Entry>,
     spin: f32,
 }
 
@@ -67,6 +99,8 @@ impl Menu {
         self.page = page;
         self.selected = 0;
         self.editing = false;
+        self.capture = None;
+        self.note = None;
         self.dirty = true;
     }
 }
@@ -74,34 +108,139 @@ impl Menu {
 #[derive(Component)]
 pub struct MenuRoot;
 
-#[derive(Component)]
-pub struct Row(usize);
+/// Clickable parts of row `0`.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct Hit(usize, Part);
 
-/// Minus and plus on a setting row.
-#[derive(Component)]
-pub struct Nudge(usize, f32);
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Row,
+    Nudge(f32),
+    Slot(usize),
+}
 
-fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Trials, sky: usize) -> Vec<(Act, String, String)> {
-    let r = |a: Act, l: &str, v: String| (a, l.to_string(), v);
-    let back = r(Act::Back, "Back", String::new());
+fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
+    let pct = |v: f32| format!("{:.0}%", v * 100.0);
+    let onoff = |b: bool| if b { "On" } else { "Off" }.to_string();
+    let [w, h] = s.graphics.resolution;
+    match k {
+        Knob::Sensitivity => format!("{:.1}", s.controls.sensitivity),
+        Knob::InvertY => onoff(s.controls.invert_y),
+        Knob::Quickturn => if s.controls.smooth_quickturn { "Smooth" } else { "Instant" }.into(),
+        Knob::Fov => format!("{:.0}", s.view.fov),
+        Knob::FovMax => format!("{:.0}", s.view.fov_max),
+        Knob::Roll => pct(s.view.roll),
+        Knob::Bob => pct(s.view.bob),
+        Knob::Shake => pct(s.view.shake),
+        Knob::Time => NAMES[sky].into(),
+        Knob::Preset => format!("{:?}", s.graphics.preset),
+        Knob::Window => format!("{:?}", s.graphics.window),
+        Knob::Resolution => if s.graphics.window == WindowKind::Windowed { format!("{w} x {h}") } else { "Native".into() },
+        Knob::Vsync => onoff(s.graphics.vsync),
+        Knob::FpsCap => if s.graphics.fps_cap == 0 { "None".into() } else { s.graphics.fps_cap.to_string() },
+        Knob::Master => pct(s.audio.master),
+        Knob::Wind => pct(s.audio.wind),
+        Knob::Sfx => pct(s.audio.sfx),
+    }
+}
+
+/// Step through a list, starting from whichever entry is closest.
+fn cycle<T: Copy + PartialEq>(list: &[T], now: T, d: f32) -> T {
+    let i = list.iter().position(|v| *v == now).unwrap_or(0);
+    let n = list.len();
+    list[if d > 0.0 { (i + 1) % n } else { (i + n - 1) % n }]
+}
+
+fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
+    let step = |v: &mut f32, by: f32| *v = ((*v / by).round() + d) * by;
+    match k {
+        Knob::Sensitivity => step(&mut s.controls.sensitivity, 0.5),
+        Knob::InvertY => s.controls.invert_y = !s.controls.invert_y,
+        Knob::Quickturn => s.controls.smooth_quickturn = !s.controls.smooth_quickturn,
+        Knob::Fov => step(&mut s.view.fov, 5.0),
+        Knob::FovMax => step(&mut s.view.fov_max, 5.0),
+        Knob::Roll => step(&mut s.view.roll, 0.25),
+        Knob::Bob => step(&mut s.view.bob, 0.25),
+        Knob::Shake => step(&mut s.view.shake, 0.25),
+        Knob::Time => {
+            skies.current = cycle(&[0, 1, 2], skies.current, d);
+            s.player.time_of_day = skies.current;
+        }
+        Knob::Preset => s.graphics.preset = cycle(&Preset::ALL, s.graphics.preset, d),
+        Knob::Window => s.graphics.window = cycle(&[WindowKind::Borderless, WindowKind::Windowed], s.graphics.window, d),
+        Knob::Resolution => s.graphics.resolution = cycle(&RESOLUTIONS, s.graphics.resolution, d),
+        Knob::Vsync => s.graphics.vsync = !s.graphics.vsync,
+        Knob::FpsCap => s.graphics.fps_cap = cycle(&FPS_CAPS, s.graphics.fps_cap, d),
+        Knob::Master => step(&mut s.audio.master, 0.1),
+        Knob::Wind => step(&mut s.audio.wind, 0.1),
+        Knob::Sfx => step(&mut s.audio.sfx, 0.1),
+    }
+    s.repair();
+}
+
+fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Trials, sky: usize) -> Vec<Entry> {
+    let r = |act: Act, label: &str, v: &str| Entry { act, label: label.into(), values: if v.is_empty() { vec![] } else { vec![v.into()] } };
+    let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, sky)] };
+    let back = r(Act::Back, "Back", "");
     match page {
         Page::Closed => vec![],
         Page::Main => vec![
-            r(Act::Solo, "Play solo", String::new()),
-            r(Act::Host, "Host a game", "UDP 7777".into()),
-            r(Act::Join, "Join a game", String::new()),
-            r(Act::Address, "Server address", s.address.clone()),
-            r(Act::Name, "Your name", s.name.clone()),
-            r(Act::Open(Page::Settings), "Settings", String::new()),
-            r(Act::Quit, "Quit", String::new()),
+            r(Act::Solo, "Play solo", ""),
+            r(Act::Host, "Host a game", "UDP 7777"),
+            r(Act::Join, "Join a game", ""),
+            r(Act::Address, "Server address", &s.player.server),
+            r(Act::Name, "Your name", &s.player.name),
+            r(Act::Open(Page::Settings), "Settings", ""),
+            r(Act::Quit, "Quit", ""),
         ],
         Page::Pause => vec![
-            r(Act::Resume, "Resume", String::new()),
-            r(Act::Open(Page::Courses), "Time trials", String::new()),
-            r(Act::Open(Page::Settings), "Settings", String::new()),
-            r(Act::Leave, "Leave to main menu", session.label.clone()),
-            r(Act::Quit, "Quit", String::new()),
+            r(Act::Resume, "Resume", ""),
+            r(Act::Open(Page::Courses), "Time trials", ""),
+            r(Act::Open(Page::Settings), "Settings", ""),
+            r(Act::Leave, "Leave to main menu", &session.label),
+            r(Act::Quit, "Quit", ""),
         ],
+        Page::Settings => vec![
+            r(Act::Open(Page::Keybinds), "Keybinds", ""),
+            r(Act::Open(Page::Gameplay), "Mouse and camera", ""),
+            r(Act::Open(Page::Graphics), "Graphics", &format!("{:?}", s.graphics.preset)),
+            r(Act::Open(Page::Sound), "Sound", ""),
+            back,
+        ],
+        Page::Gameplay => vec![
+            k(Knob::Sensitivity, "Mouse sensitivity"),
+            k(Knob::InvertY, "Invert vertical look"),
+            k(Knob::Quickturn, "Quickturn"),
+            k(Knob::Fov, "Field of view"),
+            k(Knob::FovMax, "Field of view at speed"),
+            k(Knob::Roll, "Camera lean"),
+            k(Knob::Bob, "Camera bob"),
+            k(Knob::Shake, "Landing shake"),
+            k(Knob::Time, "Time of day"),
+            back,
+        ],
+        Page::Graphics => vec![
+            k(Knob::Preset, "Quality"),
+            k(Knob::Window, "Window"),
+            k(Knob::Resolution, "Resolution"),
+            k(Knob::Vsync, "Vertical sync"),
+            k(Knob::FpsCap, "Frame rate limit"),
+            back,
+        ],
+        Page::Sound => vec![k(Knob::Master, "Master volume"), k(Knob::Wind, "Wind"), k(Knob::Sfx, "Effects"), back],
+        Page::Keybinds => {
+            let mut v: Vec<Entry> = Action::ALL
+                .iter()
+                .map(|a| Entry {
+                    act: Act::Bind(*a),
+                    label: a.label().into(),
+                    values: (0..SLOTS).map(|i| s.binds.get(*a).get(i).map_or(String::new(), |b| b.name().to_string())).collect(),
+                })
+                .collect();
+            v.push(r(Act::ResetBinds, "Reset to Legacy Defaults", ""));
+            v.push(back);
+            v
+        }
         Page::Courses => {
             let mut v: Vec<_> = city
                 .city
@@ -110,31 +249,20 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
                 .enumerate()
                 .map(|(i, c)| {
                     let best = trials.best.get(i).map_or(0, |b| b.ms);
-                    let top = session.boards.get(&(i as u8)).and_then(|b| b.first());
                     let mut t = if best > 0 { format!("best {}", format_ms(best)) } else { "no time yet".to_string() };
-                    if let Some(top) = top {
+                    if let Some(top) = session.boards.get(&(i as u8)).and_then(|b| b.first()) {
                         t += &format!("   server {} {}", top.name, format_ms(top.ms));
                     }
-                    (Act::Course(i), c.name.to_string(), t)
+                    r(Act::Course(i), c.name, &t)
                 })
                 .collect();
             v.push(back);
             v
         }
-        Page::Settings => vec![
-            r(Act::Adjust(Knob::Sensitivity), "Mouse sensitivity", format!("{:.1}", s.sensitivity)),
-            r(Act::Adjust(Knob::Fov), "Field of view", format!("{:.0}", s.fov)),
-            r(Act::Adjust(Knob::Volume), "Volume", format!("{:.0}%", s.volume * 100.0)),
-            r(Act::Adjust(Knob::Shake), "Camera motion", format!("{:.0}%", s.shake * 100.0)),
-            r(Act::Adjust(Knob::Vsync), "Vertical sync", if s.vsync { "On" } else { "Off" }.into()),
-            r(Act::Adjust(Knob::Time), "Time of day", NAMES[sky].into()),
-            back,
-        ],
     }
 }
 
 /// Rebuild the panel when something on it changed.
-#[allow(clippy::too_many_arguments)]
 pub fn build(
     mut commands: Commands,
     mut menu: ResMut<Menu>,
@@ -160,38 +288,46 @@ pub fn build(
     let (title, sub) = match menu.page {
         Page::Main => ("SKYLINE", "Rooftop parkour, together"),
         Page::Pause => ("PAUSED", "The city keeps moving"),
-        Page::Settings => ("SETTINGS", "Changes apply straight away"),
+        Page::Settings => ("SETTINGS", "Saved to config/settings.toml"),
+        Page::Gameplay => ("CAMERA", "Changes apply straight away"),
+        Page::Graphics => ("GRAPHICS", "Changes apply straight away"),
+        Page::Sound => ("SOUND", "Changes apply straight away"),
+        Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         _ => ("TIME TRIALS", "Pick one to go to its start line"),
     };
+    // Long pages get tighter rows so everything fits at any resolution.
+    let dense = menu.rows.len() > 12;
+    let (row_h, size, big) = if dense { (37.0, 21.0, 62.0) } else { (56.0, 31.0, 104.0) };
     let problem = session.problem.clone().filter(|_| menu.page == Page::Main);
     let connecting = session.net.is_some() && menu.page == Page::Main;
+    let glass = Color::srgba(1.0, 1.0, 1.0, 0.11);
     commands
         .spawn((
             MenuRoot,
             GlobalZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
-                width: px(760),
+                width: px(820),
                 height: percent(100),
                 padding: UiRect::new(px(96), px(40), px(0), px(0)),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.015, 0.035, 0.065, 0.66)),
+            BackgroundColor(Color::srgba(0.015, 0.035, 0.065, if dense { 0.84 } else { 0.70 })),
         ))
         .with_children(|p| {
-            p.spawn((Text::new(title), text(104.0, 700, Color::WHITE), Pickable::IGNORE));
-            p.spawn((Text::new(sub), text(25.0, 400, Color::srgba(0.85, 0.92, 1.0, 0.8)), Pickable::IGNORE));
-            p.spawn(Node { height: px(34), ..default() });
-            for (i, (act, label, value)) in menu.rows.iter().enumerate() {
+            p.spawn((Text::new(title), text(big, 700, Color::WHITE), Pickable::IGNORE));
+            p.spawn((Text::new(sub), text(if dense { 19.0 } else { 25.0 }, 400, Color::srgba(0.85, 0.92, 1.0, 0.8)), Pickable::IGNORE));
+            p.spawn(Node { height: px(if dense { 16 } else { 34 }), ..default() });
+            for (i, row) in menu.rows.iter().enumerate() {
                 let on = i == menu.selected;
                 p.spawn((
-                    Row(i),
+                    Hit(i, Part::Row),
                     Hovered(false),
                     Node {
-                        width: px(600),
-                        height: px(56),
+                        width: px(660),
+                        height: px(row_h),
                         padding: UiRect::horizontal(px(18)),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::SpaceBetween,
@@ -199,52 +335,76 @@ pub fn build(
                         ..default()
                     },
                     BorderColor::all(if on { ORANGE } else { Color::NONE }),
-                    BackgroundColor(if on { Color::srgba(1.0, 1.0, 1.0, 0.09) } else { Color::NONE }),
+                    BackgroundColor(if on { Color::srgba(1.0, 1.0, 1.0, 0.08) } else { Color::NONE }),
                 ))
                 .with_children(|p| {
-                    let c = if on { Color::WHITE } else { Color::srgba(0.90, 0.94, 1.0, 0.86) };
-                    p.spawn((Text::new(label), text(31.0, 600, c), Pickable::IGNORE));
-                    if let Act::Adjust(_) = act {
-                        p.spawn((Node { align_items: AlignItems::Center, column_gap: px(14), ..default() }, Pickable::IGNORE)).with_children(|p| {
-                            for (d, sign) in [(-1.0, "-"), (1.0, "+")] {
-                                if d > 0.0 {
-                                    p.spawn((Node { width: px(130), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
-                                        .with_child((Text::new(value), text(25.0, 500, CYAN), Pickable::IGNORE));
+                    let c = if on { Color::WHITE } else { Color::srgba(0.90, 0.94, 1.0, 0.88) };
+                    p.spawn((Text::new(&row.label), text(size, 600, c), Pickable::IGNORE));
+                    let button = |w: f32| Node {
+                        width: px(w),
+                        height: px(row_h - 8.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border_radius: BorderRadius::all(px(5)),
+                        ..default()
+                    };
+                    match row.act {
+                        Act::Adjust(_) => {
+                            p.spawn((Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }, Pickable::IGNORE)).with_children(|p| {
+                                for (d, sign) in [(-1.0, "-"), (1.0, "+")] {
+                                    if d > 0.0 {
+                                        p.spawn((Node { width: px(170), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
+                                            .with_child((Text::new(&row.values[0]), text(25.0, 500, CYAN), Pickable::IGNORE));
+                                    }
+                                    p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), button(38.0), BackgroundColor(glass)))
+                                        .with_child((Text::new(sign), text(27.0, 700, Color::WHITE), Pickable::IGNORE));
                                 }
-                                p.spawn((
-                                    Nudge(i, d),
-                                    Hovered(false),
-                                    Node { width: px(38), height: px(38), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border_radius: BorderRadius::all(px(5)), ..default() },
-                                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.13)),
-                                ))
-                                .with_child((Text::new(sign), text(27.0, 700, Color::WHITE), Pickable::IGNORE));
-                            }
-                        });
-                    } else {
-                        let edit = on && menu.editing;
-                        let v = if edit { format!("{value}_") } else { value.clone() };
-                        p.spawn((Text::new(v), text(21.0, 500, if edit { ORANGE } else { CYAN }), Pickable::IGNORE));
+                            });
+                        }
+                        Act::Bind(a) => {
+                            p.spawn((Node { column_gap: px(10), ..default() }, Pickable::IGNORE)).with_children(|p| {
+                                let empty = row.values.iter().all(String::is_empty);
+                                for (slot, v) in row.values.iter().enumerate() {
+                                    let waiting = menu.capture == Some((a, slot));
+                                    let (t, c, bg) = if waiting {
+                                        ("press...".to_string(), Color::WHITE, ORANGE)
+                                    } else if v.is_empty() {
+                                        let warn = empty && slot == 0;
+                                        (if warn { "unbound" } else { "" }.to_string(), Color::srgb(1.0, 0.45, 0.4), Color::srgba(1.0, 1.0, 1.0, 0.045))
+                                    } else {
+                                        (v.clone(), CYAN, glass)
+                                    };
+                                    p.spawn((Hit(i, Part::Slot(slot)), Hovered(false), button(142.0), BackgroundColor(bg)))
+                                        .with_child((Text::new(t), text(18.0, 600, c), Pickable::IGNORE));
+                                }
+                            });
+                        }
+                        _ => {
+                            let v = row.values.first().cloned().unwrap_or_default();
+                            let edit = on && menu.editing;
+                            let v = if edit { format!("{v}_") } else { v };
+                            p.spawn((Text::new(v), text(21.0, 500, if edit { ORANGE } else { CYAN }), Pickable::IGNORE));
+                        }
                     }
                 });
             }
-            p.spawn(Node { height: px(22), ..default() });
-            let (note, color) = match (problem, connecting) {
-                (Some(e), _) => (e, Color::srgb(1.0, 0.5, 0.4)),
-                (None, true) => (format!("Connecting to {}...", session.label), CYAN),
-                _ => ("Arrow keys and Enter, or the mouse".into(), Color::srgba(0.85, 0.92, 1.0, 0.5)),
+            p.spawn(Node { height: px(if dense { 12 } else { 22 }), ..default() });
+            let (note, color) = match (problem, connecting, &menu.note) {
+                (Some(e), ..) => (e, Color::srgb(1.0, 0.5, 0.4)),
+                (None, true, _) => (format!("Connecting to {}...", session.label), CYAN),
+                (_, _, Some(n)) => (n.clone(), ORANGE),
+                _ => ("Arrow keys and Enter, or the mouse. Escape goes back".into(), Color::srgba(0.85, 0.92, 1.0, 0.5)),
             };
             p.spawn((Text::new(note), text(20.0, 500, color), Pickable::IGNORE));
         });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn input(
     mut commands: Commands,
     mut menu: ResMut<Menu>,
-    mut keys: MessageReader<KeyboardInput>,
+    (mut keys, mut clicks): (MessageReader<KeyboardInput>, MessageReader<MouseButtonInput>),
     mouse: Res<ButtonInput<MouseButton>>,
-    hovered: Query<(&Row, &Hovered)>,
-    nudges: Query<(&Nudge, &Hovered)>,
+    hovered: Query<(&Hit, &Hovered)>,
     mut settings: ResMut<Settings>,
     mut session: ResMut<Session>,
     mut player: ResMut<Player>,
@@ -257,6 +417,7 @@ pub fn input(
 ) {
     let playing = *screen.get() == Screen::Playing;
     if menu.page == Page::Closed {
+        clicks.clear();
         for k in keys.read() {
             // Escape first closes the chat box, then opens the menu.
             if k.state == ButtonState::Pressed && k.key_code == KeyCode::Escape && !*was_open && !chat.open && playing {
@@ -267,51 +428,87 @@ pub fn input(
         return;
     }
     chat.open = false;
+
+    // Rebinding swallows everything until a key arrives.
+    if let Some((action, slot)) = menu.capture {
+        let mut got = None;
+        for k in keys.read().filter(|k| k.state == ButtonState::Pressed && !k.repeat) {
+            got = got.or(Some(if k.key_code == KeyCode::Escape { None } else { Some(Bind::Key(k.key_code)) }));
+        }
+        for c in clicks.read().filter(|c| c.state == ButtonState::Pressed) {
+            got = got.or(Some(Some(Bind::Mouse(c.button))));
+        }
+        if let Some(bind) = got {
+            menu.capture = None;
+            menu.dirty = true;
+            menu.note = None;
+            if let Some(b) = bind {
+                let name = b.name();
+                menu.note = match settings.binds.set(action, slot, b) {
+                    Rebind::Done => Some(format!("{} is now {name}", action.label())),
+                    Rebind::Swapped(o) => Some(format!("{name} was {}: now {}", o.label(), settings.binds.text(o))),
+                    Rebind::Taken(o) => Some(format!("{name} was {}, which now has no key", o.label())),
+                    Rebind::Refused => Some("That key cannot be used".into()),
+                };
+                save(&settings, &args);
+                play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.2);
+            }
+        }
+        return;
+    }
+    clicks.clear();
+
     let mut act = None;
     let mut nudge = None;
-    for (r, h) in &hovered {
-        if h.0 {
-            if menu.selected != r.0 && !menu.editing {
-                menu.selected = r.0;
-                menu.dirty = true;
-            }
-            if mouse.just_pressed(MouseButton::Left) {
+    let mut slot = None;
+    for (h, over) in &hovered {
+        if !over.0 {
+            continue;
+        }
+        if menu.selected != h.0 && !menu.editing {
+            menu.selected = h.0;
+            menu.dirty = true;
+        }
+        let (left, right) = (mouse.just_pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Right));
+        match h.1 {
+            Part::Row if left => {
                 menu.editing = false;
-                menu.selected = r.0;
-                act = menu.rows.get(r.0).map(|r| r.0);
+                act = menu.rows.get(h.0).map(|r| r.act);
             }
+            Part::Nudge(d) if left => nudge = Some((h.0, d)),
+            Part::Slot(s) if left || right => slot = Some((h.0, s, right)),
+            _ => {}
         }
     }
-    for (n, h) in &nudges {
-        if h.0 && mouse.just_pressed(MouseButton::Left) {
-            nudge = Some((n.0, n.1));
-            act = None;
-        }
+    if nudge.is_some() || slot.is_some() {
+        act = None;
     }
     let count = menu.rows.len().max(1);
     for k in keys.read() {
         if k.state != ButtonState::Pressed {
             continue;
         }
-        let current = menu.rows.get(menu.selected).map(|r| r.0);
+        let current = menu.rows.get(menu.selected).map(|r| r.act);
         if menu.editing {
             let field = match current {
-                Some(Act::Name) => Some((&mut settings.name, MAX_NAME)),
-                Some(Act::Address) => Some((&mut settings.address, 64)),
+                Some(Act::Name) => Some((&mut settings.player.name, MAX_NAME)),
+                Some(Act::Address) => Some((&mut settings.player.server, 64)),
                 _ => None,
             };
             if let Some((field, max)) = field {
                 match &k.logical_key {
-                    Key::Enter | Key::Escape | Key::Tab => menu.editing = false,
+                    Key::Enter | Key::Escape | Key::Tab => {
+                        menu.editing = false;
+                        settings.repair();
+                        save(&settings, &args);
+                    }
                     Key::Backspace => {
                         field.pop();
                     }
                     _ => {
-                        if let Some(t) = &k.text {
-                            for c in t.chars().filter(|c| !c.is_control()) {
-                                if field.chars().count() < max {
-                                    field.push(c);
-                                }
+                        for c in k.text.iter().flat_map(|t| t.chars()).filter(|c| !c.is_control()) {
+                            if field.chars().count() < max {
+                                field.push(c);
                             }
                         }
                     }
@@ -332,25 +529,28 @@ pub fn input(
         menu.dirty = true;
     }
     if let Some((i, d)) = nudge
-        && let Some(Act::Adjust(knob)) = menu.rows.get(i).map(|r| r.0)
+        && let Some(Act::Adjust(knob)) = menu.rows.get(i).map(|r| r.act)
     {
-        let s = &mut *settings;
-        match knob {
-            Knob::Sensitivity => s.sensitivity = (s.sensitivity + d * 0.5).clamp(0.5, 40.0),
-            Knob::Fov => s.fov = (s.fov + d * 5.0).clamp(60.0, 120.0),
-            Knob::Volume => s.volume = ((s.volume + d * 0.1) * 10.0).round().clamp(0.0, 10.0) / 10.0,
-            Knob::Shake => s.shake = ((s.shake + d * 0.25) * 4.0).round().clamp(0.0, 6.0) / 4.0,
-            Knob::Vsync => s.vsync = !s.vsync,
-            Knob::Time => {
-                skies.current = (skies.current + if d > 0.0 { 1 } else { 2 }) % 3;
-                s.time = skies.current;
-            }
+        turn(knob, &mut settings, &mut skies, d);
+        menu.dirty = true;
+        save(&settings, &args);
+        play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.2);
+    }
+    if let Some((i, s, clear)) = slot
+        && let Some(Act::Bind(a)) = menu.rows.get(i).map(|r| r.act)
+    {
+        if clear {
+            settings.binds.clear(a, s);
+            save(&settings, &args);
+        } else {
+            // An empty first slot fills before the second.
+            menu.capture = Some((a, s.min(settings.binds.get(a).len())));
+            menu.note = Some(format!("{}: press a key or mouse button, Escape cancels", a.label()));
         }
         menu.dirty = true;
-        play(&mut commands, &sounds, Sfx::Click, s.volume, 1.2);
     }
     let Some(act) = act else { return };
-    play(&mut commands, &sounds, Sfx::Click, settings.volume, 1.0);
+    play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.0);
     let home = if playing { Page::Pause } else { Page::Main };
     match act {
         Act::Solo => session.open(Launch::Solo, &args, &settings),
@@ -358,9 +558,10 @@ pub fn input(
         Act::Join => session.open(Launch::Join, &Args { connect: String::new(), ..args.clone() }, &settings),
         Act::Name | Act::Address => menu.editing = true,
         Act::Open(p) => menu.open(p),
-        Act::Back => match (menu.page, playing) {
-            (Page::Pause, _) => menu.open(Page::Closed),
-            (Page::Main, _) => {}
+        Act::Back => match menu.page {
+            Page::Pause => menu.open(Page::Closed),
+            Page::Main => {}
+            Page::Gameplay | Page::Keybinds | Page::Graphics | Page::Sound => menu.open(Page::Settings),
             _ => menu.open(home),
         },
         Act::Resume => menu.open(Page::Closed),
@@ -376,10 +577,25 @@ pub fn input(
             session.close();
             exit.write(AppExit::Success);
         }
+        Act::Bind(a) => {
+            menu.capture = Some((a, 0));
+            menu.note = Some(format!("{}: press a key or mouse button, Escape cancels", a.label()));
+        }
+        Act::ResetBinds => {
+            settings.binds = default();
+            menu.note = Some("Every key is back to its default".into());
+            save(&settings, &args);
+        }
         Act::Adjust(_) => {}
     }
-    settings.save();
     menu.dirty = true;
+}
+
+/// Automated runs must never change a person's settings.
+pub fn save(settings: &Settings, args: &Args) {
+    if !args.automated() {
+        settings.save();
+    }
 }
 
 pub fn enter_menu(mut menu: ResMut<Menu>) {
@@ -403,23 +619,57 @@ pub fn focus(
     let Ok((mut c, w)) = cursor.single_mut() else { return };
     focus.game = playing && !chat.open && w.focused;
     // Automated runs must not steal the mouse from whoever is at the desk.
-    let grab = playing && w.focused && args.shot.is_none() && args.bench.is_none();
+    let grab = playing && w.focused && !args.automated();
     if c.visible == grab {
         c.visible = !grab;
         c.grab_mode = if grab { CursorGrabMode::Locked } else { CursorGrabMode::None };
     }
 }
 
-pub fn present_mode(settings: Res<Settings>, args: Res<Args>, mut w: Query<&mut Window, With<PrimaryWindow>>) {
+/// Window mode, size and sync follow the settings live.
+pub fn window(settings: Res<Settings>, args: Res<Args>, mut w: Query<&mut Window, With<PrimaryWindow>>, mut last: Local<Option<(WindowKind, [u32; 2])>>) {
     if !settings.is_changed() {
         return;
     }
-    let mode = if settings.vsync && args.bench.is_none() { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
-    if let Ok(mut w) = w.single_mut()
-        && w.present_mode != mode
-    {
+    let Ok(mut w) = w.single_mut() else { return };
+    let g = &settings.graphics;
+    let mode = if g.vsync && args.bench.is_none() { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+    if w.present_mode != mode {
         w.present_mode = mode;
     }
+    let want = (g.window, g.resolution);
+    // A size given on the command line wins; the first pass only takes note.
+    if args.windowed.is_some() || last.replace(want).is_none_or(|l| l == want) {
+        return;
+    }
+    match g.window {
+        WindowKind::Borderless => w.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        WindowKind::Windowed => {
+            w.mode = WindowMode::Windowed;
+            w.resolution.set(g.resolution[0] as f32, g.resolution[1] as f32);
+        }
+    }
+}
+
+/// Hold the frame until it is due: sleep for most of it, spin for the rest,
+/// because the system timer alone is too coarse at high rates.
+pub fn limit(settings: Res<Settings>, args: Res<Args>, mut due: Local<Option<Instant>>) {
+    let cap = settings.graphics.fps_cap;
+    if cap == 0 || args.bench.is_some() {
+        *due = None;
+        return;
+    }
+    let step = Duration::from_secs_f64(1.0 / cap as f64);
+    let now = Instant::now();
+    let at = due.unwrap_or(now);
+    if at > now + Duration::from_micros(1500) {
+        std::thread::sleep(at - now - Duration::from_micros(1200));
+    }
+    while Instant::now() < at {
+        std::hint::spin_loop();
+    }
+    // After a hitch start afresh instead of rushing to catch up.
+    *due = Some(at.max(now) + step);
 }
 
 /// Slow flight round the Spire behind the main menu.

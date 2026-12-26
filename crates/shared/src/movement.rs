@@ -137,9 +137,16 @@ pub struct MoveInput {
     pub yaw: f32,
     pub pitch: f32,
     pub jump: bool,
+    /// Sprint surge, long-jump primer and roll timing.
+    pub charge: bool,
     pub crouch: bool,
     pub walk: bool,
-    pub gear: bool,
+    /// Left-arm gear.
+    pub left: bool,
+    /// Back or leg gear.
+    pub back: bool,
+    /// Pulse: the view just flipped 180 degrees.
+    pub quickturn: bool,
 }
 
 /// Every number that shapes the feel. Metres, seconds.
@@ -382,6 +389,7 @@ pub struct PlayerSim {
     since_jump: f32,
     since_jump_press: f32,
     since_crouch_press: f32,
+    since_charge_press: f32,
     since_zip: f32,
     since_pad: f32,
     since_hurt: f32,
@@ -394,6 +402,7 @@ pub struct PlayerSim {
     pending: Option<(Vec3, f32)>,
     jump_was: bool,
     crouch_was: bool,
+    charge_was: bool,
     gear_was: bool,
 }
 
@@ -477,6 +486,7 @@ impl PlayerSim {
             since_jump: LONG_AGO,
             since_jump_press: LONG_AGO,
             since_crouch_press: LONG_AGO,
+            since_charge_press: LONG_AGO,
             since_zip: LONG_AGO,
             since_pad: LONG_AGO,
             since_hurt: LONG_AGO,
@@ -489,6 +499,7 @@ impl PlayerSim {
             pending: None,
             jump_was: false,
             crouch_was: false,
+            charge_was: false,
             gear_was: false,
         }
     }
@@ -562,6 +573,7 @@ impl PlayerSim {
             &mut self.since_jump,
             &mut self.since_jump_press,
             &mut self.since_crouch_press,
+            &mut self.since_charge_press,
             &mut self.since_zip,
             &mut self.since_pad,
             &mut self.since_hurt,
@@ -573,16 +585,20 @@ impl PlayerSim {
             *t = (*t - dt).max(0.0);
         }
         let jump_press = input.jump && !self.jump_was;
-        let gear_press = input.gear && !self.gear_was;
+        let gear_press = input.left && !self.gear_was;
         if jump_press {
             self.since_jump_press = 0.0;
         }
         if input.crouch && !self.crouch_was {
             self.since_crouch_press = 0.0;
         }
+        if input.charge && !self.charge_was {
+            self.since_charge_press = 0.0;
+        }
+        self.charge_was = input.charge;
         self.jump_was = input.jump;
         self.crouch_was = input.crouch;
-        self.gear_was = input.gear;
+        self.gear_was = input.left;
 
         if self.state == MoveState::Dead {
             if self.state_t > 1.1 {
@@ -1048,7 +1064,7 @@ impl PlayerSim {
         if !self.set_stance(world, false) {
             return false;
         }
-        let long = (input.crouch || self.since_crouch_press < 0.25) && speed > 4.0;
+        let long = (input.charge || input.crouch || self.since_crouch_press < 0.25) && speed > 4.0;
         let ramp = self.vel.y.max(0.0) * 0.6;
         if long {
             let dir = rotate_toward(flat(self.vel) / speed, if wish.length() > 0.1 { wish.normalize() } else { facing }, 0.5);
@@ -1227,7 +1243,7 @@ impl PlayerSim {
             return;
         }
         self.events.push(MoveEvent::Land { impact });
-        let rolled = self.since_crouch_press < tune.roll_window && impact > 7.0;
+        let rolled = self.since_charge_press < tune.roll_window && impact > 7.0;
         if rolled && impact <= tune.roll_max_impact {
             self.start_roll(flat(self.vel), world);
         } else if impact > tune.safe_impact {
@@ -1243,7 +1259,7 @@ impl PlayerSim {
     fn start_roll(&mut self, vel: Vec3, world: &impl CollisionWorld) {
         // Horizontal speed survives, plus a touch extra for the timing.
         self.vel = vel + vel.normalize_or_zero() * 0.6;
-        self.since_crouch_press = LONG_AGO;
+        self.since_charge_press = LONG_AGO;
         self.set_stance(world, true);
         self.enter(MoveState::Roll);
         self.trick(Trick::Roll);
@@ -1253,10 +1269,10 @@ impl PlayerSim {
     /// touching down still counts.
     fn late_landing(&mut self, tune: &Tuning) {
         let Some((vel, impact)) = self.pending else { return };
-        if self.since_crouch_press < self.state_t && impact <= tune.roll_max_impact {
+        if self.since_charge_press < self.state_t && impact <= tune.roll_max_impact {
             self.pending = None;
             self.vel = vel + vel.normalize_or_zero() * 0.3;
-            self.since_crouch_press = LONG_AGO;
+            self.since_charge_press = LONG_AGO;
             self.cap = LOW;
             self.enter(MoveState::Roll);
             self.trick(Trick::Roll);
@@ -1677,7 +1693,7 @@ impl PlayerSim {
         self.vel = self.vel.clamp_length_max(30.0);
         self.slide_move(world, dt);
         self.hook = Some(hook);
-        let released = !input.gear || self.since_jump_press < tune.buffer || dist < 3.2;
+        let released = !input.left || self.since_jump_press < tune.buffer || dist < 3.2;
         if released && self.state_t > 0.1 {
             self.hook = None;
             self.hook_cd = 0.9;

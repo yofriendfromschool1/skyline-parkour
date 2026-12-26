@@ -1,7 +1,7 @@
 //! All sound is synthesised here at startup: short one-shots plus three loops
 //! whose volume and pitch follow the player's speed.
 
-use crate::args::Settings;
+use crate::settings::Settings;
 use crate::player::Player;
 use crate::trials::{Cue, Trials};
 use bevy::audio::{AddAudioSource, AudioSinkPlayback, ChannelCount, Decodable, PlaybackMode, SampleRate, Source, Volume};
@@ -253,7 +253,7 @@ pub fn play(commands: &mut Commands, sounds: &Sounds, s: Sfx, volume: f32, speed
 }
 
 pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, mut trials: ResMut<Trials>, settings: Res<Settings>, mut n: Local<u32>) {
-    let v = settings.volume;
+    let v = settings.audio.master * settings.audio.sfx;
     let mut out = |s: Sfx, vol: f32, speed: f32| play(&mut commands, &sounds, s, vol * v, speed);
     for e in &player.events {
         *n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
@@ -313,7 +313,8 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, mut q: Query<(&Loop, 
         };
         let l = &mut level[*kind as usize];
         *l += (want - *l) * ease;
-        sink.set_volume(Volume::Linear(*l * settings.volume));
+        let gain = if *kind == Loop::Wind { settings.audio.wind } else { settings.audio.sfx };
+        sink.set_volume(Volume::Linear(*l * settings.audio.master * gain));
         sink.set_speed(speed.clamp(0.4, 2.2));
     }
 }

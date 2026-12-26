@@ -453,7 +453,7 @@ fn slide_goes_under_pipes_and_speeds_up_downhill() {
     assert!(l.p.vel.length() > v0 + 3.0, "{v0} -> {}", l.p.vel.length());
 }
 
-/// Run off a ledge of height `h`; optionally press crouch `lead` seconds before impact.
+/// Run off a ledge of height `h`; optionally press charge `lead` seconds before impact.
 fn drop_from(h: f32, lead: Option<f32>, mat: bool) -> (Lab, f32) {
     let course = [slab([-5.0, -5.0, -10.0], [5.0, h, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
     let mats = if mat { vec![LandingMat { pos: Vec3::new(0.0, 0.0, -40.0), half: Vec2::new(20.0, 30.0) }] } else { vec![] };
@@ -466,7 +466,7 @@ fn drop_from(h: f32, lead: Option<f32>, mat: bool) -> (Lab, f32) {
         p.grounded || lead.is_some_and(|lead| left / -p.vel.y.min(-0.1) < lead && tune.lethal_impact > 0.0)
     });
     if lead.is_some() {
-        l.input.crouch = true;
+        l.input.charge = true;
         l.until(1.0, |p| p.grounded);
     }
     l.run(0.15);
@@ -493,20 +493,20 @@ fn missed_roll_staggers() {
 fn roll_pressed_just_after_touchdown_still_counts() {
     let (mut l, _) = drop_from(12.0, None, false);
     assert!(!l.did(Trick::Roll));
-    // Same drop, crouch 50 ms after impact.
+    // Same drop, charge 50 ms after impact.
     let course = [slab([-5.0, -20.0, -10.0], [5.0, 0.0, 10.0]), slab([-50.0, -20.0, -200.0], [50.0, -12.0, -10.0])];
     l = Lab::new(&course, Vec3::new(0.0, 0.05, 8.0));
     l.forward().until(4.0, |p| !p.grounded);
     l.until(3.0, |p| p.grounded);
     l.run(0.05);
-    l.input.crouch = true;
+    l.input.charge = true;
     l.run(0.1);
     assert!(l.did(Trick::Roll));
     assert_eq!(l.p.health, 100.0);
 }
 
 #[test]
-fn holding_crouch_all_the_way_down_is_not_a_roll() {
+fn holding_charge_all_the_way_down_is_not_a_roll() {
     let (l, _) = drop_from(16.0, Some(0.9), false);
     assert!(!l.did(Trick::Roll));
     assert!(l.p.health < 100.0);
@@ -569,11 +569,11 @@ fn hook_swings_and_flings() {
     l.tap_jump();
     l.input.pitch = 0.75;
     l.run(0.2);
-    l.input.gear = true;
+    l.input.left = true;
     l.tick();
     assert_eq!(l.p.state, MoveState::Swing, "{:?}", l.log);
     l.run(1.2);
-    l.input.gear = false;
+    l.input.left = false;
     l.run(0.05);
     assert_eq!(l.p.state, MoveState::Air);
     assert!(l.p.vel.length() > 10.0 && l.p.pos.y > -8.0, "{} {}", l.p.pos, l.p.vel);

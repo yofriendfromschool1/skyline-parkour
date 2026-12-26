@@ -4,6 +4,7 @@
 
 mod args;
 mod audio;
+mod binds;
 mod city_view;
 mod collision;
 mod debug;
@@ -14,11 +15,13 @@ mod menu;
 mod player;
 mod rig;
 mod session;
+mod settings;
 mod sky;
 mod textures;
 mod trials;
 
-use args::{Launch, Settings};
+use args::Launch;
+use settings::{Settings, WindowKind};
 use avian3d::prelude::*;
 use bevy::camera::visibility::RenderLayers;
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
@@ -45,11 +48,13 @@ fn main() {
     let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
     let spawn = city.spawn(District::Starter);
 
+    let g = &settings.graphics;
+    let windowed = args.windowed.or((g.window == WindowKind::Windowed).then(|| g.resolution.into()));
     let window = Window {
         title: "Skyline".into(),
-        mode: if args.windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
-        resolution: args.windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
-        present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
+        mode: if windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
+        resolution: windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
+        present_mode: if settings.graphics.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
         ..default()
     };
 
@@ -97,7 +102,7 @@ fn main() {
             Update,
             (
                 (hud::scale, menu::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, sky::apply, sky::settle, menu::present_mode).chain().in_set(Phase::World),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, sky::apply, sky::settle, menu::window).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
@@ -117,6 +122,7 @@ fn main() {
                 player::clear_events.in_set(Phase::End),
             ),
         )
+        .add_systems(Last, menu::limit)
         .run();
 }
 

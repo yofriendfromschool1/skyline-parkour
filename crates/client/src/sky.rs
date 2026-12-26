@@ -1,6 +1,8 @@
 //! Sun, sky, fog and the three times of day.
 
-use crate::args::{Args, Settings};
+use crate::args::Args;
+use crate::binds::Action;
+use crate::settings::Settings;
 use crate::city_view::{CityMaterials, Look, cue_color, neon_color};
 use crate::player::MainCamera;
 use crate::textures::{SkyLook, sky_cubemap};
@@ -127,7 +129,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, args: Re
         jobs.into_iter().map(|j| j.join().expect("sky thread")).collect()
     });
     let images = cubes.into_iter().map(|c| images.add(c)).collect();
-    commands.insert_resource(Skies { images, current: args.time.unwrap_or(settings.time) });
+    commands.insert_resource(Skies { images, current: args.time.unwrap_or(settings.player.time_of_day) });
     commands.spawn((
         Sun,
         DirectionalLight {
@@ -148,10 +150,11 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, args: Re
     ));
 }
 
-pub fn toggle(keys: Res<ButtonInput<KeyCode>>, mut skies: ResMut<Skies>, mut settings: ResMut<Settings>) {
-    if keys.just_pressed(KeyCode::F2) {
+pub fn toggle(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut skies: ResMut<Skies>, mut settings: ResMut<Settings>, args: Res<Args>, focus: Res<crate::player::Focus>) {
+    if focus.game && settings.binds.just_pressed(Action::LightingCycle, &keys, &mouse) {
         skies.current = (skies.current + 1) % 3;
-        settings.time = skies.current;
+        settings.player.time_of_day = skies.current;
+        crate::menu::save(&settings, &args);
     }
 }
 

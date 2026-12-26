@@ -1,3 +1,7 @@
 /target
 *.log
 /captures
+# Per-player files and local QA captures
+/config
+/cache
+/build

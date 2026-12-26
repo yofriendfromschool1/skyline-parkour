@@ -1,6 +1,8 @@
 //! The connection to a server, embedded or remote, and the players on it.
 
-use crate::args::{Args, Launch, Settings, with_port};
+use crate::args::{Args, Launch, with_port};
+use crate::binds::Action;
+use crate::settings::Settings;
 use crate::city_view::{CityMaterials, CityPart, CityRes, spawn_city};
 use crate::player::{MainCamera, Player};
 use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
@@ -104,7 +106,7 @@ impl Session {
                 }
             }
             Launch::Join => {
-                let a = with_port(if args.connect.is_empty() { &settings.address } else { &args.connect });
+                let a = with_port(if args.connect.is_empty() { &settings.player.server } else { &args.connect });
                 self.label = a.clone();
                 self.remote_address = Some(a.clone());
                 a
@@ -114,7 +116,7 @@ impl Session {
     }
 
     fn dial(&mut self, target: &str, args: &Args, settings: &Settings) {
-        let name = args.name.as_deref().unwrap_or(&settings.name);
+        let name = args.name.as_deref().unwrap_or(&settings.player.name);
         match NetClient::connect(target, name) {
             Ok(n) => {
                 let delay = Duration::from_millis(args.lag);
@@ -220,7 +222,11 @@ pub fn receive(
                 next.set(Screen::Playing);
                 let label = s.label.clone();
                 s.say(format!("Connected: {label}"), NOTICE);
-                s.say("T to chat, F1 for tools, Esc for the menu", Color::srgb(0.8, 0.85, 0.9));
+                let b = &settings.binds;
+                s.say(
+                    format!("{} to chat, {} for tools, Escape for the menu", b.short(Action::Chat), b.short(Action::DebugOverlay)),
+                    Color::srgb(0.8, 0.85, 0.9),
+                );
             }
             NetEvent::Rejected(why) => {
                 s.problem = Some(why);

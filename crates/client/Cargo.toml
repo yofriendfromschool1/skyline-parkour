@@ -10,3 +10,5 @@ shared.workspace = true
 server.workspace = true
 bevy.workspace = true
 avian3d.workspace = true
+serde.workspace = true
+toml = "1"

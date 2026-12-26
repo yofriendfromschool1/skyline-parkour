@@ -2,11 +2,13 @@
 //! the automation used for screenshots and benchmarks.
 
 use crate::args::Args;
+use crate::binds::Action;
 use crate::city_view::CityRes;
-use crate::hud::{HudRoot, Tips, text};
+use crate::hud::{ChatBox, HudRoot, Tips, text};
 use crate::menu::{Menu, Page};
 use crate::player::{Focus, Player};
 use crate::session::{Screen, Session};
+use crate::settings::Settings;
 use crate::trials::{self, Trials};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -74,7 +76,7 @@ pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
 #[allow(clippy::too_many_arguments)]
 pub fn overlay(
     mut o: ResMut<Overlay>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, mouse, settings, chat): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>, Res<Settings>, Res<ChatBox>),
     focus: Res<Focus>,
     mut player: ResMut<Player>,
     mut trials: ResMut<Trials>,
@@ -86,18 +88,19 @@ pub fn overlay(
     time: Res<Time>,
     mut worst: Local<f32>,
 ) {
-    if keys.just_pressed(KeyCode::F1) {
+    let hit = |a: Action| settings.binds.just_pressed(a, &keys, &mouse);
+    if hit(Action::DebugOverlay) && !chat.open {
         o.open = !o.open;
         o.timer = 0.0;
     }
-    if focus.game && keys.just_pressed(KeyCode::KeyR) {
+    if focus.game && hit(Action::Respawn) {
         player.sim.respawn();
         if trials.active.is_none() {
             let (p, y) = (player.sim.pos, player.sim.yaw);
             player.teleport(p, y);
         }
     }
-    if focus.game && keys.just_pressed(KeyCode::Backspace) {
+    if focus.game && hit(Action::RestartTrial) {
         // Restart the current course, or the nearest one.
         let here = player.sim.pos;
         let c = trials.active.unwrap_or_else(|| {
@@ -193,7 +196,11 @@ pub fn overlay(
         let v = *get(&mut player.tune);
         s += &format!("{} {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " });
     }
-    s += "[ ] pick    - = change    0 reset\n\nF5 Starter   F6 Downtown   F7 Industrial   F8 Spire\nF9 watch the runner    R respawn    Backspace restart trial";
+    s += &format!(
+        "[ ] pick    - = change    0 reset\n\nF5 Starter   F6 Downtown   F7 Industrial   F8 Spire\nF9 watch the runner   {} respawn   {} restart trial",
+        settings.binds.short(Action::Respawn),
+        settings.binds.short(Action::RestartTrial)
+    );
     for mut t in &mut label {
         t.0 = s.clone();
     }
@@ -241,6 +248,8 @@ pub fn automate(
             Some("pause") => menu.open(Page::Pause),
             Some("courses") => menu.open(Page::Courses),
             Some("settings") => menu.open(Page::Settings),
+            Some("binds") => menu.open(Page::Keybinds),
+            Some("graphics") => menu.open(Page::Graphics),
             Some("swing") => {
                 let s = city.city.spawn(District::Spire);
                 player.teleport(s.pos, s.yaw + 0.5);

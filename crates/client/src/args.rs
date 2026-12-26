@@ -1,4 +1,4 @@
-//! Command line and saved settings.
+//! Command line.
 
 use bevy::prelude::*;
 use shared::DEFAULT_PORT;
@@ -21,7 +21,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|swing>  Open something for --shot
+  --ui <tools|pause|courses|settings|binds|swing>  Open something for --shot
   --after <seconds>       When to take the screenshot
   --bench <seconds>       Measure frame rate, print it and quit
   --help";
@@ -115,6 +115,14 @@ fn fail(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+impl Args {
+    /// Screenshots, benchmarks and bot runs: leave the player's mouse, settings
+    /// and saves alone.
+    pub fn automated(&self) -> bool {
+        self.shot.is_some() || self.bench.is_some()
+    }
+}
+
 /// Address as typed by a person: port optional.
 pub fn with_port(addr: &str) -> String {
     let addr = addr.trim();
@@ -132,72 +140,6 @@ pub fn save_dir() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(|| ".".into());
     base.join("skyline-parkour")
-}
-
-#[derive(Resource, Clone, Debug, PartialEq)]
-pub struct Settings {
-    pub name: String,
-    pub address: String,
-    /// Degrees of turn per 100 mouse counts.
-    pub sensitivity: f32,
-    pub fov: f32,
-    pub volume: f32,
-    pub shake: f32,
-    pub vsync: bool,
-    pub time: usize,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            name: "Runner".into(),
-            address: "127.0.0.1".into(),
-            sensitivity: 6.0,
-            fov: 95.0,
-            volume: 0.7,
-            shake: 1.0,
-            vsync: false,
-            time: 0,
-        }
-    }
-}
-
-impl Settings {
-    fn file() -> PathBuf {
-        save_dir().join("settings.txt")
-    }
-
-    pub fn load() -> Self {
-        let mut s = Self::default();
-        for line in std::fs::read_to_string(Self::file()).unwrap_or_default().lines() {
-            let Some((k, v)) = line.split_once('=') else { continue };
-            let (k, v) = (k.trim(), v.trim());
-            let f = |lo: f32, hi: f32, d: f32| v.parse::<f32>().ok().filter(|x| x.is_finite()).map_or(d, |x| x.clamp(lo, hi));
-            match k {
-                "name" => s.name = shared::protocol::clean(v, shared::protocol::MAX_NAME),
-                "address" => s.address = v.chars().take(64).collect(),
-                "sensitivity" => s.sensitivity = f(0.5, 40.0, s.sensitivity),
-                "fov" => s.fov = f(60.0, 120.0, s.fov),
-                "volume" => s.volume = f(0.0, 1.0, s.volume),
-                "shake" => s.shake = f(0.0, 1.5, s.shake),
-                "vsync" => s.vsync = v == "true",
-                "time" => s.time = v.parse().unwrap_or(0) % 3,
-                _ => {}
-            }
-        }
-        s
-    }
-
-    pub fn save(&self) {
-        let text = format!(
-            "name={}\naddress={}\nsensitivity={}\nfov={}\nvolume={}\nshake={}\nvsync={}\ntime={}\n",
-            self.name, self.address, self.sensitivity, self.fov, self.volume, self.shake, self.vsync, self.time
-        );
-        let _ = std::fs::create_dir_all(save_dir());
-        if let Err(e) = std::fs::write(Self::file(), text) {
-            warn!("settings not saved: {e}");
-        }
-    }
 }
 
 #[cfg(test)]

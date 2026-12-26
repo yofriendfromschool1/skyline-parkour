@@ -223,10 +223,10 @@ impl Bot {
         input.jump = jump;
         self.held = jump;
 
-        // Time the roll: crouch goes down shortly before impact.
-        if !p.grounded && p.vel.y < -12.0 && !input.crouch {
+        // Time the roll: charge goes down shortly before impact.
+        if !p.grounded && p.vel.y < -12.0 {
             let look = -p.vel.y * 0.13;
-            input.crouch = world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, look + 0.2).is_some();
+            input.charge = world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, look + 0.2).is_some();
         }
         input.yaw = self.yaw;
         input

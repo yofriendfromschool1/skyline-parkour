@@ -1,0 +1,303 @@
+//! Player settings, kept in `config/settings.toml`.
+
+use crate::binds::Binds;
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+use shared::protocol::{MAX_NAME, clean};
+use std::path::{Path, PathBuf};
+
+/// Bumped when the meaning of a field changes; see [`Settings::parse`].
+const VERSION: u32 = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Preset {
+    Low,
+    Medium,
+    High,
+    #[default]
+    Ultra,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 4] = [Preset::Low, Preset::Medium, Preset::High, Preset::Ultra];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowKind {
+    #[default]
+    Borderless,
+    Windowed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    pub server: String,
+    /// 0 day, 1 sunset, 2 neon night.
+    pub time_of_day: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Controls {
+    /// Degrees of turn per 100 mouse counts.
+    pub sensitivity: f32,
+    pub invert_y: bool,
+    /// Sweep the camera through a quickturn instead of snapping.
+    pub smooth_quickturn: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct View {
+    pub fov: f32,
+    /// Field of view at full speed.
+    pub fov_max: f32,
+    pub roll: f32,
+    pub bob: f32,
+    /// Landing dips and impact kicks.
+    pub shake: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audio {
+    pub master: f32,
+    pub wind: f32,
+    pub sfx: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Graphics {
+    pub preset: Preset,
+    pub window: WindowKind,
+    pub resolution: [u32; 2],
+    pub vsync: bool,
+    /// 0 means no limit.
+    pub fps_cap: u32,
+}
+
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    pub player: Profile,
+    pub controls: Controls,
+    pub view: View,
+    pub audio: Audio,
+    pub graphics: Graphics,
+    pub binds: Binds,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self { name: "Runner".into(), server: "127.0.0.1".into(), time_of_day: 0 }
+    }
+}
+impl Default for Controls {
+    fn default() -> Self {
+        Self { sensitivity: 6.0, invert_y: false, smooth_quickturn: false }
+    }
+}
+impl Default for View {
+    fn default() -> Self {
+        Self { fov: 95.0, fov_max: 114.0, roll: 1.0, bob: 1.0, shake: 1.0 }
+    }
+}
+impl Default for Audio {
+    fn default() -> Self {
+        Self { master: 0.7, wind: 1.0, sfx: 1.0 }
+    }
+}
+impl Default for Graphics {
+    fn default() -> Self {
+        Self { preset: Preset::Ultra, window: WindowKind::Borderless, resolution: [1920, 1080], vsync: false, fps_cap: 0 }
+    }
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            player: Profile::default(),
+            controls: Controls::default(),
+            view: View::default(),
+            audio: Audio::default(),
+            graphics: Graphics::default(),
+            binds: Binds::default(),
+        }
+    }
+}
+
+pub const RESOLUTIONS: [[u32; 2]; 6] = [[1280, 720], [1600, 900], [1920, 1080], [2560, 1440], [3440, 1440], [3840, 2160]];
+pub const FPS_CAPS: [u32; 9] = [0, 60, 90, 120, 144, 165, 240, 360, 540];
+
+/// The game folder: where the workspace (or a `config` folder) is, looking up
+/// from the working directory and then from the program itself.
+pub fn home() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+    let exe = std::env::current_exe().unwrap_or_default();
+    let is_home = |p: &&Path| p.join("config").is_dir() || p.join("Cargo.lock").is_file();
+    cwd.ancestors().take(4).find(is_home).or_else(|| exe.ancestors().skip(1).take(4).find(is_home)).unwrap_or(&cwd).to_path_buf()
+}
+
+/// Keep a number inside its range, falling back when a file holds nonsense.
+fn fit(v: &mut f32, lo: f32, hi: f32, default: f32) {
+    *v = if v.is_finite() { v.clamp(lo, hi) } else { default };
+}
+
+impl Settings {
+    pub fn file() -> PathBuf {
+        home().join("config").join("settings.toml")
+    }
+
+    /// Read a settings file of any version.
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        let mut s: Self = toml::from_str(text)?;
+        s.version = VERSION;
+        s.repair();
+        Ok(s)
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).expect("settings are plain data")
+    }
+
+    /// Force every value into its legal range.
+    pub fn repair(&mut self) {
+        let d = Self::default();
+        self.player.name = clean(&self.player.name, MAX_NAME);
+        if self.player.name.is_empty() {
+            self.player.name = d.player.name;
+        }
+        self.player.server = self.player.server.chars().filter(|c| !c.is_control()).take(64).collect();
+        self.player.time_of_day %= 3;
+        fit(&mut self.controls.sensitivity, 0.5, 40.0, d.controls.sensitivity);
+        fit(&mut self.view.fov, 60.0, 120.0, d.view.fov);
+        fit(&mut self.view.fov_max, 60.0, 140.0, d.view.fov_max);
+        self.view.fov_max = self.view.fov_max.max(self.view.fov);
+        for v in [&mut self.view.roll, &mut self.view.bob, &mut self.view.shake] {
+            fit(v, 0.0, 1.5, 1.0);
+        }
+        fit(&mut self.audio.master, 0.0, 1.0, d.audio.master);
+        for v in [&mut self.audio.wind, &mut self.audio.sfx] {
+            fit(v, 0.0, 1.5, 1.0);
+        }
+        let g = &mut self.graphics;
+        g.resolution = [g.resolution[0].clamp(640, 7680), g.resolution[1].clamp(360, 4320)];
+        if g.fps_cap != 0 {
+            g.fps_cap = g.fps_cap.clamp(30, 1000);
+        }
+    }
+
+    /// The first release kept `key=value` lines in the per-user folder.
+    fn from_v1(text: &str) -> Self {
+        let mut s = Self::default();
+        for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+            let v = v.trim();
+            let num = |old: f32| v.parse::<f32>().unwrap_or(old);
+            match k.trim() {
+                "name" => s.player.name = v.into(),
+                "address" => s.player.server = v.into(),
+                "sensitivity" => s.controls.sensitivity = num(6.0),
+                "fov" => {
+                    s.view.fov = num(95.0);
+                    s.view.fov_max = s.view.fov + 19.0;
+                }
+                "volume" => s.audio.master = num(0.7),
+                // One slider became three.
+                "shake" => (s.view.roll, s.view.bob, s.view.shake) = (num(1.0), num(1.0), num(1.0)),
+                "vsync" => s.graphics.vsync = v == "true",
+                "time" => s.player.time_of_day = v.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        s.repair();
+        s
+    }
+
+    pub fn load() -> Self {
+        let file = Self::file();
+        match std::fs::read_to_string(&file) {
+            Ok(text) => Self::parse(&text).unwrap_or_else(|e| {
+                // Never throw away something a person edited: keep it beside the new one.
+                let aside = file.with_extension("broken.toml");
+                let _ = std::fs::rename(&file, &aside);
+                eprintln!("settings.toml could not be read ({e}); kept as {} and using defaults", aside.display());
+                Self::default()
+            }),
+            Err(_) => std::fs::read_to_string(crate::args::save_dir().join("settings.txt")).map_or_else(|_| Self::default(), |t| Self::from_v1(&t)),
+        }
+    }
+
+    pub fn save(&self) {
+        let file = Self::file();
+        let result = std::fs::create_dir_all(file.parent().expect("file has a folder")).and_then(|()| {
+            // Write beside, then swap in, so a crash cannot leave half a file.
+            let part = file.with_extension("part");
+            std::fs::write(&part, self.to_toml())?;
+            std::fs::rename(&part, &file)
+        });
+        if let Err(e) = result {
+            warn!("settings not saved: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binds::{Action, Bind};
+
+    #[test]
+    fn everything_survives_a_round_trip() {
+        let mut s = Settings::default();
+        s.player.name = "Nova \"K\" = 1".into();
+        s.controls.sensitivity = 11.5;
+        s.view.fov_max = 125.0;
+        s.graphics = Graphics { preset: Preset::Medium, window: WindowKind::Windowed, resolution: [2560, 1440], vsync: true, fps_cap: 165 };
+        s.binds.set(Action::Quickturn180, 1, Bind::Mouse(MouseButton::Forward));
+        s.repair();
+        let text = s.to_toml();
+        assert!(text.contains("Quickturn180 = [") && text.contains("MouseForward"), "{text}");
+        assert_eq!(Settings::parse(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn partial_and_older_files_get_defaults_for_the_rest() {
+        let s = Settings::parse("[view]\nfov = 80\nremoved_option = 3\n[binds]\nChat = [\"Y\"]\n").unwrap();
+        assert_eq!(s.view.fov, 80.0);
+        assert_eq!(s.view.bob, 1.0);
+        assert_eq!(s.binds.text(Action::Chat), "Y");
+        assert_eq!(s.binds.text(Action::MoveForward), "W");
+        assert_eq!(s.version, VERSION);
+        assert_eq!(Settings::parse("").unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn nonsense_is_pulled_into_range() {
+        let s = Settings::parse(
+            "[controls]\nsensitivity = nan\n[view]\nfov = 900\nfov_max = 10\n[audio]\nmaster = -3\n[graphics]\nresolution = [1, 1]\nfps_cap = 7\n[player]\nname = \"  \"\ntime_of_day = 8\n",
+        )
+        .unwrap();
+        assert_eq!(s.controls.sensitivity, 6.0);
+        assert_eq!((s.view.fov, s.view.fov_max), (120.0, 120.0));
+        assert_eq!(s.audio.master, 0.0);
+        assert_eq!(s.graphics.resolution, [640, 360]);
+        assert_eq!(s.graphics.fps_cap, 30);
+        assert_eq!(s.player.name, "Runner");
+        assert_eq!(s.player.time_of_day, 2);
+        assert!(Settings::parse("this is not toml").is_err());
+    }
+
+    #[test]
+    fn first_release_settings_are_carried_over() {
+        let s = Settings::from_v1("name=Kes\naddress=10.0.0.9\nsensitivity=9\nfov=100\nvolume=0.4\nshake=0.5\nvsync=true\ntime=1\n");
+        assert_eq!((s.player.name.as_str(), s.player.server.as_str(), s.player.time_of_day), ("Kes", "10.0.0.9", 1));
+        assert_eq!((s.controls.sensitivity, s.view.fov, s.audio.master), (9.0, 100.0, 0.4));
+        assert_eq!((s.view.roll, s.view.bob, s.view.shake), (0.5, 0.5, 0.5));
+        assert!(s.graphics.vsync);
+        assert_eq!(s.binds, Binds::default());
+    }
+}
