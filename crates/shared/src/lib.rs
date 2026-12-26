@@ -10,6 +10,7 @@ pub mod net;
 pub mod protocol;
 pub mod rng;
 pub mod trials;
+pub mod tricks;
 pub mod world;
 
 pub use glam;

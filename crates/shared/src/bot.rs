@@ -87,6 +87,27 @@ impl Bot {
         if !p.grounded {
             self.airborne = true;
         }
+        // On foot, follow the line between waypoints: beams and booms are narrow.
+        if wp.leg == Leg::Run
+            && p.grounded
+            && let Some(prev) = self.next.checked_sub(1).map(|i| self.path[i].pos)
+        {
+            let line = flat(wp.pos - prev);
+            let len = line.length();
+            if len > 2.0 {
+                let dir = line / len;
+                let along = flat(p.pos - prev).dot(dir).clamp(0.0, len);
+                let off = flat(p.pos - prev - dir * along).length();
+                if (0.25..3.0).contains(&off) {
+                    let aim = prev + dir * (along + 1.6 + p.speed() * 0.12).min(len);
+                    self.yaw = yaw_of(flat(aim - p.pos));
+                    // Slow down until back on it.
+                    if off > 0.5 && p.speed() > 5.0 {
+                        input.wish.y = 0.0;
+                    }
+                }
+            }
+        }
 
         // Ease off before a sharp turn on a small roof.
         if let Some(after) = self.path.get(self.next + 1)

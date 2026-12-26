@@ -265,6 +265,34 @@ fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             set(ShinL, -1.05 + fall * 0.55, 0.0, 0.0);
             set(ShinR, -0.95 + fall * 0.45, 0.0, 0.0);
         }
+        MoveState::Coil => {
+            // Knees to chest; the root is where the feet would be.
+            hips.y = 1.12;
+            set(Hips, -0.25, 0.0, lean);
+            set(Chest, -0.55, 0.0, 0.0);
+            set(Head, 0.35, 0.0, 0.0);
+            set(ArmL, 1.15, 0.0, -0.25);
+            set(ArmR, 1.15, 0.0, 0.25);
+            set(ForeL, 0.75, 0.0, 0.0);
+            set(ForeR, 0.75, 0.0, 0.0);
+            set(ThighL, 2.05, 0.0, -0.05);
+            set(ThighR, 1.95, 0.0, 0.05);
+            set(ShinL, -2.05, 0.0, 0.0);
+            set(ShinR, -1.95, 0.0, 0.0);
+        }
+        MoveState::Hang => {
+            let sway = (d.since * 2.2).sin() * 0.05;
+            set(Chest, 0.05, 0.0, 0.0);
+            set(Head, 0.30, 0.0, 0.0);
+            set(ArmL, 2.95, 0.0, -0.10);
+            set(ArmR, 2.95, 0.0, 0.10);
+            set(ForeL, 0.10, 0.0, 0.0);
+            set(ForeR, 0.10, 0.0, 0.0);
+            set(ThighL, 0.45 + sway, 0.0, 0.0);
+            set(ThighR, 0.20 - sway, 0.0, 0.0);
+            set(ShinL, -0.9, 0.0, 0.0);
+            set(ShinR, -0.5, 0.0, 0.0);
+        }
         MoveState::Slide => {
             hips.y = 0.32;
             set(Hips, 0.95, 0.0, 0.10);
@@ -371,7 +399,7 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
         let want = (turn / dt.max(1e-3) * 0.05).clamp(-0.35, 0.35) * (speed / 8.0).min(1.0);
         rig.lean += (want - rig.lean) * (1.0 - (-7.0 * dt).exp());
         let goal = target(&d, rig.phase, rig.lean);
-        let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide);
+        let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide | MoveState::Coil | MoveState::Hang);
         let k = 1.0 - (-(if quick { 26.0 } else { 16.0 }) * dt).exp();
         rig.pose.hips = rig.pose.hips.lerp(goal.hips, k);
         for j in 0..JOINTS {

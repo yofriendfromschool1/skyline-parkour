@@ -37,6 +37,8 @@ pub struct Player {
     pub events: Vec<MoveEvent>,
     pub bot: Option<Bot>,
     pub gear: Gear,
+    /// Compact velocity readout on the HUD.
+    pub readout: bool,
     // Input latched between fixed ticks so quick taps are never missed.
     taps: Taps,
     /// Angle still to sweep in a smooth quickturn.
@@ -56,6 +58,7 @@ impl Player {
             events: Vec::new(),
             bot: None,
             gear: Gear::None,
+            readout: false,
             taps: Taps::default(),
             turning: 0.0,
             cam: CameraFeel::default(),
@@ -74,12 +77,12 @@ impl Player {
 
     /// Feet position blended between ticks.
     pub fn smooth_pos(&self, alpha: f32) -> Vec3 {
-        self.prev.lerp(self.sim.pos, alpha)
+        self.prev.lerp(self.sim.anchor(), alpha)
     }
 
     pub fn net_state(&self) -> PlayerState {
         PlayerState {
-            pos: self.sim.pos,
+            pos: self.sim.anchor(),
             vel: self.sim.vel,
             yaw: self.sim.yaw,
             pitch: self.sim.pitch,
@@ -114,6 +117,8 @@ pub struct CameraFeel {
     dip_v: f32,
     pub bob: f32,
     kick: f32,
+    /// Short field-of-view kick on a dash.
+    pub punch: f32,
     sway: Vec2,
 }
 
@@ -172,6 +177,9 @@ pub fn look(
         let sweep = player.turning.min((player.turning * 22.0 + 3.0) * time.delta_secs());
         player.turning -= sweep;
         player.yaw = (player.yaw + sweep).rem_euclid(TAU);
+    }
+    if hit(Action::VelocityReadout) {
+        player.readout = !player.readout;
     }
     let taps = &mut player.taps;
     taps.jump |= hit(Action::UpMovement);
@@ -234,10 +242,10 @@ pub fn simulate(
             p.pitch += (-0.06 - p.pitch) * 0.03;
         }
     }
-    p.prev = p.sim.pos;
+    p.prev = p.sim.anchor();
     p.sim.step(&input, &world, &city.city.features, &p.tune, shared::SIM_DT);
     if p.sim.events.contains(&MoveEvent::Respawned) {
-        p.prev = p.sim.pos;
+        p.prev = p.sim.anchor();
         p.yaw = p.sim.safe_yaw;
         p.pitch = 0.0;
         p.warp = p.warp.wrapping_add(1);
@@ -286,9 +294,11 @@ pub fn camera(
                 p.cam.kick += (damage * 0.003).min(0.2);
             }
             MoveEvent::MatLanding => p.cam.dip_v -= 3.0,
-            MoveEvent::Trick(Trick::LongJump | Trick::Springboard | Trick::DashVault | Trick::Wcb | Trick::DoubleWcb) => {
-                p.cam.dip_v += 1.1;
+            MoveEvent::Trick(t) if t.grade() == Grade::Dash => {
+                p.cam.dip_v += 0.9;
+                p.cam.punch = 1.0;
             }
+            MoveEvent::Trick(Trick::LongJump | Trick::Slj | Trick::Springboard | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
             MoveEvent::Trick(Trick::WallKick) => p.cam.dip_v += 0.7,
             _ => {}
         }
@@ -347,11 +357,13 @@ pub fn camera(
     let v = p.sim.vel.length();
     let boost = ((v - 8.0) / 14.0).clamp(0.0, 1.0);
     let k = (boost * boost * (3.0 - 2.0 * boost) + p.sim.flow.tier as f32 * 0.03).min(1.0);
-    let want = settings.view.fov + (settings.view.fov_max - settings.view.fov) * k;
+    let punch = c.punch * 7.0 * shake.min(1.0);
+    c.punch *= 1.0 - ease(5.0);
+    let want = settings.view.fov + (settings.view.fov_max - settings.view.fov) * k + punch;
     if c.fov == 0.0 {
         c.fov = want;
     }
-    c.fov += (want - c.fov) * ease(if want > c.fov { 8.0 } else { 4.0 });
+    c.fov += (want - c.fov) * ease(if want > c.fov { 11.0 } else { 4.0 });
     if let Projection::Perspective(pp) = &mut *proj {
         pp.fov = vertical_fov(c.fov, pp.aspect_ratio);
     }

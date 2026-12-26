@@ -9,7 +9,7 @@ use shared::{DEFAULT_SEED, SIM_DT};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.parse::<usize>().ok()).unwrap_or(0);
-    let city = City::generate(DEFAULT_SEED);
+    let city = City::generate(std::env::var("SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_SEED));
     let world = city.world();
     let path = if args[0] == "course" {
         city.courses[num(1)].path.clone()

@@ -198,7 +198,8 @@ pub fn bursts(mut commands: Commands, player: Res<Player>, mut fx: ResMut<FxAsse
             MoveEvent::HardLanding { .. } => burst(22, feet, 5.0, 2.0, 0.4, false),
             MoveEvent::MatLanding => burst(12, feet, 3.0, 1.0, 0.3, false),
             MoveEvent::Trick(Trick::Springboard) => burst(16, feet, 3.0, 7.0, 0.08, true),
-            MoveEvent::Trick(Trick::LongJump | Trick::DashVault) => burst(9, feet, 2.4, 0.8, 0.2, false),
+            MoveEvent::Trick(Trick::LongJump | Trick::Slj | Trick::DashVault | Trick::SpeedVault) => burst(9, feet, 2.4, 0.8, 0.2, false),
+            MoveEvent::Trick(t) if t.grade() == Grade::Dash => burst(14, feet + Vec3::Y * 0.5, 3.6, 1.0, 0.2, false),
             MoveEvent::Trick(Trick::Wcb | Trick::DoubleWcb | Trick::WallKick) => burst(9, feet + Vec3::Y * 0.4, 2.6, 1.0, 0.18, false),
             MoveEvent::HookFired(at) => burst(8, *at, 2.0, 2.0, 0.07, true),
             _ => {}
@@ -254,6 +255,8 @@ fn hand_pose(state: MoveState, side: f32, phase: f32, t: f32, vy: f32, speed: f3
             (v(0.33 - 0.06 * s * k, -0.35 + 0.09 * s * k + (1.0 - k) * -0.25, -0.50 - 0.14 * s * k), 18.0)
         }
         MoveState::Idle | MoveState::Crouch => (v(0.30, -0.60, -0.32), 8.0),
+        MoveState::Coil => (v(0.24, -0.38, -0.42), 16.0),
+        MoveState::Hang => (v(0.24, 0.34, -0.36), 24.0),
         MoveState::Air => {
             let fall = (-vy / 14.0).clamp(-0.5, 1.0);
             (v(0.40 + 0.08 * fall, -0.30 + 0.12 * fall, -0.52), 9.0)

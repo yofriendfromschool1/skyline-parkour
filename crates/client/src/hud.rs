@@ -42,6 +42,16 @@ const PALE: Color = Color::srgb(0.94, 0.97, 1.0);
 const DIM: Color = Color::srgba(0.92, 0.96, 1.0, 0.92);
 const TRACK: Color = Color::srgba(0.02, 0.05, 0.09, 0.42);
 
+/// Move feed colours: how demanding a technique is.
+fn grade_color(g: Grade) -> Color {
+    match g {
+        Grade::Basic => PALE,
+        Grade::Link => Color::srgb(0.45, 0.90, 1.0),
+        Grade::Dash => ORANGE,
+        Grade::Gear => Color::srgb(0.72, 0.62, 1.0),
+    }
+}
+
 #[derive(Component)]
 pub struct HudRoot;
 
@@ -54,7 +64,9 @@ pub enum Item {
     StaminaTrack,
     HealthBar,
     HealthTrack,
-    Feed,
+    /// One slot of the move feed, counted from the newest.
+    Feed(u8),
+    Arrow(u8),
     Clock,
     Delta,
     Goal,
@@ -63,6 +75,9 @@ pub enum Item {
     ChatInput,
     Gear(u8),
     Dot,
+    /// Ring round the crosshair: dash and boost timing.
+    Cue,
+    Readout,
     Hurt,
     Hint,
 }
@@ -73,14 +88,18 @@ pub struct Feed(Vec<(Trick, f32)>);
 
 /// One-line lessons, each gone for good once the move has been done.
 /// `{X}` is replaced by the key bound to action X.
-const TIPS: [(&str, &[Trick]); 7] = [
+const TIPS: [(&str, &[Trick]); 11] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
     ("Hold {Charge} and press {UpMovement} while running: long jump", &[Trick::LongJump]),
-    ("Run at a low wall to vault it. Tap {UpMovement} as you do for a dash vault", &[Trick::Vault, Trick::DashVault]),
+    ("Run at a low wall to vault it. Tap {UpMovement} as you do for a dash vault", &[Trick::Vault, Trick::SpeedVault, Trick::DashVault]),
     ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
     ("While climbing, turn away and press {UpMovement} again: climb boost", &[Trick::Wcb, Trick::DoubleWcb]),
     ("Jump along a wall and keep {UpMovement} held to wallrun. Press it again to kick off", &[Trick::Wallrun]),
     ("Tap {Charge} just before a hard landing to roll", &[Trick::Roll]),
+    ("Standing still? {Charge} + {UpMovement} is a static long jump", &[Trick::Slj]),
+    ("Tap {Crouch} in midair to coil your legs over an edge", &[Trick::Coil]),
+    ("Early in a wallrun, turn a little away and press {UpMovement}: wallrun dash", &[Trick::WallrunDash, Trick::CoilDash, Trick::DropDash]),
+    ("Back over a roof edge holding {Crouch} to drop down and hang", &[Trick::Dropdown]),
 ];
 
 /// Fill in the player's own keys.
@@ -143,6 +162,7 @@ pub struct ChatBox {
 pub struct WorldLabel(usize);
 const LABELS: usize = 40;
 const CHAT_ROWS: u8 = 9;
+const FEED: u8 = 6;
 
 fn abs() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
@@ -158,11 +178,14 @@ pub fn setup(mut commands: Commands) {
             }
             // Crosshair.
             p.spawn(Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..abs() })
-                .with_child((
-                    Item::Dot,
-                    Node { width: px(5), height: px(5), border_radius: BorderRadius::MAX, ..default() },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
-                ));
+                .with_children(|p| {
+                    p.spawn((
+                        Item::Dot,
+                        Node { width: px(5), height: px(5), border_radius: BorderRadius::MAX, ..default() },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
+                    ));
+                    p.spawn((Item::Cue, Node { border: UiRect::all(px(3)), border_radius: BorderRadius::MAX, ..abs() }, BorderColor::all(Color::NONE)));
+                });
             // Trial clock.
             p.spawn(Node { width: percent(100), top: px(34), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
                 p.spawn((Item::Clock, Text::default(), text(54.0, 700, PALE)));
@@ -170,9 +193,15 @@ pub fn setup(mut commands: Commands) {
                 p.spawn((Item::Goal, Text::default(), text(19.0, 500, DIM)));
             });
             // Move feed.
-            p.spawn(Node { width: percent(100), bottom: px(148), justify_content: JustifyContent::Center, ..abs() })
-                .with_child((Item::Feed, Text::default(), text(27.0, 700, PALE)))
-                ;
+            p.spawn(Node { width: percent(100), bottom: px(148), justify_content: JustifyContent::Center, column_gap: px(14), ..abs() }).with_children(|p| {
+                for i in (0..FEED).rev() {
+                    p.spawn((Item::Feed(i), Text::default(), text(27.0, 700, PALE)));
+                    if i > 0 {
+                        p.spawn((Item::Arrow(i), Text::default(), text(27.0, 700, DIM)));
+                    }
+                }
+            });
+            p.spawn(Node { right: px(54), bottom: px(222), ..abs() }).with_child((Item::Readout, Text::default(), text(17.0, 500, DIM)));
             p.spawn(Node { width: percent(100), bottom: percent(30), justify_content: JustifyContent::Center, ..abs() })
                 .with_child((
                     Item::Hint,
@@ -284,7 +313,7 @@ pub fn update(
     chat: Res<ChatBox>,
     world: AvianWorld,
     mut feed: ResMut<Feed>,
-    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&Children>), Without<ChildOfInput>>,
+    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&mut BorderColor>, Option<&Children>), Without<ChildOfInput>>,
     mut inner: Query<&mut Text, Without<Item>>,
     time: Res<Time>,
     mut shown: Local<f32>,
@@ -305,14 +334,14 @@ pub fn update(
     if p.flow.chain == 0 && feed.0.last().is_some_and(|f| f.1 > 2.2) {
         feed.0.clear();
     }
-    let extra = feed.0.len().saturating_sub(5);
+    let extra = feed.0.len().saturating_sub(FEED as usize);
     feed.0.drain(..extra);
 
     // The number is smoothed a touch so it can be read at a glance.
     *shown += (p.vel.length() - *shown) * (1.0 - (-14.0 * dt).exp());
     let fade = |age: f32, hold: f32| (1.0 - (age - hold) / 0.8).clamp(0.0, 1.0);
 
-    for (item, text, node, bg, color, vis, kids) in &mut items {
+    for (item, text, node, bg, color, vis, border, kids) in &mut items {
         let set = |t: Option<Mut<Text>>, s: String| {
             if let Some(mut t) = t
                 && t.0 != s
@@ -366,11 +395,46 @@ pub fn update(
                     b.0 = Color::srgba(0.45, 0.0, 0.02, k);
                 }
             }
-            Item::Feed => {
-                let s = feed.0.iter().map(|f| f.0.label()).collect::<Vec<_>>().join("  \u{2192}  ");
+            Item::Feed(i) => {
+                let n = feed.0.len();
+                let f = n.checked_sub(1 + *i as usize).map(|k| feed.0[k]);
+                set(text, f.map_or(String::new(), |f| f.0.label().to_string()));
+                if let Some((t, age)) = f {
+                    // New moves flash white, then settle into their grade's colour.
+                    let base = grade_color(t.grade());
+                    let a = feed.0.last().map_or(0.0, |l| fade(l.1, 1.8));
+                    paint(color, base.mix(&Color::WHITE, (1.0 - age * 4.0).max(0.0)).with_alpha(a));
+                }
+            }
+            Item::Arrow(i) => {
+                let on = feed.0.len() > *i as usize;
+                set(text, if on { "\u{203A}".to_string() } else { String::new() });
+                paint(color, DIM.with_alpha(feed.0.last().map_or(0.0, |l| fade(l.1, 1.8)) * 0.8));
+            }
+            Item::Cue => {
+                // Dash window: ring closes in as it runs out. Boost: shrinks from full.
+                let (k, c) = match (p.dash_cue(&player.tune), p.boost_cue(&player.tune)) {
+                    (Some(k), _) => (1.0 - k, ORANGE),
+                    (_, Some(k)) => (k, if k > 0.0 { Color::srgb(0.45, 1.0, 0.6) } else { PALE }),
+                    _ => (-1.0, Color::NONE),
+                };
+                if let Some(mut n) = node {
+                    let d = 20.0 + 26.0 * k.max(0.0);
+                    (n.width, n.height) = (px(d), px(d));
+                }
+                if let Some(mut b) = border {
+                    b.set_if_neq(BorderColor::all(if k >= 0.0 { c.with_alpha(0.9) } else { Color::NONE }));
+                }
+            }
+            Item::Readout => {
+                let s = if player.readout {
+                    let (x, y, z) = (p.vel.x, p.vel.y, p.vel.z);
+                    let extra = p.dash_cue(&player.tune).map_or(String::new(), |k| format!("   dash {:.0}%", k * 100.0));
+                    format!("{x:+6.1} {y:+6.1} {z:+6.1}   flat {:.1}   {}{extra}", p.speed(), p.state.label())
+                } else {
+                    String::new()
+                };
                 set(text, s);
-                let a = feed.0.last().map_or(0.0, |f| fade(f.1, 1.8));
-                paint(color, PALE.with_alpha(a));
             }
             Item::Hint => {
                 let s = match p.state {

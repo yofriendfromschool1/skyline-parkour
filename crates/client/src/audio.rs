@@ -59,6 +59,10 @@ pub enum Sfx {
     Step(u8),
     Jump,
     Boost,
+    /// Deep rush for dashes.
+    Dash,
+    /// Bright tick for a perfectly timed boost.
+    Clean,
     Vault,
     Land,
     Slam,
@@ -162,6 +166,15 @@ fn synth(s: Sfx) -> Pcm {
                 h.next(700.0 + 5200.0 * env(t, 0.08, 0.14)) * env(t, 0.035, 0.13) * 0.9 + (p * TAU).sin() * env(t, 0.02, 0.09) * 0.22
             })
         }
+        Sfx::Dash => {
+            let mut p = 0.0;
+            render(0.8, move |t| {
+                p += (70.0 + 260.0 * (-t * 9.0).exp()) / RATE as f32;
+                let rush = h.next(500.0 + 6500.0 * env(t, 0.05, 0.2)) * env(t, 0.03, 0.22) * 1.1;
+                rush + (p * TAU).sin() * env(t, 0.004, 0.13) * 0.55
+            })
+        }
+        Sfx::Clean => render(0.35, move |t| (tone(t, 1760.0) + 0.6 * tone(t, 2637.0) + 0.3 * tone(t, 3520.0)) * env(t, 0.002, 0.07) * 0.22),
         Sfx::Vault => render(0.26, move |t| {
             let slap = env(t, 0.002, 0.018);
             h.next(2400.0) * slap * 0.8 + tone(t, 150.0) * slap * 0.5 + h.next(1700.0) * env((t - 0.03).max(0.0), 0.05, 0.06) * 0.45
@@ -223,7 +236,7 @@ impl Plugin for AudioFx {
 fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
     use Sfx::*;
     let all = [
-        Step(0), Step(1), Step(2), Step(3), Jump, Boost, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Miss, Zip, Ring, Start, Finish, Respawn, Click,
+        Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Miss, Zip, Ring, Start, Finish, Respawn, Click,
     ];
     commands.insert_resource(Sounds(all.into_iter().map(|s| (s, pcm.add(synth(s)))).collect()));
     let loops = [
@@ -269,18 +282,28 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::HookFired(_) => out(Sfx::Hook, 0.7, vary),
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
+            MoveEvent::Clean => out(Sfx::Clean, 0.65, 1.0),
+            MoveEvent::Banked { chain, .. } if *chain >= 6 => out(Sfx::Start, 0.45, 1.2),
+            MoveEvent::Banked { .. } => {}
             MoveEvent::Trick(t) => match t {
-                Trick::LongJump => out(Sfx::Boost, 0.75, vary),
+                Trick::LongJump | Trick::Slj => out(Sfx::Boost, 0.75, vary),
                 // Boosts climb in pitch as the combo grows.
                 Trick::Wcb | Trick::DoubleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
                 Trick::Vault => out(Sfx::Vault, 0.6, vary),
+                Trick::SpeedVault => out(Sfx::Vault, 0.7, vary * 1.12),
                 Trick::DashVault => {
                     out(Sfx::Vault, 0.7, vary);
                     out(Sfx::Boost, 0.45, 1.2);
                 }
-                Trick::Ledge | Trick::WallClimb => out(Sfx::Grab, 0.6, vary),
+                Trick::WallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash => {
+                    out(Sfx::Kick, 0.6, 1.1);
+                    out(Sfx::Dash, 0.8, 0.95 + player.sim.flow.tier as f32 * 0.04);
+                }
+                Trick::Ledge | Trick::WallClimb | Trick::Dropdown => out(Sfx::Grab, 0.6, vary),
                 Trick::Wallrun => out(Sfx::Grab, 0.5, 1.2),
+                Trick::DoubleWallrun => out(Sfx::Kick, 0.55, 1.35),
                 Trick::WallKick => out(Sfx::Kick, 0.8, vary),
+                Trick::Coil => out(Sfx::Jump, 0.35, 1.5),
                 Trick::Slide => out(Sfx::Roll, 0.4, 1.35),
                 Trick::Roll => out(Sfx::Roll, 0.85, vary),
                 Trick::Springboard => out(Sfx::Pad, 0.75, 1.0),

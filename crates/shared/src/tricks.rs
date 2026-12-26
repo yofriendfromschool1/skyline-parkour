@@ -1,0 +1,131 @@
+//! Named techniques and the combo meter they feed.
+
+use serde::{Deserialize, Serialize};
+
+/// What the HUD move feed colours a technique by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grade {
+    /// Everyday movement.
+    Basic,
+    /// Links that keep a chain alive.
+    Link,
+    /// Converts energy into speed.
+    Dash,
+    /// Needs equipment.
+    Gear,
+}
+
+macro_rules! tricks {
+    ($($(#[$doc:meta])* $name:ident, $label:literal, $points:literal, $grade:ident;)*) => {
+        /// Named tricks: these feed the combo meter and the HUD move feed.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        pub enum Trick { $($(#[$doc])* $name),* }
+
+        impl Trick {
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$name => $label),* }
+            }
+            /// Worth on the flow meter when fresh.
+            pub fn points(self) -> f32 {
+                match self { $(Self::$name => $points),* }
+            }
+            pub fn grade(self) -> Grade {
+                match self { $(Self::$name => Grade::$grade),* }
+            }
+        }
+    };
+}
+
+tricks! {
+    Vault, "MONKEY VAULT", 16.0, Basic;
+    Ledge, "LEDGE", 13.0, Basic;
+    WallClimb, "WALL CLIMB", 13.0, Basic;
+    Slide, "SLIDE", 13.0, Basic;
+    Dropdown, "DROPDOWN", 16.0, Basic;
+    Springboard, "SPRINGBOARD", 19.0, Basic;
+    Zipline, "ZIPLINE", 19.0, Basic;
+    /// Midair leg tuck.
+    Coil, "COIL", 12.0, Link;
+    /// Static long jump: a burst from (nearly) standing.
+    Slj, "SLJ", 21.0, Link;
+    LongJump, "LONG JUMP", 25.0, Link;
+    Wallrun, "WALLRUN", 25.0, Link;
+    WallKick, "WALL KICK", 28.0, Link;
+    Roll, "ROLL", 25.0, Link;
+    Wcb, "WCB", 36.0, Link;
+    DoubleWcb, "DOUBLE WCB", 48.0, Link;
+    /// Quickturn in a wallrun: straight back along the same wall.
+    DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
+    DashVault, "DASH VAULT", 28.0, Dash;
+    SpeedVault, "SPEED VAULT", 30.0, Dash;
+    WallrunDash, "WALLRUN DASH", 40.0, Dash;
+    CoilDash, "COIL DASH", 50.0, Dash;
+    DropDash, "DROP DASH", 52.0, Dash;
+    SpringboardDash, "SPRINGBOARD DASH", 42.0, Dash;
+    DropdownDash, "DROPDOWN DASH", 62.0, Dash;
+    Swing, "SWING", 25.0, Gear;
+}
+
+pub const MAX_TIER: u8 = 5;
+
+/// Combo meter. `meter` fills 0..100, overflow raises `tier`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flow {
+    pub meter: f32,
+    pub tier: u8,
+    pub chain: u32,
+    pub idle: f32,
+    /// Points gathered since the combo began, for banking.
+    pub score: f32,
+    recent: [Option<Trick>; 4],
+}
+
+impl Flow {
+    pub fn add(&mut self, t: Trick) {
+        let repeats = self.recent.iter().filter(|r| **r == Some(t)).count();
+        self.recent.rotate_right(1);
+        self.recent[0] = Some(t);
+        let gain = t.points() * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
+        self.meter += gain;
+        self.score += gain * (1.0 + self.tier as f32 * 0.25);
+        self.chain += 1;
+        self.idle = 0.0;
+        if self.meter >= 100.0 {
+            if self.tier < MAX_TIER {
+                self.tier += 1;
+                self.meter = (self.meter - 100.0).max(25.0);
+            } else {
+                self.meter = 100.0;
+            }
+        }
+    }
+
+    /// The move before the current one.
+    pub fn last(&self) -> Option<Trick> {
+        self.recent[0]
+    }
+
+    /// Decay when idle. Returns the finished combo's `(score, chain)` as it ends.
+    pub fn tick(&mut self, dt: f32, speed: f32) -> Option<(f32, u32)> {
+        self.idle += dt;
+        let moving = speed > 7.0;
+        if self.idle > if moving { 2.6 } else { 1.0 } {
+            self.meter -= if moving { 16.0 } else { 55.0 } * dt;
+            if self.meter < 0.0 {
+                if self.tier > 0 {
+                    self.tier -= 1;
+                    self.meter = 70.0;
+                } else {
+                    let done = (self.score, self.chain);
+                    *self = Self::default();
+                    return (done.1 > 0).then_some(done);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}

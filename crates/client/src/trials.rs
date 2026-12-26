@@ -135,7 +135,7 @@ pub fn setup(
 /// Advance the clock for the local player; runs right after each controller tick.
 pub fn tick(mut trials: ResMut<Trials>, mut player: ResMut<Player>, city: Res<CityRes>, mut session: ResMut<Session>, mut last: Local<Option<(u8, Vec3)>>) {
     let t = &mut *trials;
-    let pos = player.sim.pos;
+    let pos = player.sim.anchor();
     let warp = player.warp;
     let prev = match *last {
         Some((w, p)) if w == warp => p,
