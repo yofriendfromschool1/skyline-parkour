@@ -361,6 +361,33 @@ fn by_press_reads_the_mode_from_the_press() {
 }
 
 #[test]
+fn the_body_shows_which_vault_it_is() {
+    for (mode, control, hold, want) in [
+        (VaultMode::Monkey, VaultControl::Toggle, 0.06, VaultMode::Monkey),
+        (VaultMode::Monkey, VaultControl::Toggle, 0.25, VaultMode::Monkey),
+        (VaultMode::Speed, VaultControl::Toggle, 0.06, VaultMode::Speed),
+        (VaultMode::Monkey, VaultControl::Auto, 0.06, VaultMode::Speed),
+    ] {
+        let mut l = press(mode, control, 13.0, 0.0);
+        assert_eq!(l.p.vault_pose(), None, "nothing yet");
+        l.input.jump = true;
+        let (mut seen, mut last, mut t) = (0.0, None, 0.0);
+        for _ in 0..120 {
+            l.input.jump = t < hold;
+            l.tick();
+            t += SIM_DT;
+            if let Some((m, age)) = l.p.vault_pose() {
+                (seen, last) = (seen + SIM_DT, Some(m));
+                assert!(age <= VAULT_POSE + 0.35);
+            }
+        }
+        println!("{mode:?} {control:?} held {hold}: {last:?} for {seen:.2} s");
+        assert!(last == Some(want) && (0.35..0.6).contains(&seen), "{seen}");
+        assert_eq!(l.p.outfit(1).active.speeding, want == VaultMode::Speed, "and others are told");
+    }
+}
+
+#[test]
 fn springboards_belong_to_monkey_mode() {
     // Jump at a box 1.9 m high with Up held, in each mode.
     let run = |mode| {

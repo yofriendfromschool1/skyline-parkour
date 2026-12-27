@@ -149,6 +149,10 @@ pub enum Item {
     Hint,
 }
 
+/// What the runner's hands could reach just now, for whoever else wants to know.
+#[derive(Resource, Default)]
+pub struct Sensed(pub Senses);
+
 /// Lines of the telemetry panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tele {
@@ -575,11 +579,12 @@ pub fn update(
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
     (settings, profile, stash): (Res<Settings>, Res<Profile>, Res<crate::stash::Nearest>),
-    (pace, diag): (Option<Res<Pace>>, Res<DiagnosticsStore>),
+    (pace, diag, mut sensed): (Option<Res<Pace>>, Res<DiagnosticsStore>, ResMut<Sensed>),
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
     let near = p.senses(&world, &city.city.features, &player.tune);
+    sensed.0 = near;
     let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
     let feed = &mut *feed;
     for f in &mut feed.moves {

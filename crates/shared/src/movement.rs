@@ -20,7 +20,7 @@ pub use kit::SPRING_RADIUS;
 pub use legs::{Can, STATIONS};
 pub use lines::POLE;
 pub use ropes::{Rope, RopeKind};
-pub use vaults::{VaultControl, VaultMode};
+pub use vaults::{VAULT_POSE, VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
 use crate::loadout::{BackGear, HipGear, LeftGear, LegGear, Loadout, Perks};
@@ -883,6 +883,8 @@ pub struct PlayerSim {
     vault_slide_for: f32,
     /// The vault under way began in a slide.
     sliding_vault: bool,
+    /// The style of the last vault, for whoever draws it.
+    vault_style: VaultMode,
     /// Where the keys pointed when the feet last pushed off a wall.
     kick_wish: Vec3,
     /// Off a monkey vault with Up still down: how long it has been held.
@@ -949,6 +951,8 @@ enum T {
     Slj,
     Dropdown,
     SpeedVault,
+    /// Hands on an obstacle.
+    VaultStart,
     Land,
     LeftPress,
     Mag,
@@ -1135,6 +1139,7 @@ impl PlayerSim {
             vault_slide_for: 1.2,
             sliding_vault: false,
             hop_open: None,
+            vault_style: VaultMode::default(),
             kick_wish: Vec3::ZERO,
             path: None,
             clock: [LONG_AGO; T::Count as usize],

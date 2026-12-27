@@ -9,6 +9,7 @@ use crate::settings::Settings;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use crate::models::{self, Form, Paint, Piece};
+use crate::sculpt::chamfered;
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, skin};
 use shared::movement::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -62,9 +63,18 @@ pub struct Parts {
     pill: Handle<Mesh>,
     ring: Handle<Mesh>,
     cone: Handle<Mesh>,
-    wing: Handle<Mesh>,
+    /// The sword: its light and its core.
+    blade: [Handle<Mesh>; 2],
+    /// Left and right: palm, digits, guards, grip.
+    hands: [[Handle<Mesh>; 4]; 2],
+    sleeve: [Handle<Mesh>; 2],
     /// Glow of the left gear, flashed on discharge.
     pub glow: Handle<StandardMaterial>,
+    /// Lights that tell something: charges left, a target in reach, coils filling up.
+    pips: [Handle<StandardMaterial>; 3],
+    lock: Handle<StandardMaterial>,
+    coils: [Handle<StandardMaterial>; 5],
+    edge: Handle<StandardMaterial>,
 }
 
 impl Parts {
@@ -88,14 +98,29 @@ pub fn setup(
     camera: Query<Entity, With<MainCamera>>,
 ) {
     let parts = Parts {
-        cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-        ball: meshes.add(Sphere::new(0.5).mesh().uv(20, 14)),
-        rod: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(20)),
+        cube: meshes.add(chamfered(0.07)),
+        ball: meshes.add(Sphere::new(0.5).mesh().uv(28, 18)),
+        rod: meshes.add(models::rod()),
         pill: meshes.add(Capsule3d::new(0.5, 1.0).mesh().longitudes(16).latitudes(8).build()),
         ring: meshes.add(Torus { minor_radius: 0.09, major_radius: 0.5 }.mesh().minor_resolution(8).major_resolution(24)),
         cone: meshes.add(Cone { radius: 0.5, height: 1.0 }.mesh().resolution(16)),
-        wing: meshes.add(wing_mesh()),
+        blade: {
+            let (light, core) = models::blade();
+            [meshes.add(light), meshes.add(core)]
+        },
+        hands: [-1.0, 1.0].map(|s| {
+            let h = models::hand(s);
+            [h.palm, h.digits, h.guards, h.pads].map(|m| meshes.add(m))
+        }),
+        sleeve: {
+            let (cloth, trim) = models::sleeve();
+            [meshes.add(cloth), meshes.add(trim)]
+        },
         glow: mats.add(StandardMaterial::default()),
+        pips: std::array::from_fn(|_| mats.add(StandardMaterial::default())),
+        lock: mats.add(StandardMaterial::default()),
+        coils: std::array::from_fn(|_| mats.add(StandardMaterial::default())),
+        edge: mats.add(StandardMaterial { base_color: Color::srgba(0.45, 0.30, 1.0, 0.42), emissive: LinearRgba::rgb(0.35, 0.20, 1.0) * 5.0, alpha_mode: AlphaMode::Add, perceptual_roughness: 0.1, ..default() }),
     };
     if let Ok(cam) = camera.single() {
         for side in [-1.0, 1.0] {
@@ -111,34 +136,12 @@ pub fn setup(
     }
     let body = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Own(rig::accent(0)));
     commands.entity(body).insert((OwnBody, rig::Dress::default()));
-    let canvas = mats.add(StandardMaterial { base_color: Color::srgb(0.92, 0.34, 0.08), perceptual_roughness: 0.7, double_sided: true, cull_mode: None, ..default() });
-    commands.spawn((Canopy, Mesh3d(parts.wing.clone()), MeshMaterial3d(canvas), Transform::default(), Visibility::Hidden));
+    let mut canvas = StandardMaterial { base_color: Color::srgb(0.92, 0.34, 0.08), perceptual_roughness: 0.72, double_sided: true, cull_mode: None, ..default() };
+    rig_meshes.woven(&mut canvas, 0.0);
+    let (cloth, frame) = rig_meshes.wing();
+    let steel = mats.add(StandardMaterial { base_color: Color::srgb(0.42, 0.44, 0.47), perceptual_roughness: 0.32, metallic: 0.9, ..default() });
+    commands.spawn((Canopy, Mesh3d(cloth), MeshMaterial3d(mats.add(canvas)), Transform::default(), Visibility::Hidden)).with_child((Mesh3d(frame), MeshMaterial3d(steel), Transform::default()));
     commands.insert_resource(parts);
-}
-
-/// Flat delta wing with a slight dihedral, nose toward -Z.
-pub fn wing_mesh() -> Mesh {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::{Indices, PrimitiveTopology};
-    let (nose, tail) = (Vec3::new(0.0, 0.0, -0.75), Vec3::new(0.0, 0.05, 0.45));
-    let mut pos = Vec::new();
-    for s in [-1.0f32, 1.0] {
-        let tip = Vec3::new(s * 1.75, 0.24, 0.62);
-        let mid = Vec3::new(s * 0.85, 0.16, 0.36);
-        for t in [[nose, tip, mid], [nose, mid, tail]] {
-            pos.extend(if s < 0.0 { [t[0], t[1], t[2]] } else { [t[0], t[2], t[1]] });
-        }
-    }
-    let nor: Vec<[f32; 3]> = pos.chunks(3).flat_map(|t| {
-        let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize();
-        [n.to_array(); 3]
-    }).collect();
-    let n = pos.len() as u32;
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.iter().map(|p| p.to_array()).collect::<Vec<_>>())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; n as usize])
-        .with_inserted_indices(Indices::U32((0..n).collect()))
 }
 
 fn paint(c: [f32; 3]) -> Color {
@@ -149,7 +152,7 @@ fn paint(c: [f32; 3]) -> Color {
 pub fn dress(
     mut commands: Commands,
     profile: Res<Profile>,
-    parts: Res<Parts>,
+    (parts, rig_meshes): (Res<Parts>, Res<RigMeshes>),
     arms: Query<(Entity, &Arm)>,
     old: Query<Entity, With<Dressing>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
@@ -171,7 +174,8 @@ pub fn dress(
     let mut mat = |c: Color, rough: f32, metal: f32| {
         mats.add(StandardMaterial { base_color: c, perceptual_roughness: rough, metallic: metal, reflectance: 0.45, ..default() })
     };
-    let sleeve = mat(Color::srgb(0.80, 0.81, 0.84), 0.82, 0.0);
+    let sleeve = mat(Color::srgb(0.82, 0.83, 0.86), 0.78, 0.0);
+    let grip = mat(Color::srgb(0.07, 0.075, 0.085), 0.93, 0.0);
     let skin_tone = mat(Color::srgb(0.58, 0.42, 0.33), 0.62, 0.0);
     let tape = mat(Color::srgb(0.86, 0.83, 0.76), 0.92, 0.0);
     let steel = mat(Color::srgb(0.42, 0.44, 0.47), 0.32, 0.9);
@@ -185,6 +189,17 @@ pub fn dress(
     let lit = mats.add(StandardMaterial { base_color: paint(look.glow), emissive: shine * look.light, ..default() });
     if let Some(mut m) = mats.get_mut(&fabric) {
         m.emissive = shine * look.wash;
+        rig_meshes.woven(&mut m, look.metal);
+    }
+    for h in [&sleeve, &tape] {
+        if let Some(mut m) = mats.get_mut(h) {
+            rig_meshes.woven(&mut m, 0.0);
+        }
+    }
+    for h in [&dark, &rail_base] {
+        if let Some(mut m) = mats.get_mut(h) {
+            rig_meshes.fibre(&mut m);
+        }
     }
     for (e, _) in &arms {
         commands.entity(e).insert(crate::rig::Shimmer { lit: lit.clone(), wash: fabric.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light, washed: look.wash });
@@ -202,15 +217,9 @@ pub fn dress(
             };
             let at = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
 
-            // Upper arm, for poses that show the elbow.
-            put(&parts.pill, &sleeve, at(0.0, -0.330, -0.004, 0.100, 0.230, 0.094));
-            // Forearm: tapered sleeve with a couple of seams.
-            put(&parts.pill, &sleeve, at(0.0, -0.01, 0.0, 0.082, 0.165, 0.076));
-            put(&parts.pill, &sleeve, at(0.0, -0.10, 0.0, 0.092, 0.11, 0.086));
-            for y in [-0.13, -0.04, 0.05] {
-                put(&parts.rod, &dark, at(0.0, y, 0.0, 0.088 - (y + 0.13) * 0.05, 0.004, 0.082 - (y + 0.13) * 0.05));
-            }
-
+            // The whole arm, for poses that show the elbow, and its cuff.
+            put(&parts.sleeve[0], &sleeve, Transform::IDENTITY);
+            put(&parts.sleeve[1], &dark, Transform::IDENTITY);
             // Hand.
             let palm = match l.glove {
                 Glove::Bare => &skin_tone,
@@ -219,23 +228,16 @@ pub fn dress(
                 _ => &fabric,
             };
             let digits = if l.glove == Glove::CyberArm && s > 0.0 { &steel } else if l.glove == Glove::Bare || l.glove.is_tool() { &skin_tone } else { &fabric };
-            put(&parts.ball, palm, at(0.0, 0.200, 0.0, 0.092, 0.104, 0.046));
-            put(&parts.cube, palm, at(0.0, 0.212, 0.002, 0.074, 0.050, 0.030));
-            for f in 0..4 {
-                let x = (f as f32 - 1.5) * 0.0205;
-                let len = [0.92, 1.0, 0.97, 0.80][f];
-                let bend = |y: f32, z: f32, r: f32, l: f32, w: f32| {
-                    Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_x(r)).with_scale(Vec3::new(0.0205 * w, 0.030 * l * len, 0.0205 * w))
-                };
-                put(&parts.pill, digits, bend(0.250, -0.010, -0.60, 1.0, 1.0));
-                put(&parts.pill, digits, bend(0.268, -0.040, -1.50, 0.85, 0.94));
-                put(&parts.pill, digits, bend(0.255, -0.062, -2.45, 0.70, 0.88));
+            let shape = &parts.hands[(s > 0.0) as usize];
+            put(&shape[0], palm, Transform::IDENTITY);
+            put(&shape[1], digits, Transform::IDENTITY);
+            let gloved = l.glove != Glove::Bare && !l.glove.is_tool();
+            if gloved || l.glove == Glove::CyberArm {
+                put(&shape[3], if models::rank(l.glove, level) >= 9 { &trim } else { &grip }, Transform::IDENTITY);
             }
-            let thumb = |y: f32, z: f32, r: f32, l: f32| {
-                Transform::from_xyz(-s * 0.046, y, z).with_rotation(Quat::from_euler(EulerRot::ZXY, s * 0.65, r, 0.0)).with_scale(Vec3::new(0.0235, 0.030 * l, 0.0235))
-            };
-            put(&parts.pill, digits, thumb(0.200, -0.016, -0.7, 1.05));
-            put(&parts.pill, digits, thumb(0.222, -0.036, -1.1, 0.8));
+            if gloved && models::rank(l.glove, level) >= 3 {
+                put(&shape[2], if models::rank(l.glove, level) >= 10 { &steel } else { &trim }, Transform::IDENTITY);
+            }
 
             // Wrist, and whatever else the glove has on it.
             let paint_of = |p: Paint| match p {
@@ -244,6 +246,7 @@ pub fn dress(
                 Paint::Glow => &lit,
                 Paint::Dark => &dark,
                 Paint::Steel => &steel,
+                Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &lit,
             };
             let plain = l.glove == Glove::Bare || l.glove.is_tool();
             if plain {
@@ -270,93 +273,22 @@ pub fn dress(
             }
 
             // Left-arm gear on top of the forearm.
-            match l.left {
-                LeftGear::None => {}
-                LeftGear::Tether | LeftGear::IceAxe | LeftGear::Redirector => {
-                    for Piece { form, paint, tf } in models::left_tool(l.left) {
-                        let m = match paint {
-                            Paint::Base => &rail_base,
-                            Paint::Trim => &rail_trim,
-                            Paint::Glow => glow,
-                            Paint::Dark => &dark,
-                            Paint::Steel => &steel,
-                        };
-                        // Everything of the axe but its straps goes with it.
-                        if l.left == LeftGear::IceAxe && paint != Paint::Dark {
-                            p.spawn((Dressing, Moving::Strapped, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
-                        } else {
-                            p.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
-                        }
-                    }
-                }
-                LeftGear::MagRail => {
-                    for y in [-0.115, 0.070] {
-                        put(&parts.rod, &dark, at(0.0, y, 0.0, 0.106, 0.026, 0.100));
-                        put(&parts.rod, &rail_trim, at(0.0, y, 0.0, 0.109, 0.006, 0.103));
-                    }
-                    put(&parts.cube, &dark, at(0.0, -0.02, 0.050, 0.046, 0.250, 0.018));
-                    for x in [-0.021, 0.021] {
-                        put(&parts.cube, &rail_base, at(x, 0.010, 0.069, 0.013, 0.330, 0.022));
-                        put(&parts.cube, &rail_trim, at(x, 0.010, 0.0815, 0.007, 0.330, 0.004));
-                        // Flared emitters past the wrist.
-                        put(&parts.cube, &rail_trim, Transform::from_xyz(x * 1.25, 0.182, 0.066).with_rotation(Quat::from_rotation_z(-x * 9.0)).with_scale(Vec3::new(0.010, 0.040, 0.018)));
-                    }
-                    put(&parts.cube, glow, at(0.0, 0.010, 0.064, 0.020, 0.310, 0.008));
-                    for i in 0..5 {
-                        let y = -0.120 + i as f32 * 0.058;
-                        put(&parts.cube, &rail_trim, at(0.0, y, 0.072, 0.064, 0.012, 0.030));
-                        put(&parts.cube, glow, at(0.0, y + 0.0095, 0.0855, 0.030, 0.003, 0.004));
-                    }
-                    let lying = |y: f32, z: f32, w: f32, d: f32| Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(d, w, d));
-                    put(&parts.rod, &rail_base, lying(-0.160, 0.066, 0.074, 0.042));
-                    put(&parts.rod, glow, lying(-0.160, 0.066, 0.078, 0.024));
-                }
-                LeftGear::Grappler => {
-                    for y in [-0.10, 0.075] {
-                        put(&parts.rod, &dark, at(0.0, y, 0.0, 0.106, 0.024, 0.100));
-                    }
-                    put(&parts.cube, &rail_base, at(0.0, -0.045, 0.058, 0.060, 0.150, 0.034));
-                    let across = |y: f32, z: f32, w: f32, d: f32| Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(d, w, d));
-                    let drum = put(&parts.rod, &steel, across(-0.070, 0.092, 0.050, 0.066));
-                    let _ = drum;
-                    for x in [-0.030, 0.030] {
-                        put(&parts.rod, &rail_trim, Transform::from_xyz(x, -0.070, 0.092).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.086, 0.007, 0.086)));
-                    }
-                    put(&parts.rod, &dark, at(0.0, 0.070, 0.078, 0.030, 0.190, 0.030));
-                    put(&parts.rod, &rail_trim, at(0.0, 0.160, 0.078, 0.038, 0.016, 0.038));
-                    put(&parts.ring, glow, at(0.0, 0.128, 0.078, 0.042, 0.030, 0.042));
-                }
-                LeftGear::Pulse => {
-                    // A drum round the forearm, vents at the back, the nozzle over the
-                    // knuckles.
-                    put(&parts.rod, &rail_base, at(0.0, -0.020, 0.0, 0.124, 0.190, 0.116));
-                    for y in [-0.115, 0.075] {
-                        put(&parts.rod, &rail_trim, at(0.0, y, 0.0, 0.132, 0.016, 0.124));
-                    }
-                    put(&parts.ring, glow, at(0.0, 0.030, 0.0, 0.126, 0.080, 0.118));
-                    for i in 0..5 {
-                        let a = -0.9 + i as f32 * 0.45;
-                        let t = Transform::from_xyz(a.sin() * 0.066, -0.070, a.cos() * 0.062).with_rotation(Quat::from_rotation_y(a)).with_scale(Vec3::new(0.012, 0.060, 0.014));
-                        put(&parts.cube, &dark, t);
-                    }
-                    put(&parts.rod, &steel, at(0.0, 0.232, 0.026, 0.086, 0.036, 0.050));
-                    put(&parts.ring, &rail_trim, at(0.0, 0.252, 0.024, 0.098, 0.060, 0.060));
-                    put(&parts.rod, glow, at(0.0, 0.254, 0.024, 0.066, 0.006, 0.036));
-                    for x in [-0.048, 0.048] {
-                        put(&parts.rod, &steel, at(x, 0.150, 0.030, 0.012, 0.130, 0.012));
-                    }
-                }
-                LeftGear::Clamp => {
-                    put(&parts.pill, &rail_base, at(0.0, -0.010, 0.010, 0.122, 0.120, 0.112));
-                    put(&parts.rod, &rail_trim, at(0.0, 0.092, 0.004, 0.118, 0.026, 0.108));
-                    put(&parts.rod, &dark, at(0.0, -0.120, 0.004, 0.112, 0.020, 0.104));
-                    put(&parts.cube, &dark, at(0.0, -0.010, 0.066, 0.052, 0.130, 0.014));
-                    for i in 0..3 {
-                        put(&parts.cube, glow, at(0.0, -0.055 + i as f32 * 0.045, 0.0745, 0.034, 0.010, 0.004));
-                    }
-                    for x in [-0.052, 0.052] {
-                        put(&parts.rod, &steel, at(x, 0.020, 0.044, 0.014, 0.150, 0.014));
-                    }
+            for Piece { form, paint, tf } in models::left_tool(l.left) {
+                let m = match paint {
+                    Paint::Base => &rail_base,
+                    Paint::Trim => &rail_trim,
+                    Paint::Glow => glow,
+                    Paint::Dark => &dark,
+                    Paint::Steel => &steel,
+                    Paint::Pip(k) => &parts.pips[k as usize % 3],
+                    Paint::Lock => &parts.lock,
+                    Paint::Coil(k) => &parts.coils[k as usize % 5],
+                };
+                // Everything of the axe but its straps goes with it.
+                if l.left == LeftGear::IceAxe && paint != Paint::Dark {
+                    p.spawn((Dressing, Moving::Strapped, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
+                } else {
+                    p.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
                 }
             }
         });
@@ -372,7 +304,18 @@ pub fn dress(
         if s > 0.0 && l.back == BackGear::Sword {
             // Out of the fist, along the way it points.
             let across = Transform::from_xyz(0.0, 0.225, -0.030).with_rotation(Quat::from_euler(EulerRot::XYZ, -0.25, 0.0, 0.55));
-            hidden(Moving::Blade, across, &[(&parts.rod, &dark, bit(0.0, -0.02, 0.0, 0.026, 0.16, 0.026)), (&parts.cube, &trim, bit(0.0, 0.070, 0.0, 0.085, 0.014, 0.024)), (&parts.cube, &violet, bit(0.0, 0.46, 0.0, 0.034, 0.78, 0.008)), (&parts.cube, &steel, bit(0.0, 0.42, 0.0, 0.016, 0.70, 0.013))]);
+            hidden(Moving::Blade, across, &[
+                (&parts.rod, &dark, bit(0.0, -0.015, 0.0, 0.025, 0.150, 0.025)),
+                (&parts.rod, &steel, bit(0.0, -0.092, 0.0, 0.030, 0.018, 0.030)),
+                (&parts.rod, &trim, bit(0.0, -0.045, 0.0, 0.028, 0.006, 0.028)),
+                (&parts.rod, &trim, bit(0.0, 0.015, 0.0, 0.028, 0.006, 0.028)),
+                (&parts.cube, &steel, bit(0.0, 0.064, 0.0, 0.050, 0.016, 0.026)),
+                (&parts.cube, &trim, bit(-0.036, 0.074, 0.0, 0.032, 0.012, 0.018)),
+                (&parts.cube, &trim, bit(0.036, 0.074, 0.0, 0.032, 0.012, 0.018)),
+                (&parts.ball, &violet, bit(0.0, 0.066, 0.012, 0.014, 0.014, 0.010)),
+                (&parts.blade[0], &parts.edge, Transform::IDENTITY),
+                (&parts.blade[1], &violet, Transform::IDENTITY),
+            ]);
         }
         if s < 0.0 && l.hip == shared::loadout::HipGear::Can {
             hidden(Moving::Can, Transform::from_xyz(0.0, 0.245, -0.055).with_rotation(Quat::from_rotation_z(FRAC_PI_2)), &[(&parts.rod, &can, bit(0.0, 0.0, 0.0, 0.058, 0.120, 0.058)), (&parts.rod, &steel, bit(0.0, 0.0, 0.0, 0.050, 0.128, 0.050))]);
@@ -387,7 +330,7 @@ pub fn dress(
         // Moving parts are their own entities with pivots.
         commands.entity(arm).with_children(|p| match l.left {
             LeftGear::Grappler => {
-                p.spawn((Dressing, Moving::HookTip, Transform::from_xyz(0.0, 0.176, 0.078), Visibility::default())).with_children(|p| {
+                p.spawn((Dressing, Moving::HookTip, Transform::from_xyz(0.0, 0.172, 0.082), Visibility::default())).with_children(|p| {
                     p.spawn((Mesh3d(parts.cone.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.020, 0.0).with_scale(Vec3::new(0.022, 0.046, 0.022)), NotShadowCaster));
                     for k in 0..3 {
                         let a = k as f32 / 3.0 * TAU;
@@ -397,10 +340,16 @@ pub fn dress(
                         p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(rail_trim.clone()), t, NotShadowCaster));
                     }
                 });
-                p.spawn((Dressing, Moving::Drum, Transform::from_xyz(0.0, -0.070, 0.092), Visibility::default())).with_children(|p| {
+                p.spawn((Dressing, Moving::Drum, Transform::from_xyz(0.0, -0.074, 0.090), Visibility::default())).with_children(|p| {
+                    let across = |x: f32, w: f32, d: f32| Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(d, w, d));
+                    p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(steel.clone()), across(0.0, 0.052, 0.046), NotShadowCaster));
+                    // The rope, layer on layer.
+                    for k in 0..7 {
+                        p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(tape.clone()), across(-0.0198 + k as f32 * 0.0066, 0.0060, if k % 2 == 0 { 0.064 } else { 0.061 }), NotShadowCaster));
+                    }
                     for k in 0..6 {
                         let a = k as f32 / 6.0 * TAU;
-                        let t = Transform::from_xyz(0.0, a.cos() * 0.034, a.sin() * 0.034).with_scale(Vec3::new(0.052, 0.006, 0.006));
+                        let t = Transform::from_xyz(0.0, a.cos() * 0.025, a.sin() * 0.025).with_scale(Vec3::new(0.056, 0.007, 0.007));
                         p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(dark.clone()), t, NotShadowCaster));
                     }
                 });
@@ -430,6 +379,16 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
     let (t, vy, speed) = (p.state_t, p.vel.y, p.speed());
     // A wall within reach on this side gets a palm on it.
     let brace = |y: f32| wall.filter(|w| w.x * side > 0.15).map(|w| Vec3::new(w.x * 0.92, y, w.z.min(-0.12) - 0.14));
+    if let Some((style, a)) = p.vault_pose() {
+        let part = |from: f32, to: f32| ((a - from) / (to - from)).clamp(0.0, 1.0);
+        return match (style, side < 0.0) {
+            // Both hands side by side on the edge, then pressed down and past the hips.
+            (VaultMode::Monkey, _) => (v(0.150, -0.34, -0.56).lerp(v(0.27, -0.62, -0.18), part(0.09, 0.26)).lerp(v(0.38, -0.30, -0.52), part(0.28, 0.46)), 34.0),
+            // One palm sweeps it aside, from the middle out and back.
+            (VaultMode::Speed, true) => (v(0.02, -0.30, -0.60).lerp(v(0.46, -0.40, -0.16), part(0.03, 0.22)).lerp(v(0.36, -0.34, -0.50), part(0.26, 0.44)), 38.0),
+            (VaultMode::Speed, false) => (v(0.30, -0.20, -0.44), 24.0),
+        };
+    }
     match p.state {
         MoveState::Run => {
             let k = (speed / 10.0).clamp(0.0, 1.15);
@@ -438,7 +397,7 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         // Ready stance: gear stays in view without blocking it.
         MoveState::Idle => {
             let breathe = (t * 1.7).sin() * 0.006;
-            if side < 0.0 && loadout.left != LeftGear::None { (v(0.27, -0.30 + breathe, -0.52), 7.0) } else { (v(0.31, -0.38 + breathe, -0.52), 7.0) }
+            if side < 0.0 && loadout.left != LeftGear::None { (v(0.255, -0.262 + breathe, -0.52), 7.0) } else { (v(0.295, -0.325 + breathe, -0.52), 7.0) }
         }
         MoveState::Crouch => (v(0.30, -0.36, -0.48), 8.0),
         MoveState::Coil => (v(0.24, -0.36, -0.44), 16.0),
@@ -495,7 +454,7 @@ pub fn animate(
     player: Res<Player>,
     profile: Res<Profile>,
     parts: Res<Parts>,
-    (args, settings): (Res<Args>, Res<Settings>),
+    (args, settings, near): (Res<Args>, Res<Settings>, Option<Res<crate::hud::Sensed>>),
     cam: Query<&Transform, (With<MainCamera>, Without<Arm>, Without<Moving>)>,
     mut q: Query<(&mut Arm, &mut Transform, &mut Visibility), Without<Moving>>,
     mut moving: Query<(&Moving, &mut Transform, &mut Visibility), Without<Arm>>,
@@ -544,6 +503,39 @@ pub fn animate(
         // Idle hum, brighter while gripping, white-hot on discharge.
         let k = 2.2 + (time.elapsed_secs() * 3.0).sin() * 0.3 + if holding { 3.0 } else { 0.0 } + *flash * 22.0 - p.left_cooldown() * 1.6;
         m.emissive = LinearRgba::rgb(g[0] + *flash * 0.4, g[1] + *flash * 0.4, g[2] + *flash * 0.4) * k.max(0.3);
+    }
+    // Charges, a target, coils: on the tools themselves.
+    let mut light = |h: &Handle<StandardMaterial>, c: [f32; 3], k: f32| {
+        let (e, b) = (LinearRgba::rgb(c[0], c[1], c[2]) * k, Color::linear_rgb(c[0] * 0.25, c[1] * 0.25, c[2] * 0.25));
+        // Touching a material sends it to the graphics card again.
+        if mats.get(h).is_some_and(|m| (m.emissive.red - e.red).abs() + (m.emissive.green - e.green).abs() + (m.emissive.blue - e.blue).abs() > 0.02)
+            && let Some(mut m) = mats.get_mut(h)
+        {
+            (m.emissive, m.base_color) = (e, b);
+        }
+    };
+    let hue = skin(profile.data.loadout.left_skin).glow;
+    let left = match profile.data.loadout.left {
+        LeftGear::Grappler => p.grapple_air_ammo,
+        LeftGear::Pulse => p.pulse_charges(&player.tune).0,
+        LeftGear::IceAxe => p.axe_ammo,
+        LeftGear::Redirector => p.pierce_ready as u8,
+        _ => 0,
+    };
+    for (k, h) in parts.pips.iter().enumerate() {
+        light(h, hue, if (k as u8) < left { 5.5 + *flash * 8.0 } else { 0.0 });
+    }
+    let seen = near.as_ref().is_some_and(|n| n.0.target.is_some());
+    light(&parts.lock, if seen { [0.15, 1.0, 0.35] } else { [1.0, 0.12, 0.05] }, if seen { 9.0 + (time.elapsed_secs() * 14.0).sin() * 2.5 } else { 1.6 });
+    let full = 1.0 - p.left_cooldown();
+    for (k, h) in parts.coils.iter().enumerate() {
+        // Filling from the elbow up; full, a pulse runs along them.
+        let run = (time.elapsed_secs() * 5.0 - k as f32 * 0.9).sin().max(0.0).powi(3);
+        let on = ((full * 5.0 - k as f32).clamp(0.0, 1.0)).powi(2);
+        light(h, hue, on * (2.0 + run * 3.5 + if holding { 5.0 } else { 0.0 }) + *flash * 16.0);
+    }
+    if p.state == MoveState::Phase || *drawn > 0.0 {
+        light(&parts.edge, crate::kit_fx::PHASE, 4.0 + (time.elapsed_secs() * 41.0).sin() * 1.2 + (time.elapsed_secs() * 17.0).sin());
     }
     // The wall in camera space, for bracing hands.
     let wall = p.wall_normal().map(|n| cam.rotation.inverse() * (-n * (p.capsule().radius + 0.02)));
@@ -667,7 +659,7 @@ pub fn body(
             let neck = Quat::from_rotation_y(p.spin()) * rig.neck();
             t.translation = feet + turn * hang(turn.inverse() * (cam.translation - feet), neck, set, ((-player.pitch - 0.5) / 0.8).clamp(0.0, 1.0));
         }
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if outside { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin(), riding: p.deck.is_some() };
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if outside { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin(), riding: p.deck.is_some(), vault: p.vault_pose() };
         let level = profile.data.gear_level();
         if dress.loadout != profile.data.loadout || dress.level != level {
             (dress.loadout, dress.level) = (profile.data.loadout, level);
@@ -683,6 +675,7 @@ pub fn body(
         t.translation = feet + Vec3::Y * 2.42 - back * 0.10;
         // Level, whatever the turn: a tilting wing reads as a tilting horizon.
         t.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, (p.vel.y * 0.03).clamp(-0.35, 0.2), 0.0);
+        t.scale = models::unfold(p.state_t);
     }
 }
 
@@ -701,7 +694,8 @@ pub fn see_through(
         let alpha = 1.0 - gone;
         for e in children.iter_descendants(root) {
             let Ok(h) = made_of.get(e) else { continue };
-            if mats.get(&h.0).is_some_and(|m| (m.base_color.alpha() - alpha).abs() > 0.002)
+            // What is only light stays as it is.
+            if mats.get(&h.0).is_some_and(|m| m.alpha_mode != AlphaMode::Add && (m.base_color.alpha() - alpha).abs() > 0.002)
                 && let Some(mut m) = mats.get_mut(&h.0)
             {
                 m.base_color.set_alpha(alpha);
@@ -759,7 +753,7 @@ mod tests {
     fn body_and_arms_fade_by_themselves() {
         let mut g = Game::playing();
         g.frames(3);
-        assert!(alphas(&mut g, true).len() > 40 && alphas(&mut g, false).len() > 30);
+        assert!(alphas(&mut g, true).len() > 40 && alphas(&mut g, false).len() > 8);
         assert!(alphas(&mut g, true).iter().chain(&alphas(&mut g, false)).all(|a| *a == 1.0));
         let set = |g: &mut Game, f: fn(&mut crate::settings::Visuals)| {
             f(&mut g.app.world_mut().resource_mut::<Settings>().visuals);

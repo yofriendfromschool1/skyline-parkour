@@ -752,6 +752,53 @@ fn image(level0: &[u8], n: usize, is_color: bool, clamp: bool) -> Image {
     img
 }
 
+/// Surfaces of clothes and gear, small and tiling.
+pub struct Cloths {
+    /// Bumps of a plain weave.
+    pub weave: Image,
+    /// Diagonal carbon fibre: shade and bumps.
+    pub carbon: Image,
+    pub carbon_bumps: Image,
+}
+
+/// Size of one tile of [`Cloths`], metres.
+pub const CLOTH_TILE: f32 = 0.0085;
+
+pub fn cloths() -> Cloths {
+    const N: usize = 128;
+    let bumps = |h: &dyn Fn(f32, f32) -> f32, deep: f32| {
+        let at = |x: usize, y: usize| h((x % N) as f32 / N as f32, (y % N) as f32 / N as f32);
+        let mut out = Vec::with_capacity(N * N * 4);
+        for y in 0..N {
+            for x in 0..N {
+                let v = Vec3::new((at(x + N - 1, y) - at(x + 1, y)) * deep, (at(x, y + N - 1) - at(x, y + 1)) * deep, 1.0).normalize();
+                out.extend([byte(v.x * 0.5 + 0.5), byte(v.y * 0.5 + 0.5), byte(v.z * 0.5 + 0.5), 255]);
+            }
+        }
+        image(&out, N, false, false)
+    };
+    // A thread is highest where it crosses over another.
+    let thread = |a: f32, along: f32| (a.fract() * std::f32::consts::PI).sin().powf(0.7) * (0.55 + 0.45 * (along.fract() * std::f32::consts::PI).sin());
+    let weave = |u: f32, v: f32| {
+        let (x, y) = (u * 8.0, v * 8.0);
+        if (x as i32 + y as i32) % 2 == 0 { thread(x, y) } else { thread(y, x) }
+    };
+    let twill = |u: f32, v: f32| {
+        let (x, y) = (u * 8.0, v * 8.0);
+        if (x as i32 + y as i32).rem_euclid(4) < 2 { (x.fract() * std::f32::consts::PI).sin().sqrt() } else { (y.fract() * std::f32::consts::PI).sin().sqrt() }
+    };
+    let mut shade = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
+            let across = (((u * 8.0) as i32 + (v * 8.0) as i32).rem_euclid(4) < 2) as u8 as f32;
+            let g = byte(0.40 + 0.38 * across + 0.18 * twill(u, v));
+            shade.extend([g, g, g, 255]);
+        }
+    }
+    Cloths { weave: bumps(&weave, 2.0), carbon: image(&shade, N, true, false), carbon_bumps: bumps(&twill, 1.6) }
+}
+
 fn cache_file(dir: &Path, kind: Kind, n: usize) -> PathBuf {
     dir.join(format!("v{VERSION}-{kind:?}-{n}.lz4").to_lowercase())
 }

@@ -15,7 +15,7 @@ use server::{Config, Hosted};
 use shared::city::{City, District};
 use shared::interp::Track;
 use shared::loadout::Outfit;
-use shared::movement::MoveState;
+use shared::movement::{MoveState, VAULT_POSE, VaultMode};
 use shared::net::{NetClient, NetEvent, Weather};
 use shared::protocol::{BoardEntry, PlayerId, PlayerState};
 use std::collections::{HashMap, VecDeque};
@@ -39,12 +39,22 @@ pub struct Remote {
     trail: VecDeque<Vec3>,
     state: MoveState,
     since: f32,
+    /// Since they last put their hands on an obstacle.
+    vaulted: f32,
     pub outfit: Outfit,
     /// Time since it was last thrown off a wall by a rail, and which way round.
     pub spin: (f32, f32),
     /// Their spring pads, and their cables.
     pub springs: Vec<Vec3>,
     pub lines: Vec<shared::world::Zipline>,
+}
+
+impl Remote {
+    /// The same as [`shared::movement::PlayerSim::vault_pose`], from what is sent.
+    fn vault_pose(&self, state: MoveState) -> Option<(VaultMode, f32)> {
+        let on = state == MoveState::Vault || (matches!(state, MoveState::Air | MoveState::Run) && self.vaulted < VAULT_POSE);
+        on.then_some((if self.outfit.active.speeding { VaultMode::Speed } else { VaultMode::Monkey }, self.vaulted))
+    }
 }
 
 /// Lines for the chat box: text, colour, age in seconds.
@@ -304,6 +314,7 @@ pub fn receive(
                     trail: VecDeque::new(),
                     state: MoveState::Idle,
                     since: 0.0,
+                    vaulted: 9.0,
                     spin: (10.0, 1.0),
                     springs: Vec::new(),
                     lines: Vec::new(),
@@ -385,8 +396,12 @@ pub fn present(
         if st.state != r.state {
             r.state = st.state;
             r.since = 0.0;
+            if st.state == MoveState::Vault {
+                r.vaulted = 0.0;
+            }
         }
         r.since += dt;
+        r.vaulted += dt;
         r.spin.0 += dt;
         // New clothes, or a mag discharge?
         let o = Outfit::unpack(st.outfit);
@@ -453,7 +468,7 @@ pub fn present(
         if let Ok((mut tf, mut vis, mut drive)) = rigs.get_mut(r.root) {
             tf.translation = st.pos;
             *vis = Visibility::Inherited;
-            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1, riding: r.outfit.active.gliding && r.outfit.loadout.back == shared::loadout::BackGear::Deck };
+            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1, riding: r.outfit.active.gliding && r.outfit.loadout.back == shared::loadout::BackGear::Deck, vault: r.vault_pose(st.state) };
         }
         if let Ok((mut tf, mut vis)) = others.get_mut(r.rope) {
             *vis = place_rope(&mut tf, st.pos + Vec3::Y * 1.75, st.hook);

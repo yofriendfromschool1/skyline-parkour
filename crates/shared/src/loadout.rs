@@ -324,6 +324,8 @@ pub struct Active {
     /// The sword slips through props by itself.
     pub phasing: bool,
     pub uncapped: bool,
+    /// Going over things the fast way, not the high one.
+    pub speeding: bool,
     /// Uses of the gear in each slot, counted modulo 4: a change means it has just
     /// done what it does.
     pub left: u8,
@@ -365,6 +367,7 @@ impl Outfit {
             put(v as u32, 2);
         }
         put(self.level as u32, 8);
+        put(a.speeding as u32, 1);
         out
     }
 
@@ -376,7 +379,7 @@ impl Outfit {
             x
         };
         let skin = |i: u32| if (i as usize) < SKINS.len() { i as u8 } else { 0 };
-        Self {
+        let mut out = Self {
             loadout: Loadout {
                 glove: Glove::from_index(get(5)),
                 left: LeftGear::from_index(get(4)),
@@ -400,9 +403,12 @@ impl Outfit {
                 leg: get(2) as u8,
                 hip: get(2) as u8,
                 right: get(2) as u8,
+                speeding: false,
             },
             level: get(8) as u8,
-        }
+        };
+        out.active.speeding = get(1) == 1;
+        out
     }
 }
 
@@ -412,7 +418,7 @@ mod tests {
 
     #[test]
     fn outfits_survive_packing() {
-        let active = Active { gliding: true, overdrive: false, scoped: true, phasing: false, uncapped: true, left: 3, back: 1, leg: 2, hip: 3, right: 1 };
+        let active = Active { gliding: true, overdrive: false, scoped: true, phasing: false, uncapped: true, speeding: true, left: 3, back: 1, leg: 2, hip: 3, right: 1 };
         let check = |loadout: Loadout| {
             let o = Outfit { loadout, level: 200, active };
             assert_eq!(Outfit::unpack(o.pack()), o);

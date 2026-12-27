@@ -65,6 +65,8 @@ pub(super) struct Vaulting {
     room: bool,
 }
 
+/// Longest a vault shows in the body, seconds.
+pub const VAULT_POSE: f32 = 0.48;
 /// Up held this long is a hold, not a tap.
 const HOLD: f32 = 0.13;
 /// A press this soon after a speed vault began is what asked for it, not a jump
@@ -123,6 +125,8 @@ impl PlayerSim {
         self.vel = heading * pace;
         self.fall_peak = 0.0;
         self.enter(MoveState::Vault);
+        self.mark(T::VaultStart);
+        self.vault_style = if self.vault_control == VaultControl::Toggle { self.vault_mode } else { VaultMode::Monkey };
         if self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed {
             self.choose(&mut path, VaultMode::Speed, tune);
         }
@@ -134,6 +138,7 @@ impl PlayerSim {
     fn choose(&mut self, path: &mut Path, mode: VaultMode, tune: &Tuning) {
         let PathKind::Vault(v) = &mut path.kind else { return };
         v.chosen = Some(mode);
+        self.vault_style = mode;
         let (entry, heading) = (v.entry, v.heading);
         // The press that asked for this must not turn into a jump out of it.
         self.forget(T::JumpPress);
@@ -257,6 +262,14 @@ impl PlayerSim {
         }
         let v = rotate_toward(flat(self.vel) / speed, look_flat(self.yaw), tune.vault_turn * dt) * speed;
         (self.vel.x, self.vel.z) = (v.x, v.z);
+    }
+
+    /// How a vault under way, or just over, is done, and since when: the body is still
+    /// at it for a moment after its hands have left.
+    pub fn vault_pose(&self) -> Option<(VaultMode, f32)> {
+        let t = self.ago(T::VaultStart);
+        let on = self.state == MoveState::Vault || (matches!(self.state, MoveState::Air | MoveState::Run) && self.ago(T::Jump) + 0.05 >= self.ago(T::Vault) && t < VAULT_POSE);
+        on.then_some((self.vault_style, t))
     }
 
     /// How early Up may be pressed for a vault.

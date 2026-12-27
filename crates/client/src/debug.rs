@@ -439,13 +439,19 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "wcb" => (Vec3::new(265.35, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.10, 0.13), (UpMovement, 0.165, 0.25)]),
         "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(MoveForward, 0.0, 9.0), (Charge, 0.2, 0.6), (Crouch, 0.3, 0.6)]),
         // Over the rail of the second deck at dash speed, in Speed mode, into a slide.
-        "speedvault" => (Vec3::new(178.5, 66.06, -300.0), Vec3::new(19.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (DownMovement, 0.5, 0.9)]),
+        // Over the rail of the second deck: tapped, held, and the fast way.
+        "monkey" => (Vec3::new(177.0, 66.06, -300.0), Vec3::new(13.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.72, 0.78)]),
+        "monkeyhop" => (Vec3::new(177.0, 66.06, -300.0), Vec3::new(13.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.72, 1.05)]),
+        "speedvault" => (Vec3::new(177.0, 66.06, -300.0), Vec3::new(13.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.72, 0.78), (DownMovement, 1.0, 1.4)]),
         // One press of the vault key.
         "vault" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(VaultSwap, 0.2, 0.3)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         _ => return vec![],
     };
     focus.game = true;
+    if scene == "speedvault" {
+        player.sim.vault_mode = shared::movement::VaultMode::Speed;
+    }
     let looping = !matches!(scene, "hang" | "glide" | "glideleft" | "glideright" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs" | "axe" | "drink" | "scope" | "skydive" | "cable" | "cableset" | "tether");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };

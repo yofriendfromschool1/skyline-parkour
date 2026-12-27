@@ -22,10 +22,11 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door>  Open something for --shot
+  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|monkey|monkeyhop|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door>  Open something for --shot
   --telemetry             Start with the movement readout on
   --third                 Start with the camera behind the runner
   --orbit <degrees>       With --third: look at the runner from another side
+  --close <metres>        With --third: how far away
   --fade <body,arms>      Start with the runner this see-through, 0 to 1
   --gear <g,l,b,leg[,gs,ls]>  Wear these (numbers from 0), without saving
   --after <seconds>       When to take the screenshot
@@ -63,6 +64,8 @@ pub struct Args {
     pub telemetry: bool,
     pub third: bool,
     pub orbit: f32,
+    /// Camera distance for `--third`, metres.
+    pub close: Option<f32>,
     pub fade: Vec<f32>,
     pub quality: Option<Preset>,
     pub after: f32,
@@ -116,6 +119,7 @@ pub fn parse() -> Args {
             "--telemetry" => a.telemetry = true,
             "--third" => a.third = true,
             "--orbit" => a.orbit = num::<f32>(&flag, &value()).to_radians(),
+            "--close" => a.close = Some(num(&flag, &value())),
             "--fade" => a.fade = value().split(',').map(|v| num(&flag, v)).collect(),
             "--ui" => a.ui = Some(value()),
             "--follow" => a.follow = num(&flag, &value()),

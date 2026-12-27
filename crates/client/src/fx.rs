@@ -256,7 +256,7 @@ pub fn own_body(
     let feet = player.smooth_pos(fixed.overstep_fraction());
     if let Ok((mut t, mut d)) = shadow.single_mut() {
         t.translation = feet;
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t, spin: p.spin(), riding: p.deck.is_some() };
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t, spin: p.spin(), riding: p.deck.is_some(), vault: p.vault_pose() };
     }
     if let (Ok((mut t, mut v)), Ok(cam)) = (rope.single_mut(), cam.single()) {
         // From wherever the hand is: ahead on the winch, overhead on a rope.

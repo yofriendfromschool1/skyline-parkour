@@ -113,6 +113,11 @@ pub struct Menu {
 }
 
 impl Menu {
+    /// The line the cursor is on.
+    pub fn at(&self) -> usize {
+        self.selected
+    }
+
     pub fn open(&mut self, page: Page) {
         self.from = self.page;
         self.page = page;

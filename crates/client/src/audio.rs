@@ -8,6 +8,7 @@ use bevy::audio::{AddAudioSource, AudioSinkPlayback, ChannelCount, Decodable, Pl
 use bevy::prelude::*;
 use shared::movement::*;
 use shared::rng::Rng;
+use shared::world::Surface;
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -96,14 +97,22 @@ pub enum Sfx {
     Phase,
     /// Wheels on a roof.
     Wheels,
+    /// Two hands on an obstacle, and one palm past it.
+    Plant,
+    Sweep,
+    /// Menus: moving, choosing, a glove pulled on, gear strapped on.
+    Tick,
+    Confirm,
+    Snap,
+    Buckle,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 32] = {
+    const ALL: [Sfx; 46] = {
         use Sfx::*;
         [
-            Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels,
+            Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle,
         ]
     };
 }
@@ -183,8 +192,24 @@ fn synth(s: Sfx) -> Pcm {
     });
     match s {
         Sfx::Step(k) => {
-            let (cut, pitch) = (1500.0 + k as f32 * 260.0, 88.0 + k as f32 * 9.0);
-            render(0.11, move |t| h.next(cut) * env(t, 0.002, 0.022) * 0.55 + tone(t, pitch * (1.0 - t * 2.0)) * env(t, 0.002, 0.025) * 0.55)
+            let (floor, k) = (k / 3, (k % 3) as f32);
+            match floor {
+                // Rubber on concrete.
+                0 => render(0.11, move |t| h.next(1500.0 + k * 300.0) * env(t, 0.002, 0.022) * 0.55 + tone(t, (88.0 + k * 10.0) * (1.0 - t * 2.0)) * env(t, 0.002, 0.025) * 0.55),
+                // Sheet metal: a dull bong that rings on a little.
+                1 => render(0.26, move |t| {
+                    let f = 212.0 + k * 23.0;
+                    let ring = tone(t, f) * 0.34 + tone(t, f * 2.32) * 0.20 + tone(t, f * 3.87) * 0.09;
+                    ring * env(t, 0.001, 0.050) + h.next(2600.0) * env(t, 0.001, 0.014) * 0.55 + tone(t, 96.0) * env(t, 0.002, 0.030) * 0.35
+                }),
+                // Glass: a tick and a high, short ring.
+                2 => render(0.18, move |t| {
+                    let f = 1480.0 + k * 170.0;
+                    (tone(t, f) * 0.16 + tone(t, f * 1.51) * 0.09) * env(t, 0.001, 0.032) + h.next(5200.0) * env(t, 0.001, 0.008) * 0.45 + tone(t, 128.0) * env(t, 0.002, 0.022) * 0.40
+                }),
+                // Grass and mats give way.
+                _ => render(0.14, move |t| h.next(620.0 + k * 90.0) * env(t, 0.014, 0.034) * 0.80 + tone(t, 62.0) * env(t, 0.008, 0.030) * 0.35),
+            }
         }
         Sfx::Jump => render(0.22, move |t| h.next(900.0 + t * 5000.0) * env(t, 0.03, 0.06) * 0.5),
         Sfx::Boost => {
@@ -206,6 +231,18 @@ fn synth(s: Sfx) -> Pcm {
         Sfx::Vault => render(0.26, move |t| {
             let slap = env(t, 0.002, 0.018);
             h.next(2400.0) * slap * 0.8 + tone(t, 150.0) * slap * 0.5 + h.next(1700.0) * env((t - 0.03).max(0.0), 0.05, 0.06) * 0.45
+        }),
+        Sfx::Plant => render(0.34, move |t| {
+            // Left and right, not quite together, and the weight that comes after.
+            let slap = |u: f32| if u < 0.0 { 0.0 } else { env(u, 0.0015, 0.016) };
+            let hands = slap(t) + slap(t - 0.024) * 0.9;
+            h.next(1500.0) * hands * 0.75 + tone(t, 118.0 - 90.0 * t) * env(t, 0.003, 0.055) * 0.95 + h.next(700.0) * env((t - 0.06).max(0.0), 0.05, 0.06) * 0.35
+        }),
+        Sfx::Sweep => render(0.42, move |t| {
+            // A dry palm, then air torn past.
+            let palm = env(t, 0.001, 0.010);
+            let rush = env((t - 0.015).max(0.0), 0.055, 0.085);
+            h.next(900.0 + 6800.0 * rush) * (palm * 0.55 + rush * 1.0) + tone(t, 240.0) * palm * 0.30
         }),
         Sfx::Land => render(0.24, move |t| tone(t, 95.0 - 150.0 * t) * env(t, 0.003, 0.05) * 0.95 + h.next(800.0) * env(t, 0.002, 0.04) * 0.6),
         Sfx::Slam => render(0.7, move |t| tone(t, 62.0 - 30.0 * t) * env(t, 0.003, 0.17) * 1.4 + h.next(520.0) * env(t, 0.002, 0.11) * 1.1),
@@ -297,6 +334,18 @@ fn synth(s: Sfx) -> Pcm {
             })
         }
         Sfx::Wheels => render(0.35, move |t| h.next(2600.0) * env(t, 0.004, 0.09) * (0.6 + 0.4 * (t * 95.0 * TAU).sin()) + tone(t, 145.0) * env(t, 0.002, 0.03) * 0.7),
+        // Short, soft and low: heard a hundred times an hour.
+        Sfx::Tick => render(0.035, move |t| tone(t, 720.0) * env(t, 0.0015, 0.006) * 0.22 + h.next(2400.0) * env(t, 0.001, 0.003) * 0.18),
+        Sfx::Confirm => render(0.12, move |t| (tone(t, 523.3) * env(t, 0.002, 0.020) + if t > 0.035 { tone(t - 0.035, 784.0) * env(t - 0.035, 0.002, 0.026) } else { 0.0 }) * 0.24),
+        Sfx::Snap => render(0.20, move |t| {
+            // Cloth drawn over the fingers, and the strap.
+            let pull = h.next(1700.0 + 2600.0 * t) * env(t, 0.03, 0.035) * 0.55;
+            pull + if t > 0.095 { h.next(4200.0) * env(t - 0.095, 0.001, 0.007) * 0.9 } else { 0.0 }
+        }),
+        Sfx::Buckle => render(0.24, move |t| {
+            let click = |at: f32, f: f32| if t < at { 0.0 } else { (tone(t - at, f) * 0.30 + tone(t - at, f * 1.62) * 0.16) * env(t - at, 0.001, 0.016) };
+            click(0.0, 1240.0) + click(0.075, 930.0) + h.next(2400.0) * (env(t, 0.001, 0.006) + if t > 0.075 { env(t - 0.075, 0.001, 0.008) } else { 0.0 }) * 0.5
+        }),
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }
 }
@@ -325,6 +374,68 @@ fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
     }
 }
 
+/// What the city is made of, for what it sounds like under a shoe.
+#[derive(Resource)]
+pub struct Floor {
+    world: shared::BoxWorld,
+    made_of: Vec<Surface>,
+}
+
+impl Floor {
+    fn new(city: &shared::city::City) -> Self {
+        Self { world: shared::BoxWorld::new(&city.solids), made_of: city.solids.iter().filter(|s| s.collides()).map(|s| s.surface).collect() }
+    }
+
+    /// 0 stone, 1 metal, 2 glass, 3 soft: below the feet, or beside them on a wall.
+    pub fn under(&self, p: &PlayerSim) -> u8 {
+        let (from, way) = match p.wall_normal().filter(|_| !p.grounded) {
+            Some(n) => (p.pos + Vec3::Y * 0.8, -n),
+            None => (p.pos + Vec3::Y * 0.3, Vec3::NEG_Y),
+        };
+        self.world.pick(from, way, 1.6).map_or(0, |(i, h)| sounds_like(self.made_of[i], h.normal.y > 0.5))
+    }
+}
+
+fn sounds_like(s: Surface, top: bool) -> u8 {
+    match s {
+        Surface::Metal | Surface::Duct | Surface::RunnerRed | Surface::RunnerOrange | Surface::RunnerCyan | Surface::RunnerYellow | Surface::Beacon | Surface::Sign => 1,
+        Surface::Skylight => 2,
+        // Their roofs are roofs like any other.
+        Surface::FacadeGlass if !top => 2,
+        Surface::Grass | Surface::MatRed => 3,
+        _ => 0,
+    }
+}
+
+/// Another city, another floor.
+pub fn floor(mut commands: Commands, city: Res<crate::city_view::CityRes>) {
+    if city.is_changed() {
+        commands.insert_resource(Floor::new(&city.city));
+    }
+}
+
+/// Quiet answers to whatever is done in menus.
+pub fn interface(mut commands: Commands, sounds: Option<Res<Sounds>>, settings: Res<Settings>, menu: Res<crate::menu::Menu>, profile: Res<crate::profile::Profile>, mut last: Local<Option<(crate::menu::Page, usize, shared::loadout::Loadout, Settings)>>) {
+    let now = (menu.page, menu.at(), profile.data.loadout, settings.clone());
+    let before = last.replace(now.clone());
+    let (Some(sounds), Some(b)) = (sounds, before) else { return };
+    let (l, was) = (&now.2, &b.2);
+    let s = if (l.glove, l.glove_skin) != (was.glove, was.glove_skin) {
+        (Sfx::Snap, 0.7)
+    } else if l != was {
+        (Sfx::Buckle, 0.6)
+    } else if menu.page != b.0 {
+        (Sfx::Confirm, 0.5)
+    } else if menu.page != crate::menu::Page::Closed && *settings != b.3 {
+        (Sfx::Confirm, 0.4)
+    } else if now.1 != b.1 {
+        (Sfx::Tick, 0.5)
+    } else {
+        return;
+    };
+    play(&mut commands, &sounds, s.0, s.1 * settings.audio.master * settings.audio.sfx, 1.0);
+}
+
 /// Queue a one-shot.
 pub fn play(commands: &mut Commands, sounds: &Sounds, s: Sfx, volume: f32, speed: f32) {
     if volume > 0.004
@@ -337,14 +448,14 @@ pub fn play(commands: &mut Commands, sounds: &Sounds, s: Sfx, volume: f32, speed
     }
 }
 
-pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, mut trials: ResMut<Trials>, settings: Res<Settings>, mut n: Local<u32>) {
+pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, mut trials: ResMut<Trials>, settings: Res<Settings>, floor: Res<Floor>, mut n: Local<u32>) {
     let v = settings.audio.master * settings.audio.sfx;
     let mut out = |s: Sfx, vol: f32, speed: f32| play(&mut commands, &sounds, s, vol * v, speed);
     for e in &player.events {
         *n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         let vary = 0.94 + (*n >> 16 & 0xFF) as f32 / 255.0 * 0.12;
         match e {
-            MoveEvent::Step => out(Sfx::Step((*n >> 20 & 3) as u8), 0.32 + player.sim.speed() * 0.012, vary),
+            MoveEvent::Step => out(Sfx::Step(floor.under(&player.sim) * 3 + (*n >> 20) as u8 % 3), 0.30 + player.sim.speed() * 0.012, vary),
             MoveEvent::Jump => out(Sfx::Jump, 0.5, vary),
             MoveEvent::Land { impact } => out(Sfx::Land, (impact * 0.055).clamp(0.15, 0.9), vary),
             MoveEvent::HardLanding { .. } => out(Sfx::Slam, 1.0, 1.0),
@@ -427,11 +538,12 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::Failboost => out(Sfx::Kick, 0.4, 0.8),
                 // Boosts climb in pitch as the combo grows.
                 Trick::Wcb | Trick::DoubleWcb | Trick::TripleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
-                Trick::Vault => out(Sfx::Vault, 0.6, vary),
-                Trick::SpeedVault => out(Sfx::Vault, 0.7, vary * 1.12),
+                // Two hands and a thump; higher up, the push after it. Or one and a rush.
+                Trick::Vault => out(Sfx::Plant, 0.75, vary),
+                Trick::SpeedVault => out(Sfx::Sweep, 0.80, vary),
                 Trick::MonkeyHop => {
-                    out(Sfx::Vault, 0.7, vary);
-                    out(Sfx::Jump, 0.6, 1.25);
+                    out(Sfx::Plant, 0.85, vary * 0.94);
+                    out(Sfx::Boost, 0.45, 1.25);
                 }
                 Trick::WallrunDash | Trick::ChargedDash | Trick::DownshiftDash | Trick::DoubleWallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash | Trick::CoilVaultDash => {
                     out(Sfx::Kick, 0.6, 1.1);
@@ -518,7 +630,11 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, mut q: Query<(&Loop, 
     let ease = 1.0 - (-9.0 * time.delta_secs()).exp();
     for (kind, mut sink) in &mut q {
         let (want, speed) = match kind {
-            Loop::Wind => (((v - 5.0) / 26.0).clamp(0.0, 1.0).powf(1.35) * 0.95 + 0.025, 0.75 + (v / 34.0).min(1.2) * 0.8),
+            // It is the air that rushes: hardly there on foot, and full only in a real fall.
+            Loop::Wind => {
+                let open = if p.grounded || p.state.is_wallrun() { 0.45 } else { 1.0 };
+                (((v - 7.0) / 34.0).clamp(0.0, 1.0).powf(1.6) * 0.80 * open + 0.018, 0.70 + (v / 40.0).min(1.2) * 0.75)
+            }
             Loop::Scrape => {
                 let on = matches!(p.state, MoveState::Slide | MoveState::Skate) || p.state.is_wallrun();
                 (if on { 0.10 + v * 0.008 } else { 0.0 }, 0.7 + v * 0.025)
@@ -676,6 +792,46 @@ mod tests {
             assert!(d.iter().all(|v| v.is_finite()) && (0.05..=1.0).contains(&peak), "{s:?} peak {peak}");
             assert!(d.last().unwrap().abs() < 0.01, "{s:?} ends with a click");
         }
+    }
+
+    /// Share of a sound's energy after `t` seconds, and how fast it wiggles.
+    fn shape(s: Sfx, t: f32) -> (f32, f32) {
+        let d = synth(s).0;
+        let all: f32 = d.iter().map(|v| v * v).sum();
+        let late: f32 = d.iter().skip((t * RATE as f32) as usize).map(|v| v * v).sum();
+        let turns = d.windows(2).filter(|w| w[0].signum() != w[1].signum()).count() as f32 / (d.len() as f32 / RATE as f32) / 2.0;
+        (late / all, turns)
+    }
+
+    #[test]
+    fn the_two_vaults_cannot_be_mistaken() {
+        // Hands down and a thump; or a slap that is over at once and a long rush.
+        let ((plant, low), (sweep, high)) = (shape(Sfx::Plant, 0.07), shape(Sfx::Sweep, 0.07));
+        println!("plant: {:.0}% after 70 ms at {low:.0} Hz, sweep: {:.0}% at {high:.0} Hz", plant * 100.0, sweep * 100.0);
+        assert!(sweep > plant * 2.0 && high > low * 1.6);
+    }
+
+    #[test]
+    fn steps_tell_what_is_underfoot() {
+        let hz: Vec<f32> = (0..4).map(|f| shape(Sfx::Step(f * 3), 0.0).1).collect();
+        println!("stone {:.0}, metal {:.0}, glass {:.0}, soft {:.0} Hz", hz[0], hz[1], hz[2], hz[3]);
+        assert!([0, 1, 3].iter().all(|k| hz[2] > hz[*k] * 1.8), "glass is the brightest");
+        // Grass takes the edge off: no knock at the start.
+        let knock = |k: u8| synth(Sfx::Step(k)).0.iter().take(RATE as usize / 250).fold(0f32, |m, v| m.max(v.abs()));
+        assert!(knock(9) < knock(0) * 0.8, "{} {}", knock(9), knock(0));
+        // Metal rings on.
+        assert!(shape(Sfx::Step(3), 0.05).0 > shape(Sfx::Step(0), 0.05).0 * 1.5);
+        // And the city has all of them where they belong.
+        let city = shared::city::City::generate(shared::DEFAULT_SEED);
+        let floor = Floor::new(&city);
+        let mut met = [0; 4];
+        for s in city.solids.iter().filter(|s| s.collides() && s.rot == Quat::IDENTITY && s.half.x > 0.6 && s.half.z > 0.6) {
+            let mut p = PlayerSim::new(s.center + Vec3::Y * (s.half.y + 0.01), 0.0);
+            p.grounded = true;
+            met[floor.under(&p) as usize] += 1;
+        }
+        println!("{met:?}");
+        assert!(met.iter().all(|n| *n > 20), "{met:?}");
     }
 
     #[test]

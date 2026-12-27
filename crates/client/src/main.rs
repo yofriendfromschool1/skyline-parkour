@@ -128,7 +128,7 @@ fn main() {
                     (rig::attire, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
                     (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
-                    audio::react,
+                    (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
                     audio::radio,
                 )
@@ -149,6 +149,7 @@ fn interface(app: &mut App) {
         .init_resource::<player::Focus>()
         .init_resource::<trials::Trials>()
         .init_resource::<hud::Feed>()
+        .init_resource::<hud::Sensed>()
         .init_resource::<hud::ChatBox>()
         .init_resource::<hud::Tips>()
         .init_resource::<menu::Menu>()

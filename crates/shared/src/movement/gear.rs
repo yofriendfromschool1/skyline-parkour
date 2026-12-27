@@ -62,6 +62,7 @@ impl PlayerSim {
                 scoped: self.scoped,
                 phasing: self.auto_phase,
                 uncapped: self.uncapped,
+                speeding: self.vault_style == VaultMode::Speed,
                 left: self.counts.left % 4,
                 back: self.counts.back % 4,
                 leg: self.counts.leg % 4,

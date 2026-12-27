@@ -1,14 +1,14 @@
 //! Articulated runner figure, posed procedurally from movement state. Used for
 //! other players, ghosts and the local player's own shadow.
 
-use crate::sculpt::{loft, loft_forward, plate};
+use crate::sculpt::{band, chamfered, joined, loft, loft_forward, mirrored, plate, sweep};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
-use crate::models::{self, Form, Paint};
-use shared::loadout::{BackGear, Glove, HipGear, LeftGear, LegGear, Loadout, skin};
-use shared::movement::MoveState;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use crate::models::{self, Form, Paint, rod};
+use shared::loadout::{BackGear, Glove, HipGear, LegGear, Loadout, skin};
+use shared::movement::{MoveState, VaultMode};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Accent colours handed out by the server, in join order.
 pub const ACCENTS: [(f32, f32, f32); 10] = [
@@ -77,6 +77,8 @@ pub struct RigInput {
     pub spin: f32,
     /// On the board, also in the air with it.
     pub riding: bool,
+    /// Going over something, how, and since when.
+    pub vault: Option<(VaultMode, f32)>,
 }
 
 /// Latest input for a rig; systems elsewhere fill this in.
@@ -85,7 +87,7 @@ pub struct Drive(pub RigInput);
 
 impl Default for Drive {
     fn default() -> Self {
-        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0, riding: false })
+        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0, riding: false, vault: None })
     }
 }
 
@@ -106,22 +108,44 @@ pub struct RigMeshes {
     waist: Handle<Mesh>,
     hem: Handle<Mesh>,
     chest: Handle<Mesh>,
+    collar: Handle<Mesh>,
     hood: Handle<Mesh>,
     neck: Handle<Mesh>,
+    /// Straps over both shoulders and across the chest.
+    harness: Handle<Mesh>,
+    /// Zip, yoke and side seams of the jacket.
+    seams: Handle<Mesh>,
+    panels: Handle<Mesh>,
+    belt: Handle<Mesh>,
     head: Handle<Mesh>,
     visor: Handle<Mesh>,
     mask: Handle<Mesh>,
+    crest: Handle<Mesh>,
+    brow: Handle<Mesh>,
+    cap: Handle<Mesh>,
     arm: Handle<Mesh>,
+    arm_band: Handle<Mesh>,
+    elbow: Handle<Mesh>,
     fore: Handle<Mesh>,
     bracer: Handle<Mesh>,
-    hand: Handle<Mesh>,
-    finger: Handle<Mesh>,
+    /// Left and right: palm, digits, guards, grip.
+    hands: [[Handle<Mesh>; 4]; 2],
     thigh: Handle<Mesh>,
+    thigh_strap: Handle<Mesh>,
     shin: Handle<Mesh>,
+    sock: Handle<Mesh>,
     knee: Handle<Mesh>,
+    knee_inner: Handle<Mesh>,
+    braces: Handle<Mesh>,
     guard: Handle<Mesh>,
     shoe: Handle<Mesh>,
-    sole: Handle<Mesh>,
+    midsole: Handle<Mesh>,
+    outsole: Handle<Mesh>,
+    toe: Handle<Mesh>,
+    heel: Handle<Mesh>,
+    ankle: Handle<Mesh>,
+    laces: Handle<Mesh>,
+    stripes: Handle<Mesh>,
     pack: Handle<Mesh>,
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
@@ -129,7 +153,10 @@ pub struct RigMeshes {
     ring: Handle<Mesh>,
     pill: Handle<Mesh>,
     cone: Handle<Mesh>,
-    wing: Handle<Mesh>,
+    /// The glider: cloth and frame.
+    wing: [Handle<Mesh>; 2],
+    /// The sword: its light and its core.
+    blade: [Handle<Mesh>; 2],
     /// Wingsuit cloth, wrist to hip on both sides and between the legs.
     suit_panels: Handle<Mesh>,
     cloth: Handle<StandardMaterial>,
@@ -137,98 +164,227 @@ pub struct RigMeshes {
     pad: Handle<StandardMaterial>,
     rubber: Handle<StandardMaterial>,
     ghost: Handle<StandardMaterial>,
+    weave: Handle<Image>,
+    carbon: Handle<Image>,
+    carbon_bumps: Handle<Image>,
 }
 
-/// Double-sided cloth in the plane of the chest, as if the arms were held out.
-fn suit_mesh() -> Mesh {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::{Indices, PrimitiveTopology};
-    let mut pos: Vec<Vec3> = Vec::new();
-    for s in [-1.0f32, 1.0] {
-        let (shoulder, wrist, hip, ankle) = (Vec3::new(s * 0.16, 0.26, 0.0), Vec3::new(s * 0.72, 0.12, 0.02), Vec3::new(s * 0.12, -0.30, 0.0), Vec3::new(s * 0.30, -1.02, 0.03));
-        let knee = Vec3::new(0.0, -0.80, 0.01);
-        for t in [[shoulder, wrist, hip], [Vec3::new(0.0, -0.30, 0.0), hip, knee], [hip, ankle, knee]] {
-            pos.extend(t);
-            pos.extend([t[0], t[2], t[1]]);
+impl RigMeshes {
+    /// Give a material the surface of cloth; coated and metallic ones less of it.
+    pub fn woven(&self, m: &mut StandardMaterial, metal: f32) {
+        if metal < 0.3 {
+            m.normal_map_texture = Some(self.weave.clone());
+            m.uv_transform = bevy::math::Affine2::from_scale(Vec2::splat(1.0 / crate::textures::CLOTH_TILE));
         }
     }
-    let nor: Vec<[f32; 3]> = pos.chunks(3).flat_map(|t| [(t[1] - t[0]).cross(t[2] - t[0]).normalize().to_array(); 3]).collect();
-    let n = pos.len() as u32;
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.iter().map(|p| p.to_array()).collect::<Vec<_>>())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; n as usize])
-        .with_inserted_indices(Indices::U32((0..n).collect()))
+
+    pub fn wing(&self) -> (Handle<Mesh>, Handle<Mesh>) {
+        (self.wing[0].clone(), self.wing[1].clone())
+    }
+
+    /// Or of carbon fibre.
+    pub fn fibre(&self, m: &mut StandardMaterial) {
+        m.base_color_texture = Some(self.carbon.clone());
+        m.normal_map_texture = Some(self.carbon_bumps.clone());
+        m.uv_transform = bevy::math::Affine2::from_scale(Vec2::splat(0.6 / crate::textures::CLOTH_TILE));
+    }
 }
 
-pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+/// Double-sided cloth in the plane of the chest, as if the arms were held out: taut at
+/// its seams, bellied between them, with a stiffening rib along each.
+fn suit_mesh() -> Mesh {
+    const N: usize = 8;
+    let mut parts = Vec::new();
+    let v = Vec3::new;
+    for s in [-1.0f32, 1.0] {
+        let (shoulder, wrist, hip, ankle) = (v(s * 0.17, 0.26, 0.0), v(s * 0.74, 0.12, 0.02), v(s * 0.13, -0.30, 0.0), v(s * 0.30, -1.02, 0.03));
+        let knee = v(0.0, -0.80, 0.01);
+        for [a, b, c] in [[shoulder, wrist, hip], [v(0.0, -0.30, 0.0), hip, knee], [hip, ankle, knee]] {
+            // Rows from one side to the corner opposite.
+            let rows: Vec<Vec<Vec3>> = (0..=N)
+                .map(|i| {
+                    let t = i as f32 / N as f32;
+                    (0..=N)
+                        .map(|k| {
+                            let u = k as f32 / N as f32;
+                            let (l, r) = (a.lerp(c, t), b.lerp(c, t));
+                            l.lerp(r, u) + Vec3::Z * 0.055 * (u * PI).sin() * (t * PI).sin()
+                        })
+                        .collect()
+                })
+                .collect();
+            parts.push(crate::sculpt::sheet(&rows, Vec3::Z));
+            parts.push(crate::sculpt::sheet(&rows, Vec3::NEG_Z));
+        }
+        for (a, b) in [(shoulder, wrist), (wrist, hip), (hip, ankle), (v(s * 0.15, 0.02, 0.0), v(s * 0.52, 0.02, 0.045))] {
+            parts.push(sweep(&[(a, 0.007, 0.007), (a.lerp(b, 0.5) + Vec3::Z * 0.004, 0.007, 0.007), (b, 0.007, 0.007)], Vec3::Z, 8, 2.0));
+        }
+    }
+    joined(parts)
+}
+
+pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
     // Half widths and depths in metres, every joint at the origin of its part.
-    let pelvis = loft(&[(-0.155, 0.045, 0.060, 0.0), (-0.11, 0.120, 0.098, 0.006), (-0.03, 0.148, 0.110, 0.008), (0.05, 0.140, 0.102, 0.002), (0.11, 0.128, 0.094, 0.0)], 26, 2.3);
-    let waist = loft(&[(-0.115, 0.150, 0.112, 0.004), (-0.105, 0.160, 0.121, 0.006), (-0.06, 0.156, 0.116, 0.005), (0.02, 0.137, 0.099, 0.002), (0.12, 0.136, 0.098, 0.0), (0.21, 0.147, 0.105, 0.0)], 26, 2.3);
-    let hem = loft(&[(-0.120, 0.150, 0.112, 0.006), (-0.118, 0.163, 0.124, 0.006), (-0.098, 0.163, 0.124, 0.006), (-0.095, 0.150, 0.112, 0.006)], 26, 2.3);
+    let v = Vec3::new;
+    let pelvis = loft(&[(-0.160, 0.045, 0.060, 0.0), (-0.115, 0.124, 0.102, 0.008), (-0.04, 0.152, 0.116, 0.012), (0.04, 0.143, 0.106, 0.004), (0.11, 0.130, 0.096, 0.0)], 28, 2.35);
+    let waist = loft(&[(-0.115, 0.150, 0.114, 0.004), (-0.105, 0.161, 0.123, 0.006), (-0.075, 0.156, 0.117, 0.005), (-0.05, 0.158, 0.119, 0.005), (0.02, 0.137, 0.100, 0.002), (0.055, 0.139, 0.102, 0.001), (0.12, 0.137, 0.100, 0.0), (0.21, 0.150, 0.110, 0.0)], 30, 2.35);
+    let hem = joined((0..4).map(|k| band((-0.122 + k as f32 * 0.0072, -0.1155 + k as f32 * 0.0072), (0.158, 0.120), 0.0085, (0.0, TAU), 0.006)));
     let chest = loft(
-        &[(-0.09, 0.143, 0.104, 0.0), (0.0, 0.156, 0.112, -0.002), (0.10, 0.176, 0.120, -0.006), (0.19, 0.188, 0.118, -0.002), (0.255, 0.176, 0.102, 0.006), (0.30, 0.120, 0.082, 0.012), (0.33, 0.076, 0.070, 0.014)],
-        30,
+        &[(-0.09, 0.143, 0.106, 0.0), (0.0, 0.160, 0.115, -0.003), (0.09, 0.184, 0.124, -0.008), (0.17, 0.203, 0.124, -0.006), (0.225, 0.200, 0.113, 0.002), (0.275, 0.158, 0.092, 0.010), (0.312, 0.100, 0.076, 0.014), (0.332, 0.070, 0.066, 0.014)],
+        34,
         2.5,
     );
-    let hood = loft(&[(0.190, 0.040, 0.014, 0.112), (0.225, 0.082, 0.026, 0.108), (0.275, 0.106, 0.042, 0.090), (0.317, 0.102, 0.056, 0.060), (0.345, 0.084, 0.058, 0.038), (0.352, 0.070, 0.050, 0.034)], 22, 2.2);
-    let neck = loft(&[(0.29, 0.060, 0.060, 0.010), (0.36, 0.050, 0.052, 0.004), (0.44, 0.050, 0.054, 0.0)], 16, 2.0);
+    // A standing collar, open in front, and the hood lying behind it.
+    let collar = joined([band((0.268, 0.338), (0.092, 0.080), 0.011, (-2.45, 2.45), 0.012), band((0.330, 0.342), (0.092, 0.080), 0.015, (-2.45, 2.45), 0.012)]);
+    let hood = loft(&[(0.175, 0.040, 0.014, 0.118), (0.215, 0.088, 0.028, 0.116), (0.265, 0.112, 0.046, 0.100), (0.312, 0.108, 0.058, 0.074), (0.342, 0.090, 0.056, 0.054), (0.350, 0.074, 0.046, 0.050)], 24, 2.2);
+    let neck = loft(&[(0.29, 0.060, 0.060, 0.010), (0.36, 0.050, 0.052, 0.004), (0.44, 0.050, 0.054, 0.0)], 18, 2.0);
+    let strap = |x: f32| {
+        let path = [(-0.085, -0.1105), (0.02, -0.1230), (0.11, -0.1375), (0.19, -0.1290), (0.248, -0.1030), (0.292, -0.0480), (0.303, 0.0080), (0.285, 0.0640), (0.225, 0.1130), (0.12, 0.1240), (0.0, 0.1210), (-0.08, 0.1120)];
+        let lean = |y: f32| x * (1.0 - 0.22 * ((y - 0.10) / 0.2).clamp(0.0, 1.0));
+        sweep(&path.map(|(y, z)| (v(lean(y), y, z), 0.0175, 0.0042)), Vec3::X, 12, 5.0)
+    };
+    let across = |y: f32, z: f32, w: f32| sweep(&[(v(-0.088, y, z + 0.004), w, 0.0040), (v(0.0, y - 0.004, z), w, 0.0040), (v(0.088, y, z + 0.004), w, 0.0040)], Vec3::Y, 10, 5.0);
+    let harness = joined([strap(-0.090), strap(0.090), across(0.135, -0.1425, 0.0085), across(0.035, 0.1275, 0.0090)]);
+    let line = |p: &[Vec3], side: Vec3| sweep(&p.iter().map(|p| (*p, 0.0021, 0.0021)).collect::<Vec<_>>(), side, 8, 2.0);
+    let flank = line(&[v(0.140, -0.085, -0.020), v(0.158, 0.00, -0.024), v(0.181, 0.085, -0.028), v(0.196, 0.150, -0.030)], Vec3::Z);
+    let yoke = line(&[v(0.186, 0.180, 0.052), v(0.120, 0.172, 0.106), v(0.0, 0.158, 0.1195), v(-0.120, 0.172, 0.106), v(-0.186, 0.180, 0.052)], Vec3::Y);
+    let zip = sweep(&[(v(0.0, -0.088, -0.1070), 0.0058, 0.0030), (v(0.0, 0.0, -0.1190), 0.0058, 0.0030), (v(0.0, 0.09, -0.1330), 0.0058, 0.0030), (v(0.0, 0.17, -0.1310), 0.0058, 0.0030), (v(0.0, 0.225, -0.1120), 0.0058, 0.0030), (v(0.0, 0.272, -0.0840), 0.0050, 0.0026)], Vec3::X, 10, 4.0);
+    let seams = joined([flank.clone(), mirrored(&flank), yoke, zip]);
+    let panel = sweep(&[(v(0.1450, -0.080, 0.030), 0.018, 0.003), (v(0.1600, -0.010, 0.032), 0.030, 0.004), (v(0.1790, 0.065, 0.034), 0.026, 0.004), (v(0.1930, 0.125, 0.036), 0.010, 0.003)], Vec3::Z, 14, 3.0);
+    let panels = joined([panel.clone(), mirrored(&panel)]);
+    let belt = joined([band((0.052, 0.084), (0.1435, 0.1065), 0.0075, (0.0, TAU), 0.003), chamfered(0.14).transformed_by(Transform::from_xyz(0.0, 0.068, -0.1080).with_scale(v(0.046, 0.036, 0.012)))]);
     let head = loft(
-        &[(-0.015, 0.040, 0.052, -0.012), (0.025, 0.062, 0.082, -0.010), (0.075, 0.077, 0.098, -0.002), (0.130, 0.084, 0.106, 0.004), (0.185, 0.078, 0.100, 0.008), (0.230, 0.054, 0.070, 0.010), (0.252, 0.018, 0.026, 0.010)],
-        28,
-        2.15,
+        &[(-0.018, 0.040, 0.052, -0.014), (0.022, 0.064, 0.086, -0.012), (0.072, 0.080, 0.103, -0.003), (0.130, 0.0875, 0.111, 0.004), (0.188, 0.0815, 0.105, 0.009), (0.236, 0.057, 0.075, 0.012), (0.260, 0.019, 0.028, 0.012)],
+        32,
+        2.2,
     );
-    let arm = loft(&[(0.045, 0.030, 0.034, 0.0), (0.010, 0.058, 0.060, 0.0), (-0.06, 0.061, 0.063, 0.0), (-0.16, 0.050, 0.053, 0.002), (-0.26, 0.042, 0.045, 0.0), (-0.305, 0.034, 0.036, 0.0)], 18, 2.1);
-    let fore = loft(&[(0.025, 0.036, 0.038, 0.0), (-0.04, 0.045, 0.047, 0.0), (-0.12, 0.041, 0.042, 0.0), (-0.215, 0.029, 0.027, 0.0), (-0.245, 0.026, 0.024, 0.0)], 18, 2.1);
-    let bracer = loft(&[(-0.045, 0.047, 0.049, 0.0), (-0.055, 0.052, 0.054, 0.0), (-0.13, 0.047, 0.048, 0.0), (-0.195, 0.038, 0.036, 0.0), (-0.203, 0.032, 0.030, 0.0)], 20, 2.05);
-    let hand = loft(&[(-0.225, 0.024, 0.021, 0.0), (-0.250, 0.036, 0.022, 0.0), (-0.285, 0.041, 0.021, -0.002), (-0.315, 0.038, 0.018, -0.006), (-0.330, 0.030, 0.012, -0.008)], 16, 2.6);
-    let finger = loft(&[(0.0, 0.0095, 0.010, 0.0), (-0.025, 0.0098, 0.0105, -0.002), (-0.052, 0.0085, 0.009, -0.010), (-0.070, 0.006, 0.006, -0.019)], 10, 2.2);
-    let thigh = loft(&[(0.050, 0.050, 0.060, 0.0), (0.010, 0.083, 0.090, 0.002), (-0.09, 0.086, 0.094, -0.002), (-0.23, 0.071, 0.077, -0.004), (-0.36, 0.057, 0.061, -0.002), (-0.43, 0.053, 0.056, 0.0), (-0.465, 0.040, 0.044, 0.0)], 20, 2.15);
-    let shin = loft(&[(0.035, 0.044, 0.048, 0.0), (-0.03, 0.053, 0.057, 0.004), (-0.11, 0.056, 0.063, 0.013), (-0.20, 0.047, 0.052, 0.012), (-0.31, 0.035, 0.037, 0.004), (-0.40, 0.033, 0.036, 0.0), (-0.435, 0.036, 0.040, -0.004)], 20, 2.1);
-    // Heel to toe.
+    let arm = loft(&[(0.062, 0.030, 0.034, 0.0), (0.034, 0.060, 0.062, 0.0), (-0.025, 0.0685, 0.0705, 0.0), (-0.095, 0.0610, 0.0635, 0.0), (-0.160, 0.0545, 0.0575, 0.002), (-0.195, 0.0555, 0.0580, 0.002), (-0.222, 0.0505, 0.0535, 0.001), (-0.246, 0.0530, 0.0555, 0.0), (-0.300, 0.0400, 0.0425, 0.0)], 22, 2.12);
+    let arm_band = band((-0.150, -0.118), (0.0590, 0.0615), 0.0060, (0.0, TAU), 0.001);
+    let fore = loft(&[(0.028, 0.040, 0.042, 0.0), (-0.020, 0.0495, 0.0510, 0.0), (-0.045, 0.0465, 0.0480, 0.0), (-0.070, 0.0490, 0.0500, 0.0), (-0.130, 0.0425, 0.0435, 0.0), (-0.215, 0.0310, 0.0290, 0.0), (-0.245, 0.0270, 0.0245, 0.0)], 20, 2.1);
+    let bracer = joined([
+        loft(&[(-0.078, 0.0470, 0.0480, 0.0), (-0.086, 0.0525, 0.0535, 0.0), (-0.14, 0.0475, 0.0485, 0.0), (-0.192, 0.0395, 0.0380, 0.0), (-0.200, 0.0330, 0.0310, 0.0)], 22, 2.2),
+        band((-0.112, -0.098), (0.0510, 0.0520), 0.0060, (0.0, TAU), 0.0),
+        band((-0.180, -0.168), (0.0425, 0.0415), 0.0055, (0.0, TAU), 0.0),
+    ]);
+    let thigh = loft(&[(0.052, 0.052, 0.062, 0.0), (0.012, 0.089, 0.098, 0.003), (-0.08, 0.0930, 0.1020, 0.000), (-0.19, 0.0805, 0.0875, -0.004), (-0.235, 0.0815, 0.0880, -0.003), (-0.31, 0.0675, 0.0725, -0.003), (-0.40, 0.0610, 0.0650, 0.0), (-0.465, 0.0450, 0.0490, 0.0)], 24, 2.2);
+    let thigh_strap = joined([band((-0.322, -0.296), (0.0685, 0.0735), 0.0060, (0.0, TAU), -0.003), chamfered(0.15).transformed_by(Transform::from_xyz(0.0, -0.309, -0.0800).with_scale(v(0.030, 0.026, 0.010)))]);
+    // Joggers: loose down to the cuff, then a sock.
+    let shin = loft(&[(0.040, 0.047, 0.051, 0.0), (-0.03, 0.0585, 0.0625, 0.004), (-0.11, 0.0625, 0.0690, 0.012), (-0.20, 0.0560, 0.0615, 0.011), (-0.270, 0.0495, 0.0530, 0.006), (-0.318, 0.0500, 0.0530, 0.003), (-0.338, 0.0420, 0.0445, 0.001), (-0.352, 0.0405, 0.0430, 0.0), (-0.362, 0.0340, 0.0360, 0.0)], 24, 2.15);
+    let sock = loft(&[(-0.345, 0.0350, 0.0375, 0.0), (-0.372, 0.0360, 0.0385, 0.0), (-0.420, 0.0355, 0.0400, 0.002), (-0.440, 0.030, 0.034, 0.002)], 18, 2.1);
+    // Shoes run from heel to toe.
     let shoe = loft_forward(
-        &[(-0.072, 0.020, 0.022, 0.050), (-0.064, 0.037, 0.040, 0.052), (-0.020, 0.043, 0.050, 0.060), (0.040, 0.044, 0.044, 0.054), (0.105, 0.048, 0.034, 0.042), (0.165, 0.046, 0.025, 0.033), (0.200, 0.030, 0.015, 0.026), (0.208, 0.012, 0.007, 0.022)],
-        20,
+        &[(-0.080, 0.024, 0.030, 0.050), (-0.066, 0.0385, 0.044, 0.056), (-0.020, 0.0435, 0.047, 0.059), (0.030, 0.0440, 0.041, 0.054), (0.080, 0.0470, 0.032, 0.044), (0.130, 0.0480, 0.0255, 0.036), (0.175, 0.0430, 0.0195, 0.030), (0.203, 0.0240, 0.0115, 0.026), (0.210, 0.010, 0.006, 0.024)],
+        24,
         2.5,
     );
-    let sole = loft_forward(&[(-0.082, 0.026, 0.008, 0.013), (-0.070, 0.042, 0.013, 0.013), (0.0, 0.046, 0.013, 0.013), (0.10, 0.052, 0.013, 0.013), (0.175, 0.049, 0.011, 0.015), (0.214, 0.030, 0.008, 0.020), (0.222, 0.010, 0.005, 0.023)], 18, 3.2);
-    let pack = loft(&[(-0.10, 0.060, 0.012, 0.0), (-0.085, 0.082, 0.024, 0.0), (0.03, 0.090, 0.032, 0.0), (0.14, 0.076, 0.026, 0.0), (0.158, 0.050, 0.012, 0.0)], 18, 3.4);
+    let midsole = loft_forward(&[(-0.098, 0.028, 0.0100, 0.0200), (-0.084, 0.0470, 0.0165, 0.0195), (-0.030, 0.0480, 0.0160, 0.0185), (0.045, 0.0500, 0.0145, 0.0165), (0.115, 0.0555, 0.0135, 0.0155), (0.180, 0.0505, 0.0115, 0.0185), (0.220, 0.0285, 0.0085, 0.0245), (0.229, 0.0100, 0.0050, 0.0275)], 22, 3.4);
+    let mut lugs = vec![loft_forward(&[(-0.086, 0.030, 0.0030, 0.0040), (-0.074, 0.0430, 0.0036, 0.0036), (0.045, 0.0465, 0.0036, 0.0036), (0.115, 0.0520, 0.0036, 0.0036), (0.175, 0.0460, 0.0036, 0.0052), (0.206, 0.0220, 0.0030, 0.0105)], 18, 3.4)];
+    lugs.extend((0..7).map(|k| chamfered(0.2).transformed_by(Transform::from_xyz(0.0, 0.0015, 0.066 - k as f32 * 0.036).with_scale(v(0.078 + 0.003 * k as f32, 0.006, 0.016)))));
+    let toe = loft_forward(&[(0.136, 0.0490, 0.0235, 0.0330), (0.144, 0.0500, 0.0245, 0.0330), (0.178, 0.0440, 0.0205, 0.0300), (0.206, 0.0260, 0.0130, 0.0265), (0.215, 0.0100, 0.0060, 0.0245)], 20, 2.5);
+    let heel = loft_forward(&[(-0.087, 0.0230, 0.0240, 0.0480), (-0.078, 0.0360, 0.0380, 0.0530), (-0.050, 0.0435, 0.0455, 0.0570), (-0.042, 0.0425, 0.0445, 0.0570)], 20, 2.5);
+    let ankle = joined([band((0.090, 0.118), (0.0385, 0.0445), 0.0130, (0.0, TAU), 0.010), sweep(&[(v(0.0, 0.082, -0.092), 0.0200, 0.0045), (v(0.0, 0.108, -0.062), 0.0225, 0.0060), (v(0.0, 0.136, -0.044), 0.0200, 0.0050)], Vec3::X, 12, 3.2)]);
+    let laces = joined((0..5).map(|k| {
+        let (y, z) = [(0.1045, -0.060), (0.0955, -0.074), (0.0865, -0.089), (0.0775, -0.105), (0.0690, -0.121)][k];
+        sweep(&[(v(-0.024, y - 0.007, z + 0.006), 0.0032, 0.0022), (v(0.0, y + 0.003, z), 0.0032, 0.0022), (v(0.024, y - 0.007, z + 0.006), 0.0032, 0.0022)], v(0.0, 0.6, -0.8), 8, 2.4)
+    }));
+    let stripe = sweep(&[(v(0.0425, 0.040, 0.040), 0.0040, 0.0020), (v(0.0452, 0.062, 0.000), 0.0056, 0.0022), (v(0.0462, 0.050, -0.045), 0.0062, 0.0022), (v(0.0490, 0.036, -0.090), 0.0036, 0.0018)], Vec3::Y, 8, 3.0);
+    let stripes = joined([stripe.clone(), mirrored(&stripe)]);
+    let pack = loft(&[(-0.10, 0.060, 0.012, 0.0), (-0.085, 0.082, 0.024, 0.0), (0.03, 0.090, 0.032, 0.0), (0.14, 0.076, 0.026, 0.0), (0.158, 0.050, 0.012, 0.0)], 20, 3.4);
+    let crest = joined([
+        sweep(&[(v(0.0, 0.196, -0.093), 0.0060, 0.0050), (v(0.0, 0.246, -0.046), 0.0085, 0.0070), (v(0.0, 0.268, 0.012), 0.0090, 0.0080), (v(0.0, 0.246, 0.076), 0.0080, 0.0070), (v(0.0, 0.186, 0.117), 0.0055, 0.0050)], Vec3::X, 12, 2.6),
+        band((0.040, 0.052), (0.0755, 0.0960), 0.0070, (-1.9, 1.9), -0.010),
+    ]);
+    let brow = band((0.166, 0.178), (0.0880, 0.1100), 0.0090, (PI - 1.42, PI + 1.42), 0.006);
+    let elbow = plate(v(0.060, 0.070, 0.064), 0.85, -0.85, 0.85);
+    let cap = plate(v(0.082, 0.092, 0.084), 1.05, -0.35, 1.15);
+    let braces = joined([
+        band((0.044, 0.062), (0.0580, 0.0620), 0.0060, (0.0, TAU), 0.002),
+        band((-0.082, -0.064), (0.0625, 0.0675), 0.0060, (0.0, TAU), 0.007),
+        rod().transformed_by(Transform::from_xyz(0.0640, -0.008, 0.006).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(v(0.030, 0.012, 0.030))),
+        rod().transformed_by(Transform::from_xyz(-0.0640, -0.008, 0.006).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(v(0.030, 0.012, 0.030))),
+        chamfered(0.2).transformed_by(Transform::from_xyz(0.0640, 0.026, 0.004).with_scale(v(0.008, 0.060, 0.016))),
+        chamfered(0.2).transformed_by(Transform::from_xyz(-0.0640, 0.026, 0.004).with_scale(v(0.008, 0.060, 0.016))),
+    ]);
+    let hands = [-1.0, 1.0].map(|s| {
+        let h = models::hand(s);
+        [h.palm, h.digits, h.guards, h.pads]
+    });
+    let c = crate::textures::cloths();
+    let (weave, carbon, carbon_bumps) = (images.add(c.weave), images.add(c.carbon), images.add(c.carbon_bumps));
+    let threads = bevy::math::Affine2::from_scale(Vec2::splat(1.0 / crate::textures::CLOTH_TILE));
     let mut add = |m: Mesh| meshes.add(m);
-    let (visor, mask) = (add(plate(Vec3::new(0.0905, 0.092, 0.1125), 1.25, -0.34, 0.42)), add(plate(Vec3::new(0.076, 0.070, 0.100), 0.80, -0.62, 0.10)));
-    let (knee, guard) = (add(plate(Vec3::new(0.066, 0.086, 0.070), 1.10, -0.85, 0.90)), add(plate(Vec3::new(0.060, 0.170, 0.064), 0.52, -0.80, 0.75)));
+    let (visor, mask) = (add(plate(Vec3::new(0.0935, 0.094, 0.1165), 1.28, -0.32, 0.44)), add(plate(Vec3::new(0.079, 0.072, 0.103), 0.80, -0.62, 0.10)));
+    let (knee, guard) = (add(plate(Vec3::new(0.071, 0.080, 0.077), 0.98, -0.80, 0.85)), add(plate(Vec3::new(0.064, 0.150, 0.0745), 0.50, -0.75, 0.70)));
     commands.insert_resource(RigMeshes {
         pelvis: add(pelvis),
         waist: add(waist),
         hem: add(hem),
         chest: add(chest),
+        collar: add(collar),
         hood: add(hood),
         neck: add(neck),
+        harness: add(harness),
+        seams: add(seams),
+        panels: add(panels),
+        belt: add(belt),
         head: add(head),
         visor,
         mask,
+        crest: add(crest),
+        brow: add(brow),
+        cap: add(cap),
         arm: add(arm),
+        arm_band: add(arm_band),
+        elbow: add(elbow),
         fore: add(fore),
         bracer: add(bracer),
-        hand: add(hand),
-        finger: add(finger),
+        hands: hands.map(|h| h.map(&mut add)),
         thigh: add(thigh),
+        thigh_strap: add(thigh_strap),
         shin: add(shin),
+        sock: add(sock),
         knee,
+        knee_inner: add(plate(Vec3::new(0.0755, 0.052, 0.0815), 0.52, -0.70, 0.75)),
+        braces: add(braces),
         guard,
         shoe: add(shoe),
-        sole: add(sole),
+        midsole: add(midsole),
+        outsole: add(joined(lugs)),
+        toe: add(toe),
+        heel: add(heel),
+        ankle: add(ankle),
+        laces: add(laces),
+        stripes: add(stripes),
         pack: add(pack),
-        cube: add(Cuboid::new(1.0, 1.0, 1.0).into()),
-        ball: add(Sphere::new(0.5).mesh().uv(20, 14)),
-        rod: add(Cylinder::new(0.5, 1.0).mesh().resolution(20).build()),
+        cube: add(chamfered(0.07)),
+        ball: add(Sphere::new(0.5).mesh().uv(28, 18)),
+        rod: add(rod()),
         ring: add(Torus { minor_radius: 0.07, major_radius: 0.5 }.mesh().minor_resolution(8).major_resolution(28).build()),
         pill: add(Capsule3d::new(0.5, 1.0).mesh().longitudes(16).latitudes(8).build()),
         cone: add(Cone { radius: 0.5, height: 1.0 }.mesh().resolution(16).build()),
-        wing: add(crate::viewmodel::wing_mesh()),
+        wing: {
+            let (cloth, frame) = models::canopy();
+            [add(cloth), add(frame)]
+        },
+        blade: {
+            let (light, core) = models::blade();
+            [add(light), add(core)]
+        },
         suit_panels: add(suit_mesh()),
-        cloth: mats.add(StandardMaterial { base_color: Color::srgb(0.20, 0.22, 0.27), perceptual_roughness: 0.88, reflectance: 0.35, ..default() }),
-        jacket: mats.add(StandardMaterial { base_color: Color::srgb(0.84, 0.85, 0.87), perceptual_roughness: 0.62, reflectance: 0.4, ..default() }),
-        pad: mats.add(StandardMaterial { base_color: Color::srgb(0.075, 0.08, 0.095), perceptual_roughness: 0.38, metallic: 0.15, ..default() }),
+        cloth: mats.add(StandardMaterial { base_color: Color::srgb(0.20, 0.22, 0.27), perceptual_roughness: 0.88, reflectance: 0.35, normal_map_texture: Some(weave.clone()), uv_transform: threads, ..default() }),
+        jacket: mats.add(StandardMaterial { base_color: Color::srgb(0.84, 0.85, 0.87), perceptual_roughness: 0.66, reflectance: 0.4, normal_map_texture: Some(weave.clone()), uv_transform: threads, ..default() }),
+        pad: mats.add(StandardMaterial {
+            base_color: Color::srgb(0.16, 0.17, 0.19),
+            base_color_texture: Some(carbon.clone()),
+            normal_map_texture: Some(carbon_bumps.clone()),
+            uv_transform: threads,
+            perceptual_roughness: 0.34,
+            metallic: 0.20,
+            ..default()
+        }),
+        weave,
+        carbon,
+        carbon_bumps,
         rubber: mats.add(StandardMaterial { base_color: Color::srgb(0.90, 0.90, 0.88), perceptual_roughness: 0.7, ..default() }),
         ghost: mats.add(StandardMaterial {
             base_color: Color::srgba(0.35, 0.95, 1.0, 0.20),
@@ -281,9 +437,9 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
     let spine = joint(hips, Vec3::Y * 0.05);
     let chest = joint(spine, Vec3::Y * 0.17);
     let head = joint(chest, Vec3::Y * 0.405);
-    let (arm_l, arm_r) = (joint(chest, Vec3::new(-0.200, 0.225, 0.0)), joint(chest, Vec3::new(0.200, 0.225, 0.0)));
+    let (arm_l, arm_r) = (joint(chest, Vec3::new(-0.212, 0.222, 0.0)), joint(chest, Vec3::new(0.212, 0.222, 0.0)));
     let (fore_l, fore_r) = (joint(arm_l, Vec3::Y * -0.28), joint(arm_r, Vec3::Y * -0.28));
-    let (th_l, th_r) = (joint(hips, Vec3::new(-0.088, -0.05, 0.0)), joint(hips, Vec3::new(0.088, -0.05, 0.0)));
+    let (th_l, th_r) = (joint(hips, Vec3::new(-0.092, -0.05, 0.0)), joint(hips, Vec3::new(0.092, -0.05, 0.0)));
     let (sh_l, sh_r) = (joint(th_l, Vec3::Y * -0.43), joint(th_r, Vec3::Y * -0.43));
 
     let mut part = |parent: Entity, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, tf: Transform| {
@@ -307,58 +463,72 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
     let here = Transform::IDENTITY;
     let sized = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
 
-    // Trunk: trousers, a dark underlayer, the jacket with its hood down.
+    // Trunk: trousers and belt, the jacket with its collar up and hood down, a harness.
     part(hips, &m.pelvis, &cloth, here);
+    part(hips, &m.belt, &pad, here);
     part(spine, &m.waist, &jacket, here);
+    part(spine, &m.hem, &accent, here);
     part(chest, &m.chest, &jacket, here);
+    part(chest, &m.collar, &jacket, here);
     part(chest, &m.hood, &accent, here);
     part(chest, &m.neck, &pad, here);
-    // Hem, zip, a yoke line over the shoulder blades.
-    part(spine, &m.hem, &accent, here);
-    part(chest, &m.cube, &pad, sized(0.0, 0.105, -0.1215, 0.008, 0.300, 0.012));
+    part(chest, &m.seams, &pad, here);
+    part(chest, &m.panels, &accent, here);
+    part(chest, &m.harness, &pad, here);
+    // Buckles, and a line of light on either strap.
+    part(chest, &m.cube, &rubber, sized(0.0, 0.131, -0.1475, 0.030, 0.024, 0.009));
     for s in [-1.0, 1.0] {
-        part(chest, &m.cube, &lit, Transform::from_xyz(s * 0.105, 0.155, -0.1105).with_rotation(Quat::from_euler(EulerRot::YXZ, s * -0.32, 0.0, s * 0.30)).with_scale(Vec3::new(0.007, 0.120, 0.006)));
-        part(chest, &m.cube, &accent, Transform::from_xyz(s * 0.150, 0.03, 0.0).with_rotation(Quat::from_rotation_z(s * -0.13)).with_scale(Vec3::new(0.020, 0.170, 0.090)));
+        part(chest, &m.cube, &rubber, sized(s * 0.0895, 0.040, -0.1295, 0.040, 0.018, 0.010));
+        part(chest, &m.cube, &lit, Transform::from_xyz(s * 0.0835, 0.165, -0.1385).with_rotation(Quat::from_rotation_x(0.16)).with_scale(Vec3::new(0.006, 0.058, 0.004)));
     }
-    // Head: a smooth shell, a visor right across it, a mask and ear pods.
+    // Head: a shell with a ridge along it, a visor right across under its brow, a mask
+    // and ear pods.
     part(head, &m.head, &pad, here);
+    part(head, &m.crest, &accent, here);
+    part(head, &m.brow, &pad, here);
     part(head, &m.visor, &lit, Transform::from_xyz(0.0, 0.122, 0.002));
     part(head, &m.mask, &cloth, Transform::from_xyz(0.0, 0.064, -0.006));
+    part(head, &m.cube, &lit, sized(0.0, 0.122, 0.1155, 0.052, 0.007, 0.006));
     for s in [-1.0, 1.0] {
         // Filters either side of the chin.
-        part(head, &m.rod, &accent, Transform::from_xyz(s * 0.040, 0.030, -0.086).with_rotation(Quat::from_euler(EulerRot::YXZ, s * -0.5, FRAC_PI_2, 0.0)).with_scale(Vec3::new(0.026, 0.014, 0.026)));
+        part(head, &m.rod, &accent, Transform::from_xyz(s * 0.042, 0.030, -0.090).with_rotation(Quat::from_euler(EulerRot::YXZ, s * -0.5, FRAC_PI_2, 0.0)).with_scale(Vec3::new(0.026, 0.014, 0.026)));
+        part(head, &m.rod, &jacket, Transform::from_xyz(s * 0.087, 0.115, 0.014).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.058, 0.022, 0.058)));
+        part(head, &m.rod, &accent, Transform::from_xyz(s * 0.099, 0.115, 0.014).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.034, 0.008, 0.034)));
+        // A short blade up from the pod.
+        part(head, &m.cube, &jacket, Transform::from_xyz(s * 0.0955, 0.160, 0.030).with_rotation(Quat::from_euler(EulerRot::XYZ, 0.42, 0.0, s * 0.10)).with_scale(Vec3::new(0.007, 0.070, 0.020)));
     }
-    for s in [-1.0, 1.0] {
-        part(head, &m.rod, &jacket, Transform::from_xyz(s * 0.083, 0.115, 0.012).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.056, 0.020, 0.056)));
-        part(head, &m.rod, &accent, Transform::from_xyz(s * 0.094, 0.115, 0.012).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.034, 0.008, 0.034)));
-    }
-    part(head, &m.cube, &accent, sized(0.0, 0.215, 0.062, 0.016, 0.060, 0.070));
 
-    for (a, f, s) in [(arm_l, fore_l, -1.0), (arm_r, fore_r, 1.0)] {
+    for (a, f, s) in [(arm_l, fore_l, -1.0f32), (arm_r, fore_r, 1.0)] {
         part(a, &m.arm, &jacket, here);
-        part(a, &m.cube, &accent, sized(s * 0.057, -0.075, 0.0, 0.012, 0.150, 0.030));
-        part(a, &m.ball, &jacket, sized(0.0, -0.283, 0.004, 0.082, 0.082, 0.088));
-        part(f, &m.fore, &cloth, here);
+        part(a, &m.arm_band, &accent, here);
+        // Shoulder cap and elbow pad.
+        part(a, &m.cap, &pad, Transform::from_xyz(s * 0.004, -0.018, 0.0).with_rotation(Quat::from_rotation_y(-s * FRAC_PI_2)));
+        part(a, &m.cube, &lit, Transform::from_xyz(s * 0.0800, -0.012, 0.0).with_rotation(Quat::from_rotation_z(s * 0.10)).with_scale(Vec3::new(0.006, 0.036, 0.010)));
+        part(a, &m.ball, &jacket, sized(0.0, -0.283, 0.004, 0.086, 0.086, 0.092));
+        part(a, &m.elbow, &pad, Transform::from_xyz(0.0, -0.276, 0.002).with_rotation(Quat::from_rotation_y(PI)));
+        part(f, &m.fore, &jacket, here);
         part(f, &m.bracer, &pad, here);
-        part(f, &m.cube, &lit, sized(s * 0.048, -0.120, 0.0, 0.006, 0.095, 0.014));
-        for (y, d) in [(-0.068, 0.106), (-0.182, 0.080)] {
-            part(f, &m.rod, &accent, sized(0.0, y, 0.0, d, 0.012, d));
-        }
+        part(f, &m.cube, &lit, sized(s * 0.0505, -0.138, 0.0, 0.006, 0.040, 0.014));
+        part(f, &m.cube, &accent, sized(0.0, -0.142, 0.0480, 0.030, 0.046, 0.010));
     }
-    for (t, s, side) in [(th_l, sh_l, -1.0), (th_r, sh_r, 1.0)] {
+    for (t, s, side) in [(th_l, sh_l, -1.0f32), (th_r, sh_r, 1.0)] {
         part(t, &m.thigh, &cloth, here);
-        // A cargo pocket, and piping down the outside.
-        part(t, &m.pack, &cloth, Transform::from_xyz(side * 0.078, -0.215, 0.010).with_rotation(Quat::from_rotation_y(FRAC_PI_2)).with_scale(Vec3::new(0.52, 0.48, 0.55)));
+        part(t, &m.thigh_strap, &pad, here);
+        // A cargo pocket with its flap and tab.
+        part(t, &m.cube, &cloth, Transform::from_xyz(side * 0.0855, -0.185, 0.006).with_rotation(Quat::from_rotation_z(side * 0.05)).with_scale(Vec3::new(0.026, 0.130, 0.108)));
+        part(t, &m.cube, &cloth, Transform::from_xyz(side * 0.0925, -0.134, 0.006).with_rotation(Quat::from_rotation_z(side * 0.05)).with_scale(Vec3::new(0.024, 0.040, 0.116)));
+        part(t, &m.cube, &accent, sized(side * 0.1050, -0.152, 0.006, 0.006, 0.020, 0.022));
         part(s, &m.shin, &cloth, here);
-        part(s, &m.knee, &pad, Transform::from_xyz(0.0, -0.004, 0.0));
-        part(s, &m.cube, &accent, sized(0.0, -0.004, -0.0695, 0.044, 0.012, 0.008));
-        part(s, &m.guard, &jacket, Transform::from_xyz(0.0, -0.205, 0.004));
-        part(s, &m.cube, &lit, sized(0.0, -0.205, -0.0600, 0.008, 0.150, 0.006));
-        part(s, &m.ring, &pad, sized(0.0, -0.372, 0.0, 0.080, 0.75, 0.084));
-        part(s, &m.shoe, &accent, Transform::from_xyz(0.0, -0.476, 0.0));
-        part(s, &m.sole, &rubber, Transform::from_xyz(0.0, -0.480, 0.0));
-        for (z, y) in [(-0.060, -0.396), (-0.085, -0.404), (-0.110, -0.413)] {
-            part(s, &m.cube, &rubber, Transform::from_xyz(0.0, y - 0.004, z).with_rotation(Quat::from_rotation_x(-0.36)).with_scale(Vec3::new(0.050, 0.006, 0.010)));
+        part(s, &m.sock, &rubber, here);
+        // Knee brace: straps and hinges, the pad and its inlay.
+        part(s, &m.braces, &pad, here);
+        part(s, &m.knee, &jacket, Transform::from_xyz(0.0, -0.006, 0.0));
+        part(s, &m.knee_inner, &accent, Transform::from_xyz(0.0, -0.006, 0.0));
+        part(s, &m.guard, &pad, Transform::from_xyz(0.0, -0.195, 0.008));
+        part(s, &m.cube, &lit, sized(0.0, -0.195, -0.0685, 0.007, 0.110, 0.006));
+        let foot = Transform::from_xyz(0.0, -0.480, 0.0);
+        for (mesh, mat) in [(&m.shoe, &accent), (&m.midsole, &rubber), (&m.outsole, &pad), (&m.toe, &pad), (&m.heel, &pad), (&m.ankle, &cloth), (&m.laces, &rubber), (&m.stripes, &lit)] {
+            part(s, mesh, mat, foot);
         }
     }
     commands.entity(root).insert(Rig {
@@ -400,7 +570,47 @@ fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
     let (s, c) = phase.sin_cos();
     let mut set = |j: Joint, pitch: f32, yaw: f32, roll: f32| p.rot[j as usize] = Vec3::new(pitch, yaw, roll);
     let mut hips = Vec3::Y * 0.95;
+    // Between a few poses, by time.
+    let part = |a: f32, b: f32| ((d.vault.map_or(0.0, |v| v.1) - a) / (b - a)).clamp(0.0, 1.0);
     match d.state {
+        _ if d.vault.is_some_and(|v| v.0 == VaultMode::Monkey) => {
+            // Both hands down on it, knees up between them, and out in front.
+            let (through, out) = (part(0.07, 0.20), part(0.24, 0.46));
+            hips.y = 1.02 + 0.06 * through;
+            set(Hips, -0.62 + 0.95 * through - 0.30 * out, 0.0, 0.0);
+            set(Chest, -0.62 + 0.30 * through + 0.18 * out, 0.0, 0.0);
+            set(Head, 0.75 - 0.45 * through, 0.0, 0.0);
+            // Straight arms, a shoulder's width apart, then swept back past the hips.
+            let arm = 1.42 - 1.95 * through + 0.90 * out;
+            set(ArmL, arm, 0.0, -0.10 - 0.42 * through);
+            set(ArmR, arm, 0.0, 0.10 + 0.42 * through);
+            set(ForeL, 0.08 + 0.30 * through, 0.0, 0.0);
+            set(ForeR, 0.08 + 0.30 * through, 0.0, 0.0);
+            let (thigh, shin) = (1.55 + 0.65 * through - 1.10 * out, -2.10 + 0.55 * through + 0.95 * out);
+            set(ThighL, thigh, 0.0, -0.10);
+            set(ThighR, thigh - 0.16 * out, 0.0, 0.10);
+            set(ShinL, shin, 0.0, 0.0);
+            set(ShinR, shin - 0.10, 0.0, 0.0);
+        }
+        _ if d.vault.is_some() => {
+            // One palm on it and the whole body whipped past, low and lying on its side;
+            // then square again, already running.
+            let (whip, out) = (part(0.0, 0.13), part(0.20, 0.44));
+            let side = whip * (1.0 - out);
+            hips.y = 0.95 - 0.20 * side;
+            set(Hips, -0.18 - 0.12 * side, 0.55 * side, -1.05 * side);
+            set(Chest, -0.30, -0.70 * side, 0.42 * side);
+            set(Head, 0.35, 0.10 * side, 0.55 * side);
+            // The planted arm trails behind as the obstacle goes by.
+            set(ArmL, 0.95 - 1.75 * part(0.04, 0.24), 0.0, -0.55 * side - 0.12);
+            set(ForeL, 0.10 + 0.75 * out, 0.0, 0.0);
+            set(ArmR, 1.55 * side + 0.35 * out, 0.0, 0.35 * side + 0.10);
+            set(ForeR, 1.15, 0.0, 0.0);
+            set(ThighL, 0.55 * side + 0.85 * out, 0.0, -0.10);
+            set(ThighR, 1.35 * side - 0.25 * out, 0.0, 0.25 * side);
+            set(ShinL, -0.35 - 0.55 * out, 0.0, 0.0);
+            set(ShinR, -0.95 * side - 0.65 * out, 0.0, 0.0);
+        }
         MoveState::Idle | MoveState::Dead | MoveState::Stagger => {
             let breathe = (d.since * 1.8).sin() * 0.02;
             let slump = if d.state == MoveState::Idle { 0.0 } else { 0.7 };
@@ -745,7 +955,7 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
                 goal.rot[j as usize] = goal.rot[j as usize].lerp(r, k);
             }
         }
-        let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide | MoveState::Coil | MoveState::Dropdown | MoveState::Boost | MoveState::Downshift);
+        let quick = d.vault.is_some() || matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide | MoveState::Coil | MoveState::Dropdown | MoveState::Boost | MoveState::Downshift);
         let k = 1.0 - (-(if quick { 26.0 } else { 16.0 }) * dt).exp();
         rig.pose.hips = rig.pose.hips.lerp(goal.hips, k);
         for j in 0..JOINTS {
@@ -951,6 +1161,7 @@ pub fn attire(
     m: Res<RigMeshes>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
+    let shapes = &*m;
     for (root, rig, dress, worn) in &mut q {
         if let Some(w) = worn {
             for e in w.parts.iter().chain(w.sometimes.iter().map(|s| &s.0)) {
@@ -978,6 +1189,12 @@ pub fn attire(
         let (flame, violet) = (mat([1.0, 0.45, 0.10], 0.3, 0.0, 6.0), mat([0.35, 0.20, 1.0], 0.3, 0.0, 7.0));
         if let Some(mut m) = mats.get_mut(&glove) {
             m.emissive = LinearRgba::rgb(look.glow[0], look.glow[1], look.glow[2]) * look.wash;
+            shapes.woven(&mut m, look.metal);
+        }
+        for h in [&dark, &base] {
+            if let Some(mut m) = mats.get_mut(h) {
+                shapes.fibre(&mut m);
+            }
         }
         // Cloth is seen from both sides.
         let canvas = mats.add(StandardMaterial { base_color: c(ls.base).mix(&Color::WHITE, 0.08), perceptual_roughness: 0.75, double_sided: true, cull_mode: None, ..default() });
@@ -993,12 +1210,17 @@ pub fn attire(
                 _ => &glove,
             };
             let digits = if l.glove == Glove::CyberArm && side > 0.0 { &steel } else if l.glove == Glove::Bare || l.glove.is_tool() { &bare } else { &glove };
-            fit.set(j, &m.hand, palm, Transform::IDENTITY);
-            for f in 0..4 {
-                let k = f as f32 - 1.5;
-                fit.set(j, &m.finger, digits, Transform::from_xyz(k * 0.0195, -0.317 + k.abs() * 0.004, -0.007).with_rotation(Quat::from_euler(EulerRot::XYZ, -0.35, 0.0, k * 0.05)));
+            let shape = &m.hands[(side > 0.0) as usize];
+            let worn_at = models::on_runner(&models::Piece { form: Form::Cube, paint: Paint::Base, tf: Transform::IDENTITY });
+            fit.set(j, &shape[0], palm, worn_at);
+            fit.set(j, &shape[1], digits, worn_at);
+            let gloved = l.glove != Glove::Bare && !l.glove.is_tool();
+            if gloved && models::rank(l.glove, dress.level) >= 3 {
+                fit.set(j, &shape[2], if models::rank(l.glove, dress.level) >= 10 { &steel } else { &glove_trim }, worn_at);
             }
-            fit.set(j, &m.finger, digits, Transform::from_xyz(-side * 0.034, -0.262, -0.006).with_rotation(Quat::from_euler(EulerRot::XYZ, -0.45, 0.0, -side * 0.55)).with_scale(Vec3::new(1.2, 0.95, 1.2)));
+            if gloved {
+                fit.set(j, &shape[3], &dark, worn_at);
+            }
             let mut pieces = if l.glove.is_tool() { Vec::new() } else { models::glove(l.glove, dress.level) };
             if side > 0.0 {
                 pieces.extend(models::right_tool(l.glove));
@@ -1007,54 +1229,22 @@ pub fn attire(
                 let paint = match p.paint {
                     Paint::Base => &glove,
                     Paint::Trim => &glove_trim,
-                    Paint::Glow => &glove_glow,
+                    Paint::Glow | Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &glove_glow,
                     Paint::Dark => &dark,
                     Paint::Steel => &steel,
                 };
                 fit.set(j, m.form(p.form), paint, models::on_runner(&p));
             }
         }
-        for p in models::left_tool(l.left) {
+        for p in models::left_tool(l.left).into_iter().chain(models::left_at_rest(l.left)) {
             let paint = match p.paint {
                 Paint::Base => &base,
                 Paint::Trim => &trim,
-                Paint::Glow => &glow,
+                Paint::Glow | Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &glow,
                 Paint::Dark => &dark,
                 Paint::Steel => &steel,
             };
             fit.set(Joint::ForeL, m.form(p.form), paint, models::on_runner(&p));
-        }
-        match l.left {
-            LeftGear::None | LeftGear::Tether | LeftGear::IceAxe | LeftGear::Redirector => {}
-            LeftGear::MagRail => {
-                for x in [-0.03, 0.03] {
-                    fit.put(Joint::ForeL, &m.cube, &base, [x, -0.14, 0.075], [0.022, 0.34, 0.035]);
-                }
-                fit.put(Joint::ForeL, &m.cube, &glow, [0.0, -0.14, 0.072], [0.030, 0.32, 0.016]);
-                for i in 0..3 {
-                    fit.put(Joint::ForeL, &m.cube, &trim, [0.0, -0.03 - i as f32 * 0.10, 0.082], [0.10, 0.022, 0.045]);
-                }
-            }
-            LeftGear::Grappler => {
-                fit.put(Joint::ForeL, &m.cube, &base, [0.0, -0.09, 0.07], [0.09, 0.17, 0.06]);
-                fit.put(Joint::ForeL, &m.rod, &trim, [0.0, -0.24, 0.085], [0.045, 0.20, 0.045]);
-                fit.put(Joint::ForeL, &m.rod, &glow, [0.0, -0.29, 0.085], [0.052, 0.02, 0.052]);
-            }
-            LeftGear::Pulse => {
-                fit.put(Joint::ForeL, &m.rod, &base, [0.0, -0.13, 0.0], [0.165, 0.20, 0.165]);
-                fit.put(Joint::ForeL, &m.rod, &trim, [0.0, -0.235, 0.0], [0.19, 0.035, 0.19]);
-                fit.put(Joint::ForeL, &m.rod, &glow, [0.0, -0.262, 0.0], [0.15, 0.022, 0.15]);
-                for x in [-0.09, 0.09] {
-                    fit.put(Joint::ForeL, &m.cube, &trim, [x, -0.12, 0.0], [0.03, 0.15, 0.07]);
-                }
-            }
-            LeftGear::Clamp => {
-                fit.put(Joint::ForeL, &m.cube, &base, [0.0, -0.13, 0.01], [0.15, 0.22, 0.15]);
-                for x in [-0.045, 0.0, 0.045] {
-                    fit.put(Joint::ForeL, &m.cube, &trim, [x, -0.32, 0.055], [0.024, 0.17, 0.03]);
-                }
-                fit.put(Joint::ForeL, &m.cube, &glow, [0.0, -0.13, 0.088], [0.05, 0.12, 0.008]);
-            }
         }
         match l.back {
             // Nothing technical: a slim runner's pack.
@@ -1064,7 +1254,8 @@ pub fn attire(
                 for x in [-0.11, 0.11] {
                     fit.put(Joint::Chest, &m.rod, &base, [x, 0.100, 0.160], [0.045, 0.52, 0.045]);
                 }
-                worn.sometimes.push((fit.cloth(root, &m.wing, &canvas, Transform::from_xyz(0.0, 2.34, -0.15).with_rotation(Quat::from_rotation_x(-0.30)).with_scale(Vec3::new(1.2, 1.6, 1.35))), When::Flying));
+                worn.sometimes.push((fit.cloth(root, &m.wing[0], &canvas, Transform::from_xyz(0.0, 2.34, -0.15).with_rotation(Quat::from_rotation_x(-0.20))), When::Flying));
+                worn.sometimes.push((fit.cloth(root, &m.wing[1], &steel, Transform::from_xyz(0.0, 2.34, -0.15).with_rotation(Quat::from_rotation_x(-0.20))), When::Flying));
                 // Its bar, and lines up to it.
                 let bar = fit.group(root, Transform::from_xyz(0.0, 0.0, -0.55), &[(&m.cube, &steel, [0.0, 1.62, 0.0], [0.80, 0.022, 0.022]), (&m.cube, &dark, [-0.38, 1.95, 0.20], [0.010, 0.72, 0.010]), (&m.cube, &dark, [0.38, 1.95, 0.20], [0.010, 0.72, 0.010])]);
                 worn.sometimes.push((bar, When::Flying));
@@ -1117,7 +1308,7 @@ pub fn attire(
                 let resting: Vec<_> = hilt.iter().chain(&sheath[1..]).copied().collect();
                 worn.sometimes.push((fit.group(rig.joints[Joint::Chest as usize], tilt, &resting), When::Sheathed));
                 let held = Transform::from_xyz(0.0, -0.29, -0.02).with_rotation(Quat::from_rotation_x(-1.9));
-                worn.sometimes.push((fit.group(rig.joints[Joint::ForeR as usize], held, &[(&m.rod, &dark, [0.0, -0.02, 0.0], [0.030, 0.17, 0.030]), (&m.cube, &trim, [0.0, 0.075, 0.0], [0.095, 0.018, 0.030]), (&m.cube, &violet, [0.0, 0.47, 0.0], [0.040, 0.78, 0.010])]), When::Cutting));
+                worn.sometimes.push((fit.group(rig.joints[Joint::ForeR as usize], held, &[(&m.rod, &dark, [0.0, -0.02, 0.0], [0.030, 0.17, 0.030]), (&m.cube, &trim, [0.0, 0.075, 0.0], [0.095, 0.018, 0.030]), (&m.blade[0], &violet, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), (&m.blade[1], &cyan, [0.0, 0.0, 0.0], [1.6, 1.0, 1.6])]), When::Cutting));
             }
             BackGear::Deck => {
                 let board = [
@@ -1219,7 +1410,7 @@ pub fn attire(
 
 /// Wings open in flight, the board is under the feet or on the back, the sword in the
 /// hand or in its sheath.
-pub fn sometimes(q: Query<(&Drive, &Worn)>, mut vis: Query<&mut Visibility>) {
+pub fn sometimes(q: Query<(&Drive, &Worn)>, mut vis: Query<(&mut Visibility, &mut Transform)>) {
     for (d, w) in &q {
         let flying = matches!(d.0.state, MoveState::Glide | MoveState::Wingsuit);
         let riding = d.0.state == MoveState::Skate || d.0.riding;
@@ -1232,8 +1423,11 @@ pub fn sometimes(q: Query<(&Drive, &Worn)>, mut vis: Query<&mut Visibility>) {
                 When::Cutting => cutting,
                 When::Sheathed => !cutting,
             };
-            if let Ok(mut v) = vis.get_mut(*e) {
+            if let Ok((mut v, mut t)) = vis.get_mut(*e) {
                 v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+                if on && *when == When::Flying {
+                    t.scale = models::unfold(d.0.since);
+                }
             }
         }
     }

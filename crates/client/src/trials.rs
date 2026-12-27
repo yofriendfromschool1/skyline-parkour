@@ -327,5 +327,5 @@ pub fn ghost(trials: Res<Trials>, mut q: Query<(&mut Transform, &mut Visibility,
     held.1 += time.delta_secs();
     *vis = Visibility::Inherited;
     tf.translation = s.pos;
-    drive.0 = RigInput { state: s.state, vel, yaw: s.yaw, pitch: 0.0, since: held.1, spin: 0.0, riding: false };
+    drive.0 = RigInput { state: s.state, vel, yaw: s.yaw, pitch: 0.0, since: held.1, spin: 0.0, riding: false, vault: None };
 }

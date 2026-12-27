@@ -387,6 +387,7 @@ pub fn camera(
                 p.cam.punch = 0.6;
             }
             MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::Slj | Trick::Springboard | Trick::MonkeyHop | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
+            MoveEvent::Trick(Trick::SpeedVault) => p.cam.punch = p.cam.punch.max(0.7),
             MoveEvent::Trick(Trick::WallKick) => p.cam.dip_v += 0.7,
             _ => {}
         }
@@ -402,6 +403,17 @@ pub fn camera(
     }
     c.last_y = feet.y;
     c.lag = c.lag.clamp(-1.0, 0.0) * (1.0 - ease(12.0));
+
+    // Over an obstacle: a dip onto the hands that comes up with the hop, or a quick lean
+    // toward the planted palm.
+    let mut tip = 0.0;
+    if let Some((style, a)) = p.sim.vault_pose() {
+        let swell = |len: f32| (a / len).clamp(0.0, 1.0);
+        match style {
+            VaultMode::Monkey => c.dip_v -= (swell(0.11) * PI).sin() * 26.0 * dt * shake.min(1.0),
+            VaultMode::Speed => tip = (swell(0.36) * PI).sin() * 0.115 * lean_k,
+        }
+    }
 
     // Spring for landings.
     c.dip_v += (-c.dip * 190.0 - c.dip_v * 19.0) * dt;
@@ -424,6 +436,7 @@ pub fn camera(
     let spin = p.sim.spin();
     let whip = (spin.abs() / TAU * PI).sin() * spin.signum() * 0.20;
     c.roll += (lean.to_radians() * lean_k + whip * lean_k - c.roll) * ease(if wall { 11.0 } else if spin != 0.0 { 20.0 } else { 8.0 });
+    let roll = c.roll + tip;
 
     // Rolling tips the view forward and back instead of spinning it.
     let tuck = if p.sim.state == MoveState::Roll {
@@ -434,7 +447,7 @@ pub fn camera(
     };
     c.sway *= 1.0 - ease(10.0);
 
-    let look = Quat::from_euler(EulerRot::YXZ, p.yaw, p.pitch + tuck + c.dip * 0.10 * shake + c.kick * shake, c.roll);
+    let look = Quat::from_euler(EulerRot::YXZ, p.yaw, p.pitch + tuck + c.dip * 0.10 * shake + c.kick * shake, roll);
     let eye = feet + Vec3::Y * (c.eye + c.lag + c.dip * 0.62 + bob.y) + right * bob.x;
     *tf = Transform::from_translation(eye).with_rotation(look);
     if outside {
@@ -442,7 +455,7 @@ pub fn camera(
         let look = Quat::from_euler(EulerRot::YXZ, p.yaw + args.orbit, p.pitch, c.roll * 0.4);
         let pivot = feet + Vec3::Y * (1.15 + c.eye * 0.28 + c.lag);
         let way = look * Vec3::new(0.16, 0.10, 1.0).normalize();
-        let want = 3.5 + (p.sim.vel.length() * 0.035).min(1.2);
+        let want = args.close.unwrap_or(3.5 + (p.sim.vel.length() * 0.035).min(1.2));
         let room = world.cast_ray(pivot, way, want + 0.35).map_or(want, |h| (h.dist - 0.35).max(0.4));
         // In at once when something is in the way, out again gently.
         c.back = if room < c.back { room } else { c.back + (room - c.back) * ease(6.0) };
