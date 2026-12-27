@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use shared::bot::Bot;
 use shared::city::District;
-use shared::loadout::{BackGear, Glove, LeftGear, Loadout};
+use shared::loadout::{BackGear, Glove, LeftGear, LegGear, Loadout};
 use shared::movement::{Tuning, VaultMode};
 
 #[derive(Resource, Default)]
@@ -251,8 +251,9 @@ pub fn automate(
                 glove: Glove::from_index(g(0)),
                 left: LeftGear::from_index(g(1)),
                 back: BackGear::from_index(g(2)),
-                glove_skin: g(3) as u8,
-                left_skin: g(4) as u8,
+                leg: LegGear::from_index(g(3)),
+                glove_skin: g(4) as u8,
+                left_skin: g(5) as u8,
             };
         }
         if let Some(b) = args.bot {
@@ -349,6 +350,13 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         // Up the wall with the clamp, and a stim going in.
         "grip" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.7, 3.0, 0.0), -0.12, 0.75, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.0, 0.3)]),
         "stim" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(UseBackGear, 0.2, 0.3)]),
+        // Newer gear, each doing its thing.
+        "pulse" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, 2.0, 0.0), 0.0, 0.10, &[(MoveForward, 0.0, 9.0), (UseLeftArmGear, 0.3, 0.4)]),
+        "wingsuit" => (Vec3::new(112.0, 96.0, -300.0), Vec3::new(20.0, -3.0, 0.0), 0.0, -0.20, &[(MoveForward, 0.0, 9.0), (UseBackGear, 0.05, 0.15)]),
+        "reset" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, 4.0, 0.0), 0.0, 0.0, &[(UseBackGear, 0.3, 0.4)]),
+        "springs" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.35, &[(UseBackGear, 0.2, 0.3)]),
+        "jets" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, -2.0, 0.0), 0.0, -0.5, &[(MoveForward, 0.0, 9.0), (Crouch, 0.25, 0.5), (UpMovement, 0.3, 0.4)]),
+        "phase" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseLegGear, 0.2, 9.0)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(UseLeftArmGear, 0.1, 1.2)]),
@@ -373,7 +381,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         _ => return vec![],
     };
     focus.game = true;
-    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash" | "vault" | "stim");
+    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
     if (looping && last > k) || (!looping && last < 0.0) {

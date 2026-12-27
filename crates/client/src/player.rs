@@ -107,6 +107,7 @@ struct Taps {
     swap: bool,
     left: bool,
     back: bool,
+    leg: bool,
     quickturn: bool,
 }
 
@@ -199,8 +200,9 @@ pub fn look(
     taps.swap |= hit(Action::VaultSwap);
     taps.left |= hit(Action::UseLeftArmGear);
     taps.back |= hit(Action::UseBackGear);
+    taps.leg |= hit(Action::UseLegGear);
     // Number keys swap the left arm without opening the loadout.
-    for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4].into_iter().zip(LeftGear::ALL) {
+    for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5].into_iter().zip(LeftGear::ALL) {
         if keys.just_pressed(k) && profile.data.has_left(*g) && profile.data.loadout.left != *g {
             profile.data.loadout.left = *g;
             profile.touch();
@@ -245,6 +247,7 @@ pub fn simulate(
         walk: held(Action::Walk),
         left: held(Action::UseLeftArmGear) || taps.left,
         back: held(Action::UseBackGear) || taps.back,
+        leg: held(Action::UseLegGear) || taps.leg,
         quickturn: taps.quickturn,
     };
     p.loadout = profile.data.loadout;
@@ -274,6 +277,13 @@ pub fn simulate(
         p.yaw = p.sim.safe_yaw;
         p.pitch = 0.0;
         p.warp = p.warp.wrapping_add(1);
+    }
+    if p.sim.events.iter().any(|e| matches!(e, MoveEvent::Blink { .. })) {
+        // Here now, not on the way: for our eyes and for everyone else's.
+        p.prev = p.sim.anchor();
+        p.warp = p.warp.wrapping_add(1);
+        p.cam.lag = 0.0;
+        p.cam.punch = 1.0;
     }
     let mut ev = std::mem::take(&mut p.sim.events);
     p.events.append(&mut ev);
@@ -328,6 +338,12 @@ pub fn camera(
                 p.cam.punch = 0.8;
             }
             MoveEvent::HookFired(_) => p.cam.punch = 0.5,
+            MoveEvent::Pulse(_) => {
+                p.cam.dip_v += 1.6;
+                p.cam.punch = 0.9;
+            }
+            MoveEvent::Jets => p.cam.dip_v += 1.3,
+            MoveEvent::Trick(Trick::SpringPad) => p.cam.dip_v += 1.8,
             // Weight dropping: the view sinks and opens up.
             MoveEvent::Trick(Trick::Downshift | Trick::Downslam) => {
                 p.cam.dip_v -= 2.2;
@@ -370,6 +386,7 @@ pub fn camera(
         MoveState::WallrunL => -12.0,
         MoveState::WallrunR => 12.0,
         MoveState::Glide => -p.sim.vel.dot(right) * 1.1,
+        MoveState::Wingsuit => -p.sim.vel.dot(right) * 2.2,
         MoveState::Slide => 2.5,
         MoveState::Zipline => -p.sim.vel.dot(right) * 0.5,
         _ => -p.sim.vel.dot(right) * 0.22,

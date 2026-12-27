@@ -3,6 +3,7 @@
 
 use crate::protocol::*;
 use crate::rng::Rng;
+use glam::Vec3;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -30,6 +31,8 @@ pub enum NetEvent {
     Chat { from: PlayerId, name: String, text: String },
     Notice(String),
     Board { course: u8, top: Vec<BoardEntry> },
+    /// Somebody else's spring pads, all of them.
+    Springs { owner: PlayerId, at: Vec<Vec3> },
 }
 
 /// Artificial bad weather, for tests and `--lag`.
@@ -132,6 +135,11 @@ impl NetClient {
 
     pub fn finish(&mut self, course: u8, ms: u32) {
         self.channel.push(ClientEvent::Finish { course, ms });
+    }
+
+    /// Tell everyone where our spring pads are.
+    pub fn springs(&mut self, at: &[Vec3]) {
+        self.channel.push(ClientEvent::Springs(at.to_vec()));
     }
 
     /// Send our state (or a keep-alive). Call at the desired send rate.
@@ -291,6 +299,7 @@ impl NetClient {
             ServerEvent::Chat { from, text } => out.push(NetEvent::Chat { from, name: who(self, from), text }),
             ServerEvent::Notice(t) => out.push(NetEvent::Notice(t)),
             ServerEvent::Board { course, top } => out.push(NetEvent::Board { course, top }),
+            ServerEvent::Springs { owner, at } => out.push(NetEvent::Springs { owner, at }),
         }
     }
 

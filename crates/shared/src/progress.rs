@@ -1,7 +1,7 @@
 //! XP, levels and what they unlock. Pure data; the client saves it.
 
 use crate::city::Rarity;
-use crate::loadout::{BackGear, Glove, LeftGear, Loadout, SKINS};
+use crate::loadout::{BackGear, Glove, LeftGear, LegGear, Loadout, SKINS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -86,6 +86,9 @@ impl Progress {
     pub fn has_back(&self, g: BackGear) -> bool {
         self.sandbox || self.level() >= g.level()
     }
+    pub fn has_leg(&self, g: LegGear) -> bool {
+        self.sandbox || self.level() >= g.level()
+    }
 
     fn found(&self, r: Rarity) -> u32 {
         match r {
@@ -111,6 +114,9 @@ impl Progress {
         if !self.has_back(l.back) {
             l.back = BackGear::default();
         }
+        if !self.has_leg(l.leg) {
+            l.leg = LegGear::default();
+        }
         for s in [&mut l.glove_skin, &mut l.left_skin] {
             if !self.has_skin(*s as usize) {
                 *s = 0;
@@ -130,6 +136,7 @@ impl Progress {
             out.extend(Glove::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
             out.extend(LeftGear::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
             out.extend(BackGear::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
+            out.extend(LegGear::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
         }
         out
     }
@@ -198,7 +205,7 @@ mod tests {
     #[test]
     fn sandbox_opens_everything_without_touching_progress() {
         let mut p = Progress { sandbox: true, ..Default::default() };
-        p.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::Clamp, back: BackGear::Glider, glove_skin: 9, left_skin: 9 };
+        p.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::Clamp, back: BackGear::Glider, leg: LegGear::Phase, glove_skin: 9, left_skin: 9 };
         p.repair();
         assert_eq!(p.loadout.glove, Glove::Vanguard);
         p.sandbox = false;

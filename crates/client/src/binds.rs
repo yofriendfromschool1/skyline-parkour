@@ -107,7 +107,8 @@ actions! {
     VaultSwap, "Switch Vault Mode (Monkey / Speed)", [K(C::KeyG), K(C::KeyJ)];
     Quickturn180, "Quickturn 180", [K(C::KeyQ), M(MouseButton::Back)];
     UseLeftArmGear, "Left-arm gear", [K(C::KeyE)];
-    UseBackGear, "Back / leg gear", [K(C::KeyR)];
+    UseBackGear, "Back gear", [K(C::KeyR)];
+    UseLegGear, "Leg gear", [K(C::KeyV), K(C::KeyX)];
     Loadout, "Gear & Gloves", [K(C::Tab)];
     Walk, "Walk", [K(C::AltLeft)];
     DebugOverlay, "Tools overlay", [K(C::F1)];
@@ -306,7 +307,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 20] = [
+    const LEGACY: [(Action, &str); 21] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -319,6 +320,7 @@ mod tests {
         (Action::Quickturn180, "Q / MouseBack"),
         (Action::UseLeftArmGear, "E"),
         (Action::UseBackGear, "R"),
+        (Action::UseLegGear, "V / X"),
         (Action::Loadout, "Tab"),
         (Action::Walk, "LeftAlt"),
         (Action::DebugOverlay, "F1"),

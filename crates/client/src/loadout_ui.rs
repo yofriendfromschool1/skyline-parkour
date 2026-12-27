@@ -1,4 +1,4 @@
-//! Gear & Gloves: three slots, colourways, level and the sandbox switch. It leaves
+//! Gear & Gloves: four slots, colourways, level and the sandbox switch. It leaves
 //! the bottom of the view clear, so the hands show every change as it is made.
 
 use crate::audio::{Sfx, Sounds, play};
@@ -10,7 +10,7 @@ use crate::profile::Profile;
 use crate::settings::Settings;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use shared::loadout::{BackGear, Glove, LeftGear, Loadout, SKINS};
+use shared::loadout::{BackGear, Glove, LeftGear, LegGear, Loadout, SKINS};
 use shared::movement::{Tuning, boost_height};
 use shared::progress::level_of;
 
@@ -22,6 +22,7 @@ pub enum Pick {
     Glove(Glove),
     Left(LeftGear),
     Back(BackGear),
+    Leg(LegGear),
     GloveSkin(usize),
     LeftSkin(usize),
     Sandbox,
@@ -58,10 +59,11 @@ fn stats(p: Pick) -> String {
     match p {
         Pick::Glove(glove) => {
             let k = Loadout { glove, ..default() }.perks();
-            format!("Wallclimb {}   Wallrun {}   Slide {}", pct(k.climb), pct(k.wallrun), pct(k.slide))
+            format!("Climb {}  Wallrun {}  Slide {}", pct(k.climb), pct(k.wallrun), pct(k.slide))
         }
         Pick::Left(left) => match left {
             LeftGear::None => "Flow and XP 120%".into(),
+            LeftGear::Pulse => format!("{} charges, +{:.1} m/s each", tune.pulse_charges, tune.pulse_push),
             LeftGear::Grappler => format!("Range {:.0} m, up to {:.0} at speed", tune.hook_range, tune.hook_range_max),
             LeftGear::MagRail | LeftGear::Clamp => format!("Wallrun time {}", pct(Loadout { left, ..default() }.perks().wallrun)),
         },
@@ -69,7 +71,15 @@ fn stats(p: Pick) -> String {
             BackGear::None => "No extras".into(),
             BackGear::Glider => format!("{:.0} s of glide", tune.glide_time),
             BackGear::Overdrive => format!("Up to {:.0} s in, wait {:.0} to {:.0} s", tune.overdrive_time, tune.overdrive_cd_min, tune.overdrive_cd),
-            BackGear::ShockBoots => format!("Safe landings {}", pct((tune.safe_impact + Loadout { back, ..default() }.perks().landing) / tune.safe_impact)),
+BackGear::Wingsuit => format!("{:.0} s of flight", tune.wing_time),
+            BackGear::Resetter => "Once per airtime".into(),
+            BackGear::Springs => format!("{} pads, {:.0} m up", shared::protocol::MAX_SPRINGS, tune.spring_pad.powi(2) / (2.0 * tune.gravity_up)),
+        },
+        Pick::Leg(leg) => match leg {
+            LegGear::None => "No extras".into(),
+            LegGear::Impact => format!("Falls {:.0} m shorter", Loadout { leg, ..default() }.perks().landing),
+            LegGear::Thrusters => "Crouch + Jump in midair".into(),
+            LegGear::Phase => format!("{:.0} m, every {:.0} s", tune.blink_range, tune.blink_cd),
         },
         _ => String::new(),
     }
@@ -86,6 +96,7 @@ fn describe(p: Pick) -> (String, String) {
         }
         Pick::Left(g) => (g.name().into(), g.text().into()),
         Pick::Back(g) => (g.name().into(), g.text().into()),
+        Pick::Leg(g) => (g.name().into(), g.text().into()),
         Pick::GloveSkin(i) | Pick::LeftSkin(i) => {
             let s = &SKINS[i];
             let need = s.needs.map_or("Yours from the start.".to_string(), |(r, n)| {
@@ -189,16 +200,18 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                 ));
             });
 
-            // Three slots side by side.
-            root.spawn(Node { width: percent(100), column_gap: px(26), align_items: AlignItems::FlexStart, ..default() }).with_children(|r| {
+            // Four slots side by side.
+            root.spawn(Node { width: percent(100), column_gap: px(20), align_items: AlignItems::FlexStart, ..default() }).with_children(|r| {
                 let gloves: Vec<_> = Glove::ALL.iter().map(|g| (Pick::Glove(*g), g.name(), g.level(), p.has_glove(*g), l.glove == *g)).collect();
                 let lefts: Vec<_> = LeftGear::ALL.iter().map(|g| (Pick::Left(*g), g.name(), g.level(), p.has_left(*g), l.left == *g)).collect();
                 let backs: Vec<_> = BackGear::ALL.iter().map(|g| (Pick::Back(*g), g.name(), g.level(), p.has_back(*g), l.back == *g)).collect();
+                let legs: Vec<_> = LegGear::ALL.iter().map(|g| (Pick::Leg(*g), g.name(), g.level(), p.has_leg(*g), l.leg == *g)).collect();
                 let key = |a| format!("   [{}]", settings.binds.short(a));
                 for (title, items) in [
                     ("RIGHT ARM: GLOVES".to_string(), gloves),
                     (format!("LEFT ARM: TOOL{}", key(Action::UseLeftArmGear)), lefts),
-                    (format!("BACK & LEGS{}", key(Action::UseBackGear)), backs),
+                    (format!("BACK{}", key(Action::UseBackGear)), backs),
+                    (format!("LEGS{}", key(Action::UseLegGear)), legs),
                 ] {
                     r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(7), flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|r| {
                         r.spawn((Text::new(title), text(22.0, 700, CYAN), Node { margin: UiRect::bottom(px(2)), ..default() }));
@@ -284,6 +297,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                         Pick::Glove(g) => format!("Unlocks at level {}.", g.level()),
                         Pick::Left(g) => format!("Unlocks at level {}.", g.level()),
                         Pick::Back(g) => format!("Unlocks at level {}.", g.level()),
+                        Pick::Leg(g) => format!("Unlocks at level {}.", g.level()),
                         _ => how,
                     };
                     (format!("{name} is locked"), format!("{need} Turn on Sandbox above to use it right now."), ORANGE)
@@ -334,6 +348,10 @@ pub fn input(
         }
         Pick::Back(g) if p.has_back(g) => {
             l.back = g;
+            true
+        }
+        Pick::Leg(g) if p.has_leg(g) => {
+            l.leg = g;
             true
         }
         Pick::GloveSkin(i) if p.has_skin(i) => {
@@ -433,10 +451,10 @@ mod tests {
         let mut g = Game::playing();
         g.tap(KeyCode::Tab);
         g.frames(2);
-        for t in ["RIGHT ARM: GLOVES", "LEFT ARM: TOOL", "BACK & LEGS", "GLOVE COLOURWAY", "LEFT-ARM COLOURWAY"] {
+        for t in ["RIGHT ARM: GLOVES", "LEFT ARM: TOOL", "BACK   [R]", "LEGS   [V]", "GLOVE COLOURWAY", "LEFT-ARM COLOURWAY"] {
             assert!(g.sees(t), "{t}");
         }
-        for t in ["Wallclimb 76%   Wallrun 80%   Slide 100%", "Wallclimb 100%   Wallrun 100%   Slide 100%", "Wallclimb 124%   Wallrun 115%   Slide 100%", "Wallclimb 152%   Wallrun 130%   Slide 120%", "Wallclimb 181%", "Wallclimb 221%   Wallrun 170%   Slide 140%"] {
+        for t in ["Climb 76%  Wallrun 80%  Slide 100%", "Climb 100%  Wallrun 100%  Slide 100%", "Climb 124%  Wallrun 115%  Slide 100%", "Climb 152%  Wallrun 130%  Slide 120%", "Climb 181%  Wallrun 150%  Slide 130%", "Climb 221%  Wallrun 170%  Slide 140%"] {
             assert!(g.sees(t), "{t}");
         }
         // A beginner's click on something locked says why, and what to do.
@@ -466,8 +484,15 @@ mod tests {
             last = now;
         }
         for back in BackGear::ALL.iter().rev() {
-            g.click(back.name());
+            let at = g.texts().into_iter().filter(|t| t.1 == back.name()).map(|t| t.2.center()).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            g.click_at(at, MouseButton::Left);
             assert_eq!((worn(&g).back, g.player().sim.loadout.back), (*back, *back));
+        }
+        for leg in LegGear::ALL.iter().rev() {
+            // "Nothing" is in two columns: take the one further right.
+            let at = g.texts().into_iter().filter(|t| t.1 == leg.name()).map(|t| t.2.center()).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            g.click_at(at, MouseButton::Left);
+            assert_eq!((worn(&g).leg, g.player().sim.loadout.leg), (*leg, *leg));
         }
         // Colourways, both arms, all of them.
         let picks: Vec<(Entity, Pick)> = g.app.world_mut().query::<(Entity, &Pick)>().iter(g.app.world()).map(|(e, p)| (e, *p)).collect();
@@ -489,10 +514,18 @@ mod tests {
     fn everything_fits_above_the_hands() {
         for size in [UVec2::new(1280, 720), UVec2::new(1600, 900), UVec2::new(3440, 1440)] {
             let mut g = Game::sized(size);
+            {
+                let mut p = g.app.world_mut().resource_mut::<Profile>();
+                p.data.sandbox = true;
+                p.data.loadout.glove = Glove::Vanguard;
+            }
             g.tap(KeyCode::Tab);
             g.frames(3);
             let lines: Vec<(String, Rect)> = g.texts().into_iter().map(|t| (t.1, t.2)).collect();
             assert!(lines.len() > 40);
+            // Longest name, longest numbers, and the tag that says it is on: one line.
+            let worst = lines.iter().find(|l| l.0.starts_with("Climb 221%")).expect("no numbers for the best gloves").1;
+            assert!(worst.height() < 24.0 * size.y as f32 / 1080.0, "it wraps at {size}: {worst:?}");
             let clear = size.y as f32 * 0.81;
             for (i, (t, r)) in lines.iter().enumerate() {
                 assert!(r.min.x > 0.0 && r.max.x < size.x as f32 && r.min.y > 0.0 && r.max.y < clear, "\"{t}\" at {size}: {r:?}");

@@ -119,6 +119,8 @@ impl PlayerSim {
         self.climb_ready = true;
         self.slj_ready = true;
         self.coil_spent = false;
+        self.reset_used = false;
+        self.jet_used = false;
         self.cushion = 0.0;
         self.carry = 0.0;
         // The other arm may catch the same wall again, but not after a landing.

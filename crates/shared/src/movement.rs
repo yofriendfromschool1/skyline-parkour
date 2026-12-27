@@ -6,10 +6,12 @@
 
 mod drops;
 mod gear;
+mod kit;
 mod vaults;
 mod walls;
 pub use drops::{DownshiftMode, FallRisk};
 pub use gear::{Senses, mag_spin};
+pub use kit::SPRING_RADIUS;
 pub use vaults::{VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
@@ -51,6 +53,8 @@ pub enum MoveState {
     Boost,
     /// Slamming down, feet first.
     Downshift,
+    /// Flying flat out in the suit.
+    Wingsuit,
 }
 
 impl MoveState {
@@ -78,6 +82,7 @@ impl MoveState {
             Self::Dead => "DOWN",
             Self::Boost => "BOOST",
             Self::Downshift => "DOWNSHIFT",
+            Self::Wingsuit => "WINGSUIT",
         }
     }
 
@@ -121,6 +126,14 @@ pub enum MoveEvent {
     Overdose,
     /// The clamp's climbing hold on wallruns was switched.
     Powergrip(bool),
+    /// A punch of air, this way.
+    Pulse(Vec3),
+    /// Every wall charge back.
+    Reset,
+    /// Thrusters fired in midair.
+    Jets,
+    Blink { from: Vec3, to: Vec3 },
+    SpringSet(Vec3),
     HookFired(Vec3),
     HookMissed,
     HookReleased,
@@ -145,8 +158,10 @@ pub struct MoveInput {
     pub swap: bool,
     /// Left-arm gear.
     pub left: bool,
-    /// Back or leg gear.
+    /// Back gear.
     pub back: bool,
+    /// Leg gear.
+    pub leg: bool,
     /// Pulse: the view just flipped 180 degrees.
     pub quickturn: bool,
 }
@@ -274,6 +289,23 @@ pub struct Tuning {
     /// Climbing and descending a wallrun with the clamp, looking all the way.
     pub grip_up: f32,
     pub grip_down: f32,
+    /// Air punches: how hard, how many, and how long one takes to come back.
+    pub pulse_push: f32,
+    pub pulse_charges: u8,
+    pub pulse_cd: f32,
+    /// No piece of gear pushes anyone past this.
+    pub speed_limit: f32,
+    /// Wingsuit: seconds of flight, turn rate, drag per speed squared, and the
+    /// speed below which the nose drops.
+    pub wing_time: f32,
+    pub wing_turn: f32,
+    pub wing_drag: f32,
+    pub wing_stall: f32,
+    /// Take-off speed from a deployed pad, and of a midair jump.
+    pub spring_pad: f32,
+    pub jet_vy: f32,
+    pub blink_range: f32,
+    pub blink_cd: f32,
     pub glide_time: f32,
     pub glide_sink: f32,
     /// The stim: how long until an overdose, what it multiplies speed by, the wait
@@ -404,7 +436,19 @@ impl Default for Tuning {
             mag_link: 0.32,
             grip_up: 6.5,
             grip_down: 10.0,
-            glide_time: 9.0,
+            pulse_push: 13.5,
+            pulse_charges: 2,
+            pulse_cd: 1.0,
+            speed_limit: 45.0,
+            wing_time: 12.0,
+            wing_turn: 2.3,
+            wing_drag: 0.0085,
+            wing_stall: 13.0,
+            spring_pad: 17.0,
+            jet_vy: 9.4,
+            blink_range: 19.0,
+            blink_cd: 4.0,
+            glide_time: 10.0,
             glide_sink: 2.3,
             overdrive_time: 15.0,
             overdrive_speed: 1.3,
@@ -545,7 +589,23 @@ pub struct PlayerSim {
     pub overdrive: f32,
     /// The clamp takes wallruns up and down where the player looks.
     pub powergrip: bool,
+    /// Left of a glide or a flight, 1 to 0.
     glide_fuel: f32,
+    leg_cd: f32,
+    leg_cd_from: f32,
+    pulse_ready: u8,
+    pulse_t: f32,
+    /// Punches that came back since the last landing.
+    pulse_air: u8,
+    reset_used: bool,
+    jet_used: bool,
+    /// Fastest this airtime.
+    air_best: f32,
+    blink_aim: Option<Vec3>,
+    counts: kit::Counts,
+    /// Spring pads that are out: this player's, oldest first, and everyone else's.
+    pub springs: Vec<Vec3>,
+    pub other_springs: Vec<Vec3>,
     grip: Option<gear::Grip>,
     /// Speed, wall and side at the last discharge, for the dash that may follow.
     mag_from: (f32, Wall, f32),
@@ -626,6 +686,7 @@ pub struct PlayerSim {
     charge_was: bool,
     left_was: bool,
     back_was: bool,
+    leg_was: bool,
     swap_was: bool,
 }
 
@@ -674,6 +735,7 @@ enum T {
     /// Blocked by too fast a fall, though a wallrun may still save it.
     MagBlocked,
     StimOut,
+    Pulse,
     /// Hooked while already falling hard.
     HookFall,
     MagDash,
@@ -753,6 +815,18 @@ impl PlayerSim {
             overdrive: 0.0,
             powergrip: true,
             glide_fuel: 1.0,
+            leg_cd: 0.0,
+            leg_cd_from: 1.0,
+            pulse_ready: 2,
+            pulse_t: 0.0,
+            pulse_air: 0,
+            reset_used: false,
+            jet_used: false,
+            air_best: 0.0,
+            blink_aim: None,
+            counts: kit::Counts::default(),
+            springs: Vec::new(),
+            other_springs: Vec::new(),
             grip: None,
             mag_from: (0.0, Wall { normal: Vec3::X, offset: 0.0 }, 0.0),
             dash_ready: false,
@@ -811,6 +885,7 @@ impl PlayerSim {
             charge_was: false,
             left_was: false,
             back_was: false,
+            leg_was: false,
             swap_was: false,
         }
     }
@@ -843,7 +918,8 @@ impl PlayerSim {
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
         let (loadout, events, lock) = (self.loadout, std::mem::take(&mut self.events), self.lock_safe);
         let (downshift_mode, downshift_boots, vault_mode, vault_control) = (self.downshift_mode, self.downshift_boots, self.vault_mode, self.vault_control);
-        *self = Self { downshift_mode, downshift_boots, vault_mode, vault_control, ..Self::new(pos, yaw) };
+        let (springs, other_springs, counts) = (std::mem::take(&mut self.springs), std::mem::take(&mut self.other_springs), self.counts);
+        *self = Self { downshift_mode, downshift_boots, vault_mode, vault_control, springs, other_springs, counts, ..Self::new(pos, yaw) };
         self.loadout = loadout;
         self.perks = loadout.perks();
         self.events = events;
@@ -969,12 +1045,14 @@ impl PlayerSim {
             MoveState::WallrunL | MoveState::WallrunR => self.step_wallrun(input, world, tune, dt),
             MoveState::MagHang | MoveState::WallSlide => self.step_grip(input, world, tune, dt),
             MoveState::Glide => self.step_glide(input, wish, world, features, tune, dt),
+            MoveState::Wingsuit => self.step_wingsuit(input, wish, world, features, tune, dt),
             _ if self.grounded => self.step_ground(input, wish, world, tune, dt),
             _ => self.step_air(input, wish, world, features, tune, dt),
         }
 
         self.late_landing(tune);
         self.check_pads(features, tune);
+        self.check_springs(tune);
         self.heal(dt);
         if let Some((score, chain)) = self.flow.tick(dt, self.vel.length()) {
             self.events.push(MoveEvent::Banked { score, chain });
@@ -1784,11 +1862,10 @@ impl PlayerSim {
                 return;
             }
         }
-        let armour = self.perks.landing;
         let rolled = self.ago(T::DownPress) < tune.roll_window && impact > ROLL_FROM;
-        if rolled && impact <= tune.roll_max_impact + armour {
+        if rolled && impact <= tune.roll_max_impact {
             self.start_roll(flat(self.vel), world);
-        } else if impact > tune.safe_impact + armour {
+        } else if impact > tune.safe_impact {
             self.pending = Some((flat(self.vel), impact));
             self.enter(MoveState::Stagger);
         } else if (input.down || (self.vault_slide && self.ago(T::DownPress) < 0.75)) && self.speed() > 5.2 {
@@ -1811,7 +1888,7 @@ impl PlayerSim {
     /// touching down still counts.
     fn late_landing(&mut self, tune: &Tuning) {
         let Some((vel, impact)) = self.pending else { return };
-        if self.ago(T::DownPress) < self.state_t && impact <= tune.roll_max_impact + self.perks.landing {
+        if self.ago(T::DownPress) < self.state_t && impact <= tune.roll_max_impact {
             self.pending = None;
             self.vel = vel + vel.normalize_or_zero() * 0.3;
             self.forget(T::DownPress);
@@ -1820,7 +1897,7 @@ impl PlayerSim {
             self.trick(Trick::Roll);
         } else if self.state_t >= tune.roll_late {
             self.pending = None;
-            let mut damage = (impact - self.perks.landing - tune.safe_impact) / (tune.lethal_impact - tune.safe_impact) * 100.0;
+            let mut damage = (impact - tune.safe_impact) / (tune.lethal_impact - tune.safe_impact) * 100.0;
             if self.overdrive > 0.0 && damage < 100.0 {
                 damage *= tune.overdrive_hurt;
             }

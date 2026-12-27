@@ -13,6 +13,7 @@ mod graphics;
 #[cfg(test)]
 mod harness;
 mod hud;
+mod kit_fx;
 mod laps;
 mod life;
 mod loadout_ui;
@@ -87,12 +88,13 @@ fn main() {
         .insert_resource(settings)
         .insert_resource(profile::Profile::load())
         .add_message::<fx::SparkAt>()
+        .add_message::<kit_fx::Show>()
         .init_resource::<CityMaterials>()
         .add_systems(
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
-                (build_city, trials::setup, fx::setup, viewmodel::setup, fx::rope, light_layers),
+                (build_city, trials::setup, fx::setup, kit_fx::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
@@ -110,6 +112,7 @@ fn main() {
                     .in_set(Phase::Camera),
                 (
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body).run_if(in_state(Screen::Playing)),
+                    (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::hologram).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::wings).chain(),
                     (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),

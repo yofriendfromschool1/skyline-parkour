@@ -97,6 +97,15 @@ tricks! {
     GrappleWallDash, "GRAPPLE WALLRUN DASH", 52.0, Gear;
     Glide, "GLIDE", 14.0, Gear;
     FallCancel, "FALL CANCEL", 20.0, Gear;
+    Pulse, "PULSE", 24.0, Gear;
+    Wingsuit, "WINGSUIT", 16.0, Gear;
+    /// Hands on something on the way past: the suit has its lift back.
+    WingVault, "WING VAULT", 34.0, Gear;
+    WingDash, "WING DASH", 46.0, Gear;
+    Reset, "RESET", 20.0, Gear;
+    SpringPad, "SPRING PAD", 18.0, Gear;
+    JetJump, "THRUST JUMP", 26.0, Gear;
+    Blink, "PHASE BLINK", 24.0, Gear;
     StimHop, "STIM HOP", 24.0, Gear;
     /// Pulled at the last moment.
     StimReset, "STIM RESET", 30.0, Gear;

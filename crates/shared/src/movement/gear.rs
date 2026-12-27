@@ -52,7 +52,15 @@ impl PlayerSim {
         Outfit {
             loadout: self.loadout,
             level: level.min(255) as u8,
-            active: Active { gliding: self.state == MoveState::Glide, overdrive: self.overdrive > 0.0, zaps: self.zaps % 4 },
+            active: Active {
+                gliding: matches!(self.state, MoveState::Glide | MoveState::Wingsuit),
+                overdrive: self.overdrive > 0.0,
+                zaps: self.zaps % 4,
+                pulses: self.counts.pulses % 4,
+                blinks: self.counts.blinks % 4,
+                resets: self.counts.resets % 4,
+                jets: self.counts.jets % 4,
+            },
         }
     }
 
@@ -64,14 +72,15 @@ impl PlayerSim {
     fn wait_left(&mut self, secs: f32) {
         (self.left_cd, self.left_cd_from) = (secs, secs);
     }
-    fn wait_back(&mut self, secs: f32) {
+    pub(super) fn wait_back(&mut self, secs: f32) {
         (self.back_cd, self.back_cd_from) = (secs, secs);
     }
 
     /// Charge left in the back gear, 0 to 1.
     pub fn back_charge(&self, tune: &Tuning) -> f32 {
         match self.loadout.back {
-            BackGear::Glider => self.glide_fuel,
+            BackGear::Glider | BackGear::Wingsuit => self.glide_fuel,
+            BackGear::Resetter if self.reset_used => 0.0,
             BackGear::Overdrive if self.overdrive > 0.0 => self.overdrive / tune.overdrive_time,
             BackGear::Overdrive => 1.0 - self.back_cd / self.back_cd_from,
             _ => 1.0,
@@ -87,13 +96,18 @@ impl PlayerSim {
         self.back_cd = (self.back_cd - dt).max(0.0);
         if self.grounded {
             self.glide_fuel = (self.glide_fuel + 0.3 * dt).min(1.0);
+            self.reset_used = false;
+            self.jet_used = false;
         }
+        self.step_kit(input, world, tune, dt);
+        self.stow_kit();
         if left_press {
             self.mark(T::LeftPress);
             match self.loadout.left {
                 LeftGear::None => {}
                 LeftGear::MagRail => self.use_mag(input, world, tune),
                 LeftGear::Grappler => self.fire_hook(world, features, tune),
+                LeftGear::Pulse => self.pulse(tune),
                 // On a wallrun it switches how the hold works; elsewhere it holds.
                 LeftGear::Clamp if self.state.is_wallrun() => {
                     self.powergrip = !self.powergrip;
@@ -112,10 +126,9 @@ impl PlayerSim {
         match self.loadout.back {
             BackGear::Glider if back_press => self.toggle_glider(tune),
             BackGear::Overdrive => self.step_stim(back_press, tune, dt),
-            // The boots have a button of their own for it, whatever the rules.
-            BackGear::ShockBoots if back_press && self.state.is_air() && self.ago(T::Jump) > 0.05 => {
-                self.try_dive(world, tune, self.ago(T::Zip) < 0.6);
-            }
+            BackGear::Wingsuit if back_press => self.toggle_wingsuit(world, tune),
+            BackGear::Resetter if back_press => self.reset_charges(),
+            BackGear::Springs if back_press => self.drop_spring(world),
             _ => {}
         }
     }
@@ -214,6 +227,7 @@ impl PlayerSim {
             }
             LeftGear::MagRail => s.grip = !self.grounded && self.left_cd <= 0.0 && self.grip_wall(world, 1.25).is_some(),
             LeftGear::Clamp => s.grip = !self.grounded && self.grip_wall(world, 0.95).is_some(),
+            LeftGear::Pulse => s.grip = self.pulse_ready > 0,
             LeftGear::None => {}
         }
         s
@@ -535,8 +549,9 @@ impl PlayerSim {
         }
         let fall = -self.vel.y;
         if fall > tune.lethal_impact {
-            // The canopy only takes this after the rail has caught some of it.
-            if self.ago(T::MagTry) > 1.2 {
+            // The canopy only takes this after the rail or the winch has caught some
+            // of it.
+            if self.ago(T::MagTry).min(self.ago(T::HookFall)) > 1.2 {
                 self.events.push(MoveEvent::GearDenied);
                 return;
             }
@@ -544,6 +559,7 @@ impl PlayerSim {
             self.flow.reset();
             self.trick(Trick::FallCancel);
         } else {
+            self.flow.reset();
             self.trick(Trick::Glide);
         }
         self.fall_peak = 0.0;

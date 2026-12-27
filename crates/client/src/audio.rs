@@ -333,6 +333,20 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             }
             MoveEvent::StimOut(_) => out(Sfx::Stim, 0.7, 0.75),
             MoveEvent::Overdose => out(Sfx::Heart, 1.0, 0.6),
+            MoveEvent::Pulse(_) => {
+                out(Sfx::Slam, 0.55, 1.7);
+                out(Sfx::Dash, 0.6, 1.3);
+            }
+            MoveEvent::Reset => {
+                out(Sfx::Clean, 0.6, 0.75);
+                out(Sfx::Pad, 0.45, 1.5);
+            }
+            MoveEvent::Jets => out(Sfx::Boost, 0.8, 0.85),
+            MoveEvent::Blink { .. } => {
+                out(Sfx::Zip, 0.8, 0.6);
+                out(Sfx::Clean, 0.45, 1.4);
+            }
+            MoveEvent::SpringSet(_) => out(Sfx::Grab, 0.6, 1.5),
             MoveEvent::Powergrip(on) => out(Sfx::Grab, 0.6, if *on { 1.3 } else { 0.8 }),
             MoveEvent::HookFired(_) => out(Sfx::Hook, 0.7, vary),
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
@@ -373,7 +387,14 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::Coil => out(Sfx::Jump, 0.35, 1.5),
                 Trick::Slide => out(Sfx::Roll, 0.4, 1.35),
                 Trick::Roll => out(Sfx::Roll, 0.85, vary),
-                Trick::Springboard => out(Sfx::Pad, 0.75, 1.0),
+                Trick::Springboard | Trick::SpringPad => out(Sfx::Pad, 0.75, 1.0),
+                Trick::Wingsuit | Trick::WingVault => out(Sfx::Wing, 0.75, vary),
+                Trick::WingDash => {
+                    out(Sfx::Wing, 0.7, 1.1);
+                    out(Sfx::Dash, 0.7, 1.0);
+                }
+                // These make their own noise.
+                Trick::Pulse | Trick::Reset | Trick::JetJump | Trick::Blink => {}
                 Trick::Zipline => out(Sfx::Zip, 0.7, 1.0),
                 Trick::MagBounce | Trick::MagBoost | Trick::MagJump => out(Sfx::Mag, 0.8, vary),
                 Trick::MagDash | Trick::MagVaultDash | Trick::MagFallCancel => {

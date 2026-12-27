@@ -290,6 +290,26 @@ pub fn dress(
                     put(&parts.rod, &rail_trim, at(0.0, 0.160, 0.078, 0.038, 0.016, 0.038));
                     put(&parts.ring, glow, at(0.0, 0.128, 0.078, 0.042, 0.030, 0.042));
                 }
+                LeftGear::Pulse => {
+                    // A drum round the forearm, vents at the back, the nozzle over the
+                    // knuckles.
+                    put(&parts.rod, &rail_base, at(0.0, -0.020, 0.0, 0.124, 0.190, 0.116));
+                    for y in [-0.115, 0.075] {
+                        put(&parts.rod, &rail_trim, at(0.0, y, 0.0, 0.132, 0.016, 0.124));
+                    }
+                    put(&parts.ring, glow, at(0.0, 0.030, 0.0, 0.126, 0.080, 0.118));
+                    for i in 0..5 {
+                        let a = -0.9 + i as f32 * 0.45;
+                        let t = Transform::from_xyz(a.sin() * 0.066, -0.070, a.cos() * 0.062).with_rotation(Quat::from_rotation_y(a)).with_scale(Vec3::new(0.012, 0.060, 0.014));
+                        put(&parts.cube, &dark, t);
+                    }
+                    put(&parts.rod, &steel, at(0.0, 0.232, 0.026, 0.086, 0.036, 0.050));
+                    put(&parts.ring, &rail_trim, at(0.0, 0.252, 0.024, 0.098, 0.060, 0.060));
+                    put(&parts.rod, glow, at(0.0, 0.254, 0.024, 0.066, 0.006, 0.036));
+                    for x in [-0.048, 0.048] {
+                        put(&parts.rod, &steel, at(x, 0.150, 0.030, 0.012, 0.130, 0.012));
+                    }
+                }
                 LeftGear::Clamp => {
                     put(&parts.pill, &rail_base, at(0.0, -0.010, 0.010, 0.122, 0.120, 0.112));
                     put(&parts.rod, &rail_trim, at(0.0, 0.092, 0.004, 0.118, 0.026, 0.108));
@@ -397,6 +417,8 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         MoveState::WallClimb => (v(0.21, -0.04 + 0.22 * s, -0.44), 20.0),
         MoveState::Zipline => (v(0.09, 0.30, -0.34), 18.0),
         MoveState::Glide => (v(0.27, 0.24, -0.44), 14.0),
+        // Out to the sides, just inside the view.
+        MoveState::Wingsuit => (v(0.62, -0.10 + (t * 37.0).sin() * 0.004, -0.62), 14.0),
         MoveState::Swing => (if side < 0.0 { v(0.13, -0.10, -0.60) } else { v(0.34, -0.36, -0.42) }, 24.0),
         MoveState::Stagger | MoveState::Dead => (v(0.28, -0.42, -0.46), 12.0),
     }
@@ -430,6 +452,11 @@ pub fn animate(
             MoveEvent::HookFired(_) => {
                 *flash = 0.6;
                 jolt = -2.0;
+            }
+            // A straight punch: out, and back.
+            MoveEvent::Pulse(_) => {
+                *flash = 1.0;
+                jolt = 4.5;
             }
             _ => {}
         }

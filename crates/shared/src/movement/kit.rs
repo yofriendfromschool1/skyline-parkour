@@ -1,0 +1,353 @@
+//! Newer equipment: pulse gauntlet, wingsuit, resetter, spring pack, thrusters
+//! and phase boots.
+
+use super::*;
+use crate::loadout::{BackGear, LegGear};
+use crate::protocol::MAX_SPRINGS;
+
+/// Counts of short-lived things, so that others can see each one happen.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Counts {
+    pub pulses: u8,
+    pub blinks: u8,
+    pub resets: u8,
+    pub jets: u8,
+}
+
+/// Radius of a deployed spring pad.
+pub const SPRING_RADIUS: f32 = 0.95;
+/// How far away one can be dropped.
+const SPRING_THROW: f32 = 14.0;
+
+impl PlayerSim {
+    /// Air punches ready, and how far along the next one is, 0 to 1.
+    pub fn pulse_charges(&self, tune: &Tuning) -> (u8, f32) {
+        (self.pulse_ready, (self.pulse_t / tune.pulse_cd).clamp(0.0, 1.0))
+    }
+
+    /// Whether the resetter can still be used this airtime.
+    pub fn reset_ready(&self) -> bool {
+        !self.reset_used
+    }
+
+    /// Where the phase boots would go if the key were let go now.
+    pub fn blink_target(&self) -> Option<Vec3> {
+        self.blink_aim
+    }
+
+    /// 0 ready, 1 just used.
+    pub fn leg_cooldown(&self) -> f32 {
+        (self.leg_cd / self.leg_cd_from).clamp(0.0, 1.0)
+    }
+
+    /// Whether the thrusters still have their jump.
+    pub fn jet_ready(&self) -> bool {
+        !self.jet_used
+    }
+
+    pub(super) fn step_kit(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
+        self.leg_cd = (self.leg_cd - dt).max(0.0);
+        self.air_best = if self.grounded { 0.0 } else { self.air_best.max(self.speed()) };
+        self.step_pulse(tune, dt);
+        let leg_press = input.leg && !self.leg_was;
+        let leg_release = !input.leg && self.leg_was;
+        self.leg_was = input.leg;
+        match self.loadout.leg {
+            // The boots have a key of their own for it, whatever the rules.
+            LegGear::Impact if leg_press && self.state.is_air() && self.ago(T::Jump) > 0.05 => {
+                self.try_dive(world, tune, self.ago(T::Zip) < 0.6);
+            }
+            LegGear::Thrusters if input.crouch && self.ago(T::JumpPress) < dt * 1.5 => self.jet_jump(world, tune),
+            LegGear::Phase => {
+                let able = self.leg_cd <= 0.0 && self.path.is_none() && self.state != MoveState::Dead;
+                if leg_press && !able {
+                    self.events.push(MoveEvent::GearDenied);
+                }
+                let aim = (able && (input.leg || leg_release)).then(|| self.aim_blink(world, tune)).flatten();
+                self.blink_aim = aim.filter(|_| input.leg);
+                if leg_release && let Some(to) = aim {
+                    self.blink(to, tune);
+                }
+            }
+            _ => self.blink_aim = None,
+        }
+    }
+
+    // --- pulse gauntlet --------------------------------------------------------------
+
+    /// Charges come back one at a time, and only one of them before landing.
+    fn step_pulse(&mut self, tune: &Tuning, dt: f32) {
+        if self.grounded {
+            self.pulse_air = 0;
+        }
+        if self.pulse_ready >= tune.pulse_charges {
+            self.pulse_t = 0.0;
+            return;
+        }
+        if !self.grounded && self.pulse_air >= 1 {
+            return;
+        }
+        self.pulse_t += dt;
+        if self.pulse_t >= tune.pulse_cd {
+            self.pulse_t = 0.0;
+            self.pulse_ready += 1;
+            self.pulse_air += !self.grounded as u8;
+        }
+    }
+
+    /// A punch into the air: the same push every time, exactly where the view points.
+    pub(super) fn pulse(&mut self, tune: &Tuning) {
+        if self.pulse_ready == 0 || self.path.is_some() || self.state == MoveState::Dead {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        self.pulse_ready -= 1;
+        self.counts.pulses = self.counts.pulses.wrapping_add(1);
+        let mut dir = look_dir(self.yaw, self.pitch);
+        if self.grounded {
+            // From the ground it cannot go down.
+            dir = Vec3::new(dir.x, dir.y.max(0.10), dir.z).normalize();
+        }
+        // Whatever went the other way is stopped first, then the push is added.
+        let along = self.vel.dot(dir);
+        self.vel += dir * ((along + tune.pulse_push).min(tune.speed_limit.max(along)).max(tune.pulse_push) - along);
+        self.fall_peak = 0.0;
+        self.hook = None;
+        self.zip = None;
+        self.wall = None;
+        self.dive = None;
+        self.uncoil_now();
+        self.leave_ground();
+        self.mark(T::Kick);
+        self.mark(T::Pulse);
+        self.events.push(MoveEvent::Pulse(dir));
+        self.trick(Trick::Pulse);
+    }
+
+    // --- wingsuit --------------------------------------------------------------------
+
+    pub(super) fn toggle_wingsuit(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
+        if self.state == MoveState::Wingsuit {
+            self.enter(MoveState::Air);
+            return;
+        }
+        if self.grounded || !self.state.is_air() || self.path.is_some() || self.glide_fuel < 0.08 {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        if self.cap == COILED {
+            self.uncoil(world);
+        }
+        self.flow.reset();
+        // Straight out of a dash the suit catches it and throws it on.
+        let dashed = self.ago(T::Kick) < 1.0 && self.speed() > 17.0;
+        if dashed {
+            let v = self.vel.length();
+            self.vel = self.vel.normalize_or_zero() * (v + 6.0).min(tune.speed_limit);
+        }
+        self.trick(if dashed { Trick::WingDash } else { Trick::Wingsuit });
+        self.fall_peak = 0.0;
+        self.dive = None;
+        self.enter(MoveState::Wingsuit);
+    }
+
+    /// Flying: the nose sets the course, height is speed and speed is height.
+    pub(super) fn step_wingsuit(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
+        let speed = self.vel.length();
+        self.glide_fuel -= dt / tune.wing_time * (1.0 + (speed - 28.0).max(0.0) / 12.0);
+        self.fall_peak = 0.0;
+        if self.glide_fuel <= 0.0 || self.ago(T::JumpPress) < tune.buffer {
+            self.glide_fuel = self.glide_fuel.max(0.0);
+            self.enter(MoveState::Air);
+            return;
+        }
+        if self.try_zip(features) {
+            return;
+        }
+        // Skimming an obstacle with the hands gives the suit its lift back.
+        if self.auto_vault(wish, world, tune, input) {
+            self.glide_fuel = 1.0;
+            self.trick(Trick::WingVault);
+            return;
+        }
+        // Turn toward the view, tighter when slow.
+        let heading = self.vel.normalize_or(look_flat(self.yaw));
+        let want = (look_dir(self.yaw, self.pitch) + self.strafe * 0.35).normalize();
+        let angle = heading.angle_between(want);
+        let air = (speed / tune.wing_stall).min(1.0).powi(2);
+        let turn = (tune.wing_turn * dt * air * (22.0 / speed.max(12.0)).clamp(0.6, 1.3)).min(angle);
+        let mut dir = if angle > 1e-4 { heading.slerp(want, turn / angle).normalize_or(heading) } else { heading };
+        // Too slow to fly: the nose drops, whatever the pilot would like.
+        if speed < tune.wing_stall {
+            dir = (dir - Vec3::Y * (tune.wing_stall - speed) * 1.3 * dt).normalize_or(Vec3::NEG_Y);
+        }
+        let v = speed + (-dir.y * tune.gravity_down - tune.wing_drag * speed * speed) * dt;
+        self.vel = dir * v.clamp(0.5, tune.speed_limit + 10.0);
+        let before = self.vel;
+        let hit = self.slide_move(world, dt);
+        if self.vel.y <= 0.5
+            && let Some((d, n)) = self.probe_ground(world, 0.05)
+        {
+            // Down on the feet and running, however hard it came in.
+            self.pos.y -= d - GAP;
+            self.vel = flat(before);
+            self.fall_peak = 0.0;
+            self.land(n, features, input, tune, world);
+            if self.speed() > 9.0 && self.state != MoveState::Slide {
+                self.start_roll(flat(self.vel), world);
+            }
+        } else if hit.is_some() && self.vel.length() < v * 0.5 {
+            self.enter(MoveState::Air);
+        }
+    }
+
+    // --- resetter --------------------------------------------------------------------
+
+    pub(super) fn reset_charges(&mut self) {
+        if self.reset_used || self.grounded {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        self.left_wallrun_used = false;
+        self.right_wallrun_used = false;
+        self.wcb_charges = MAX_WCB;
+        self.climb_ready = true;
+        self.slj_ready = true;
+        self.coil_spent = false;
+        self.reset_used = true;
+        self.counts.resets = self.counts.resets.wrapping_add(1);
+        self.events.push(MoveEvent::Reset);
+        self.trick(Trick::Reset);
+    }
+
+    // --- spring pack -----------------------------------------------------------------
+
+    /// Drop a pad on the floor being looked at, or underfoot. With all of them out
+    /// the oldest one moves.
+    pub(super) fn drop_spring(&mut self, world: &impl CollisionWorld) {
+        if self.back_cd > 0.0 {
+            return;
+        }
+        let eye = self.anchor() + Vec3::Y * self.eye_height();
+        let floor = |h: Option<Hit>| h.filter(|h| h.normal.y > 0.9 && h.dist > 0.0).map(|h| h.point);
+        let spot = floor(world.cast_ray(eye, look_dir(self.yaw, self.pitch), SPRING_THROW)).or_else(|| floor(world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 6.0)));
+        let Some(at) = spot else {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        };
+        if self.springs.len() >= MAX_SPRINGS {
+            self.springs.remove(0);
+        }
+        self.springs.push(at);
+        self.wait_back(0.25);
+        self.events.push(MoveEvent::SpringSet(at));
+    }
+
+    /// Feet on somebody's pad: up, from any height, with nothing hurt.
+    pub(super) fn check_springs(&mut self, tune: &Tuning) {
+        if self.ago(T::Pad) < 0.3 || self.vel.y > 1.0 || matches!(self.state, MoveState::Dead | MoveState::Zipline) {
+            return;
+        }
+        // At speed the feet pass a pad between two ticks.
+        let reach = 0.35 + (-self.vel.y).max(0.0) / 120.0;
+        let on = |s: &&Vec3| flat(**s - self.pos).length() < SPRING_RADIUS + 0.25 && (-0.35..reach).contains(&(self.pos.y - s.y));
+        let Some(at) = self.springs.iter().chain(&self.other_springs).find(on).copied() else { return };
+        self.pos.y = self.pos.y.max(at.y + 0.03);
+        let dash = self.primed();
+        if dash {
+            self.spend_charge(tune);
+            let v = self.speed();
+            self.vel = look_flat(self.yaw) * kick(tune, v, tune.dash_charged + 2.0) + Vec3::Y * tune.spring_pad * 0.6;
+        } else {
+            self.vel.y = tune.spring_pad;
+        }
+        self.path = None;
+        self.pending = None;
+        self.dive = None;
+        self.refill();
+        self.leave_ground();
+        self.mark(T::Pad);
+        self.trick(if dash { Trick::SpringboardDash } else { Trick::SpringPad });
+    }
+
+    // --- thrusters -------------------------------------------------------------------
+
+    /// A second jump, with the best speed of this airtime given back.
+    fn jet_jump(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
+        if self.jet_used || self.grounded || self.path.is_some() || !(self.state.is_air() || matches!(self.state, MoveState::Glide | MoveState::Wingsuit)) || self.ago(T::Jump) < 0.08 {
+            return;
+        }
+        if self.cap == COILED {
+            self.uncoil(world);
+        }
+        let dir = self.wish.try_normalize().or(flat(self.vel).try_normalize()).unwrap_or(look_flat(self.yaw));
+        let speed = self.speed().max(self.air_best);
+        self.vel = dir * speed + Vec3::Y * tune.jet_vy;
+        self.jet_used = true;
+        self.dive = None;
+        self.fall_peak = 0.0;
+        self.forget(T::JumpPress);
+        self.forget(T::CrouchPress);
+        self.mark(T::Kick);
+        self.enter(MoveState::Air);
+        self.counts.jets = self.counts.jets.wrapping_add(1);
+        self.events.push(MoveEvent::Jets);
+        self.trick(Trick::JetJump);
+    }
+
+    // --- phase boots -----------------------------------------------------------------
+
+    /// The furthest place along the view where a body fits, standing if it is a floor.
+    fn aim_blink(&self, world: &impl CollisionWorld, tune: &Tuning) -> Option<Vec3> {
+        let eye = self.anchor() + Vec3::Y * self.eye_height();
+        let dir = look_dir(self.yaw, self.pitch);
+        let fits = |p: Vec3| !world.overlaps(STAND, p) && p.distance(self.pos) > 1.5;
+        let direct = match world.cast_ray(eye, dir, tune.blink_range) {
+            Some(h) if h.dist > 0.0 && h.normal.y > WALKABLE => h.point + Vec3::Y * 0.06,
+            Some(h) => h.point + h.normal * (STAND.radius + 0.08) - Vec3::Y * EYE_STAND,
+            None => eye + dir * tune.blink_range - Vec3::Y * EYE_STAND,
+        };
+        if fits(direct) {
+            return Some(direct);
+        }
+        // Tight spots: as far as the whole body can go in a straight line.
+        let from = self.pos + Vec3::Y * 0.05;
+        let far = world.cast_capsule(STAND, from, dir, tune.blink_range).map_or(tune.blink_range, |h| (h.dist - 0.1).max(0.0));
+        Some(from + dir * far).filter(|p| fits(*p))
+    }
+
+    fn blink(&mut self, to: Vec3, tune: &Tuning) {
+        let from = self.anchor();
+        self.pos = to;
+        self.cap = STAND;
+        self.vel.y = self.vel.y.max(0.0);
+        self.fall_peak = 0.0;
+        self.hook = None;
+        self.zip = None;
+        self.wall = None;
+        self.grip = None;
+        self.dive = None;
+        self.leave_ground();
+        self.enter(MoveState::Air);
+        (self.leg_cd, self.leg_cd_from) = (tune.blink_cd, tune.blink_cd);
+        self.counts.blinks = self.counts.blinks.wrapping_add(1);
+        self.events.push(MoveEvent::Blink { from, to });
+        self.trick(Trick::Blink);
+    }
+
+    /// Legs back down without asking for room: only where the body has just been
+    /// standing tall.
+    fn uncoil_now(&mut self) {
+        if self.cap == COILED {
+            self.pos.y -= TUCK;
+            self.cap = STAND;
+        }
+    }
+
+    /// Keep only what belongs to the gear being worn.
+    pub(super) fn stow_kit(&mut self) {
+        if self.loadout.back != BackGear::Springs {
+            self.springs.clear();
+        }
+    }
+}

@@ -969,10 +969,10 @@ fn legacy_downslam_out_of_a_coil_drops_on_the_spot() {
 }
 
 /// Charge, then Crouch, high up, with these keys held.
-fn dive(mode: DownshiftMode, back: BackGear, coil: bool, vel: Vec3, keys: Vec2, yaw: f32) -> Lab {
+fn dive(mode: DownshiftMode, leg: LegGear, coil: bool, vel: Vec3, keys: Vec2, yaw: f32) -> Lab {
     let mut l = high(30.0, vel);
     l.p.downshift_mode = mode;
-    l.p.loadout.back = back;
+    l.p.loadout.leg = leg;
     (l.input.wish, l.input.yaw) = (Vec2::ZERO, yaw);
     if coil {
         l.input.down = true;
@@ -990,16 +990,16 @@ fn dive(mode: DownshiftMode, back: BackGear, coil: bool, vel: Vec3, keys: Vec2, 
 fn both_downshifts_work_without_gear_unless_boots_are_asked_for() {
     let v = Vec3::new(0.0, 2.0, -14.0);
     for mode in DownshiftMode::ALL {
-        let l = dive(mode, BackGear::None, false, v, Vec2::Y, 0.0);
+        let l = dive(mode, LegGear::None, false, v, Vec2::Y, 0.0);
         assert!(!l.p.downshift_boots, "gearless is the default");
         assert!(l.did(Trick::Downshift) && l.p.vel.y < -17.0, "{mode:?}: {:?}", l.tricks());
         // With the stricter rule on, only boots will do.
-        for (back, works) in [(BackGear::None, false), (BackGear::Glider, false), (BackGear::ShockBoots, true)] {
+        for (leg, works) in [(LegGear::None, false), (LegGear::Phase, false), (LegGear::Impact, true)] {
             let mut l = high(30.0, v);
-            (l.p.downshift_mode, l.p.downshift_boots, l.p.loadout.back) = (mode, true, back);
+            (l.p.downshift_mode, l.p.downshift_boots, l.p.loadout.leg) = (mode, true, leg);
             l.input.charge = true;
             press_crouch(&mut l);
-            assert_eq!((l.did(Trick::Downshift), denied(&l, Denied::Downshift)), (works, !works), "{mode:?} {back:?}");
+            assert_eq!((l.did(Trick::Downshift), denied(&l, Denied::Downshift)), (works, !works), "{mode:?} {leg:?}");
             // Settings outlive a respawn.
             l.p.respawn();
             assert!(l.p.downshift_boots && l.p.downshift_mode == mode);
@@ -1010,23 +1010,23 @@ fn both_downshifts_work_without_gear_unless_boots_are_asked_for() {
 #[test]
 fn a_legacy_downshift_adds_nothing_and_a_new_one_bursts_forward() {
     let v = Vec3::new(0.0, 2.0, -11.0);
-    let legacy = dive(DownshiftMode::Legacy, BackGear::None, false, v, Vec2::Y, 0.0);
-    let new = dive(DownshiftMode::New, BackGear::None, false, v, Vec2::Y, 0.0);
+    let legacy = dive(DownshiftMode::Legacy, LegGear::None, false, v, Vec2::Y, 0.0);
+    let new = dive(DownshiftMode::New, LegGear::None, false, v, Vec2::Y, 0.0);
     println!("downshift at 11.0 m/s: legacy {:.1} on, {:.1} down; new {:.1} on, {:.1} down", legacy.p.speed(), legacy.p.vel.y, new.p.speed(), new.p.vel.y);
     assert!((legacy.p.speed() - 11.0).abs() < 0.05 && (legacy.p.vel.y + 24.0).abs() < 0.3, "straight down");
     assert!(new.p.speed() > 11.0 + 5.5 && (-19.0..-17.0).contains(&new.p.vel.y), "down and forward");
     // From a hover: all of it is the burst.
-    let new = dive(DownshiftMode::New, BackGear::None, false, Vec3::ZERO, Vec2::ZERO, 0.0);
+    let new = dive(DownshiftMode::New, LegGear::None, false, Vec3::ZERO, Vec2::ZERO, 0.0);
     assert!(new.p.vel.z < -6.0 && new.p.vel.x.abs() < 0.01, "{}", new.p.vel);
-    let legacy = dive(DownshiftMode::Legacy, BackGear::None, false, Vec3::ZERO, Vec2::Y, 0.0);
+    let legacy = dive(DownshiftMode::Legacy, LegGear::None, false, Vec3::ZERO, Vec2::Y, 0.0);
     assert!(legacy.p.speed() < 0.5, "{}", legacy.p.vel);
     // It goes where the keys say, or else where the view points.
     for (keys, yaw, dir) in [(Vec2::X, 0.0, Vec3::X), (Vec2::NEG_X, 0.0, Vec3::NEG_X), (Vec2::ZERO, FRAC_PI_2, Vec3::NEG_X), (Vec2::Y, -FRAC_PI_2, Vec3::X)] {
-        let l = dive(DownshiftMode::New, BackGear::None, false, Vec3::ZERO, keys, yaw);
+        let l = dive(DownshiftMode::New, LegGear::None, false, Vec3::ZERO, keys, yaw);
         assert!(l.p.vel.dot(dir) > 6.0, "{keys} looking {yaw} went {}", l.p.vel);
     }
     // No downslam in the new way, coiled or not.
-    let l = dive(DownshiftMode::New, BackGear::None, true, v, Vec2::Y, 0.0);
+    let l = dive(DownshiftMode::New, LegGear::None, true, v, Vec2::Y, 0.0);
     assert!(l.did(Trick::Downshift) && !l.did(Trick::Downslam) && l.p.speed() > 16.0, "{:?}", l.tricks());
 }
 

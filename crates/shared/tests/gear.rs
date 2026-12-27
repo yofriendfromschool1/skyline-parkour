@@ -609,6 +609,13 @@ fn fall_cancel_takes_a_bounce_and_the_combo() {
     assert!(l.did(Trick::FallCancel), "{:?}", l.tricks());
     assert!(l.p.vel.y > -4.0 && l.p.state == MoveState::Glide);
     assert_eq!((l.p.flow.tier, l.p.flow.chain), (0, 1), "the combo is the price");
+    // An ordinary opening costs it too.
+    let mut l = high_up(BackGear::Glider, Vec3::new(0.0, -5.0, -11.0));
+    for _ in 0..3 {
+        l.p.flow.add(Trick::LongJump, 1.0);
+    }
+    tap_back(&mut l);
+    assert_eq!((l.p.flow.tier, l.p.flow.chain), (0, 1));
 }
 
 /// Running with the stim in for `secs`.
@@ -702,25 +709,27 @@ fn tossing_the_stim_into_a_jump_hops() {
 }
 
 #[test]
-fn shock_boots_take_harder_landings() {
-    let drop = |back: BackGear| {
-        let course = [slab([-5.0, -5.0, -10.0], [5.0, 8.0, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
-        let mut l = Lab::new(&course, Vec3::new(0.0, 8.05, 8.0));
-        l.p.loadout.back = back;
+fn impact_boots_take_nine_metres_off_a_fall() {
+    let survives = |height: f32, leg: LegGear| {
+        let course = [slab([-5.0, -5.0, -10.0], [5.0, height, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
+        let mut l = Lab::new(&course, Vec3::new(0.0, height + 0.05, 8.0));
+        l.p.loadout.leg = leg;
         l.forward().until(4.0, |p| !p.grounded);
-        l.until(4.0, |p| p.grounded);
+        l.until(6.0, |p| p.grounded || p.state == MoveState::Dead);
         l.run(0.2);
-        l.p.health
+        l.p.health == 100.0
     };
-    assert!(drop(BackGear::None) < 80.0);
-    assert_eq!(drop(BackGear::ShockBoots), 100.0);
+    let limit = |leg: LegGear| (20..300).map(|d| d as f32 * 0.1).take_while(|h| survives(*h, leg)).last().unwrap();
+    let (bare, boots) = (limit(LegGear::None), limit(LegGear::Impact));
+    println!("unhurt from {bare:.1} m, in boots from {boots:.1} m");
+    assert!((boots - bare - 9.0).abs() < 0.3);
 }
 
 #[test]
 fn downshift_slams_down_and_slides_on() {
-    let fall = |back: BackGear| {
+    let fall = |leg: LegGear| {
         let mut l = Lab::full_speed(&[runway(400.0)]);
-        l.p.loadout.back = back;
+        l.p.loadout.leg = leg;
         l.tap_jump();
         l.run(0.35);
         let v = l.p.speed();
@@ -734,15 +743,22 @@ fn downshift_slams_down_and_slides_on() {
         l.run(0.05);
         (l, v, vy)
     };
-    let (l, v, vy) = fall(BackGear::ShockBoots);
+    let (l, v, vy) = fall(LegGear::Impact);
     println!("downshift at {vy:.0} m/s, slide {v:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::Downshift) && !l.did(Trick::Coil));
     assert!((vy + 24.0).abs() < 0.5);
     assert_eq!((l.p.state, l.p.health), (MoveState::Slide, 100.0));
     assert!(l.p.speed() > v + 4.0, "{v} -> {}", l.p.speed());
     // The boots skip the roll and kick harder than bare feet do.
-    let (bare, ..) = fall(BackGear::None);
+    let (bare, ..) = fall(LegGear::None);
     assert!(bare.did(Trick::Downshift) && bare.p.state == MoveState::Roll && bare.p.speed() < l.p.speed() - 2.0);
+    // And they have a key of their own for it.
+    let mut l = high_up(BackGear::None, Vec3::new(0.0, 0.0, -9.0));
+    l.p.loadout.leg = LegGear::Impact;
+    l.run(0.1);
+    l.input.leg = true;
+    l.tick();
+    assert!(l.did(Trick::Downshift));
 }
 
 // --- gloves ------------------------------------------------------------------------------
@@ -788,7 +804,7 @@ fn every_glove_tier_climbs_runs_and_slides_further() {
 #[test]
 fn respawning_keeps_the_loadout() {
     let mut l = Lab::new(&[runway(50.0)], Vec3::new(0.0, 0.05, 0.0));
-    l.p.loadout = Loadout { glove: Glove::Apex, left: LeftGear::Grappler, back: BackGear::Glider, ..Default::default() };
+    l.p.loadout = Loadout { glove: Glove::Apex, left: LeftGear::Grappler, back: BackGear::Glider, leg: LegGear::Phase, ..Default::default() };
     let worn = l.p.loadout;
     l.p.respawn();
     assert_eq!(l.p.loadout, worn);

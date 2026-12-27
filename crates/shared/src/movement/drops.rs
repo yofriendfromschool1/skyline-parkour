@@ -1,7 +1,7 @@
 //! Going down on purpose: dropdowns, downshifts, and what a landing costs.
 
 use super::*;
-use crate::loadout::BackGear;
+use crate::loadout::LegGear;
 use std::f32::consts::TAU;
 
 /// Which way a downshift goes. Neither needs gear unless a setting says so.
@@ -198,7 +198,7 @@ impl PlayerSim {
     /// Slam down, straight or forward as the mode has it. `off_cable` when it comes
     /// from a zipline.
     pub(super) fn try_dive(&mut self, world: &impl CollisionWorld, tune: &Tuning, off_cable: bool) -> bool {
-        let boots = self.loadout.back == BackGear::ShockBoots;
+        let boots = self.loadout.leg == LegGear::Impact;
         let mode = self.downshift_mode;
         if self.grounded || self.dive.is_some() {
             return false;
@@ -241,9 +241,9 @@ impl PlayerSim {
 
     // --- landing -----------------------------------------------------------------
 
-    /// Landing speed after what a dropdown takes off it.
+    /// Landing speed after what a dropdown and boots take off it.
     fn softened(&self, impact: f32, tune: &Tuning) -> f32 {
-        (impact * impact - 2.0 * tune.gravity_down * self.cushion).max(0.0).sqrt()
+        (impact * impact - 2.0 * tune.gravity_down * (self.cushion + self.perks.landing)).max(0.0).sqrt()
     }
 
     /// The speed a landing at height `y` is judged by: a downshift is not punished
@@ -271,11 +271,10 @@ impl PlayerSim {
         let down = self.vel.y.min(0.0);
         let free = (down * down + 2.0 * tune.gravity_down * (drop + rise)).sqrt();
         let impact = self.judged(self.pos.y - drop, free, tune);
-        let armour = self.perks.landing;
         let risk = match impact {
-            v if v <= tune.safe_impact + armour => FallRisk::Safe,
-            v if v < tune.lethal_impact + armour => FallRisk::Roll,
-            v if v <= tune.roll_max_impact + armour => FallRisk::RollOrDie,
+            v if v <= tune.safe_impact => FallRisk::Safe,
+            v if v < tune.lethal_impact => FallRisk::Roll,
+            v if v <= tune.roll_max_impact => FallRisk::RollOrDie,
             _ => FallRisk::Deadly,
         };
         Some((risk, drop))

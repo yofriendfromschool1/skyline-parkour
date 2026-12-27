@@ -42,6 +42,8 @@ pub struct Remote {
     pub outfit: Outfit,
     /// Time since it was last thrown off a wall by a rail, and which way round.
     pub spin: (f32, f32),
+    /// Their spring pads.
+    pub springs: Vec<Vec3>,
 }
 
 /// Lines for the chat box: text, colour, age in seconds.
@@ -289,6 +291,7 @@ pub fn receive(
                     state: MoveState::Idle,
                     since: 0.0,
                     spin: (10.0, 1.0),
+                    springs: Vec::new(),
                     outfit: Outfit::default(),
                 };
                 if let Some(old) = s.remotes.insert(id, r) {
@@ -315,6 +318,11 @@ pub fn receive(
                 s.feed.push(Line { text: format!("{name}: {text}"), color: Color::LinearRgba(rig::accent(c)).mix(&Color::WHITE, 0.45), age: 0.0 });
             }
             NetEvent::Notice(t) => s.feed.push(Line { text: t, color: NOTICE, age: 0.0 }),
+            NetEvent::Springs { owner, at } => {
+                if let Some(r) = s.remotes.get_mut(&owner) {
+                    r.springs = at;
+                }
+            }
             NetEvent::Board { course, top } => {
                 s.boards.insert(course, top);
             }
@@ -338,7 +346,7 @@ pub fn send(mut session: ResMut<Session>, player: Res<Player>, screen: Res<State
 /// Play back every remote player through their jitter buffer.
 pub fn present(
     mut commands: Commands,
-    mut sparks: MessageWriter<crate::fx::SparkAt>,
+    (mut sparks, mut shows): (MessageWriter<crate::fx::SparkAt>, MessageWriter<crate::kit_fx::Show>),
     mut session: ResMut<Session>,
     mut rigs: Query<(&mut Transform, &mut Visibility, &mut Drive), Without<MainCamera>>,
     mut others: Query<(&mut Transform, &mut Visibility), (Without<Drive>, Without<MainCamera>)>,
@@ -371,6 +379,23 @@ pub fn present(
                 // Thrown off a wall: turn away from it, which is the way it flies.
                 let right = Vec3::new(st.yaw.cos(), 0.0, -st.yaw.sin());
                 r.spin = (0.0, if st.vel.dot(right) < 0.0 { 1.0 } else { -1.0 });
+            }
+            // Whatever they just did with their gear, seen from outside.
+            let (a, b) = (o.active, r.outfit.active);
+            let mid = st.pos + Vec3::Y;
+            let ahead = shared::movement::look_dir(st.yaw, st.pitch);
+            let glow = shared::loadout::skin(o.loadout.left_skin).glow;
+            use crate::kit_fx::{Kind, PHASE};
+            for (did, kind, at, dir, color) in [
+                (a.zaps != b.zaps, Kind::Mag, mid, st.vel.normalize_or(Vec3::Y), glow),
+                (a.pulses != b.pulses, Kind::Pulse, mid + ahead * 0.9, ahead, [0.75, 0.92, 1.0]),
+                (a.blinks != b.blinks, Kind::Blink, last.map_or(st.pos, |l| l.pos), st.pos - last.map_or(st.pos, |l| l.pos), PHASE),
+                (a.resets != b.resets, Kind::Reset, mid, Vec3::Y, [0.05, 0.85, 1.0]),
+                (a.jets != b.jets, Kind::Jets, st.pos, Vec3::NEG_Y, [1.0, 0.55, 0.15]),
+            ] {
+                if did {
+                    shows.write(crate::kit_fx::Show { kind, at, dir, color });
+                }
             }
             r.outfit = o;
         }

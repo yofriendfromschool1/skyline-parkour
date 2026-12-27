@@ -1,4 +1,4 @@
-//! Equipment: three slots, colourways, what each piece does to the numbers, and
+//! Equipment: four slots, colourways, what each piece does to the numbers, and
 //! how a loadout travels over the network.
 
 use serde::{Deserialize, Serialize};
@@ -43,17 +43,30 @@ slot! {
         None, "Gearless", 1, "Nothing but skill. +20% flow and XP.";
         MagRail, "Mag Rail", 5, "Bounce off any wall the way you look, then dash. Longer wallruns, hang on left walls, ride cables both ways.";
         Grappler, "Winch Grappler", 4, "One hard yank toward anything in range. Jump at once to dash, under something to go high.";
+        Pulse, "Pulse Gauntlet", 10, "Punches the air and throws you where you look, grounded or not. Two charges; only one comes back before you land.";
         Clamp, "Clamp Gauntlet", 8, "Climb even while falling, and run up or down walls wherever you look. The arm key switches that hold.";
     }
 }
 
 slot! {
-    /// Back or legs.
+    /// On the back or the belt.
     BackGear = None {
         None, "Nothing", 1, "Travel light.";
-        Glider, "Aero Glider", 6, "Glide between districts. Opens after a mag bounce even at deadly speed.";
         Overdrive, "Overdrive Stim", 9, "A third faster at everything while it is in. Pull it late for a short wait; forget it and it kills you.";
-        ShockBoots, "Shock Boots", 3, "Land from higher, and slam down without losing speed.";
+        Glider, "Aero Glider", 6, "Ten seconds of gliding between districts. Opens after a mag bounce or a grapple even at deadly speed. Ends the combo.";
+        Wingsuit, "Apex Wingsuit", 14, "Dive for speed, pull up to spend it. Vaults refill it, dashes throw it forward, landings never hurt. Ends the combo.";
+        Resetter, "Kinetic Resetter", 11, "Once before you land: both wallruns and both climb boosts back at once.";
+        Springs, "Spring Pack", 7, "Up to three spring pads, dropped where you aim. They throw anyone high and catch any fall.";
+    }
+}
+
+slot! {
+    /// On the legs.
+    LegGear = None {
+        None, "Nothing", 1, "Just shoes.";
+        Impact, "Impact Boots", 3, "Take nine metres off every fall, and slam down with the leg key.";
+        Thrusters, "Pulse Thrusters", 12, "Crouch and jump in midair for a second jump, with the best speed you had since you left the ground.";
+        Phase, "Phase Boots", 16, "Hold the leg key to aim, let go to be there: up to nineteen metres away.";
     }
 }
 
@@ -88,13 +101,44 @@ pub fn skin(i: u8) -> &'static Skin {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Written")]
 pub struct Loadout {
     pub glove: Glove,
     pub left: LeftGear,
     pub back: BackGear,
+    pub leg: LegGear,
     pub glove_skin: u8,
     pub left_skin: u8,
+}
+
+/// A loadout as found in a file of any age, by name. One name nobody knows any more
+/// must not cost somebody the rest of their progress.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Written {
+    glove: String,
+    left: String,
+    back: String,
+    leg: String,
+    glove_skin: u8,
+    left_skin: u8,
+}
+
+impl From<Written> for Loadout {
+    fn from(w: Written) -> Self {
+        fn named<T: Copy + Default + std::fmt::Debug>(all: &[T], name: &str) -> T {
+            all.iter().copied().find(|v| format!("{v:?}") == name).unwrap_or_default()
+        }
+        Self {
+            glove: named(Glove::ALL, &w.glove),
+            left: named(LeftGear::ALL, &w.left),
+            back: named(BackGear::ALL, &w.back),
+            // Boots used to share the back slot.
+            leg: if w.back == "ShockBoots" { LegGear::Impact } else { named(LegGear::ALL, &w.leg) },
+            glove_skin: w.glove_skin,
+            left_skin: w.left_skin,
+        }
+    }
 }
 
 /// Multipliers and permissions a loadout gives the controller.
@@ -103,7 +147,7 @@ pub struct Perks {
     pub climb: f32,
     pub wallrun: f32,
     pub slide: f32,
-    /// Added to safe and lethal landing speeds, m/s.
+    /// Metres taken off every fall.
     pub landing: f32,
 }
 
@@ -130,7 +174,7 @@ impl Loadout {
 
     /// Time trials allow no active gear, so everyone runs with the same body.
     pub fn trial_legal(&self) -> bool {
-        self.left == LeftGear::None && self.back == BackGear::None
+        self.left == LeftGear::None && self.back == BackGear::None && self.leg == LegGear::None
     }
 
     pub fn perks(&self) -> Perks {
@@ -140,7 +184,7 @@ impl Loadout {
             climb,
             wallrun: wallrun * if long { 1.5 } else { 1.0 },
             slide,
-            landing: if self.back == BackGear::ShockBoots { 7.0 } else { 0.0 },
+            landing: if self.leg == LegGear::Impact { 9.0 } else { 0.0 },
         }
     }
 }
@@ -150,8 +194,13 @@ impl Loadout {
 pub struct Active {
     pub gliding: bool,
     pub overdrive: bool,
-    /// Counts mag discharges, modulo 4: a change means a fresh burst of sparks.
+    /// Counts mag discharges, modulo 4: a change means a fresh burst of sparks. The
+    /// same for air punches, blinks, resets and midair jumps.
     pub zaps: u8,
+    pub pulses: u8,
+    pub blinks: u8,
+    pub resets: u8,
+    pub jets: u8,
 }
 
 /// What a player looks like: loadout, level and active gear in one integer.
@@ -163,30 +212,32 @@ pub struct Outfit {
 }
 
 impl Outfit {
-    pub fn pack(&self) -> u32 {
-        let l = &self.loadout;
+    pub fn pack(&self) -> u64 {
+        let (l, a) = (&self.loadout, &self.active);
         let mut out = 0;
         let mut at = 0;
         let mut put = |v: u32, bits: u32| {
-            out |= (v & ((1 << bits) - 1)) << at;
+            out |= ((v & ((1 << bits) - 1)) as u64) << at;
             at += bits;
         };
-        put(l.glove as u32, 3);
-        put(l.left as u32, 3);
-        put(l.back as u32, 3);
+        for v in [l.glove as u32, l.left as u32, l.back as u32, l.leg as u32] {
+            put(v, 3);
+        }
         put(l.glove_skin as u32, 4);
         put(l.left_skin as u32, 4);
-        put(self.active.gliding as u32, 1);
-        put(self.active.overdrive as u32, 1);
-        put(self.active.zaps as u32, 2);
+        put(a.gliding as u32, 1);
+        put(a.overdrive as u32, 1);
+        for v in [a.zaps, a.pulses, a.blinks, a.resets, a.jets] {
+            put(v as u32, 2);
+        }
         put(self.level as u32, 8);
         out
     }
 
-    pub fn unpack(v: u32) -> Self {
+    pub fn unpack(v: u64) -> Self {
         let mut at = 0;
         let mut get = |bits: u32| {
-            let x = (v >> at) & ((1 << bits) - 1);
+            let x = (v >> at) as u32 & ((1 << bits) - 1);
             at += bits;
             x
         };
@@ -196,10 +247,19 @@ impl Outfit {
                 glove: Glove::from_index(get(3)),
                 left: LeftGear::from_index(get(3)),
                 back: BackGear::from_index(get(3)),
+                leg: LegGear::from_index(get(3)),
                 glove_skin: skin(get(4)),
                 left_skin: skin(get(4)),
             },
-            active: Active { gliding: get(1) == 1, overdrive: get(1) == 1, zaps: get(2) as u8 },
+            active: Active {
+                gliding: get(1) == 1,
+                overdrive: get(1) == 1,
+                zaps: get(2) as u8,
+                pulses: get(2) as u8,
+                blinks: get(2) as u8,
+                resets: get(2) as u8,
+                jets: get(2) as u8,
+            },
             level: get(8) as u8,
         }
     }
@@ -214,17 +274,19 @@ mod tests {
         for glove in Glove::ALL {
             for left in LeftGear::ALL {
                 for back in BackGear::ALL {
-                    let o = Outfit {
-                        loadout: Loadout { glove: *glove, left: *left, back: *back, glove_skin: 9, left_skin: 4 },
-                        level: 200,
-                        active: Active { gliding: *back == BackGear::Glider, overdrive: true, zaps: 3 },
-                    };
-                    assert_eq!(Outfit::unpack(o.pack()), o);
+                    for leg in LegGear::ALL {
+                        let o = Outfit {
+                            loadout: Loadout { glove: *glove, left: *left, back: *back, leg: *leg, glove_skin: 9, left_skin: 4 },
+                            level: 200,
+                            active: Active { gliding: *back == BackGear::Glider, overdrive: true, zaps: 3, pulses: 1, blinks: 2, resets: 3, jets: 1 },
+                        };
+                        assert_eq!(Outfit::unpack(o.pack()), o);
+                    }
                 }
             }
         }
         // Anything a hostile client sends still decodes to something drawable.
-        for v in [u32::MAX, 0xDEAD_BEEF, 7] {
+        for v in [u64::MAX, 0xDEAD_BEEF_DEAD_BEEF, 7] {
             let o = Outfit::unpack(v);
             assert!((o.loadout.glove_skin as usize) < SKINS.len());
         }
@@ -238,6 +300,21 @@ mod tests {
         // No two tiers can be mistaken for each other.
         assert!(perks.windows(2).all(|w| w[1].climb > w[0].climb + 0.2 && w[1].wallrun > w[0].wallrun + 0.14 && w[1].slide >= w[0].slide));
         assert!(Glove::ALL[1..].windows(2).all(|w| w[1].level() > w[0].level()));
+    }
+
+    #[test]
+    fn files_of_any_age_keep_what_they_can() {
+        let read = |t: &str| -> Loadout {
+            let get = |k: &str| t.split(',').find_map(|p| p.split_once('=').filter(|(a, _)| a.trim() == k).map(|(_, v)| v.trim().to_string())).unwrap_or_default();
+            Written { glove: get("glove"), left: get("left"), back: get("back"), leg: get("leg"), glove_skin: 3, left_skin: 0 }.into()
+        };
+        // From when boots were worn in the back slot.
+        let old = read("glove = Vanguard, left = Clamp, back = ShockBoots");
+        assert_eq!((old.glove, old.left, old.back, old.leg, old.glove_skin), (Glove::Vanguard, LeftGear::Clamp, BackGear::None, LegGear::Impact, 3));
+        let new = read("glove = Bare, left = Pulse, back = Wingsuit, leg = Phase");
+        assert_eq!((new.glove, new.left, new.back, new.leg), (Glove::Bare, LeftGear::Pulse, BackGear::Wingsuit, LegGear::Phase));
+        let odd = read("glove = Mittens, left = Grappler, back = Jetpack");
+        assert_eq!((odd.glove, odd.left, odd.back), (Glove::Wraps, LeftGear::Grappler, BackGear::None));
     }
 
     #[test]

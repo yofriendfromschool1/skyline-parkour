@@ -84,7 +84,8 @@ this table. You always sprint; there is no key for it.
 | `G` or `J` | Switch vaults between Monkey and Speed |
 | `Q` or mouse back | Quickturn |
 | `E` | Left-arm gear |
-| `R` | Back or leg gear |
+| `R` | Back gear |
+| `V` or `X` | Leg gear |
 | `Tab` | Gear & Gloves |
 | `Alt` | Walk |
 | `Backspace` | Respawn at the last safe spot, or the last ring |
@@ -188,8 +189,8 @@ XP.
 
 Press `Tab`, or choose *Gear & Gloves* in the pause menu. Click anything to wear it;
 your hands change below the panel as you do. *Sandbox: Unlock All Gear* across the top
-opens everything for trying out and does not touch your real progress. Left-arm and
-back gear have to come off for time trials, and the server checks; gloves may stay on.
+opens everything for trying out and does not touch your real progress. Everything but
+gloves has to come off for time trials, and the server checks.
 
 | Right arm | Level | Wallclimb | Wallrun | Slide | Crisp climb boost |
 |---|---|---|---|---|---|
@@ -205,13 +206,22 @@ back gear have to come off for time trials, and the server checks; gloves may st
 | Gearless | 1 | +20% flow and XP |
 | Winch Grappler | 4 | One hard yank in a straight line toward whatever you aim at, or nearly aim at, within 36 m (50 m at speed). `Space` at once dashes, `Space` under something throws you up. Caught in a deadly fall, yank onto a wall and run it: **grapple cancel** |
 | Mag Rail | 5 | Tap at a wall to bounce off it: straight out if you look along it, a climbing arc if you look up. `Space` at once **mag dashes**, taking that arm's wallrun. Out of a climb boost it goes higher, out of a wall jump further. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Rides cables uphill |
+| Pulse Gauntlet | 10 | `E` punches the air and throws you 13.5 m/s faster exactly where you look, from the ground or in midair. Two charges, a second each to come back, only one of them before you land |
 | Clamp Gauntlet | 8 | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. Slower, longer dropdowns. `E` in the air holds on |
 
-| Back and legs (`R`) | Level | |
+| Back (`R`) | Level | |
 |---|---|---|
-| Shock Boots | 3 | Land from higher; downshift with `R`, without a roll and with a stronger slide |
-| Aero Glider | 6 | Four metres forward per metre down. After a mag bounce it opens even at deadly speed |
+| Aero Glider | 6 | Ten seconds of gliding, four metres forward per metre down. After a mag bounce or a grapple it opens even at deadly speed. Ends the combo |
+| Spring Pack | 7 | Drops a spring pad where you aim, up to three. They throw anyone 7 m up from any fall, unhurt; with Charge they throw you forward |
 | Overdrive Stim | 9 | `R` puts it in: 30% faster at everything, instant acceleration, falls that would not kill hurt a quarter. `R` pulls it out. Early means a wait of up to 26 s, late as little as 5, the last second almost none. Left in for 15 s it kills. Pull it and jump at once for a **stim hop** |
+| Kinetic Resetter | 11 | In midair, once before you land: both wallruns and both climb boosts back |
+| Apex Wingsuit | 14 | Dive for speed, pull up to turn it back into height. Vaulting something refills it (**wing vault**), opening it out of a dash throws you on (**wing dash**), landings never hurt. Very high speed drains it faster. Ends the combo |
+
+| Legs (`V` or `X`) | Level | |
+|---|---|---|
+| Impact Boots | 3 | 9 m off every fall; `V` in midair downshifts without a roll and with a stronger slide |
+| Pulse Thrusters | 12 | `Ctrl` + `Space` in midair: a second jump, with the best speed you had since you left the ground |
+| Phase Boots | 16 | Hold `V` to aim a hologram up to 19 m away, let go to be there. Every 4 s |
 
 ## XP, levels and stash bags
 

@@ -67,6 +67,7 @@ struct Player {
     /// Finishes measured here, waiting for the client's claim.
     measured: HashMap<u8, f32>,
     chat_tokens: f32,
+    springs: Vec<Vec3>,
 }
 
 pub struct Server {
@@ -241,7 +242,13 @@ impl Server {
             run_began: vec![now; self.gates.len()],
             measured: HashMap::new(),
             chat_tokens: 4.0,
+            springs: Vec::new(),
         });
+        // Pads that are already out.
+        let out: Vec<ServerEvent> = self.players.iter().filter(|p| !p.springs.is_empty()).map(|p| ServerEvent::Springs { owner: p.id, at: p.springs.clone() }).collect();
+        if let Some(p) = self.players.last_mut() {
+            out.into_iter().for_each(|e| p.channel.push(e));
+        }
         // Everyone hears about it, the newcomer included (that is how they learn
         // the name they ended up with).
         self.announce(ServerEvent::Joined { id, name, color });
@@ -323,6 +330,19 @@ impl Server {
                 let (from, name) = (p.id, p.name.clone());
                 self.say(format_args!("<{name}> {text}"));
                 self.announce(ServerEvent::Chat { from, text });
+            }
+            ClientEvent::Springs(at) => {
+                let p = &mut self.players[i];
+                // Only near where they are, or have just been.
+                let here = p.latest.map_or(Vec3::ZERO, |l| l.1.pos);
+                let at: Vec<Vec3> = at.into_iter().filter(|v| v.is_finite()).take(MAX_SPRINGS).filter(|v| p.springs.contains(v) || v.distance(here) < 40.0).collect();
+                p.springs = at.clone();
+                let ev = ServerEvent::Springs { owner: p.id, at };
+                for (k, p) in self.players.iter_mut().enumerate() {
+                    if k != i {
+                        p.channel.push(ev.clone());
+                    }
+                }
             }
             ClientEvent::Finish { course, ms } => {
                 let p = &mut self.players[i];

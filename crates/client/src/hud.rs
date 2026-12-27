@@ -16,7 +16,7 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::text::{FontWeight, LineBreak};
-use shared::loadout::{BackGear, LeftGear};
+use shared::loadout::{BackGear, LeftGear, LegGear};
 use shared::movement::*;
 use shared::progress::level_of;
 use shared::protocol::{MAX_CHAT, format_ms};
@@ -410,7 +410,7 @@ pub fn setup(mut commands: Commands) {
             // Loadout: three slots with their keys and charge.
             p.spawn(Node { right: px(54), top: px(36), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(10), ..abs() }).with_children(|p| {
                 p.spawn(Node { column_gap: px(9), ..default() }).with_children(|p| {
-                    for i in 0..3 {
+                    for i in 0..4 {
                         p.spawn((
                             Item::Slot(i),
                             Node { padding: UiRect::new(px(13), px(13), px(7), px(7)), flex_direction: FlexDirection::Column, row_gap: px(5), border_radius: BorderRadius::all(px(5)), ..default() },
@@ -805,7 +805,8 @@ pub fn update(
                 if let Some(mut b) = bg {
                     let live = match i {
                         1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing) || (p.state.is_wallrun() && p.powergrip && p.loadout.left == LeftGear::Clamp),
-                        2 => p.state == MoveState::Glide || p.overdrive > 0.0,
+                        2 => matches!(p.state, MoveState::Glide | MoveState::Wingsuit) || p.overdrive > 0.0,
+                        3 => p.blink_target().is_some(),
                         _ => false,
                     };
                     b.0 = if live { Color::srgba(0.62, 0.20, 0.03, 0.92) } else { TRACK };
@@ -813,13 +814,27 @@ pub fn update(
             }
             Item::SlotName(i) => {
                 let l = &player.loadout;
+                let key = |a: Action| settings.binds.short(a);
+                // Charges as pips: full ones first.
+                let pips = |have: usize, of: usize| (0..of).map(|k| if k < have { '\u{25CF}' } else { '\u{25CB}' }).collect::<String>();
                 let name = match i {
                     0 => l.glove.name().to_string(),
-                    1 if l.left == LeftGear::None => "Gearless +20%".to_string(),
-                    1 => format!("{}  {}", settings.binds.short(Action::UseLeftArmGear), l.left.name()),
-                    _ if l.back == BackGear::None => "No back gear".to_string(),
-                    _ if p.overdrive > 0.0 => format!("{}  PULL OUT  {:.0} s", settings.binds.short(Action::UseBackGear), p.overdrive.ceil()),
-                    _ => format!("{}  {}", settings.binds.short(Action::UseBackGear), l.back.name()),
+                    1 => match l.left {
+                        LeftGear::None => "Gearless +20%".to_string(),
+                        LeftGear::Pulse => format!("{}  Pulse {}", key(Action::UseLeftArmGear), pips(p.pulse_charges(&player.tune).0 as usize, player.tune.pulse_charges as usize)),
+                        g => format!("{}  {}", key(Action::UseLeftArmGear), g.name()),
+                    },
+                    2 => match l.back {
+                        BackGear::None => "No back gear".to_string(),
+                        _ if p.overdrive > 0.0 => format!("{}  PULL OUT  {:.0} s", key(Action::UseBackGear), p.overdrive.ceil()),
+                        BackGear::Springs => format!("{}  Springs {}", key(Action::UseBackGear), pips(p.springs.len(), shared::protocol::MAX_SPRINGS)),
+                        g => format!("{}  {}", key(Action::UseBackGear), g.name()),
+                    },
+                    _ => match l.leg {
+                        LegGear::None => "No leg gear".to_string(),
+                        LegGear::Thrusters => format!("{}+{}  {}", key(Action::Crouch), key(Action::UpMovement), l.leg.name()),
+                        g => format!("{}  {}", key(Action::UseLegGear), g.name()),
+                    },
                 };
                 set(text, name);
             }
@@ -828,9 +843,18 @@ pub fn update(
                 match i {
                     0 => 1.0,
                     1 if player.loadout.left == LeftGear::None => 0.0,
+                    1 if player.loadout.left == LeftGear::Pulse => {
+                        let (n, k) = p.pulse_charges(&player.tune);
+                        (n as f32 + k) / player.tune.pulse_charges as f32
+                    }
                     1 => 1.0 - p.left_cooldown(),
-                    _ if player.loadout.back == BackGear::None => 0.0,
-                    _ => p.back_charge(&player.tune),
+                    2 if player.loadout.back == BackGear::None => 0.0,
+                    2 => p.back_charge(&player.tune),
+                    _ => match player.loadout.leg {
+                        LegGear::None => 0.0,
+                        LegGear::Thrusters => p.jet_ready() as u8 as f32,
+                        _ => 1.0 - p.leg_cooldown(),
+                    },
                 },
             ),
             Item::GearKey => set(text, format!("[{}] Gear & Gloves", settings.binds.short(Action::Loadout))),

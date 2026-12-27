@@ -5,8 +5,8 @@ use shared::bot::Bot;
 use shared::city::{City, District};
 use shared::glam::Vec3;
 use shared::interp::Track;
-use shared::loadout::{BackGear, Glove, LeftGear, Loadout, Outfit};
-use shared::movement::{MoveInput, MoveState, PlayerSim, STAND, Tuning, yaw_of};
+use shared::loadout::{Active, BackGear, Glove, LeftGear, LegGear, Loadout, Outfit};
+use shared::movement::{MoveEvent, MoveInput, MoveState, PlayerSim, STAND, Tuning, yaw_of};
 use shared::world::CollisionWorld;
 use shared::net::{NetClient, NetEvent, Status, Weather};
 use shared::protocol::{PlayerId, PlayerState};
@@ -107,7 +107,15 @@ impl Peer {
                 f(&self.sim, self.script_t, &mut input);
             }
             self.sim.step(&input, w, &c.features, &Tuning::default(), SIM_DT);
-            self.sim.events.clear();
+            // What the game does with these: a blink is a jump cut, and pads are
+            // announced when they change.
+            for e in self.sim.events.drain(..) {
+                match e {
+                    MoveEvent::Blink { .. } => self.warp = self.warp.wrapping_add(1),
+                    MoveEvent::SpringSet(_) => self.net.springs(&self.sim.springs),
+                    _ => {}
+                }
+            }
             for t in self.tracks.values_mut() {
                 t.advance(SIM_DT as f64);
             }
@@ -395,7 +403,7 @@ fn gear_and_abilities_are_seen_by_others() {
     let mut a = Peer::join(&host, "Ada", 0, Weather::default());
     let mut b = Peer::join(&host, "Bo", 0, Weather::default());
     a.level = 23;
-    a.sim.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::MagRail, back: BackGear::Glider, glove_skin: 5, left_skin: 7 };
+    a.sim.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::MagRail, back: BackGear::Glider, leg: LegGear::Impact, glove_skin: 5, left_skin: 7 };
     let worn = a.sim.loadout;
     let id = |p: &Peer| p.net.id;
     wait(5.0, "Bo to see Ada's gear", &mut [&mut a, &mut b], false, |p| {
@@ -432,5 +440,80 @@ fn gear_and_abilities_are_seen_by_others() {
     wait(4.0, "the cable", &mut [&mut a, &mut b], false, |p| {
         p[1].last[&ada].hook.is_some_and(|h| h.distance(p[1].last[&ada].pos) > 3.0)
     });
+    assert!(host.shutdown(), "server thread panicked");
+}
+
+#[test]
+fn new_gear_works_across_the_network() {
+    let host = host();
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, Weather::default());
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let ada = a.net.id;
+    let (_, w) = city();
+    // High over Wallrun Alley's first deck, with room all round.
+    let (deck, sky, east) = (Vec3::new(112.0, 66.06, -300.0), Vec3::new(118.0, 92.0, -300.0), -std::f32::consts::FRAC_PI_2);
+    let live = |p: &Peer| p.last.get(&ada).map_or(Active::default(), |s| Outfit::unpack(s.outfit).active);
+
+    // Both slots travel, together with everything else that is worn.
+    type Act = (&'static str, Loadout, Vec3, fn(&PlayerSim, f32, &mut MoveInput), fn(Active, Active, &PlayerState) -> bool);
+    let wear = |left, back, leg| Loadout { glove: Glove::Apex, left, back, leg, glove_skin: 1, left_skin: 2 };
+    let acts: [Act; 5] = [
+        ("pulse", wear(LeftGear::Pulse, BackGear::None, LegGear::None), sky, |_, t, i| i.left = (0.1..0.2).contains(&t), |now, was, _| now.pulses != was.pulses),
+        ("wingsuit", wear(LeftGear::MagRail, BackGear::Wingsuit, LegGear::Thrusters), sky, |_, t, i| i.back = (0.1..0.2).contains(&t), |now, _, s| now.gliding && s.state == MoveState::Wingsuit),
+        ("reset", wear(LeftGear::None, BackGear::Resetter, LegGear::Phase), sky, |_, t, i| i.back = (0.1..0.2).contains(&t), |now, was, _| now.resets != was.resets),
+        (
+            "jump jets",
+            wear(LeftGear::Clamp, BackGear::Overdrive, LegGear::Thrusters),
+            sky,
+            |_, t, i| {
+                i.back = (0.05..0.1).contains(&t);
+                i.crouch = t > 0.15;
+                i.jump = (0.2..0.3).contains(&t);
+            },
+            |now, was, _| now.jets != was.jets && now.overdrive,
+        ),
+        ("blink", wear(LeftGear::Grappler, BackGear::Springs, LegGear::Phase), deck, |_, t, i| i.leg = (0.1..0.3).contains(&t), |now, was, _| now.blinks != was.blinks),
+    ];
+    for (name, worn, at, keys, seen) in acts {
+        a.sim.loadout = worn;
+        a.sim.teleport(at, east);
+        a.warp += 1;
+        (a.keys, a.script_t) = (None, 0.0);
+        wait(3.0, "the new clothes", &mut [&mut a, &mut b], false, |p| p[1].last.get(&ada).is_some_and(|s| Outfit::unpack(s.outfit).loadout == worn && s.pos.distance(at) < 12.0));
+        let was = live(&b);
+        let from = a.sim.pos;
+        a.keys = Some(keys);
+        wait(3.0, name, &mut [&mut a, &mut b], false, |p| p[1].last.get(&ada).is_some_and(|s| seen(live(p[1]), was, s)));
+        if name == "blink" {
+            // There at once on the other side as well, not sliding across.
+            assert!(a.sim.pos.distance(from) > 8.0, "{}", a.sim.pos);
+            wait(2.0, "the other end", &mut [&mut a, &mut b], false, |p| {
+                p[1].last.get(&ada).is_some_and(|s| s.pos.distance(p[0].sim.pos) < 2.5)
+            });
+        }
+    }
+
+    // Pads reach whoever is there, and whoever joins later.
+    a.sim.loadout = wear(LeftGear::None, BackGear::Springs, LegGear::None);
+    a.sim.teleport(deck, east);
+    a.warp += 1;
+    a.script_t = 0.0;
+    a.keys = Some(|_, t, i| {
+        i.pitch = -0.4;
+        i.yaw = -std::f32::consts::FRAC_PI_2 + if t > 0.6 { 0.25 } else { 0.0 };
+        i.back = (0.2..0.3).contains(&t) || (0.8..0.9).contains(&t);
+    });
+    let pads = |p: &Peer| p.log.iter().rev().find_map(|e| if let NetEvent::Springs { owner, at } = e { (*owner == ada).then(|| at.clone()) } else { None }).unwrap_or_default();
+    wait(4.0, "two pads", &mut [&mut a, &mut b], false, |p| pads(p[1]).len() == 2);
+    assert_eq!(pads(&b), a.sim.springs);
+    let mut c = Peer::join(&host, "Cy", 0, Weather::default());
+    wait(4.0, "the pads that are already out", &mut [&mut a, &mut b, &mut c], false, |p| pads(p[2]).len() == 2);
+    // And they throw other people too.
+    c.sim.other_springs = pads(&c);
+    c.sim.teleport(c.sim.other_springs[0] + Vec3::Y * 3.0, 0.0);
+    c.warp += 1;
+    wait(3.0, "Cy to be thrown", &mut [&mut a, &mut b, &mut c], false, |p| p[2].sim.vel.y > 10.0);
+    assert!(!w.overlaps(STAND, a.sim.pos + Vec3::Y * 0.1));
     assert!(host.shutdown(), "server thread panicked");
 }

@@ -8,11 +8,13 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
 pub const MAX_CHAT: usize = 160;
+/// Spring pads one player can have out.
+pub const MAX_SPRINGS: usize = 3;
 
 pub type PlayerId = u16;
 
@@ -30,7 +32,7 @@ pub struct PlayerState {
     /// Grappler anchor, to draw the cable.
     pub hook: Option<Vec3>,
     /// Gear, colours, level and active effects: a packed [`crate::loadout::Outfit`].
-    pub outfit: u32,
+    pub outfit: u64,
 }
 
 /// Quantised [`PlayerState`]: 4 mm positions, about 25 bytes on the wire.
@@ -44,7 +46,7 @@ pub struct WireState {
     tier: u8,
     warp: u8,
     hook: Option<[i16; 3]>,
-    outfit: u32,
+    outfit: u64,
 }
 
 const POS_Q: f32 = 256.0;
@@ -91,6 +93,8 @@ pub enum ClientEvent {
     Chat(String),
     /// Finished a course. The server checks this against what it saw.
     Finish { course: u8, ms: u32 },
+    /// Where the player's spring pads are now, all of them.
+    Springs(Vec<Vec3>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,6 +110,7 @@ pub enum ServerEvent {
     Chat { from: PlayerId, text: String },
     Notice(String),
     Board { course: u8, top: Vec<BoardEntry> },
+    Springs { owner: PlayerId, at: Vec<Vec3> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -247,7 +252,7 @@ mod tests {
             tier: 4,
             warp: 9,
             hook: Some(Vec3::new(100.0, 210.0, -300.0)),
-            outfit: 0x07FF_FFFF,
+            outfit: 0x3F_FFFF_FFFF,
         }
     }
 
@@ -266,7 +271,7 @@ mod tests {
         let e = Entry { id: 31, time: 9_999_999, state: WireState::from(sample()) };
         let size = postcard::to_stdvec(&e).unwrap().len();
         println!("{size} bytes per player");
-        assert!(size <= 42);
+        assert!(size <= 44);
     }
 
     #[test]
