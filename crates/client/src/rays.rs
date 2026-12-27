@@ -123,6 +123,10 @@ pub struct ForRays;
 #[derive(Component)]
 pub struct NotForRays;
 
+/// Met by rays even while the eyes do not see it: one's own head and arms.
+#[derive(Component)]
+pub struct AlwaysForRays;
+
 /// Stand-in for a moving thing, which may itself be drawn with another layout.
 #[derive(Component)]
 pub struct Double(Entity);
@@ -212,7 +216,7 @@ fn convert(m: &Mesh) -> Option<(Mesh, Vec3)> {
 fn follow(
     mut commands: Commands,
     mut scene: ResMut<Scene>,
-    things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility), (Without<CityPart>, Without<NotForRays>)>,
+    things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>), (Without<CityPart>, Without<NotForRays>)>,
     mut doubles: Query<(Entity, &Double, &mut Transform, &mut GlobalTransform), Without<Mesh3d>>,
     mut has: Local<HashMap<Entity, Entity>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -224,7 +228,7 @@ fn follow(
     }
     for (e, d, mut t, mut g) in &mut doubles {
         match things.get(d.0) {
-            Ok((_, _, _, at, seen)) if seen.get() => {
+            Ok((_, _, _, at, seen, always)) if seen.get() || always => {
                 if *g != *at {
                     (*t, *g) = (at.compute_transform(), *at);
                 }
@@ -236,8 +240,8 @@ fn follow(
         }
     }
     let scene = &mut *scene;
-    for (e, mesh, mat, at, seen) in &things {
-        if !seen.get() || has.contains_key(&e) {
+    for (e, mesh, mat, at, seen, always) in &things {
+        if !(seen.get() || always) || has.contains_key(&e) {
             continue;
         }
         let Some(m) = mats.get(&mat.0) else { continue };

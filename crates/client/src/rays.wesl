@@ -117,6 +117,12 @@ fn surface(pixel: vec2<i32>) -> Surface {
     return s;
 }
 
+// Hands and gear right before the eyes are not where the runner's arms are. Rays from
+// them start past the body, or it would throw shadows on them that make no sense.
+fn beyond(s: Surface) -> f32 {
+    return select(0.0, 1.3, s.far < 0.95);
+}
+
 fn seed(pixel: vec2<i32>, salt: u32) -> u32 {
     let p = vec2<u32>(pixel);
     return (p.x * 1973u + p.y * 9277u + u32(rays.sky.w) * 26699u + salt * 7919u) | 1u;
@@ -145,7 +151,7 @@ fn sky(d: vec3<f32>, seen: bool) -> vec3<f32> {
     return textureSampleLevel(sky_light, smooth_sampler, k, 0.0).rgb * rays.sky.y * rays.sun_light.w;
 }
 
-fn sunlit(p: vec3<f32>, n: vec3<f32>, rng: ptr<function, u32>) -> f32 {
+fn sunlit(p: vec3<f32>, n: vec3<f32>, from_t: f32, rng: ptr<function, u32>) -> f32 {
     if dot(n, rays.sun.xyz) <= 0.0 {
         return 0.0;
     }
@@ -153,7 +159,7 @@ fn sunlit(p: vec3<f32>, n: vec3<f32>, rng: ptr<function, u32>) -> f32 {
     let c = 1.0 - r.x * (1.0 - rays.sun.w);
     let s = sqrt(max(1.0 - c * c, 0.0));
     let d = orthonormalize(rays.sun.xyz) * vec3<f32>(cos(r.y * PI_2) * s, sin(r.y * PI_2) * s, c);
-    let hit = trace_ray(p, d, 0.0, RAY_T_MAX, RAY_FLAG_TERMINATE_ON_FIRST_HIT);
+    let hit = trace_ray(p, d, from_t, RAY_T_MAX, RAY_FLAG_TERMINATE_ON_FIRST_HIT);
     return f32(hit.kind == RAY_QUERY_INTERSECTION_NONE);
 }
 
@@ -243,7 +249,7 @@ fn shade(m: Met, d: vec3<f32>, rng: ptr<function, u32>, history: texture_2d<f32>
     let facing = max(dot(m.normal, rays.sun.xyz), 0.0);
     var c = m.emissive + colour * around(m.position, m.normal, history, guide);
     if facing > 0.0 {
-        c += colour / PI * rays.sun_light.rgb * facing * sunlit(p, m.normal, rng);
+        c += colour / PI * rays.sun_light.rgb * facing * sunlit(p, m.normal, 0.0, rng);
     }
     // Glass seen in glass: the sky again, or the houses across.
     let gloss = 1.0 - smoothstep(0.12, 0.40, m.roughness);
@@ -296,7 +302,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3<u32>) {
         var got = vec3<f32>(0.0);
         for (var b = 0u; b < bounces; b++) {
             let d = sample_cosine_hemisphere(n, &rng);
-            let hit = trace_ray(p, d, 0.0, RAY_T_MAX, RAY_FLAG_NONE);
+            let hit = trace_ray(p, d, select(0.0, beyond(s), b == 0u), RAY_T_MAX, RAY_FLAG_NONE);
             if hit.kind == RAY_QUERY_INTERSECTION_NONE {
                 got += through * sky(d, false);
                 reach += select(0.0, 60.0, b == 0u);
@@ -315,7 +321,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3<u32>) {
             let q = m.position + m.normal * 0.01;
             got += through * m.emissive;
             if facing > 0.0 {
-                got += through * colour / PI * rays.sun_light.rgb * facing * sunlit(q, m.normal, &rng);
+                got += through * colour / PI * rays.sun_light.rgb * facing * sunlit(q, m.normal, 0.0, &rng);
             }
             through *= colour;
             p = q;
@@ -447,7 +453,7 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var rng = seed(pixel, 5u);
     let p = s.position + s.normal * (0.010 + s.far * 0.0006);
-    let sun = sunlit(p, s.normal, &rng);
+    let sun = sunlit(p, s.normal, beyond(s), &rng);
     var flashes = 0.0;
     for (var k = 0; k < 4; k++) {
         let l = rays.flash_at[k];
@@ -480,7 +486,7 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     if below < 0.02 {
         d = normalize(d + s.normal * (0.02 - below));
     }
-    let hit = trace_ray(p, d, 0.0, RAY_T_MAX, RAY_FLAG_NONE);
+    let hit = trace_ray(p, d, beyond(s), RAY_T_MAX, RAY_FLAG_NONE);
     if hit.kind == RAY_QUERY_INTERSECTION_NONE {
         textureStore(out_a, pixel, vec4<f32>(sky(d, true), 1000.0));
         return;

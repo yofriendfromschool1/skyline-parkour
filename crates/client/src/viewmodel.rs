@@ -9,6 +9,7 @@ use crate::settings::Settings;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use crate::models::{self, Form, Paint, Piece};
+use crate::rays::NotForRays;
 use crate::sculpt::chamfered;
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, skin};
 use shared::movement::*;
@@ -213,7 +214,7 @@ pub fn dress(
         let s = a.side;
         commands.entity(arm).with_children(|p| {
             let mut put = |m: &Handle<Mesh>, c: &Handle<StandardMaterial>, t: Transform| {
-                p.spawn((Dressing, Mesh3d(m.clone()), MeshMaterial3d(c.clone()), t, NotShadowCaster)).id()
+                p.spawn((Dressing, Mesh3d(m.clone()), MeshMaterial3d(c.clone()), t, NotShadowCaster, NotForRays)).id()
             };
             let at = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
 
@@ -286,9 +287,9 @@ pub fn dress(
                 };
                 // Everything of the axe but its straps goes with it.
                 if l.left == LeftGear::IceAxe && paint != Paint::Dark {
-                    p.spawn((Dressing, Moving::Strapped, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
+                    p.spawn((Dressing, Moving::Strapped, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays));
                 } else {
-                    p.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
+                    p.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays));
                 }
             }
         });
@@ -296,7 +297,7 @@ pub fn dress(
             let e = commands.spawn((Dressing, what, tf, Visibility::Hidden)).id();
             commands.entity(arm).add_child(e);
             for (m, c, t) in bits {
-                let bit = commands.spawn((Mesh3d((*m).clone()), MeshMaterial3d((*c).clone()), *t, NotShadowCaster)).id();
+                let bit = commands.spawn((Mesh3d((*m).clone()), MeshMaterial3d((*c).clone()), *t, NotShadowCaster, NotForRays)).id();
                 commands.entity(e).add_child(bit);
             }
         };
@@ -331,26 +332,26 @@ pub fn dress(
         commands.entity(arm).with_children(|p| match l.left {
             LeftGear::Grappler => {
                 p.spawn((Dressing, Moving::HookTip, Transform::from_xyz(0.0, 0.172, 0.082), Visibility::default())).with_children(|p| {
-                    p.spawn((Mesh3d(parts.cone.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.020, 0.0).with_scale(Vec3::new(0.022, 0.046, 0.022)), NotShadowCaster));
+                    p.spawn((Mesh3d(parts.cone.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.020, 0.0).with_scale(Vec3::new(0.022, 0.046, 0.022)), NotShadowCaster, NotForRays));
                     for k in 0..3 {
                         let a = k as f32 / 3.0 * TAU;
                         let t = Transform::from_xyz(a.cos() * 0.014, 0.012, a.sin() * 0.014)
                             .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(-0.7))
                             .with_scale(Vec3::new(0.006, 0.034, 0.008));
-                        p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(rail_trim.clone()), t, NotShadowCaster));
+                        p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(rail_trim.clone()), t, NotShadowCaster, NotForRays));
                     }
                 });
                 p.spawn((Dressing, Moving::Drum, Transform::from_xyz(0.0, -0.074, 0.090), Visibility::default())).with_children(|p| {
                     let across = |x: f32, w: f32, d: f32| Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(d, w, d));
-                    p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(steel.clone()), across(0.0, 0.052, 0.046), NotShadowCaster));
+                    p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(steel.clone()), across(0.0, 0.052, 0.046), NotShadowCaster, NotForRays));
                     // The rope, layer on layer.
                     for k in 0..7 {
-                        p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(tape.clone()), across(-0.0198 + k as f32 * 0.0066, 0.0060, if k % 2 == 0 { 0.064 } else { 0.061 }), NotShadowCaster));
+                        p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(tape.clone()), across(-0.0198 + k as f32 * 0.0066, 0.0060, if k % 2 == 0 { 0.064 } else { 0.061 }), NotShadowCaster, NotForRays));
                     }
                     for k in 0..6 {
                         let a = k as f32 / 6.0 * TAU;
                         let t = Transform::from_xyz(0.0, a.cos() * 0.025, a.sin() * 0.025).with_scale(Vec3::new(0.056, 0.007, 0.007));
-                        p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(dark.clone()), t, NotShadowCaster));
+                        p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(dark.clone()), t, NotShadowCaster, NotForRays));
                     }
                 });
             }
@@ -358,7 +359,7 @@ pub fn dress(
                 for (x, rest) in [(-0.036, 0.0), (0.0, 0.06), (0.036, 0.0)] {
                     p.spawn((Dressing, Moving::Jaw(rest), Transform::from_xyz(x, 0.108, 0.046), Visibility::default())).with_children(|p| {
                         let mut bit = |m: &Handle<StandardMaterial>, y: f32, z: f32, r: f32, sc: Vec3| {
-                            p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_x(r)).with_scale(sc), NotShadowCaster));
+                            p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_x(r)).with_scale(sc), NotShadowCaster, NotForRays));
                         };
                         bit(&rail_base, 0.055, 0.004, 0.0, Vec3::new(0.022, 0.110, 0.022));
                         bit(&rail_trim, 0.055, 0.017, 0.0, Vec3::new(0.012, 0.100, 0.005));

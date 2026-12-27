@@ -1,6 +1,7 @@
 //! Articulated runner figure, posed procedurally from movement state. Used for
 //! other players, ghosts and the local player's own shadow.
 
+use crate::rays::AlwaysForRays;
 use crate::sculpt::{band, chamfered, joined, loft, loft_forward, mirrored, plate, sweep};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -453,7 +454,7 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
             }
             // Its shadow is the separate shadow rig.
             Skin::Own(_) => {
-                e.insert(NotShadowCaster);
+                e.insert((NotShadowCaster, AlwaysForRays));
             }
             Skin::Solid(_) => {}
         }
@@ -1112,6 +1113,8 @@ struct Fitter<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     joints: [Entity; JOINTS],
     parts: Vec<Entity>,
+    /// The local player's: rays meet all of it, also what is hidden from their eyes.
+    own: bool,
 }
 
 impl RigMeshes {
@@ -1133,6 +1136,9 @@ impl Fitter<'_, '_, '_> {
     }
     fn set(&mut self, j: Joint, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, tf: Transform) {
         let e = self.commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), tf)).id();
+        if self.own {
+            self.commands.entity(e).insert(AlwaysForRays);
+        }
         self.commands.entity(self.joints[j as usize]).add_child(e);
         self.parts.push(e);
     }
@@ -1157,12 +1163,12 @@ impl Fitter<'_, '_, '_> {
 /// Attach gloves, arm gear, back gear and leg gear to rigs whose outfit changed.
 pub fn attire(
     mut commands: Commands,
-    mut q: Query<(Entity, &Rig, &Dress, Option<&mut Worn>), Changed<Dress>>,
+    mut q: Query<(Entity, &Rig, &Dress, Option<&mut Worn>, Has<crate::viewmodel::OwnBody>), Changed<Dress>>,
     m: Res<RigMeshes>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let shapes = &*m;
-    for (root, rig, dress, worn) in &mut q {
+    for (root, rig, dress, worn, own) in &mut q {
         if let Some(w) = worn {
             for e in w.parts.iter().chain(w.sometimes.iter().map(|s| &s.0)) {
                 commands.entity(*e).despawn();
@@ -1200,7 +1206,7 @@ pub fn attire(
         let canvas = mats.add(StandardMaterial { base_color: c(ls.base).mix(&Color::WHITE, 0.08), perceptual_roughness: 0.75, double_sided: true, cull_mode: None, ..default() });
         commands.entity(root).insert(Shimmer { lit: glove_glow.clone(), wash: glove.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light * 1.4, washed: look.wash });
         let mut worn = Worn::default();
-        let mut fit = Fitter { commands: &mut commands, joints: rig.joints, parts: Vec::new() };
+        let mut fit = Fitter { commands: &mut commands, joints: rig.joints, parts: Vec::new(), own };
         for (j, side) in [(Joint::ForeL, -1.0), (Joint::ForeR, 1.0)] {
             // The palm and thumb are taped or gloved; bare fingers show on tape.
             let palm = match l.glove {

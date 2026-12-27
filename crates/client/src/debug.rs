@@ -201,8 +201,10 @@ pub fn overlay(
     );
     *worst = 0.0;
     for (i, (name, _, get)) in FIELDS.iter().enumerate() {
-        let v = *get(&mut player.tune);
-        s += &format!("{} {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " });
+        // A slider: half way is what the game ships with.
+        let (v, usual) = (*get(&mut player.tune), *get(&mut Tuning::default()));
+        let at = ((v / usual.max(1e-3)) * 6.0).round().clamp(0.0, 12.0) as usize;
+        s += &format!("{} [{}|{}] {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " }, "=".repeat(at), "-".repeat(12 - at));
     }
     s += &format!(
         "[ ] pick    - = change    0 reset\n\nF6 Starter   F7 Downtown   F8 Industrial   F9 Spire\nF11 watch the runner   F10 telemetry   {} respawn   {} restart trial",
