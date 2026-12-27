@@ -10,8 +10,8 @@ use crate::settings::{Latency, Settings, Sync};
 use bevy::prelude::*;
 use bevy::render::pipelined_rendering::RenderExtractApp;
 use bevy::render::render_resource::PollType;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use bevy::render::view::{ExtractedWindow, SurfaceData};
+use bevy::render::renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::render::view::{ExtractedWindow, SurfaceData, prepare_windows};
 use bevy::render::{Extract, ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use bevy::window::{Monitor, PresentMode, PrimaryWindow};
 use std::num::NonZero;
@@ -40,8 +40,11 @@ struct Shared {
     /// the card, in nanoseconds.
     draw: AtomicU64,
     paint: AtomicU64,
-    /// Seconds from reading input to the picture being finished, newest last.
-    delays: Mutex<Vec<f32>>,
+    /// How long the frame being drawn stood waiting for an image to draw into.
+    stuck: AtomicU64,
+    /// Seconds from reading input to the picture being finished, newest last; and what
+    /// the render thread and the card spent on each.
+    delays: Mutex<Vec<[f32; 3]>>,
 }
 
 impl Shared {
@@ -49,10 +52,11 @@ impl Shared {
         self.epoch.elapsed().as_nanos() as u64
     }
 
-    /// Frame `n`, handed over at `handed`, is on its way to the card.
+    /// Frame `n`, handed over at `handed`, is on its way to the card. Time it was stuck
+    /// behind others is a queue, not work: a frame that comes later has less of it.
     fn mark_sent(&self, n: u64, handed: u64, now: u64) {
         self.sent_at[n as usize % RING].store(now, Relaxed);
-        self.draw.store(now.saturating_sub(handed), Relaxed);
+        self.draw.store(now.saturating_sub(handed).saturating_sub(self.stuck.swap(0, Relaxed)), Relaxed);
         self.sent.store(n, Relaxed);
     }
 
@@ -91,7 +95,7 @@ impl Costs {
     }
 }
 
-/// Keeps the time between frames, on the main thread./// Keeps the time between frames, on the main thread.
+/// Keeps the time between frames, on the main thread.
 #[derive(Resource)]
 pub struct Pace {
     shared: Arc<Shared>,
@@ -142,6 +146,7 @@ impl Default for Pace {
             done_at: default(),
             draw: AtomicU64::new(0),
             paint: AtomicU64::new(0),
+            stuck: AtomicU64::new(0),
             delays: Mutex::default(),
         };
         Self { shared: Arc::new(shared), began: Instant::now(), frame: 0, costs: Costs::default(), due: None, hold: 0.0, shown: Readout::default() }
@@ -150,7 +155,7 @@ impl Default for Pace {
 
 impl Pace {
     /// Delays measured since the last call, in seconds.
-    pub fn take(&mut self) -> Vec<f32> {
+    pub fn take(&mut self) -> Vec<[f32; 3]> {
         std::mem::take(&mut *self.shared.delays.lock().unwrap())
     }
 
@@ -175,13 +180,18 @@ impl Pace {
         s.epoch + Duration::from_nanos(at.max(here) as u64)
     }
 
+    /// Whether the card still has more than the newest frame before it.
+    fn crowded(&self) -> bool {
+        let done = self.shared.done.load(Relaxed);
+        done > 0 && (2..RING as u64 / 2).contains(&self.frame.saturating_sub(done))
+    }
+
     /// After a frame has been handed over: when the next one may read its input.
     fn next(&mut self, simulated: Instant, now: Instant, mode: Latency, cap: u32) -> Instant {
         let mut at = now;
         if mode == Latency::Pacing {
             at = at.max(self.ideal(simulated, now)).min(now + Duration::from_millis(30));
         }
-        self.hold += ((at - now).as_secs_f32() * 1000.0 - self.hold) * 0.05;
         if cap == 0 {
             self.due = None;
             return at;
@@ -223,7 +233,14 @@ impl Plugin for PacePlugin {
                 let (cap, mode) = main.get_resource::<Settings>().map_or((0, Latency::Off), |s| (s.graphics.fps_cap, s.graphics.low_latency));
                 let bench = main.get_resource::<Args>().is_some_and(|a| a.bench.is_some() && a.cap.is_none());
                 let Some(mut pace) = main.get_resource_mut::<Pace>() else { return };
-                let at = pace.next(simulated, Instant::now(), mode, if bench { 0 } else { cap });
+                let over = Instant::now();
+                let at = pace.next(simulated, over, mode, if bench { 0 } else { cap });
+                // One in flight means one: only the frame just handed over may still be
+                // on its way when the next one reads its input.
+                while mode == Latency::On && pace.crowded() && over.elapsed() < Duration::from_millis(30) {
+                    std::thread::sleep(Duration::from_micros(60));
+                }
+                pace.hold += (over.elapsed().max(at - over).as_secs_f32() * 1000.0 - pace.hold) * 0.05;
                 wait_until(at);
             });
         }
@@ -232,7 +249,11 @@ impl Plugin for PacePlugin {
                 .insert_resource(link)
                 .insert_resource(Began { at: Instant::now(), frame: 0, handed: 0 })
                 .add_systems(ExtractSchedule, (note, requeue))
-                .add_systems(Render, sent.in_set(RenderSystems::Cleanup));
+                .insert_resource(Stuck(Instant::now()))
+                .add_systems(Render, (ask.before(prepare_windows), got.after(prepare_windows)).in_set(RenderSystems::PrepareViews))
+                // Between handing the work to the card and asking for it to be shown, which
+                // may block until older pictures are out.
+                .add_systems(RenderGraph, sent.in_set(RenderGraphSystems::Finish));
         }
     }
 
@@ -254,6 +275,18 @@ impl Plugin for PacePlugin {
             }
         });
     }
+}
+
+/// Since when the renderer has been asking for an image to draw into.
+#[derive(Resource)]
+struct Stuck(Instant);
+
+fn ask(mut s: ResMut<Stuck>) {
+    s.0 = Instant::now();
+}
+
+fn got(s: Res<Stuck>, link: Res<Link>) {
+    link.0.stuck.store(s.0.elapsed().as_nanos() as u64, Relaxed);
 }
 
 /// The event loop has just delivered everything the hands did so far.
@@ -289,7 +322,8 @@ fn sent(link: Res<Link>, began: Res<Began>, queue: Res<RenderQueue>) {
         shared.mark_done(n, shared.now());
         let mut d = shared.delays.lock().unwrap();
         if d.len() < 4096 {
-            d.push(at.elapsed().as_secs_f32());
+            let secs = |a: &AtomicU64| a.load(Relaxed) as f32 * 1e-9;
+            d.push([at.elapsed().as_secs_f32(), secs(&shared.draw), secs(&shared.paint)]);
         }
     });
 }
@@ -297,7 +331,7 @@ fn sent(link: Res<Link>, began: Res<Began>, queue: Res<RenderQueue>) {
 /// Numbers for the telemetry panel, and what the window should be doing.
 fn readout(mut pace: ResMut<Pace>, settings: Res<Settings>, args: Res<Args>, time: Res<Time<Real>>, monitors: Query<&Monitor>, mut since: Local<f32>) {
     let shown = settings.gameplay.telemetry;
-    pace.shared.measure.store(shown || args.bench.is_some() || settings.graphics.low_latency == Latency::Pacing, Relaxed);
+    pace.shared.measure.store(shown || args.bench.is_some() || settings.graphics.low_latency != Latency::Off, Relaxed);
     *since += time.delta_secs();
     if !shown && args.bench.is_none() {
         pace.take();
@@ -308,7 +342,7 @@ fn readout(mut pace: ResMut<Pace>, settings: Res<Settings>, args: Res<Args>, tim
     *since = 0.0;
     let d = pace.take();
     if !d.is_empty() {
-        let finished = d.iter().sum::<f32>() / d.len() as f32 * 1000.0;
+        let finished = d.iter().map(|d| d[0]).sum::<f32>() / d.len() as f32 * 1000.0;
         pace.shown = Readout { finished, on_screen: finished + refresh_wait(settings.graphics.sync, &monitors), hold: pace.hold };
     }
 }
@@ -418,6 +452,31 @@ mod tests {
         s.mark_sent(3, 8_000, 9_000);
         s.mark_done(3, 12_000);
         assert_eq!(s.paint.load(Relaxed), 3_000);
+    }
+
+    #[test]
+    fn one_in_flight_means_one() {
+        let mut p = Pace::default();
+        p.frame = 5;
+        // Nothing heard yet, or nothing for long: no waiting for it.
+        assert!(!p.crowded());
+        for (done, wait) in [(5, false), (4, false), (3, true), (2, true)] {
+            p.shared.done.store(done, Relaxed);
+            assert_eq!(p.crowded(), wait, "{done} of 5 done");
+        }
+        p.frame = 40;
+        assert!(!p.crowded());
+    }
+
+    #[test]
+    fn being_stuck_is_not_work() {
+        let p = Pace::default();
+        p.shared.stuck.store(3_000, Relaxed);
+        p.shared.mark_sent(1, 1_000, 6_000);
+        assert_eq!(p.shared.draw.load(Relaxed), 2_000);
+        // Only that frame was.
+        p.shared.mark_sent(2, 7_000, 9_000);
+        assert_eq!(p.shared.draw.load(Relaxed), 2_000);
     }
 
     #[test]

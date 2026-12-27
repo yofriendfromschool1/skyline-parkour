@@ -26,7 +26,7 @@ pub struct Quality {
     pub shadow_range: f32,
     /// Small props are drawn up to this distance.
     pub detail: f32,
-    pub ssao: Option<u8>,
+    pub ssao: bool,
     pub taa: bool,
     /// Reflections marched through the picture itself: steps. They need the deferred
     /// renderer, and it comes with them.
@@ -49,7 +49,7 @@ impl Quality {
                 cascades: 2,
                 shadow_range: 130.0,
                 detail: 190.0,
-                ssao: None,
+                ssao: false,
                 taa: false,
                 ssr: None,
                 atmosphere: false,
@@ -64,7 +64,7 @@ impl Quality {
                 cascades: 3,
                 shadow_range: 240.0,
                 detail: 290.0,
-                ssao: None,
+                ssao: false,
                 taa: false,
                 ssr: None,
                 atmosphere: true,
@@ -79,7 +79,7 @@ impl Quality {
                 cascades: 4,
                 shadow_range: 420.0,
                 detail: 370.0,
-                ssao: Some(1),
+                ssao: true,
                 taa: true,
                 ssr: Some(28),
                 atmosphere: true,
@@ -96,11 +96,13 @@ impl Quality {
                 cascades: 4,
                 shadow_range: 420.0,
                 detail: 460.0,
-                ssao: Some(2),
+                // More steps for any of these three cost a tenth of the frame rate and
+                // change the picture by less than two runs of it differ.
+                ssao: true,
                 taa: true,
-                ssr: Some(56),
+                ssr: Some(36),
                 atmosphere: true,
-                shafts: Some(14),
+                shafts: Some(10),
                 traffic: 420,
                 fans: true,
             },
@@ -132,7 +134,7 @@ pub fn apply(
     let mut q = Quality::of(wanted(&settings, &args));
     if traced {
         // Rays find reflections and the shade in corners by themselves.
-        (q.taa, q.ssr, q.ssao) = (true, None, None);
+        (q.taa, q.ssr, q.ssao) = (true, None, false);
     }
     if *quality == q && fresh.is_empty() && *was == traced {
         return;
@@ -168,7 +170,7 @@ pub fn apply(
         let mut c = commands.entity(e);
         c.remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings)>();
         // Both screen-space passes need single-sample buffers.
-        c.insert(if q.taa || q.ssao.is_some() || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
+        c.insert(if q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if q.taa {
             // What blending frames softens, sharpening brings back.
             c.insert((TemporalAntiAliasing::default(), ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false }));
@@ -191,9 +193,9 @@ pub fn apply(
                 edge_fadeout: 0.0..0.06,
             });
         }
-        if let Some(level) = q.ssao {
+        if q.ssao {
             c.insert(ScreenSpaceAmbientOcclusion {
-                quality_level: if level >= 2 { Ssao::High } else { Ssao::Medium },
+                quality_level: Ssao::Medium,
                 radius: 1.6,
                 constant_object_thickness: 0.35,
             });
@@ -202,6 +204,12 @@ pub fn apply(
             c.insert(AtmosphereSettings {
                 // The city is a kilometre wide: spend the haze volume there.
                 aerial_view_lut_max_distance: 4000.0,
+                // Worked out anew each frame, for a sky without sharp edges.
+                transmittance_lut_size: UVec2::new(128, 64),
+                transmittance_lut_samples: 24,
+                multiscattering_lut_dirs: 32,
+                multiscattering_lut_samples: 12,
+                sky_view_lut_size: UVec2::new(256, 128),
                 ..default()
             });
         }

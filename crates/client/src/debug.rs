@@ -358,19 +358,37 @@ pub fn automate(
             );
             println!("ms per frame, mean/worst: {}", laps.report());
             // What the graphics card spent on each part of the picture.
+            // Only the last second, as milliseconds in each of its frames: work done once
+            // while loading is not a cost of every frame, and some passes run several
+            // times in one. A full history reaches less far back.
+            let per_frame = |d: &bevy::diagnostic::Diagnostic| {
+                let recent: Vec<_> = d.measurements().filter(|m| m.time.elapsed().as_secs_f64() < 1.0).collect();
+                let full = d.history_len() >= d.get_max_history_length();
+                let span = recent.first().filter(|_| full).map_or(1.0, |m| m.time.elapsed().as_secs_f64().max(1e-3));
+                recent.iter().map(|m| m.value).sum::<f64>() * mean as f64 / span
+            };
             let mut parts: Vec<(String, f64)> = diag
                 .iter()
                 .filter(|d| d.path().as_str().ends_with("elapsed_gpu"))
-                .filter_map(|d| Some((d.path().as_str().trim_start_matches("render/").trim_end_matches("/elapsed_gpu").to_string(), d.average()?)))
+                .map(|d| (d.path().as_str().trim_start_matches("render/").trim_end_matches("/elapsed_gpu").to_string(), per_frame(d)))
                 .filter(|p| p.1 > 0.04)
                 .collect();
             parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-            println!("gpu ms: {}", parts.iter().map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join("   "));
+            println!("gpu ms: {:.1} together: {}", parts.iter().map(|p| p.1).sum::<f64>(), parts.iter().map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join("   "));
             let hold = pace.as_ref().map_or(0.0, |p| p.hold_ms());
-            if let Some(mut d) = pace.map(|mut p| p.take()).filter(|d| !d.is_empty()) {
-                d.sort_by(f32::total_cmp);
-                let at = |q: f32| d[((d.len() - 1) as f32 * q) as usize] * 1000.0;
-                println!("input to finished picture: mean {:.1} ms, median {:.1}, 99% {:.1}, from {} frames, held {hold:.1} ms before it", d.iter().sum::<f32>() / d.len() as f32 * 1000.0, at(0.5), at(0.99), d.len());
+            if let Some(d) = pace.map(|mut p| p.take()).filter(|d| !d.is_empty()) {
+                let sorted = |i: usize| {
+                    let mut v: Vec<f32> = d.iter().map(|d| d[i] * 1000.0).collect();
+                    v.sort_by(f32::total_cmp);
+                    v
+                };
+                let at = |v: &[f32], q: f32| v[((v.len() - 1) as f32 * q) as usize];
+                // The card's own time for a whole picture: also right while a limit or the
+                // desktop holds the frame rate down.
+                let (draw, paint) = (sorted(1), sorted(2));
+                println!("per picture: card median {:.2} ms, 99% {:.2}; render thread median {:.2} ms, 99% {:.2}", at(&paint, 0.5), at(&paint, 0.99), at(&draw, 0.5), at(&draw, 0.99));
+                let v = sorted(0);
+                println!("input to finished picture: mean {:.1} ms, median {:.1}, 99% {:.1}, from {} frames, held {hold:.1} ms before it", v.iter().sum::<f32>() / v.len() as f32, at(&v, 0.5), at(&v, 0.99), v.len());
             }
             exit.write(AppExit::Success);
         }

@@ -489,8 +489,8 @@ pub fn build(
                 }),
                 Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
                     Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
-                    Latency::On => "One frame in flight. Pairs with Ultra Low Latency in the NVIDIA App",
-                    Latency::Pacing => "One in flight, and any wait comes before the mouse is read. Pairs with Ultra Low Latency in the NVIDIA App",
+                    Latency::On => "One frame in flight: the mouse is read once the card has only the newest frame left",
+                    Latency::Pacing => "The mouse is read just in time for the card to come free. The quickest, for a few FPS less",
                 }),
                 Some(Act::Adjust(Knob::Sync)) => Some(match settings.graphics.sync {
                     Sync::Immediate => "Shown at once, with tearing. The quickest",

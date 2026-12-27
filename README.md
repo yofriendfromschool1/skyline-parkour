@@ -29,6 +29,8 @@ That opens the main menu. To skip it:
 | `--name Nova` | Your name |
 | `--windowed 1600x900` | Window instead of fullscreen |
 | `--quality high` | `low`, `medium`, `high` or `ultra`, for this run only |
+| `--lighting traced` | `standard`, `traced` or `pathtraced`, for this run only |
+| `--latency pacing` | `off`, `on` or `pacing`, for this run only |
 | `--bot 2` | Watch the built-in runner do course 1-4 |
 | `--seed 7` | A different city (solo and host) |
 | `--lag 100` | Add 100 ms each way, to try a bad connection |
@@ -66,7 +68,7 @@ cargo run --release -p server --example ping -- <address>
 ```
 
 Everyone gets the host's city automatically, and everyone needs the same version
-of the game. The server keeps leaderboards in `skyline-leaderboard.tsv`.
+of the game (network protocol 8). The server keeps leaderboards in `skyline-leaderboard.tsv`.
 
 ## Controls
 
@@ -77,7 +79,7 @@ this table. You always sprint; there is no key for it.
 | Key | Action |
 |---|---|
 | `W A S D`, mouse | Run and look |
-| `Space` | Up: jump, wallclimb, wallrun, vault |
+| `Space` | Up: jump, vault, pull up on a ledge, wallclimb, wallrun |
 | `Shift` | Down: slide at speed, dropdown beside a roof edge, coil in the air, roll just before landing |
 | `Ctrl` or `C` | Crouch and crawl; after Charge in the air, downshift |
 | Middle mouse button | Charge: then `Space` for a high jump, a long jump at an edge or a static long jump off a wall behind you; then `Ctrl` in the air for a downshift |
@@ -96,7 +98,7 @@ this table. You always sprint; there is no key for it.
 | `T` | Chat |
 | `F1` | Tools: FPS, ping, position, live tuning, teleports |
 | `F2` | Day, Sunset, Neon Night |
-| `=` or numpad `+` | Debug telemetry: speed, arms, boosts, state, fall risk |
+| `=` or numpad `+` | Debug telemetry: speed, arms, boosts, state, fall risk, frame time, latency |
 | `Esc` | Menu |
 
 Settings from an older version are carried over: keys you had changed stay put, the
@@ -111,15 +113,15 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **High jump** | Charge then `Space` | 2.5 m up, against 1.5 m |
 | **Long jump** | The same within a step or two of an edge | 15 m/s forward at once, even from standing |
 | **Coil** | `Shift` in the air, once per jump | Lifts your feet 0.6 m over an edge |
-| **Monkey vault** | Run or press `Space` into anything waist high | Over it with a small nudge |
-| **Monkey hop** | The same with `Space` held | Off the top at 9.6 m/s: 3.4 m up from a metre-high rail |
-| **Speed vault** | `G` first, then the same | Stays low, adds 2.4 m/s, and turns all your momentum to where you look |
+| **Monkey vault** | Tap `Space` at anything waist high | Both hands on it and over: feet 1.95 m up, a little faster than before |
+| **Monkey hop** | The same with `Space` held | Thrown off the top at 10 m/s: feet 3.75 m up from a metre-high rail |
+| **Speed vault** | `G` first, then `Space` | One hand on it, no height at all, 4.2 m/s faster, and your momentum follows where you look |
 | **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
 | **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with the Runner Glove, 11 m with the best |
 | **Double WCB** | Turn back to the wall, `Space`, and do it again | 10 m up one flat wall, 21 m with the best gloves |
 | **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
-| **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 18 m up a bare wall, 28 m with the best gloves |
+| **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 16 m up a bare wall with bare hands, 29 m with the best gloves |
 | **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. Your speed comes along and fades slowly |
 | **Double wallrun** | Turn round on the wall, or kick off and turn: `Space` again | Back along the same wall with the other arm |
 | **Wall kick** | `Space` more than 0.45 s into a wallrun | Launches you where you look |
@@ -134,11 +136,20 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 two climb boosts. Only ground or a springboard gives them back; another wall does
 not. The Mastery Glove has a third boost, the Cyber Arm a second run on each side. The ticks beside the crosshair turn red when an arm is spent.
 
-**Vaults** come in two kinds, shown at the bottom right. *Monkey* is for height, *Speed*
-for pace: for a moment after a speed vault your momentum follows the camera, so look
-where you want to go and press `Shift` to slide or `Space` to jump. `G` switches. Under
-*Settings, Gameplay*, *Vault control: Auto* picks by how you press instead: hold `Space`
-for Monkey, tap it at speed for Speed.
+**Nothing vaults by itself.** Run into a rail and you stop at it, as at a wall. Press
+`Space` when you get there, or up to 0.15 s early, and you go over. The vault sign at the
+bottom right lights up while a press would do it.
+
+**Vaults** come in two kinds. *Monkey* is for height, *Speed* for pace: for a moment after
+a speed vault your momentum follows the camera, so look where you want to go and press
+`Shift` to slide or `Space` to jump. `G` switches. Under *Settings, Gameplay*, *Vault
+control: By press* picks by how you press instead: hold `Space` for Monkey, tap it at speed
+for Speed. Ledges at chest height and above also want `Space`.
+
+**In the air** you steer with the keys and the mouse. `W A S D` turn you 90 degrees within
+0.21 s at a run and 0.41 s at 22 m/s without costing speed, `S` stops you, and speed you
+brought along stays. A key to the side with the mouse turning the same way carries you
+round a corner.
 
 **Boost timing** is counted from the moment you grab the wall and shown as
 `WCB 64ms`. Up to 140 ms is crisp (green), up to 220 ms still good (amber). After
@@ -175,8 +186,8 @@ itself only gives a push: what makes a dash fast is what you feed into it.
 | **Grapple dash** | Hook, then `Space` at once | 22.8 m/s |
 | **Double wallrun dash** | Quickturn on the wall, dash with the other arm | 1 m/s more than the first |
 
-Any of them into a **speed vault** (`G`) and a **slide** (`Shift`) keeps all of that and
-adds 2 to 4 m/s, whichever way you turn. The faster you already are, the less each step
+Any of them into a **speed vault** (`G`, then `Space`) and a **slide** (`Shift`) keeps all
+of that and adds 5 to 7 m/s, whichever way you turn. The faster you already are, the less each step
 adds.
 
 **Falling.** Up to about 4.5 m is free. Past that you need a roll, or you
@@ -194,9 +205,10 @@ Gliding does not end a combo. When it ends, it is banked as XP.
 
 ## Gear
 
-Press `Tab`, or choose *Gear & Gloves* in the pause menu. Click anything to wear it;
-your hands change below the panel as you do. *Sandbox: Unlock All Gear* across the top
-opens everything for trying out and does not touch your real progress. Everything but
+Press `Tab`, or choose *Gear & Gloves* in the pause menu. Click anything to wear it: your
+runner stands beside the panel, in the real city and light, and turns to show the arm, back
+or leg you are choosing for. Type to search names, texts and numbers, or pick one slot with
+the buttons beside it. *Sandbox: Unlock All Gear* opens everything for trying out and does not touch your real progress. Everything but
 gloves has to come off for time trials, and the server checks.
 
 | Right arm | Level | WCP | WRP | Flow | |
@@ -294,20 +306,42 @@ you.
 
 ## Graphics
 
-Four presets under *Settings, Graphics*, changed live.
+Everything under *Settings, Graphics* changes live. Four presets:
 
 | | Low | Medium | High | Ultra |
 |---|---|---|---|---|
 | Surface textures | 512 | 1024 | 2048 | 2048 |
 | Sky | painted | simulated | simulated | simulated |
 | Shadows | 2 cascades, 1K | 3, 2K | 4, 2K | 4, 2K |
-| Ambient occlusion, TAA | | | yes | yes, finer |
-| Volumetric street haze | | | | yes |
-| Mirrored sky and skyline in glass, puddles | yes | yes | yes | yes |
+| Ambient occlusion, TAA | | | yes | yes |
+| Screen space reflections | | | 28 steps | 36 steps |
+| Light shafts and street haze | | | | yes |
+| Sky and skyline mirrored in glass and puddles | yes | yes | yes | yes |
 | Cars | 60 | 160 | 280 | 420 |
 
-Frame rates for each are in [LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md), next to
-what every piece of gear is tested for.
+**Lighting mode**, with any preset:
+
+| | What it does |
+|---|---|
+| *Standard* | Shadow maps and a panorama of the city; on High and Ultra ambient occlusion and screen space reflections as well |
+| *Ray Traced GI* | Hardware rays through the real geometry for sunlight, one bounce of light and reflections, so mirrors also show what is behind you. Needs a card with ray queries under Vulkan; without one the game stays on Standard and the menu says so |
+| *Path Traced* | Twice the rays and three bounces. Experimental: for looking around more than for racing |
+
+**Low latency mode** shortens the way from the mouse to the picture:
+
+| | What it does |
+|---|---|
+| *Off* | The engine queues frames as usual |
+| *On* | One frame in flight: mouse and keys are read once the card has only the newest frame left to do |
+| *On + Input Pacing* | Works out when the card will come free and reads mouse and keys just in time for it. The quickest, for about 4% fewer frames |
+
+This is the game's own code, not NVIDIA Reflex, and there is no DLSS. The telemetry (`=`)
+shows frame time and the measured time from input to screen, so you can see what each
+setting does. *Display sync* is Off, Fast (Mailbox) or VSync.
+
+Frame rates and latency for all of these are in [POLISH_RT_REPORT.md](POLISH_RT_REPORT.md);
+what every piece of gear is tested for is in
+[LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md).
 
 ## Files it writes
 
