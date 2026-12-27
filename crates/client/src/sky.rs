@@ -182,6 +182,13 @@ pub struct Skies {
 }
 
 impl Skies {
+    /// Skies without a picture, for tests that only count things.
+    #[cfg(test)]
+    pub fn blank() -> Self {
+        let none = || vec![Handle::default(); 3];
+        Self { images: none(), backdrops: none(), lights: none(), open: none(), current: 0 }
+    }
+
     /// What rays need to know about the time of day: the numbers, the sky as seen, and
     /// the sky as a light.
     pub fn for_rays(&self) -> Option<(RaysUniform, Handle<Image>, Handle<Image>)> {

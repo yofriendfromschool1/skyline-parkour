@@ -32,6 +32,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --after <seconds>       When to take the screenshot
   --quality <low|medium|high|ultra>
   --bench <seconds>       Measure frame rate, print it and quit
+  --soak <n>              Switch graphics modes n times, check that no memory stays behind
   --lighting <standard|traced|pathtraced>
   --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
                           For --bench and --shot, in place of the settings
@@ -70,6 +71,8 @@ pub struct Args {
     pub quality: Option<Preset>,
     pub after: f32,
     pub bench: Option<f32>,
+    /// Live graphics switches to make while watching the card's memory.
+    pub soak: Option<usize>,
     pub lighting: Option<Lighting>,
     pub latency: Option<Latency>,
     pub sync: Option<Sync>,
@@ -141,6 +144,7 @@ pub fn parse() -> Args {
             }
             "--cap" => a.cap = Some(num(&flag, &value())),
             "--after" => a.after = num(&flag, &value()),
+            "--soak" => a.soak = Some(num(&flag, &value())),
             "--bench" => a.bench = Some(num(&flag, &value())),
             "--help" | "-h" => {
                 println!("{HELP}");
@@ -165,7 +169,7 @@ impl Args {
     /// Screenshots, benchmarks and bot runs: leave the player's mouse, settings
     /// and saves alone.
     pub fn automated(&self) -> bool {
-        self.shot.is_some() || self.bench.is_some() || !self.gear.is_empty()
+        self.shot.is_some() || self.bench.is_some() || self.soak.is_some() || !self.gear.is_empty()
     }
 }
 

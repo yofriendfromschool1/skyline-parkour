@@ -1,0 +1,150 @@
+//! `--soak <n>`: switch every graphics mode live, over and over, and watch what stays
+//! behind on the graphics card. Coming back to the same mode has to come back to the
+//! same amount of memory.
+
+use crate::args::Args;
+use crate::session::Screen;
+use crate::settings::{Latency, Lighting, Preset, Settings, Sync};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use bevy::render::renderer::RenderDevice;
+
+/// The round every lap makes. It starts and ends with the heaviest.
+const ROUND: [(Preset, Lighting); 8] = [
+    (Preset::Ultra, Lighting::PathTraced),
+    (Preset::Ultra, Lighting::Standard),
+    (Preset::Low, Lighting::Standard),
+    (Preset::High, Lighting::Traced),
+    (Preset::Medium, Lighting::Standard),
+    (Preset::Medium, Lighting::PathTraced),
+    (Preset::High, Lighting::Standard),
+    (Preset::Ultra, Lighting::Traced),
+];
+/// Seconds in each.
+const STAY: f32 = 0.9;
+
+/// How much may come on top once everything has been seen: megabytes on the card, and
+/// pictures (sizes of text that come up for the first time).
+const SPARE_MB: f32 = 12.0;
+const SPARE_IMAGES: usize = 6;
+
+#[derive(Default)]
+pub struct Soak {
+    clock: f32,
+    step: usize,
+    laps: Vec<Lap>,
+}
+
+struct Lap {
+    mb: f32,
+    reserved: f32,
+    assets: [usize; 3],
+    names: HashMap<String, (usize, u64)>,
+}
+
+/// Names without the numbers in them, so that the many of a kind count as one.
+fn kind(name: &str) -> String {
+    let mut s: String = name.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect();
+    while s.contains("##") {
+        s = s.replace("##", "#");
+    }
+    if s.contains("AssetId") { "mesh structure".into() } else { s }
+}
+
+pub fn run(
+    args: Res<Args>,
+    screen: Res<State<Screen>>,
+    time: Res<Time<Real>>,
+    mut settings: ResMut<Settings>,
+    device: Option<Res<RenderDevice>>,
+    (images, meshes, mats): (Res<Assets<Image>>, Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>),
+    mut s: Local<Soak>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(times) = args.soak else { return };
+    if *screen.get() != Screen::Playing {
+        return;
+    }
+    s.clock += time.delta_secs().min(0.1);
+    let first = 5.0;
+    if s.clock < first + s.step as f32 * STAY {
+        return;
+    }
+    // At the end of its stay, a mode has what it needs and has let go of the last one's.
+    if s.step > 0 && (s.step - 1).is_multiple_of(ROUND.len()) {
+        let mut lap = Lap { mb: 0.0, reserved: 0.0, assets: [images.len(), meshes.len(), mats.len()], names: default() };
+        if let Some(r) = device.as_ref().and_then(|d| d.wgpu_device().generate_allocator_report()) {
+            (lap.mb, lap.reserved) = (r.total_allocated_bytes as f32 / 1048576.0, r.total_reserved_bytes as f32 / 1048576.0);
+            for a in &r.allocations {
+                let e = lap.names.entry(kind(&a.name)).or_default();
+                *e = (e.0 + 1, e.1 + a.size);
+            }
+        }
+        println!("soak: after {} switches {:.0} MB in use, {:.0} MB reserved; {} images, {} meshes, {} materials", s.step - 1, lap.mb, lap.reserved, lap.assets[0], lap.assets[1], lap.assets[2]);
+        if let Some(old) = s.laps.last() {
+            let mut grown: Vec<_> = lap.names.iter().map(|(n, v)| (n, v.0 as i64 - old.names.get(n).map_or(0, |o| o.0 as i64), v.1 as i64 - old.names.get(n).map_or(0, |o| o.1 as i64))).filter(|g| g.1 != 0 || g.2.abs() > 100_000).collect();
+            grown.sort_by_key(|g| -g.2);
+            for (n, count, bytes) in grown.iter().take(14) {
+                println!("    {count:+} {:+.1} MB  {n}", *bytes as f32 / 1048576.0);
+            }
+        }
+        s.laps.push(lap);
+    }
+    if s.step > times {
+        // The first two laps fill caches that are meant to stay.
+        let (a, b) = (&s.laps[s.laps.len().min(3) - 1], s.laps.last().unwrap());
+        let ok = s.laps.len() < 4 || (b.mb - a.mb < SPARE_MB && b.assets[0] <= a.assets[0] + SPARE_IMAGES && b.assets[1..] == a.assets[1..]);
+        println!("soak: {} {:+.1} MB, assets {:?} then {:?}", if ok { "PASSED" } else { "FAILED" }, b.mb - a.mb, a.assets, b.assets);
+        exit.write(if ok { AppExit::Success } else { AppExit::error() });
+        return;
+    }
+    let g = &mut settings.graphics;
+    let k = s.step % ROUND.len();
+    match args.ui.as_deref() {
+        Some("sync") => (g.preset, g.lighting, g.sync) = (Preset::Low, Lighting::Standard, Sync::ALL[k % 3]),
+        Some("latency") => (g.preset, g.lighting, g.low_latency) = (Preset::Low, Lighting::Standard, Latency::ALL[k % 3]),
+        Some("all") => (g.sync, g.low_latency, g.lighting, g.preset) = (Sync::ALL[k / 3 % 3], Latency::ALL[k % 3], Lighting::ALL[k / 2 % 3], Preset::ALL[k / 5 % 4]),
+        _ => (g.preset, g.lighting) = ROUND[k],
+    }
+    s.step += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Phase;
+    use crate::city_view::{self, CityMaterials, FacadeMaterial};
+    use crate::graphics::{self, Quality};
+    use crate::harness::Game;
+    use crate::rays::{self, Able, ForRays};
+    use crate::sky::{self, Skies};
+
+    /// The same switching without a graphics card, so that every test run does it.
+    #[test]
+    fn switching_modes_forty_times_leaves_nothing_behind() {
+        let mut g = Game::playing();
+        g.app.init_asset::<FacadeMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>();
+        g.app.insert_resource(Able(true)).insert_resource(Skies::blank()).insert_resource(Quality::of(Preset::Low));
+        g.app.add_systems(Update, (graphics::apply, city_view::make_materials, sky::apply, rays::switch, rays::furnish, rays::follow).chain().in_set(Phase::World));
+        let count = |g: &mut Game| {
+            let pieces = g.app.world_mut().query_filtered::<(), With<ForRays>>().iter(g.app.world()).count();
+            let w = g.app.world();
+            ([w.resource::<Assets<Image>>().len(), w.resource::<Assets<Mesh>>().len(), w.resource::<Assets<StandardMaterial>>().len(), w.resource::<Assets<FacadeMaterial>>().len()], pieces)
+        };
+        let mut seen: Vec<([usize; 4], usize)> = vec![];
+        for k in 0..40 {
+            let (preset, lighting) = ROUND[k % ROUND.len()];
+            let mut s = g.app.world_mut().resource_mut::<Settings>();
+            (s.graphics.preset, s.graphics.lighting) = (preset, lighting);
+            g.frames(6);
+            let now = count(&mut g);
+            assert_eq!(now.1 > 500, lighting != Lighting::Standard, "{} pieces of the city for rays in {lighting:?}", now.1);
+            assert_eq!(g.app.world().resource::<Quality>().preset, preset);
+            // Every round is the same as the one before, not a little more.
+            if k >= 2 * ROUND.len() {
+                assert_eq!(now, seen[k - ROUND.len()], "after {k} switches, {preset:?} {lighting:?}");
+            }
+            seen.push(now);
+        }
+    }
+}

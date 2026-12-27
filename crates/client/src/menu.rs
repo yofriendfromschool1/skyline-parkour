@@ -132,6 +132,14 @@ impl Menu {
 #[derive(Component)]
 pub struct MenuRoot;
 
+/// The name on row `0`, lit while it is chosen.
+#[derive(Component)]
+pub struct Name(usize);
+
+/// The line under the rows: what the choice means, or what just happened.
+#[derive(Component)]
+pub struct Note;
+
 /// Clickable parts of row `0`.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub struct Hit(usize, Part);
@@ -348,9 +356,7 @@ pub fn build(
     city: Res<CityRes>,
     trials: Res<Trials>,
     skies: Res<Skies>,
-    able: Option<Res<crate::rays::Able>>,
 ) {
-    let able = able.is_some_and(|a| a.0);
     let want = rows(menu.page, &settings, &session, &city, &trials, skies.current);
     if want == menu.rows && !menu.dirty {
         return;
@@ -378,8 +384,6 @@ pub fn build(
     // Long pages get tighter rows so everything fits at any resolution.
     let dense = menu.rows.len() > 12;
     let (row_h, size, big) = if dense { (37.0, 21.0, 62.0) } else { (56.0, 31.0, 104.0) };
-    let problem = session.problem.clone().filter(|_| menu.page == Page::Main);
-    let connecting = session.net.is_some() && menu.page == Page::Main;
     let glass = Color::srgba(1.0, 1.0, 1.0, 0.11);
     commands
         .spawn((
@@ -414,12 +418,11 @@ pub fn build(
                         border: UiRect::left(px(5)),
                         ..default()
                     },
-                    BorderColor::all(if on { ORANGE } else { Color::NONE }),
-                    BackgroundColor(if on { Color::srgba(1.0, 1.0, 1.0, 0.08) } else { Color::NONE }),
+                    BorderColor::all(Color::NONE),
+                    BackgroundColor(Color::NONE),
                 ))
                 .with_children(|p| {
-                    let c = if on { Color::WHITE } else { Color::srgba(0.90, 0.94, 1.0, 0.88) };
-                    p.spawn((Text::new(&row.label), text(size, 600, c), Pickable::IGNORE));
+                    p.spawn((Name(i), Text::new(&row.label), text(size, 600, QUIET), Pickable::IGNORE));
                     let button = |w: f32| Node {
                         width: px(w),
                         height: px(row_h - 8.0),
@@ -469,48 +472,84 @@ pub fn build(
                 });
             }
             p.spawn(Node { height: px(if dense { 12 } else { 22 }), ..default() });
-            // What the choice under the cursor means, where a name is not enough.
-            let about = match menu.rows.get(menu.selected).map(|r| r.act) {
-                Some(Act::Adjust(Knob::Downshift)) => Some(match settings.gameplay.downshift_mode {
-                    DownshiftMode::Legacy => "Straight down, speed untouched. Coil first for a downslam on the spot",
-                    DownshiftMode::New => "Down with a burst toward your keys or view. Faster still off cables",
-                }),
-                Some(Act::Adjust(Knob::Boots)) => Some("Off: anyone can downshift. On: only with Impact Boots, like later versions"),
-                Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
-                    VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on). Both take a press of jump",
-                    VaultControl::Auto => "At an obstacle: hold jump for Monkey, tap it at speed for Speed",
-                }),
-                Some(Act::Adjust(Knob::BodyFade | Knob::ArmsFade)) => Some("0% is solid, 100% is gone. Others always see all of you"),
-                Some(Act::Adjust(Knob::Lighting)) => Some(match settings.graphics.lighting {
-                    Lighting::Standard => "Shadow maps, a panorama of the city, and on High and Ultra reflections found on screen",
-                    _ if !able => "This graphics card cannot trace rays: the standard lighting is used",
-                    Lighting::Traced => "Hardware rays for sunlight, reflections and one bounce of light, cleaned of noise",
-                    Lighting::PathTraced => "Twice the rays, three bounces deep. For looking around more than for racing",
-                }),
-                Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
-                    Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
-                    Latency::On => "One frame in flight: the mouse is read once the card has only the newest frame left",
-                    Latency::Pacing => "The mouse is read just in time for the card to come free. The quickest, for a few FPS less",
-                }),
-                Some(Act::Adjust(Knob::Sync)) => Some(match settings.graphics.sync {
-                    Sync::Immediate => "Shown at once, with tearing. The quickest",
-                    Sync::Mailbox => "The newest frame at each refresh: no tearing, a little later",
-                    Sync::Fifo => "Every frame waits its turn: no tearing, the latest",
-                }),
-                Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
-                Some(Act::Adjust(Knob::OwnBody)) => Some("Your own chest and legs when you look down"),
-                Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
-                _ => None,
-            };
-            let (note, color) = match (problem, connecting, &menu.note) {
-                (Some(e), ..) => (e, Color::srgb(1.0, 0.5, 0.4)),
-                (None, true, _) => (format!("Connecting to {}...", session.label), CYAN),
-                (_, _, Some(n)) => (n.clone(), ORANGE),
-                _ if about.is_some() => (about.unwrap_or_default().into(), CYAN),
-                _ => ("Arrow keys and Enter, or the mouse. Escape goes back".into(), Color::srgba(0.85, 0.92, 1.0, 0.5)),
-            };
-            p.spawn((Text::new(note), text(20.0, 500, color), Pickable::IGNORE));
+            // Always as high as its longest text: a page that grew and shrank with it would
+            // slide away under the pointer.
+            p.spawn((Node { width: px(750), height: px(58), align_items: AlignItems::Start, ..default() }, Pickable::IGNORE)).with_child((Note, Text::default(), text(20.0, 500, CYAN), Pickable::IGNORE));
         });
+}
+
+const QUIET: Color = Color::srgba(0.90, 0.94, 1.0, 0.88);
+
+/// Show which row is chosen, and what it means. The page itself stays as it is.
+pub fn mark(
+    menu: Res<Menu>,
+    settings: Res<Settings>,
+    session: Res<Session>,
+    able: Option<Res<crate::rays::Able>>,
+    mut rows: Query<(&Hit, &mut BorderColor, &mut BackgroundColor)>,
+    mut names: Query<(&Name, &mut TextColor), Without<Note>>,
+    mut note: Query<(&mut Text, &mut TextColor), With<Note>>,
+) {
+    for (h, mut edge, mut back) in &mut rows {
+        if h.1 == Part::Row {
+            let on = h.0 == menu.selected;
+            edge.set_if_neq(BorderColor::all(if on { ORANGE } else { Color::NONE }));
+            back.set_if_neq(BackgroundColor(if on { Color::srgba(1.0, 1.0, 1.0, 0.08) } else { Color::NONE }));
+        }
+    }
+    for (n, mut c) in &mut names {
+        c.set_if_neq(TextColor(if n.0 == menu.selected { Color::WHITE } else { QUIET }));
+    }
+    for (mut t, mut c) in &mut note {
+        let (line, color) = words(&menu, &settings, &session, able.as_ref().is_some_and(|a| a.0));
+        t.set_if_neq(Text(line));
+        c.set_if_neq(TextColor(color));
+    }
+}
+
+/// What the choice under the cursor means, where a name is not enough.
+fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool) -> (String, Color) {
+    let problem = session.problem.clone().filter(|_| menu.page == Page::Main);
+    let connecting = session.net.is_some() && menu.page == Page::Main;
+    let about = match menu.rows.get(menu.selected).map(|r| r.act) {
+        Some(Act::Adjust(Knob::Downshift)) => Some(match settings.gameplay.downshift_mode {
+            DownshiftMode::Legacy => "Straight down, speed untouched. Coil first for a downslam on the spot",
+            DownshiftMode::New => "Down with a burst toward your keys or view. Faster still off cables",
+        }),
+        Some(Act::Adjust(Knob::Boots)) => Some("Off: anyone can downshift. On: only with Impact Boots, like later versions"),
+        Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
+            VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on). Both take a press of jump",
+            VaultControl::Auto => "At an obstacle: hold jump for Monkey, tap it at speed for Speed",
+        }),
+        Some(Act::Adjust(Knob::BodyFade | Knob::ArmsFade)) => Some("0% is solid, 100% is gone. Others always see all of you"),
+        Some(Act::Adjust(Knob::Lighting)) => Some(match settings.graphics.lighting {
+            Lighting::Standard => "Shadow maps, a panorama of the city, and on High and Ultra reflections found on screen",
+            _ if !able => "This graphics card cannot trace rays: the standard lighting is used",
+            Lighting::Traced => "Hardware rays for sunlight, reflections and one bounce of light, cleaned of noise",
+            Lighting::PathTraced => "Twice the rays, three bounces deep. For looking around more than for racing",
+        }),
+        Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
+            Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
+            Latency::On => "One frame in flight: the mouse is read once the card has only the newest frame left",
+            Latency::Pacing => "The mouse is read just in time for the card to come free. The quickest, for a few FPS less",
+        }),
+        Some(Act::Adjust(Knob::Sync)) => Some(match settings.graphics.sync {
+            Sync::Immediate => "Shown at once, with tearing. The quickest",
+            Sync::Mailbox => "The newest frame at each refresh: no tearing, a little later",
+            Sync::Fifo => "Every frame waits its turn: no tearing, the latest",
+        }),
+        Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
+        Some(Act::Adjust(Knob::OwnBody)) => Some("Your own chest and legs when you look down"),
+        Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
+        _ => None,
+    };
+    match (problem, connecting, &menu.note) {
+        (Some(e), ..) => (e, Color::srgb(1.0, 0.5, 0.4)),
+        (None, true, _) => (format!("Connecting to {}...", session.label), CYAN),
+        (_, _, Some(n)) => (n.clone(), ORANGE),
+        _ if about.is_some() => (about.unwrap_or_default().into(), CYAN),
+        _ => ("Arrow keys and Enter, or the mouse. Escape goes back".into(), Color::srgba(0.85, 0.92, 1.0, 0.5)),
+    }
 }
 
 pub fn input(
@@ -528,7 +567,14 @@ pub fn input(
     (screen, mut next, mut exit): (Res<State<Screen>>, ResMut<NextState<Screen>>, MessageWriter<AppExit>),
     mut chat: ResMut<ChatBox>,
     mut was_open: Local<bool>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut pointer: Local<(Option<Vec2>, u8)>,
 ) {
+    // A pointer at rest leaves the choice to the arrow keys. What it is over is known a
+    // frame or two after it moves.
+    let at = windows.single().ok().and_then(|w| w.cursor_position());
+    *pointer = if at != pointer.0 { (at, 3) } else { (at, pointer.1.saturating_sub(1)) };
+    let moving = pointer.1 > 0;
     let playing = *screen.get() == Screen::Playing;
     if menu.page == Page::Closed {
         clicks.clear();
@@ -579,11 +625,10 @@ pub fn input(
         if !over.0 {
             continue;
         }
-        if menu.selected != h.0 && !menu.editing {
-            menu.selected = h.0;
-            menu.dirty = true;
-        }
         let (left, right) = (mouse.just_pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Right));
+        if (moving || left || right) && !menu.editing {
+            menu.selected = h.0;
+        }
         match h.1 {
             Part::Row if left => {
                 menu.editing = false;
@@ -632,8 +677,14 @@ pub fn input(
             continue;
         }
         match k.key_code {
-            KeyCode::ArrowDown => menu.selected = (menu.selected + 1) % count,
-            KeyCode::ArrowUp => menu.selected = (menu.selected + count - 1) % count,
+            KeyCode::ArrowDown => {
+                menu.selected = (menu.selected + 1) % count;
+                continue;
+            }
+            KeyCode::ArrowUp => {
+                menu.selected = (menu.selected + count - 1) % count;
+                continue;
+            }
             KeyCode::ArrowLeft => nudge = Some((menu.selected, -1.0)),
             KeyCode::ArrowRight => nudge = Some((menu.selected, 1.0)),
             KeyCode::Enter | KeyCode::NumpadEnter if !k.repeat => act = current,
@@ -949,5 +1000,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Down over a page one pixel at a time, resting on each: whatever the pointer does,
+    /// the choice moves at most once from one row to the next and never back.
+    fn sweep(page: Page, size: UVec2) {
+        let mut g = Game::sized(size);
+        g.tap(KeyCode::Escape);
+        g.app.world_mut().resource_mut::<Menu>().open(page);
+        g.frames(4);
+        let mut q = g.app.world_mut().query::<(Entity, &Hit)>();
+        let rows: Vec<Entity> = q.iter(g.app.world()).filter(|(_, h)| h.1 == Part::Row).map(|r| r.0).collect();
+        let places: Vec<Rect> = rows.iter().filter_map(|e| g.place(*e)).collect();
+        assert_eq!(places.len(), g.app.world().resource::<Menu>().rows.len());
+        let (top, bottom) = (places.iter().map(|r| r.min.y).fold(f32::MAX, f32::min), places.iter().map(|r| r.max.y).fold(0.0, f32::max));
+        let x = places[0].min.x + 60.0;
+        let mut seen: Vec<usize> = vec![];
+        for y in top as i32 + 2..bottom as i32 - 2 {
+            g.point_at(Vec2::new(x, y as f32));
+            for _ in 0..4 {
+                let now = g.app.world().resource::<Menu>().at();
+                if seen.last() != Some(&now) {
+                    seen.push(now);
+                }
+                g.frames(1);
+            }
+        }
+        assert_eq!(seen, (0..places.len()).collect::<Vec<_>>(), "{page:?} at {size}: the choice jumps about");
+    }
+
+    #[test]
+    fn hovering_never_flickers_between_graphics_rows() {
+        sweep(Page::Graphics, UVec2::new(1600, 900));
+    }
+
+    #[test]
+    fn hovering_never_flickers_on_other_pages() {
+        sweep(Page::Gameplay, UVec2::new(1280, 720));
+        sweep(Page::Settings, UVec2::new(2560, 1440));
+    }
+
+    /// Bevy forgets a system font that no text has used for two frames, and gives it a new
+    /// identity when it comes back. Every size of text then got a new atlas of a megabyte
+    /// and the old ones stayed for good, until the card was full.
+    #[test]
+    fn hours_of_menus_and_talk_need_no_more_memory() {
+        let mut g = Game::playing();
+        let count = |g: &Game| (g.app.world().resource::<Assets<Image>>().len(), g.app.world().resource::<Assets<Mesh>>().len(), g.app.world().resource::<Assets<StandardMaterial>>().len());
+        let mut after = vec![];
+        for round in 0..36 {
+            g.tap(KeyCode::Escape);
+            for page in [Page::Settings, Page::Graphics, Page::Gameplay, Page::Visuals, Page::Loadout, Page::Keybinds, Page::Courses] {
+                g.app.world_mut().resource_mut::<Menu>().open(page);
+                // Long enough without new text for a font to be forgotten.
+                g.frames(9);
+            }
+            g.app.world_mut().resource_mut::<Menu>().open(Page::Closed);
+            g.press(KeyCode::KeyW);
+            g.frames(12);
+            g.release(KeyCode::KeyW);
+            g.frames(12);
+            if round >= 3 {
+                after.push(count(&g));
+            }
+        }
+        assert!(after.iter().all(|a| a.0 <= after[0].0 + 2 && a.1 <= after[0].1 && a.2 <= after[0].2), "images, meshes and materials after each round: {after:?}");
     }
 }

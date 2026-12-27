@@ -8,6 +8,7 @@ mod binds;
 mod city_view;
 mod collision;
 mod debug;
+mod fonts;
 mod fx;
 mod graphics;
 #[cfg(test)]
@@ -29,6 +30,7 @@ mod session;
 mod settings;
 mod sky;
 mod skybox;
+mod soak;
 mod stash;
 mod textures;
 mod toys;
@@ -41,6 +43,8 @@ use avian3d::prelude::*;
 use bevy::camera::visibility::RenderLayers;
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
+use bevy::render::RenderPlugin;
+use bevy::render::settings::{MemoryHints, WgpuSettings};
 use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
 use city_view::{CityMaterials, CityRes};
 use session::{Screen, Session};
@@ -86,7 +90,7 @@ fn main() {
 
     let mut app = App::new();
     app
-        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
         .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
@@ -135,10 +139,17 @@ fn main() {
                     .in_set(Phase::Show),
             ),
         );
+    app.add_systems(Update, soak::run.in_set(Phase::End));
     if measured {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     app.run();
+}
+
+/// Memory on the card is taken in pieces no larger than needed. The usual quarter of a
+/// gigabyte at a time leaves a lot reserved and empty once modes have been switched.
+fn card() -> WgpuSettings {
+    WgpuSettings { memory_hints: MemoryHints::Manual { suballocated_device_memory_block_size: 32 << 20..96 << 20 }, ..default() }
 }
 
 /// Everything between the player's hands and the game: menus, who owns the mouse,
@@ -163,11 +174,12 @@ fn interface(app: &mut App) {
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
         .add_systems(OnEnter(Screen::Playing), menu::enter_game)
         .add_systems(FixedUpdate, player::simulate.run_if(in_state(Screen::Playing)))
+        .add_systems(Last, fonts::hold)
         .add_systems(
             Update,
             (
-                (hud::scale, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, (hud::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), menu::build, loadout_ui::build).in_set(Phase::Show),
+                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::visibility, (hud::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build).in_set(Phase::Show),
                 (hud::shades, player::clear_events).in_set(Phase::End),
             ),
         );

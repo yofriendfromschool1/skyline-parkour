@@ -113,6 +113,8 @@ pub struct Scene {
     /// Meshes of moving things, converted; nothing where that cannot be done.
     meshes: HashMap<AssetId<Mesh>, Option<(Handle<Mesh>, Vec3)>>,
     tinted: HashMap<(AssetId<StandardMaterial>, AssetId<Mesh>), Handle<StandardMaterial>>,
+    /// How many of those there may be before the next look for ones nobody needs.
+    kept: usize,
 }
 
 /// A piece of the city that only rays see.
@@ -132,7 +134,7 @@ pub struct AlwaysForRays;
 pub struct Double(Entity);
 
 /// Bring the city into the scene when rays are wanted, and clear it out after.
-fn furnish(
+pub(crate) fn furnish(
     mut commands: Commands,
     mut scene: ResMut<Scene>,
     camera: Query<(), (With<MainCamera>, With<Traced>)>,
@@ -213,7 +215,7 @@ fn convert(m: &Mesh) -> Option<(Mesh, Vec3)> {
 
 /// Give everything that moves a double for rays, and keep it in step.
 #[allow(clippy::type_complexity)]
-fn follow(
+pub(crate) fn follow(
     mut commands: Commands,
     mut scene: ResMut<Scene>,
     things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>), (Without<CityPart>, Without<NotForRays>)>,
@@ -225,6 +227,12 @@ fn follow(
     if scene.city.is_empty() {
         has.clear();
         return;
+    }
+    // What was made for a mesh or a paint that is gone goes too.
+    if scene.meshes.len() + scene.tinted.len() > scene.kept {
+        scene.meshes.retain(|id, _| meshes.contains(*id));
+        scene.tinted.retain(|(mat, mesh), _| mats.contains(*mat) && meshes.contains(*mesh));
+        scene.kept = scene.meshes.len() + scene.tinted.len() + 64;
     }
     for (e, d, mut t, mut g) in &mut doubles {
         match things.get(d.0) {
