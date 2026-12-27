@@ -106,6 +106,8 @@ impl PlayerSim {
 
     pub(super) fn step_gear(&mut self, input: &MoveInput, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
         let left_press = input.left && !self.left_was;
+        let right_press = input.right && !self.right_was;
+        self.right_was = input.right;
         let back_press = input.back && !self.back_was;
         self.left_was = input.left;
         self.back_was = input.back;
@@ -118,6 +120,10 @@ impl PlayerSim {
         }
         self.step_kit(input, world, tune, dt);
         self.step_hip(input, world, tune, dt);
+        // The hook on the right arm has a key of its own and leaves the other arm's alone.
+        if right_press && self.perks.anchor {
+            self.right_arm(world, features, tune);
+        }
         // What is close at hand comes first: a rope to let go of, a pole to set, an
         // anchor spot, a cable. Only then the tool on the arm.
         if left_press && !self.interact(world, features, tune) {
@@ -206,20 +212,21 @@ impl PlayerSim {
         // more of it goes there. Whatever ran along the wall keeps running.
         let up = (self.pitch / 50f32.to_radians()).clamp(0.0, 1.0);
         let push = tune.mag_out + (tune.mag_out_up - tune.mag_out) * up;
+        // Looking away from it a little further, but never across the street: near enough
+        // to turn round and have the wall again.
         let level = if away > 0.5 {
-            facing * (push + speed * 0.4)
+            facing * (push + speed * 0.15)
         } else if away > -0.75 {
             (facing - n * away).normalize_or_zero() * speed.max(8.0) + n * push
         } else {
             n * push
         };
-        let (mut level, mut vy) = (level, tune.mag_vy + (tune.mag_vy_up - tune.mag_vy) * up);
+        let mut vy = tune.mag_vy + (tune.mag_vy_up - tune.mag_vy) * up;
         let trick = if self.ago(T::Wcb) < 0.8 {
             vy += 4.0;
             Trick::MagBoost
         } else if self.ago(T::Slj) < 0.8 {
-            level += level.normalize_or_zero() * 5.0;
-            vy += 0.8;
+            vy += 1.6;
             Trick::MagJump
         } else {
             Trick::MagBounce
@@ -499,22 +506,25 @@ impl PlayerSim {
         let to = hook.anchor - (self.pos + Vec3::Y * 1.2);
         let dist = to.length().max(0.01);
         let line = to / dist;
+        // Up right at the yank is the dash, or under something the high jump. Later it
+        // only lets go, with nothing on top.
         let jump = self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.02;
-        // Something overhead throws upward; anything else, right at the yank, ahead.
-        if jump && (line.y > 0.8 || (line.y > 0.5 && self.state_t > tune.hook_window)) {
+        let timed = jump && self.state_t < tune.hook_window;
+        if timed && line.y > 0.8 {
             self.vel = flat(self.vel) * 0.7 + Vec3::Y * (self.vel.y.max(0.0) * 0.25 + tune.hook_high);
             self.unhook(Trick::GrappleHigh);
             return;
         }
-        if jump && self.state_t < tune.hook_window {
+        if timed {
             let ahead = flat(line).normalize_or(look_flat(self.yaw));
             self.vel = ahead * self.kicked(tune, self.mag_from.0.max(8.5), tune.hook_dash) + Vec3::Y * (line.y * 7.0).clamp(2.6, 6.5);
             self.unhook(Trick::GrappleDash);
             return;
         }
-        // Straight along the line, whatever the body was doing.
-        let pull = line * if crawl { tune.hook_crawl } else { tune.hook_speed.max(self.mag_from.0 + 3.0) };
-        self.vel += (pull - self.vel) * (1.0 - (-20.0 * dt).exp());
+        // Straight along the line, whatever the body was doing. The winch leans into it:
+        // it takes up what speed there is and hauls, it does not teleport.
+        let pull = line * if crawl { tune.hook_crawl } else { tune.hook_speed.max(self.mag_from.0.min(tune.speed_limit) * 0.9) };
+        self.vel += (pull - self.vel) * (1.0 - (-tune.hook_pull * dt).exp());
         let before = self.pos;
         self.slide_move(world, dt);
         let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(if crawl { 3.0 } else { 8.0 }) * dt * 0.3;
@@ -529,7 +539,9 @@ impl PlayerSim {
         if jump || (dist < 2.6 && !crawl) || (blocked && !crawl) || self.state_t > time || (!input.left && self.state_t > 0.12) {
             self.hook = None;
             self.wait_left(0.7);
-            self.vel.y += if jump { 5.0 } else { 1.5 };
+            let most = self.mag_from.0.max(tune.hook_speed);
+            let level = flat(self.vel).clamp_length_max(most);
+            self.vel = level + Vec3::Y * (self.vel.y + if jump { 0.0 } else { 1.5 }).min(most);
             self.events.push(MoveEvent::HookReleased);
             self.leave_ground();
             // Down held as it lets go: legs up, and the pace carried through.

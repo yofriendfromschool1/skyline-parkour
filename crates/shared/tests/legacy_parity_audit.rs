@@ -19,6 +19,7 @@ const DEADLY: f32 = 29.0 * 29.0 / 46.0;
 
 type Key = fn(&mut MoveInput) -> &mut bool;
 const ARM: Key = |i| &mut i.left;
+const HOOK: Key = |i| &mut i.right;
 const BACK: Key = |i| &mut i.back;
 const RIGHT_LEG: Key = |i| &mut i.leg;
 const LEFT_LEG: Key = |i| &mut i.hip;
@@ -455,13 +456,14 @@ fn the_arm_key_never_does_the_wrong_thing() {
     assert!(l.did(Trick::Grapple) && l.p.zip.is_none() || l.p.state == MoveState::Zipline, "{:?}", l.p.state);
     assert!(l.p.grapple_air_ammo <= before);
     // A pole is waiting: the key sets the far end, whatever is on the arm.
-    let mut l = Lab::new(&[runway(120.0), slab([-3.0, 0.0, -9.0], [3.0, 8.0, -8.5])], Vec3::new(8.0, 0.05, 4.0));
+    let mut l = Lab::new(&[runway(120.0), slab([5.0, 0.0, -30.0], [12.0, 8.0, -9.0])], Vec3::new(8.0, 0.05, 4.0));
     l.p.loadout = Loadout { left: LeftGear::Grappler, back: BackGear::ZipPack, ..Default::default() };
     l.input.pitch = -0.5;
     l.run(0.2);
     tap(&mut l, BACK);
     assert!(l.p.line_start.is_some());
-    l.input.pitch = -0.1;
+    l.p.pos = Vec3::new(8.0, 0.05, -7.0);
+    l.input.pitch = 0.2;
     l.run(0.05);
     tap(&mut l, ARM);
     assert!(l.p.lines.len() == 1 && !l.did(Trick::Grapple), "{:?}", l.log);
@@ -482,7 +484,7 @@ fn the_arm_key_never_does_the_wrong_thing() {
     let mut l = air(Loadout { glove: Glove::AnchorHook, left: LeftGear::Pulse, ..Default::default() }, &[], Vec3::ZERO, Vec3::NEG_Z * 9.0);
     l.features = Features::default().with_anchors(vec![Vec3::new(0.0, UP + 6.0, -7.0)]);
     l.input.pitch = 0.5;
-    tap(&mut l, ARM);
+    tap(&mut l, HOOK);
     assert_eq!(l.p.state, MoveState::Tether);
     l.run(0.2);
     tap(&mut l, ARM);

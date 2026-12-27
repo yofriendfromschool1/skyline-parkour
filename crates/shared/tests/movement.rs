@@ -109,7 +109,7 @@ fn coyote_time_and_jump_buffer() {
 }
 
 #[test]
-fn long_jump_carries_speed_into_the_next_run() {
+fn a_long_jump_lands_fast_and_legs_bring_it_back_down() {
     let mut l = Lab::new(&two_roofs(), Vec3::new(0.0, 0.05, 5.0));
     l.forward().until(4.0, |p| p.pos.z < -13.2);
     l.input.charge = true;
@@ -118,8 +118,9 @@ fn long_jump_carries_speed_into_the_next_run() {
     l.input.charge = false;
     l.input.jump = false;
     l.until(2.0, |p| p.grounded);
-    l.run(0.3);
-    assert!(l.p.speed() > 12.5, "momentum lost on landing: {}", l.p.speed());
+    assert!(l.p.speed() > 14.5, "momentum lost on landing: {}", l.p.speed());
+    l.run(0.5);
+    assert!((10.6..11.4).contains(&l.p.speed()), "still coasting: {}", l.p.speed());
 }
 
 #[test]
@@ -256,7 +257,7 @@ fn wall_kick_launches_off_and_keeps_speed() {
     let before = l.p.speed();
     l.tap_jump();
     assert!(l.did(Trick::WallKick));
-    assert!(l.p.vel.x < -5.0, "no push away: {}", l.p.vel);
+    assert!((-2.4..-1.5).contains(&l.p.vel.x), "looking along the wall it goes along the wall: {}", l.p.vel);
     assert!(l.p.vel.y > 6.5);
     assert!(l.p.speed() >= before);
 }
@@ -268,7 +269,7 @@ fn wallrun_corridor_chains_between_walls() {
         slab([-2.5, -2.0, 0.0], [2.5, 0.0, 14.0]),
         slab([2.5, -60.0, -60.0], [8.0, 30.0, 0.0]),
         slab([-8.0, -60.0, -60.0], [-2.5, 30.0, 0.0]),
-        slab([-2.5, -4.0, -60.0], [2.5, -2.0, -36.0]),
+        slab([-2.5, -4.0, -60.0], [2.5, -2.0, -31.0]),
         slab([-20.0, -4.0, -140.0], [20.0, -2.0, -60.0]),
     ];
     let mut l = Lab::new(&course, Vec3::new(1.0, 0.05, 12.0));
@@ -278,14 +279,16 @@ fn wallrun_corridor_chains_between_walls() {
     let mut kicks = 0;
     for _ in 0..(8.0 / SIM_DT) as usize {
         if l.p.state.is_wallrun() && l.p.state_t > 0.9 && l.p.pos.z > -34.0 {
-            l.tap_jump();
-            // Over to the other wall: that is where to look.
-            l.input.yaw = -l.input.yaw;
+            // Over to the other wall: that is where to look, until the hands are on it.
+            l.kick(if l.p.state == MoveState::WallrunR { 0.5 } else { -0.5 });
             l.input.jump = true;
             kicks += 1;
         }
         l.tick();
-        if l.p.pos.z < -37.0 && l.p.grounded {
+        if l.p.state.is_wallrun() && l.p.state_t < 0.1 {
+            l.input.yaw = 0.0;
+        }
+        if l.p.pos.z < -31.0 && l.p.grounded {
             break;
         }
     }
@@ -570,7 +573,7 @@ fn a_wallrun_dash_needs_the_window_and_nothing_else() {
         assert!(l.did(Trick::WallrunDash) && !l.did(Trick::WallKick));
         assert!((2.5..=4.0).contains(&(after - before)), "{before} -> {after}");
         assert!(l.p.vel.y < 4.5, "a dash is flat, not a jump");
-        assert!(l.p.vel.x < -3.0, "must leave the wall");
+        assert!(l.p.vel.x < if away > 0.0 { -5.0 } else { -1.5 }, "must leave the wall");
     }
     // Too late: an ordinary kick, up and off.
     let (l, before, after) = dash_after(0.95, 0.45, |_| ());
@@ -754,7 +757,7 @@ fn dash_chains_are_never_clamped() {
     let mut at_vaults = vec![];
     let mut last = MoveState::Idle;
     while l.p.pos.z > -150.0 {
-        l.input.down = l.p.state == MoveState::Vault || (l.p.state == MoveState::Slide && l.p.state_t < 0.3);
+        l.input.down = matches!(l.p.state, MoveState::Vault | MoveState::Slide | MoveState::Air);
         l.tick();
         peak = peak.max(l.p.speed());
         if l.p.state == MoveState::Vault && last != MoveState::Vault {

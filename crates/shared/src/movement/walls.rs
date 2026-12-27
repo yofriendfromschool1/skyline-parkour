@@ -99,6 +99,8 @@ pub enum Denied {
 const AWAY: f32 = -0.5;
 /// How far the hands stretch back to a wall just boosted off.
 const REGRAB: f32 = 1.7;
+/// Rising faster than this, Up held since the take-off does not catch a wall yet.
+const RISING: f32 = 3.0;
 /// How long a wall jump waits for the view to finish turning.
 const TURN_GRACE: f32 = 0.08;
 
@@ -198,7 +200,9 @@ impl PlayerSim {
 
     pub(super) fn try_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let facing = look_flat(self.yaw);
-        if input.down || input.crouch || !self.climb_ready || !self.onward() {
+        // Legs tucked on the way in do not keep the hands off, if Up is pressed for it.
+        let tucked = !self.grounded && self.ago(T::JumpPress) < 0.2;
+        if (input.down && !tucked) || input.crouch || !self.climb_ready || !self.onward() {
             return false;
         }
         if !self.hands_hold() {
@@ -218,6 +222,9 @@ impl PlayerSim {
         // The face must continue above head height, otherwise it is a ledge.
         let gap = ((self.pos - hit.point).dot(wall.normal) - self.cap.radius).max(0.0);
         if world.cast_ray(self.pos + Vec3::Y * 2.0, -wall.normal, self.cap.radius + gap + 0.8).is_none() {
+            return false;
+        }
+        if !self.unfold(world) {
             return false;
         }
         let first = self.ago(T::Climbed) > 4.0;
@@ -283,7 +290,7 @@ impl PlayerSim {
         self.climb_gap = hold.map_or(0.0, |h| (h.dist - self.cap.radius).max(0.0));
         // Looking away to line up a boost must not drop the climb.
         let holding = input.jump || self.wish.dot(facing) > 0.3 || self.state_t < 0.15;
-        if self.state_t >= time || !on_wall || !holding || self.vel.y < 0.5 || input.down || input.crouch {
+        if self.state_t >= time || !on_wall || !holding || self.vel.y < 0.5 || self.wants_off(input) {
             self.enter(MoveState::Air);
         }
     }
@@ -410,7 +417,9 @@ impl PlayerSim {
             self.vel = Vec3::Y * self.vel.y.max(0.0).hypot((2.0 * tune.gravity_up * tune.slj_height).sqrt());
         } else {
             let wish = self.wish.normalize();
-            let dir = (wish + wall.normal * (0.12 - wish.dot(wall.normal)).max(0.0)).normalize_or(wall.normal);
+            // Down from an edge it stays by the wall, which is what comes next.
+            let off = if self.ago(T::Dropdown) < 1.5 { 0.03 } else { 0.12 };
+            let dir = (wish + wall.normal * (off - wish.dot(wall.normal)).max(0.0)).normalize_or(wall.normal);
             let speed = self.speed().max(self.carry);
             // From a dropdown it stays flat, or the wall would end above it.
             let vy = if self.ago(T::Dropdown) < 1.5 { tune.slj_vy * 0.55 } else { tune.slj_vy };
@@ -444,8 +453,9 @@ impl PlayerSim {
         if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.vel.y < -15.0 && !self.catches_falls(tune)) {
             return false;
         }
-        // A run levels a steep climb off, so only a press starts one from that.
-        if self.vel.y > 6.0 && self.ago(T::JumpPress) >= 0.2 {
+        // A run is level at best, so Up held since the take-off waits until the jump has
+        // given most of its height. A press of its own takes the wall at once.
+        if self.vel.y > RISING && self.ago(T::JumpPress) >= 0.2 {
             return false;
         }
         let v = flat(self.vel) / moving.max(0.01);
@@ -466,7 +476,12 @@ impl PlayerSim {
             let hit = self
                 .wall_ahead(world, dir, 0.42)
                 .or_else(|| self.wall_ahead(world, (dir + facing * 0.7).normalize(), 0.62))
-                .or_else(|| second.then(|| self.wall_ahead(world, dir, SECOND_REACH)).flatten());
+                .or_else(|| second.then(|| self.wall_ahead(world, dir, SECOND_REACH)).flatten())
+                // Straight over an edge the chest is still above it. The hips do.
+                .or_else(|| {
+                    let h = world.cast_ray(self.pos + Vec3::Y * 0.45, dir, self.cap.radius + 0.42).filter(|_| self.ago(T::Dropdown) < 2.0)?;
+                    (h.normal.y.abs() < 0.2 && h.dist > 0.0).then_some(h)
+                });
             let Some(hit) = hit else { continue };
             let wall = Wall::new(&hit);
             let double = second && self.run_wall.is_some_and(|w| w.same_as(&wall));
@@ -476,7 +491,8 @@ impl PlayerSim {
             }
             // The slanted probe sees a wall before the body is beside it. Starting then
             // would let go again at once, with the arm spent.
-            if !double && self.wall_ahead(world, -wall.normal, 1.0f32.max(gap + 0.4)).is_none() {
+            let beside = || world.cast_ray(self.pos + Vec3::Y * 0.45, -wall.normal, self.cap.radius + 0.8).filter(|_| self.ago(T::Dropdown) < 2.0);
+            if !double && self.wall_ahead(world, -wall.normal, 1.0f32.max(gap + 0.4)).or_else(beside).is_none() {
                 continue;
             }
             // Looking along the wall, not into it or away from it.
@@ -503,7 +519,7 @@ impl PlayerSim {
                 }
                 continue;
             }
-            if self.cap == COILED && !self.uncoil(world) {
+            if !self.unfold(world) {
                 continue;
             }
             let pace = if double { speed.max(self.run_entry * 0.95) } else { speed };
@@ -545,14 +561,20 @@ impl PlayerSim {
         self.run_pace = speed;
         self.run_entry = speed.max(tune.wallrun_min);
         self.carry = 0.0;
-        // Fresh off an edge there is no wall above to rise along.
-        let lift = if self.ago(T::Dropdown) < 3.0 { 0.8 } else { 2.8 };
-        self.vel = ahead * speed.max(tune.wallrun_min - 1.6) + Vec3::Y * self.vel.y.clamp(lift, 4.4);
+        // Nobody runs up a wall: it goes straight on and sinks from the first step, or
+        // with magnets or claws in it, does not even that.
+        let sink = if self.holds_level() { 0.0 } else { self.vel.y.clamp(-4.0 * tune.wallrun_sink, -tune.wallrun_sink) };
+        self.vel = ahead * speed.max(tune.wallrun_min - 1.6) + Vec3::Y * sink;
         self.forget(T::JumpPress);
         self.mark(T::Wallrun);
         self.mark(T::LastRun);
         self.state = if side == 1 { MoveState::WallrunR } else { MoveState::WallrunL };
         self.state_t = 0.0;
+    }
+
+    /// A rail or a clamp takes the weight on a wallrun.
+    fn holds_level(&self) -> bool {
+        self.loadout.left == LeftGear::MagRail || (self.loadout.left == LeftGear::Clamp && self.powergrip)
     }
 
     /// Turned round on the wall: the other arm takes over, once.
@@ -585,7 +607,9 @@ impl PlayerSim {
         if (input.quickturn || (reversed && input.jump)) && self.swap_arms(wall, along, speed, tune) {
             return;
         }
-        if self.ago(T::JumpPress) < tune.buffer && self.state_t >= tune.wallrun_hold {
+        // Pressed again, or with that setting on, let go of.
+        let off = if self.hold_to_wallrun { !input.jump } else { self.ago(T::JumpPress) < tune.buffer };
+        if off && self.state_t >= tune.wallrun_hold {
             let away = facing.dot(wall.normal);
             // Back to the wall with charge: a wall jump instead of a kick.
             if away > if self.wish.length() < 0.1 { 0.3 } else { 0.93 } && self.try_slj(world, tune) {
@@ -616,9 +640,8 @@ impl PlayerSim {
                 return;
             }
         } else {
-            // The rail carries part of the weight on its own side.
-            let rail = self.loadout.left == LeftGear::MagRail && self.state == MoveState::WallrunL;
-            let vy = self.vel.y - tune.wallrun_gravity / self.perks.wallrun.max(0.5) * if rail { 0.6 } else { 1.0 } * dt;
+            // On the rail it is a rail: dead level from end to end.
+            let vy = if self.holds_level() { 0.0 } else { self.vel.y.min(0.0) - tune.wallrun_gravity / self.perks.wallrun.max(0.5) * dt };
             let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
             self.vel = along * speed - wall.normal * press + Vec3::Y * vy;
             self.slide_move(world, dt);
@@ -662,8 +685,7 @@ impl PlayerSim {
             || (forward < -0.1 && self.state_t > 0.25)
             || (forward < 0.2 && self.state_t > 0.25 && self.wish.length() > 0.1)
             || (flat(self.vel).dot(along) < 3.5 && !(self.loadout.left == LeftGear::Clamp && self.powergrip && self.run_pace > 3.5))
-            || input.down
-            || input.crouch
+            || self.wants_off(input)
         {
             self.wall = None;
             // Drop the inward press so leaving at a corner flies straight.
@@ -703,22 +725,14 @@ impl PlayerSim {
     /// Kick off a wallrun, or a moment after it: a dash early on, an ordinary kick
     /// later.
     pub(super) fn run_exit(&mut self, wall: Wall, tune: &Tuning) {
-        let facing = look_flat(self.yaw);
         let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
         // Going up or down the wall borrowed some of the pace; it comes back here.
         let speed = along.length().max(tune.wallrun_min * 0.8).max(if self.loadout.left == LeftGear::Clamp && self.powergrip { self.run_pace } else { 0.0 });
-        let away = facing.dot(wall.normal);
         let held = self.run_held + if self.state.is_wallrun() { 0.0 } else { self.ago(T::Wallrun) };
         if (tune.wallrun_hold..=tune.dash_close).contains(&held) {
             self.wallrun_dash(wall.normal, speed, held, tune);
         } else {
-            let dir = if away > 0.15 {
-                // Go where the player looks, and carry the speed.
-                facing * (speed + 1.0) + wall.normal * 1.5
-            } else {
-                along.normalize_or(facing) * (speed + 0.4) + wall.normal * tune.kick_out
-            };
-            self.vel = dir.clamp_length_max((speed + 2.5).max(12.0)) + Vec3::Y * tune.kick_vy;
+            self.vel = self.off(wall.normal, speed + 0.6, tune) + Vec3::Y * tune.kick_vy;
             self.trick(Trick::WallKick);
         }
         self.forget(T::Wallrun);
@@ -727,9 +741,21 @@ impl PlayerSim {
         self.leave_ground();
     }
 
-    /// Out of a wallrun while it is fresh: all the speed and a push on top go where
-    /// the keys say, or where the view points if none is held. What came before the
-    /// run decides how much, and what it is called.
+    /// Which way feet push off a wall: where the player looks, all of it. Only keys that
+    /// say nothing of forward mean another way. Into the wall it goes along it, and
+    /// always just far enough off not to scrape.
+    fn off(&self, normal: Vec3, speed: f32, tune: &Tuning) -> Vec3 {
+        let facing = look_flat(self.yaw);
+        let want = self.wish.try_normalize().filter(|w| w.dot(facing) < 0.3).unwrap_or(facing);
+        let level = |v: Vec3| v - normal * v.dot(normal);
+        // Straight at the wall there is no way on; then it is the way things were going.
+        let along = [want, facing, flat(self.vel)].map(level).into_iter().find(|v| v.length() > 0.2 || want.dot(normal) > 0.9).map_or(Vec3::ZERO, Vec3::normalize_or_zero);
+        let out = (want.dot(normal) * speed).max(tune.kick_out).min(speed);
+        along * (speed * speed - out * out).max(0.0).sqrt() + normal * out
+    }
+
+    /// Out of a wallrun while it is fresh: all the speed and a push on top, the way the
+    /// player looks. What came before the run decides how much, and what it is called.
     fn wallrun_dash(&mut self, normal: Vec3, speed: f32, held: f32, tune: &Tuning) {
         let coiled = self.ago(T::CoilJump) < 3.0;
         let dropped = self.run_fall >= 8.0;
@@ -745,10 +771,7 @@ impl PlayerSim {
             gain += (self.run_fall * tune.drop_convert).min(3.0);
         }
         let to = self.kicked(tune, speed, gain * dash_fade(tune, held));
-        let want = self.wish.try_normalize().unwrap_or(look_flat(self.yaw));
-        // Never into the wall: always a little off it.
-        let dir = (want + normal * (0.25 - want.dot(normal)).max(0.0)).normalize_or(normal);
-        self.vel = dir * to + Vec3::Y * tune.dash_vy;
+        self.vel = self.off(normal, to, tune) + Vec3::Y * tune.dash_vy;
         self.last_dash = Some(Dash { ms: held * 1000.0, from: speed, to, charged });
         self.forget(T::CoilJump);
         let name = if hooked {

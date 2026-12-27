@@ -239,10 +239,12 @@ impl PlayerSim {
         let ahead = if speed > 0.5 { flat(self.vel) / speed } else { look_flat(self.yaw) };
         if self.ago(T::JumpPress) < tune.buffer {
             if auto {
-                // The board stays behind and an ordinary jump goes on.
+                // The board stays behind and an ordinary jump goes on, with its speed.
                 self.deck = None;
                 self.events.push(MoveEvent::Deck(false));
-                self.enter(MoveState::Run);
+                self.vel.y = tune.jump_vy;
+                self.events.push(MoveEvent::Jump);
+                self.leave_ground();
                 return;
             }
             self.vel.y = tune.deck_ollie;

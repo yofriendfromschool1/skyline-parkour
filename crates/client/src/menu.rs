@@ -8,7 +8,7 @@ use crate::hud::{CYAN, ChatBox, ORANGE, text};
 use crate::player::{Focus, MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::{FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, WindowKind};
+use crate::settings::{FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, WindowKind};
 use crate::sky::{NAMES, Skies};
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
@@ -87,6 +87,8 @@ enum Knob {
     Sfx,
     Radio,
     IceAxe,
+    HoldWallrun,
+    Thrusters,
 }
 
 /// One line of a page: what it does, its name, and up to two values.
@@ -192,6 +194,11 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::Sfx => pct(s.audio.sfx),
         Knob::Radio => pct(s.audio.radio),
         Knob::IceAxe => if s.gameplay.tap_to_ice_axe { "Tap" } else { "Hold" }.into(),
+        Knob::HoldWallrun => onoff(s.gameplay.hold_to_wallrun),
+        Knob::Thrusters => match s.gameplay.thrusters_input {
+            Thrusters::Original => format!("Original ({} + {})", s.binds.short(Action::Crouch), s.binds.short(Action::UpMovement)),
+            Thrusters::Dedicated => format!("Key ({} or {})", s.binds.short(Action::UseRightLeg), s.binds.short(Action::Thrusters)),
+        },
     }
 }
 
@@ -237,6 +244,8 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Sfx => step(&mut s.audio.sfx, 0.1),
         Knob::Radio => step(&mut s.audio.radio, 0.1),
         Knob::IceAxe => s.gameplay.tap_to_ice_axe = !s.gameplay.tap_to_ice_axe,
+        Knob::HoldWallrun => s.gameplay.hold_to_wallrun = !s.gameplay.hold_to_wallrun,
+        Knob::Thrusters => s.gameplay.thrusters_input = cycle(&Thrusters::ALL, s.gameplay.thrusters_input, d),
     }
     s.repair();
 }
@@ -278,6 +287,8 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Vault, "Vault control"),
             k(Knob::Downshift, "Downshift mode"),
             k(Knob::Boots, "Downshift needs boots"),
+            k(Knob::HoldWallrun, "Hold to wallrun"),
+            k(Knob::Thrusters, "Thrusters input"),
             k(Knob::IceAxe, "Tap to Ice Axe"),
             k(Knob::Quickturn, "Quickturn"),
             k(Knob::Telemetry, "Debug telemetry"),
@@ -520,6 +531,15 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool) -> (St
         Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
             VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on). Both take a press of jump",
             VaultControl::Auto => "At an obstacle: hold jump for Monkey, tap it at speed for Speed",
+        }),
+        Some(Act::Adjust(Knob::HoldWallrun)) => Some(if settings.gameplay.hold_to_wallrun {
+            "Hold jump to stay on the wall. Let go to kick off: early on, that is a crisp dash"
+        } else {
+            "Jump once to run along a wall, and once more to kick off it"
+        }),
+        Some(Act::Adjust(Knob::Thrusters)) => Some(match settings.gameplay.thrusters_input {
+            Thrusters::Original => "Crouch and jump together, in midair",
+            Thrusters::Dedicated => "One key, in midair: the right-leg key, or the one under Keybinds",
         }),
         Some(Act::Adjust(Knob::BodyFade | Knob::ArmsFade)) => Some("0% is solid, 100% is gone. Others always see all of you"),
         Some(Act::Adjust(Knob::Lighting)) => Some(match settings.graphics.lighting {
@@ -1065,5 +1085,130 @@ mod tests {
             }
         }
         assert!(after.iter().all(|a| a.0 <= after[0].0 + 2 && a.1 <= after[0].1 && a.2 <= after[0].2), "images, meshes and materials after each round: {after:?}");
+    }
+
+    /// Somewhere near one of the city's anchor spots, looking at it, in midair.
+    fn by_a_spot(g: &mut Game) {
+        let spot = {
+            let city = &g.app.world().resource::<CityRes>().city;
+            let near = city.spawn(shared::city::District::Starter).pos;
+            *city.features.anchors.iter().min_by(|a, b| a.distance(near).total_cmp(&b.distance(near))).unwrap()
+        };
+        let mut p = g.app.world_mut().resource_mut::<Player>();
+        p.teleport(spot + Vec3::new(0.0, -6.0, 9.0), 0.0);
+        p.pitch = 0.4;
+        p.sim.vel = Vec3::new(0.0, 4.0, -6.0);
+    }
+
+    #[test]
+    fn the_left_mouse_button_swings_and_a_click_on_a_menu_never_does() {
+        use shared::loadout::{Glove, LeftGear, Loadout};
+        let mut g = Game::playing();
+        g.app.world_mut().resource_mut::<Profile>().data.sandbox = true;
+        g.app.world_mut().resource_mut::<Profile>().data.loadout = Loadout { glove: Glove::AnchorHook, left: LeftGear::Pulse, ..Default::default() };
+        g.frames(2);
+        by_a_spot(&mut g);
+        g.frames(2);
+        assert!(g.sees("[ATTACH] [LMB]"), "{:?}", g.texts().iter().map(|t| &t.1).collect::<Vec<_>>());
+        g.press_mouse(MouseButton::Left);
+        g.frames(2);
+        assert_eq!(g.player().sim.state, MoveState::Tether);
+        g.tap_mouse(MouseButton::Left);
+        // E is the left arm's, spot or no spot.
+        by_a_spot(&mut g);
+        g.frames(2);
+        g.tap(KeyCode::KeyE);
+        g.frames(2);
+        assert!(g.player().sim.rope.is_none() && g.player().sim.pulse_charges(&g.player().tune).0 < 2, "{:?}", g.player().sim.state);
+        // Resume, clicked right beside a spot and with the button held for a while: the
+        // click was for the menu.
+        g.tap(KeyCode::Escape);
+        assert_eq!(g.page(), Page::Pause);
+        by_a_spot(&mut g);
+        let at = g.find("Resume").center();
+        g.point_at(at);
+        g.press_mouse(MouseButton::Left);
+        assert_eq!(g.page(), Page::Closed);
+        g.frames(12);
+        assert!(g.player().sim.rope.is_none(), "the click that closed the menu fired the hook");
+        // Let go and pressed again it works.
+        g.tap_mouse(MouseButton::Left);
+        by_a_spot(&mut g);
+        g.frames(2);
+        g.press_mouse(MouseButton::Left);
+        g.frames(2);
+        assert_eq!(g.player().sim.state, MoveState::Tether);
+    }
+
+    #[test]
+    fn thrusters_and_wallruns_follow_the_gameplay_page() {
+        use shared::loadout::{LegGear, Loadout};
+        let mut g = Game::playing();
+        g.app.world_mut().resource_mut::<Profile>().data.sandbox = true;
+        g.app.world_mut().resource_mut::<Profile>().data.loadout = Loadout { leg: LegGear::Thrusters, ..Default::default() };
+        let fly = |g: &mut Game| {
+            let mut p = g.app.world_mut().resource_mut::<Player>();
+            let at = p.sim.pos + Vec3::Y * 60.0;
+            p.teleport(at, 0.0);
+            p.sim.vel = Vec3::new(0.0, -2.0, -8.0);
+            g.frames(8);
+        };
+        let jets = |g: &Game| !g.player().sim.jet_ready();
+        fly(&mut g);
+        g.tap(KeyCode::KeyF);
+        g.tap(KeyCode::KeyV);
+        assert!(!jets(&g), "neither key means anything yet");
+        g.press(KeyCode::ControlLeft);
+        g.tap(KeyCode::Space);
+        g.release(KeyCode::ControlLeft);
+        assert!(jets(&g), "crouch and jump");
+        // Switched over in the menu.
+        g.tap(KeyCode::Escape);
+        g.click("Settings");
+        g.click("Gameplay");
+        for label in ["Thrusters input", "Hold to wallrun"] {
+            let y = g.find(label).center().y;
+            let plus = g.texts().into_iter().find(|t| t.1 == "+" && (t.2.center().y - y).abs() < 12.0).expect("no + on that row");
+            g.click_at(plus.2.center(), MouseButton::Left);
+        }
+        assert!(g.sees("Key (V or F)") && g.settings().gameplay.hold_to_wallrun);
+        for _ in 0..3 {
+            g.tap(KeyCode::Escape);
+        }
+        assert_eq!(g.page(), Page::Closed);
+        g.frames(2);
+        assert!(g.player().sim.hold_to_wallrun && g.player().sim.thrusters_key);
+        for key in [KeyCode::KeyF, KeyCode::KeyV] {
+            g.app.world_mut().resource_mut::<Player>().sim.grounded = true;
+            fly(&mut g);
+            assert!(!jets(&g));
+            g.tap(key);
+            g.frames(2);
+            assert!(jets(&g), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn wings_have_a_gauge_that_drains() {
+        use shared::loadout::{BackGear, Loadout};
+        let mut g = Game::playing();
+        g.app.world_mut().resource_mut::<Profile>().data.sandbox = true;
+        assert!(!g.sees("WINGSUIT  [") && !g.sees("GLIDE  ["), "no wings, no gauge");
+        for (back, name, full) in [(BackGear::Glider, "GLIDE  [R]", "10.0 s"), (BackGear::Wingsuit, "WINGSUIT  [R]", "12.0 s")] {
+            g.app.world_mut().resource_mut::<Profile>().data.loadout = Loadout { back, ..Default::default() };
+            g.app.world_mut().resource_mut::<Player>().sim.grounded = true;
+            g.frames(220);
+            assert!(g.sees(name) && g.sees(full), "{:?}", g.texts().iter().map(|t| &t.1).collect::<Vec<_>>());
+            let mut p = g.app.world_mut().resource_mut::<Player>();
+            let at = p.sim.pos + Vec3::Y * 150.0;
+            p.teleport(at, 0.0);
+            p.sim.vel = Vec3::new(0.0, -2.0, -22.0);
+            g.frames(4);
+            g.tap(KeyCode::KeyR);
+            assert!(g.player().sim.flying());
+            g.frames(60);
+            assert!(!g.sees(full) && g.player().sim.flying());
+            g.app.world_mut().resource_mut::<Player>().respawn_here();
+        }
     }
 }

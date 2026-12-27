@@ -70,6 +70,8 @@ tricks! {
     /// Turned round on one wall: the other arm runs back along it.
     DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
     SpeedVault, "SPEED VAULT", 30.0, Dash;
+    /// A speed vault over or off the edge of a roof.
+    LedgeVault, "LEDGE SPEED VAULT", 34.0, Dash;
     WallrunDash, "WALLRUN DASH", 32.0, Dash;
     /// Out of a charged jump, or a forward downshift, onto the wall and off again.
     ChargedDash, "CHARGED DASH", 46.0, Dash;
@@ -104,6 +106,8 @@ tricks! {
     Glide, "GLIDE", 14.0, Gear;
     /// A charge spent under the canopy.
     GlideBoost, "GLIDE BOOST", 22.0, Gear;
+    /// The same in the suit.
+    WingBoost, "WING BOOST", 24.0, Gear;
     FallCancel, "FALL CANCEL", 20.0, Gear;
     Pulse, "PULSE", 24.0, Gear;
     Wingsuit, "WINGSUIT", 16.0, Gear;

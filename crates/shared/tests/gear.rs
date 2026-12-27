@@ -43,10 +43,11 @@ fn a_mag_bounce_goes_where_the_view_points() {
     };
     let (level, up, away) = (bounce(0.0, 0.0), bounce(0.0, 0.8), bounce(PI * 0.5, 0.0));
     println!("mag bounce looking along {:.1}, up {:.1}, away {:.1}", level.p.vel, up.p.vel, away.p.vel);
-    assert!(level.p.vel.x < -8.0, "along the wall: hard out from it");
-    assert!(up.p.vel.y > level.p.vel.y + 4.0 && up.p.vel.x > level.p.vel.x + 3.0, "up: a climbing arc instead");
+    // A modest hop off the wall whichever way it points, so that the wall stays in reach.
+    assert!((-5.2..-4.0).contains(&level.p.vel.x), "along the wall: a little out from it");
+    assert!(up.p.vel.y > level.p.vel.y + 4.0 && up.p.vel.x > level.p.vel.x + 1.0, "up: a climbing arc instead");
     assert!(level.p.vel.z < -9.5 && up.p.vel.z < -9.5, "the run along the wall goes on");
-    assert!(away.p.vel.x < -12.0 && away.p.vel.z.abs() < 1.0, "away: straight there");
+    assert!((-6.8..-5.0).contains(&away.p.vel.x) && away.p.vel.z.abs() < 1.0, "away: straight there, not across the street");
     assert!(level.log.iter().any(|e| matches!(e, MoveEvent::Spark(_))));
     // The arc hangs for a moment without losing pace.
     let mut l = level;
@@ -194,7 +195,8 @@ fn mag_boost_and_mag_jump_link_techniques() {
     tap_left(&mut l);
     println!("mag jump {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::MagJump), "{:?}", l.tricks());
-    assert!(l.p.speed() > 15.0);
+    // Up, and near enough to the wall to turn straight back to it.
+    assert!((5.5..7.5).contains(&l.p.speed()) && l.p.vel.y > 8.5, "{}", l.p.vel);
 }
 
 #[test]
@@ -212,7 +214,7 @@ fn rail_and_clamp_run_walls_half_again_as_long() {
 }
 
 #[test]
-fn rail_holds_height_on_left_walls_only() {
+fn a_rail_runs_dead_level_on_either_side() {
     let drop = |right: bool, left: LeftGear| {
         let mut l = wallrun_lab(right);
         wearing(&mut l, left);
@@ -222,9 +224,11 @@ fn rail_holds_height_on_left_walls_only() {
         l.run(1.3);
         l.p.pos.y - y
     };
-    assert!(drop(false, LeftGear::MagRail) > drop(false, LeftGear::None) + 1.5);
-    // On the right it is only the longer run that sinks less.
-    assert!(drop(false, LeftGear::MagRail) > drop(true, LeftGear::MagRail) + 0.5);
+    for right in [false, true] {
+        let (bare, rail) = (drop(right, LeftGear::None), drop(right, LeftGear::MagRail));
+        println!("height over 1.3 s of wall: bare {bare:.2} m, rail {rail:.3} m");
+        assert!((-2.0..-1.0).contains(&bare) && rail.abs() < 0.01);
+    }
 }
 
 #[test]
@@ -298,8 +302,9 @@ fn rail_rides_cables_both_ways() {
     };
     let up = ride(LeftGear::MagRail);
     assert!(up.did(Trick::Zipline) && up.p.pos.y > 7.0 && up.p.pos.z < -50.0, "{}", up.p.pos);
+    // Without one a run at it carries a good way up, and then back down.
     let bare = ride(LeftGear::None);
-    assert!(bare.p.pos.y < 5.0, "no rail, no ride uphill: {}", bare.p.pos);
+    assert!(bare.p.pos.y < 6.5 && bare.p.pos.z > -40.0 && bare.p.pos.z > up.p.pos.z + 15.0, "no rail, no ride to the top: {}", bare.p.pos);
 }
 
 // --- winch grappler --------------------------------------------------------------
@@ -323,23 +328,26 @@ fn the_winch_yanks_in_a_straight_line_and_never_swings() {
     l.tick();
     assert_eq!(l.p.state, MoveState::Swing, "{:?}", l.log);
     let anchor = l.p.hook.unwrap().anchor;
-    // A twentieth of a second in, it is already going there, and stays on the line.
+    // It leans into it, and from then on stays on the line.
+    let first = l.p.vel.length();
     l.run(0.1);
+    assert!(l.p.vel.length() < 14.0, "an instant warp: {first} -> {}", l.p.vel);
+    l.run(0.35);
     let (from, body) = (l.p.pos, Vec3::Y * 1.2);
     let line = (anchor - from - body).normalize();
     let mut worst = 0f32;
     let mut t = 0.0;
     while l.p.state == MoveState::Swing {
-        assert!(l.p.vel.normalize().dot(line) > 0.99, "not toward the hook: {} against {line}", l.p.vel);
-        assert!(l.p.vel.length() > 21.0, "no yank: {}", l.p.vel);
+        assert!(l.p.vel.normalize().dot(line) > 0.98, "not toward the hook: {} against {line}", l.p.vel);
+        assert!((12.0..14.5).contains(&l.p.vel.length()), "a steady haul: {}", l.p.vel);
         worst = worst.max((l.p.pos - from).reject_from(line).length());
         l.tick();
         t += shared::SIM_DT;
-        assert!(t < 0.6, "it has to let go by itself");
+        assert!(t < 1.5, "it has to let go by itself");
     }
     println!("yanked {:.1} m in {t:.2} s, {:.0} mm off the line", (l.p.pos - from).length(), worst * 1000.0);
     assert!(worst < 0.15, "that is an arc: {worst}");
-    assert!(l.p.vel.length() > 20.0 && l.p.hook.is_none(), "the speed stays");
+    assert!((11.5..16.0).contains(&l.p.vel.length()) && l.p.hook.is_none(), "it lets go at the speed it pulled");
     // Nothing anywhere near the aim: refused.
     let mut l = grapple_lab();
     l.input.pitch = 0.9;
@@ -503,7 +511,7 @@ fn crouch_reels_slowly_and_down_leaves_in_a_coil() {
     l.run(0.15);
     (l.input.left, l.input.down) = (false, true);
     l.run(0.05);
-    assert!(l.did(Trick::GrappleCoil) && l.p.state == MoveState::Coil && l.p.speed() > 18.0, "{:?} {}", l.tricks(), l.p.vel);
+    assert!(l.did(Trick::GrappleCoil) && l.p.state == MoveState::Coil && l.p.speed() > 9.0, "{:?} {}", l.tricks(), l.p.vel);
 }
 
 #[test]
@@ -968,7 +976,7 @@ fn every_glove_tier_climbs_and_runs_further() {
     }
     let (base, top) = (all[1].1, all[13].1);
     assert!((top.1 / base.1 - 1.78).abs() < 0.05, "wallrun x{}", top.1 / base.1);
-    assert!((1.4..1.7).contains(&(top.0 / base.0)), "climb x{}", top.0 / base.0);
+    assert!((1.7..1.9).contains(&(top.0 / base.0)), "climb x{}", top.0 / base.0);
 }
 
 #[test]

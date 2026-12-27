@@ -17,6 +17,9 @@ fn tap(l: &mut Lab, key: fn(&mut MoveInput) -> &mut bool) {
     *key(&mut l.input) = false;
     l.tick();
 }
+fn right(i: &mut MoveInput) -> &mut bool {
+    &mut i.right
+}
 fn left(i: &mut MoveInput) -> &mut bool {
     &mut i.left
 }
@@ -230,16 +233,16 @@ fn a_rope_swings_from_an_anchor_spot_and_throws_forward() {
 }
 
 #[test]
-fn ropes_reach_fourteen_metres_and_both_together_twice_that() {
+fn ropes_reach_twenty_eight_metres_and_both_together_forty_seven() {
     let reach = |glove: Glove, left: LeftGear| {
-        (40..400).map(|d| d as f32 * 0.1).filter(|d| {
+        (40..600).map(|d| d as f32 * 0.1).filter(|d| {
             let l = over_a_canyon(glove, left, Vec3::new(0.0, 1.64 + d * 0.6f32.sin(), -d * 0.6f32.cos()), Vec3::ZERO);
             l.p.anchor_in_reach(&l.world, &l.features, &l.tune).is_some()
         }).fold(0.0, f32::max)
     };
     let far = [(Glove::Runner, LeftGear::None), (Glove::Runner, LeftGear::Tether), (Glove::AnchorHook, LeftGear::None), (Glove::AnchorHook, LeftGear::Tether)].map(|(g, l)| reach(g, l));
     println!("anchor reach: nothing, rope, hook, both: {far:.1?}");
-    assert!(far[0] == 0.0 && (far[1] - 14.0).abs() < 0.2 && (far[2] - 14.0).abs() < 0.2 && (far[3] - 28.0).abs() < 0.2);
+    assert!(far[0] == 0.0 && (far[1] - 28.0).abs() < 0.2 && (far[2] - 28.0).abs() < 0.2 && (far[3] - 47.0).abs() < 0.2);
     // Not through a wall.
     let mut l = over_a_canyon(Glove::Runner, LeftGear::Tether, Vec3::new(0.0, 6.0, -8.0), Vec3::ZERO);
     l.world = shared::BoxWorld::new(&[slab([-9.0, 190.0, -5.0], [9.0, 220.0, -4.0])]);
@@ -266,8 +269,9 @@ fn down_and_a_rope_stop_any_fall() {
 }
 
 #[test]
-fn the_arm_key_does_what_is_closest_at_hand() {
-    // By a wall, with a rail on, and an anchor spot in view: the hook swings.
+fn each_arm_has_a_key_of_its_own() {
+    // By a wall, with a rail on, and an anchor spot in view: the key of the right arm
+    // swings, the key of the left one is the rail, wherever the view points.
     let wall = slab([1.6, 100.0, -90.0], [6.0, 290.0, 90.0]);
     let spot = Vec3::new(0.0, 206.0, -8.0);
     let mut l = midair(&[], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 0.0, -9.0));
@@ -276,14 +280,13 @@ fn the_arm_key_does_what_is_closest_at_hand() {
     (l.p.loadout.glove, l.p.loadout.left) = (Glove::AnchorHook, LeftGear::MagRail);
     l.input.pitch = 0.5;
     let (mut swing, mut bounce) = (l.p.clone(), l.p.clone());
-    for (p, yaw, pitch) in [(&mut swing, 0.0, 0.5), (&mut bounce, 0.0, -0.8)] {
-        let mut l = Lab { p: p.clone(), world: shared::BoxWorld::new(&[wall]), features: l.features.clone(), input: MoveInput { yaw, pitch, ..Default::default() }, tune: l.tune, log: vec![], t: 0.0, vaults: false, tapped: false };
-        tap(&mut l, left);
+    for (p, key) in [(&mut swing, right as fn(&mut MoveInput) -> &mut bool), (&mut bounce, left)] {
+        let mut l = Lab { p: p.clone(), world: shared::BoxWorld::new(&[wall]), features: l.features.clone(), input: MoveInput { pitch: 0.5, ..Default::default() }, tune: l.tune, log: vec![], t: 0.0, vaults: false, tapped: false };
+        tap(&mut l, key);
         *p = l.p.clone();
         p.events = l.log;
     }
     assert_eq!(swing.state, MoveState::Tether);
-    // Looking away from it, the same key is the rail again.
     assert!(bounce.events.contains(&MoveEvent::Trick(Trick::MagBounce)), "{:?}", bounce.events);
     // Under a cable it takes the cable, from further off than the hands go alone.
     let zip = Zipline { a: Vec3::new(2.2, UP + 3.0, 10.0), b: Vec3::new(2.2, UP - 1.0, -60.0) };

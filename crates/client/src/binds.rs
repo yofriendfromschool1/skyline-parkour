@@ -107,9 +107,11 @@ actions! {
     VaultSwap, "Switch Vault Mode (Monkey / Speed)", [K(C::KeyG), K(C::KeyJ)];
     Quickturn180, "Quickturn 180", [K(C::KeyQ), M(MouseButton::Back)];
     UseLeftArmGear, "Left-arm gear", [K(C::KeyE)];
+    UseRightArmGear, "Right-arm gear (Anchor Hook)", [M(MouseButton::Left)];
     UseBackGear, "Back gear", [K(C::KeyR)];
     UseRightLeg, "Right-leg gear", [K(C::KeyV)];
     UseLeftLeg, "Left-leg gear", [K(C::KeyX)];
+    Thrusters, "Thrusters (if set to a key)", [K(C::KeyF)];
     Loadout, "Gear & Gloves", [K(C::Tab)];
     Walk, "Walk", [K(C::AltLeft)];
     CameraMode, "First / third person", [K(C::F5)];
@@ -179,7 +181,17 @@ impl Binds {
 
     /// First input only, for tight spaces.
     pub fn short(&self, a: Action) -> &'static str {
-        self.get(a).first().map_or("unbound", |b| b.name())
+        self.get(a).first().map_or("unbound", |b| match b {
+            Bind::Mouse(MouseButton::Left) => "LMB",
+            Bind::Mouse(MouseButton::Right) => "RMB",
+            Bind::Mouse(MouseButton::Middle) => "MMB",
+            Bind::Mouse(MouseButton::Back) => "M4",
+            Bind::Mouse(MouseButton::Forward) => "M5",
+            Bind::Key(C::ShiftLeft | C::ShiftRight) => "Shift",
+            Bind::Key(C::ControlLeft | C::ControlRight) => "Ctrl",
+            Bind::Key(C::AltLeft | C::AltRight) => "Alt",
+            b => b.name(),
+        })
     }
 
     pub fn owner(&self, bind: Bind) -> Option<Action> {
@@ -314,7 +326,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 23] = [
+    const LEGACY: [(Action, &str); 25] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -326,9 +338,11 @@ mod tests {
         (Action::VaultSwap, "G / J"),
         (Action::Quickturn180, "Q / MouseBack"),
         (Action::UseLeftArmGear, "E"),
+        (Action::UseRightArmGear, "MouseLeft"),
         (Action::UseBackGear, "R"),
         (Action::UseRightLeg, "V"),
         (Action::UseLeftLeg, "X"),
+        (Action::Thrusters, "F"),
         (Action::Loadout, "Tab"),
         (Action::Walk, "LeftAlt"),
         (Action::CameraMode, "F5"),

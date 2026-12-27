@@ -170,12 +170,12 @@ fn off_a_wall() -> Lab {
 
 #[test]
 fn a_kick_carries_away_from_the_wall_until_the_keys_say_otherwise() {
-    // Nothing new asked for: across the gap.
+    // Looking along the wall: on along it, a step away and no further.
     let mut l = off_a_wall();
     let x = l.p.pos.x;
     l.run(0.7);
     println!("kick with W held: {:.1} m off the wall in 0.7 s", x - l.p.pos.x);
-    assert!(x - l.p.pos.x > 2.8);
+    assert!((0.7..2.2).contains(&(x - l.p.pos.x)));
     // Looking right round: back to the same wall, on the other arm.
     let mut l = off_a_wall();
     l.input.yaw = PI;

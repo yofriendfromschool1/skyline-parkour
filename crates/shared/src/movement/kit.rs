@@ -14,6 +14,11 @@ pub(super) struct Counts {
     pub right: u8,
 }
 
+/// The faster the suit flies, the sooner it is spent: this many times the usual.
+fn wing_thirst(speed: f32) -> f32 {
+    1.0 + (speed - 28.0).max(0.0) / 12.0
+}
+
 /// Radius of a deployed spring pad.
 pub const SPRING_RADIUS: f32 = 0.95;
 /// How far away one can be dropped.
@@ -56,6 +61,18 @@ impl PlayerSim {
         matches!(self.state, MoveState::Glide | MoveState::Wingsuit)
     }
 
+    /// What is left of a glide or flight: the share of a full one, and the seconds that
+    /// makes at the speed there is. Nothing without wings on.
+    pub fn flight_left(&self, tune: &Tuning) -> Option<(f32, f32)> {
+        let full = match self.loadout.back {
+            BackGear::Glider => tune.glide_time,
+            BackGear::Wingsuit => tune.wing_time / if self.state == MoveState::Wingsuit { wing_thirst(self.vel.length()) } else { 1.0 },
+            _ => return None,
+        };
+        let left = self.glide_fuel.clamp(0.0, 1.0);
+        Some((left, left * full))
+    }
+
     /// Whether the thrusters still have their jump.
     pub fn jet_ready(&self) -> bool {
         !self.jet_used
@@ -74,6 +91,11 @@ impl PlayerSim {
             // The boots have a key of their own for it, whatever the rules.
             LegGear::Impact if leg_press && (self.state.is_air() || self.flying()) && self.ago(T::Jump) > 0.05 => {
                 self.try_dive(world, tune, self.ago(T::Zip) < 0.6);
+            }
+            LegGear::Thrusters if self.thrusters_key => {
+                if leg_press {
+                    self.jet_jump(world, tune);
+                }
             }
             LegGear::Thrusters if input.crouch && self.ago(T::JumpPress) < dt * 1.5 => self.jet_jump(world, tune),
             LegGear::Phase => {
@@ -175,8 +197,8 @@ impl PlayerSim {
 
     /// Flying: the nose sets the course, height is speed and speed is height.
     pub(super) fn step_wingsuit(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
-        let speed = self.vel.length();
-        self.glide_fuel -= dt / tune.wing_time * (1.0 + (speed - 28.0).max(0.0) / 12.0);
+        let mut speed = self.vel.length();
+        self.glide_fuel -= dt / tune.wing_time * wing_thirst(speed);
         self.fall_peak = 0.0;
         if self.dive_pressed() && self.try_dive(world, tune, false) {
             return;
@@ -206,7 +228,15 @@ impl PlayerSim {
         if speed < tune.wing_stall {
             dir = (dir - Vec3::Y * (tune.wing_stall - speed) * 1.3 * dt).normalize_or(Vec3::NEG_Y);
         }
-        let v = speed + (-dir.y * tune.gravity_down - tune.wing_drag * speed * speed) * dt;
+        // Charge fires the suit's jets: a shove the way it flies. It stays primed for a
+        // downshift, as under the glider.
+        if self.ago(T::Primed) == 0.0 {
+            speed = self.kicked(tune, speed.max(tune.wing_stall), tune.wing_burst);
+            self.mark(T::GlideKick);
+            self.trick(Trick::WingBoost);
+        }
+        let drag = if self.ago(T::GlideKick) < tune.wing_hold { 0.0 } else { tune.wing_drag * speed * speed };
+        let v = speed + (-dir.y * tune.gravity_down - drag) * dt;
         self.vel = dir * v.clamp(0.5, self.top_speed(tune).max(tune.speed_limit + 10.0));
         let before = self.vel;
         let hit = self.slide_move(world, dt);

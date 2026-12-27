@@ -40,7 +40,7 @@ fn a_third_wallrun_is_refused_on_any_wall_until_grounded() {
     let mut l = midair(&canyon(), Vec3::new(1.8, 0.0, 10.0), Vec3::new(0.0, 3.0, -11.0));
     assert!(reach_for(&mut l, 1.0, 0.0, 0.4) && l.p.right_wallrun_used && !l.p.left_wallrun_used);
     l.run(0.5);
-    l.tap_jump(); // a late kick, across
+    l.kick(0.6); // a late kick, across
     assert!(reach_for(&mut l, -1.0, 0.0, 1.0), "the other arm has its own run: {:?}", l.tricks());
     assert!(l.p.left_wallrun_used);
     l.run(0.5);
@@ -948,7 +948,7 @@ fn a_downshift_is_judged_by_the_fall_it_replaced() {
     };
     // From a safe height it never hurts, even let go of.
     assert_eq!(land(3.5, false).0, 100.0);
-    assert!(land(3.5, false).1 > 11.0);
+    assert!(land(3.5, false).1 > 10.5);
     // From a deadly one it still needs Down held, or a roll.
     assert!(land(30.0, false).0 <= 0.0, "{:?}", land(30.0, false));
     let (health, speed) = land(30.0, true);

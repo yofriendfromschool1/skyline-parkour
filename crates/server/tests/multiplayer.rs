@@ -539,7 +539,7 @@ fn every_new_slot_and_tool_is_seen_by_others() {
     use shared::loadout::{BackGear as B, Glove as G, HipGear as H, LeftGear as L, LegGear as R};
     let acts: [Act; 10] = [
         ("a swing", wear(G::Celestial, L::Tether, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.left) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && s.hook.is_some() && now.left != was.left),
-        ("the hook's swing", wear(G::AnchorHook, L::None, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.left) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && now.right != was.right),
+        ("the hook's swing", wear(G::AnchorHook, L::None, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.right) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && now.right != was.right),
         ("an axe in a wall", wear(G::Adaptive, L::IceAxe, B::None, R::None, H::None), Vec3::new(125.0, 68.0, -299.6), |_, t, i| (i.yaw, i.pitch, i.left) = (-std::f32::consts::FRAC_PI_2 - 0.55, 0.4, (0.05..0.15).contains(&t)), |_, _, s| s.state == MoveState::AxeHang && s.hook.is_some()),
         ("a turn in midair", wear(G::Custom, L::Redirector, B::None, R::None, H::None), sky, |_, t, i| i.left = (0.3..0.4).contains(&t), |now, was, _| now.left != was.left),
         ("the sword", wear(G::Prime, L::None, B::Sword, R::None, H::None), Vec3::new(111.5, 45.05, -271.2), |_, t, i| (i.wish.y, i.back) = (1.0, (0.45..0.55).contains(&t)), |_, _, s| s.state == MoveState::Phase),
@@ -575,9 +575,10 @@ fn every_new_slot_and_tool_is_seen_by_others() {
     a.sim.teleport(deck, east);
     a.warp += 1;
     a.script_t = 0.0;
+    // Plant one pole, run along the roof, plant the other.
     a.keys = Some(|_, t, i| {
-        i.pitch = if t < 0.6 { -0.36 } else { -0.10 };
-        (i.back, i.left) = ((0.3..0.4).contains(&t), (0.9..1.0).contains(&t));
+        (i.pitch, i.wish.y) = (-0.36, if (0.5..1.5).contains(&t) { 1.0 } else { 0.0 });
+        (i.back, i.left) = ((0.3..0.4).contains(&t), (2.2..2.3).contains(&t));
     });
     let lines = |p: &Peer| p.log.iter().rev().find_map(|e| if let NetEvent::Lines { owner, at } = e { (*owner == ada).then(|| at.clone()) } else { None }).unwrap_or_default();
     wait(4.0, "a cable", &mut [&mut a, &mut b], false, |p| lines(p[1]).len() == 1);

@@ -103,8 +103,9 @@ impl PlayerSim {
         let fall = (-self.vel.y).max(0.0);
         let sprung = self.perks.vault_hook && fall > 3.0;
         let entry = if sprung { (self.speed() + fall * tune.hook_convert).min(self.top_speed(tune)) } else { self.speed() };
-        // Along the player's own heading, so vaults never yank the aim.
-        let heading = flat(self.vel).try_normalize().filter(|h| h.dot(-l.normal) > 0.5).unwrap_or(-l.normal);
+        // Along the player's own heading, so vaults never yank the aim. One that runs along
+        // the edge bends just far enough to get over it.
+        let heading = self.heading_over(&l);
         let Some([up, over]) = self.way_over(world, &l, heading, true) else {
             return false;
         };
@@ -134,6 +135,129 @@ impl PlayerSim {
         true
     }
 
+    fn heading_over(&self, l: &Ledge) -> Vec3 {
+        let into = -l.normal;
+        let Some(h) = flat(self.vel).try_normalize() else { return into };
+        if h.dot(into) > 0.5 {
+            return h;
+        }
+        match (h - into * h.dot(into)).try_normalize() {
+            Some(along) if h.dot(into) > -0.5 => along * 0.75f32.sqrt() + into * 0.5,
+            _ => into,
+        }
+    }
+
+    // --- edges of roofs ------------------------------------------------------------
+
+    /// The edge of a roof within reach of a body in the air: ahead of it, beside it, or
+    /// just passed on the way up.
+    fn lip(&self, world: &impl CollisionWorld, tune: &Tuning) -> Option<Ledge> {
+        let look = look_flat(self.yaw);
+        let side = Vec3::new(-look.z, 0.0, look.x);
+        let run = self.run_wall.filter(|_| self.ago(T::LastRun) < 1.4).map(|w| -w.normal);
+        let climb = self.last_climb.filter(|_| self.ago(T::Climbed) < 1.4).map(|w| -w.normal);
+        let speed = self.speed();
+        let fast = flat(self.vel).try_normalize();
+        let ways = [fast, Some(look), self.wish.try_normalize(), run, climb, Some((look + side).normalize()), Some((look - side).normalize())];
+        let speedy = self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed;
+        let high = if speedy { tune.lip_up } else { tune.lip_up_monkey };
+        let far = self.cap.radius + 0.75 + speed * 0.045;
+        // Having just dropped from it, the edge is not wanted back before something has
+        // been done with the wall.
+        let left = self.ago(T::Dropdown) < 2.5 && self.ago(T::LastRun).min(self.ago(T::Climbed)) > self.ago(T::Dropdown);
+        // Above a floor already: that is a landing, not a way over an edge.
+        let under = world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 2.3).map(|h| self.pos.y + 0.3 - h.dist);
+        ways.into_iter().flatten().find_map(|d| {
+            let steps = (far / 0.3).ceil() as usize;
+            (1..=steps).find_map(|k| {
+                let out = self.pos + d * (far * k as f32 / steps as f32);
+                let from = Vec3::new(out.x, self.pos.y + high + 0.05, out.z);
+                let roof = world.cast_ray(from, Vec3::NEG_Y, high + 0.05 + tune.lip_down).filter(|h| h.dist > 0.0 && h.normal.y > WALKABLE)?;
+                let top = from.y - roof.dist;
+                if under.is_some_and(|u| u > top - 1.6) {
+                    return None;
+                }
+                let face = world.cast_ray(Vec3::new(self.pos.x, top - 0.10, self.pos.z), d, far + 0.1).filter(|h| h.dist > 0.0 && h.normal.y.abs() < 0.3)?;
+                let normal = flat(face.normal).try_normalize()?;
+                let moving = fast.map_or(1.0, |v| v.dot(-normal));
+                // Away from it, or past a wall high enough to be run along by an arm that
+                // still can: not this.
+                let arm = self.arm_used((side.dot(-normal) > 0.0) as usize);
+                if (left && moving < 0.35) || (moving < -0.35 && speed > 4.0) || (moving < 0.35 && !arm && top - self.pos.y > 1.2 && look.dot(-normal) < 0.6) {
+                    return None;
+                }
+                let gap = ((self.pos - face.point).dot(normal) - self.cap.radius).max(0.0);
+                Some(Ledge { top: top.max(self.pos.y), normal, gap, thin: thickness(world, face.point, normal, top) })
+            })
+        })
+    }
+
+    /// Up pressed with the edge of a roof in reach: over it, onto the roof.
+    pub(super) fn try_lip(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        if self.ago(T::JumpPress) >= tune.lip_buffer.max(self.vault_buffer(tune)) || self.ago(T::Jump) < 0.12 {
+            return false;
+        }
+        let Some(l) = self.lip(world, tune) else { return false };
+        self.over_edge = true;
+        let done = self.vault(world, l, tune);
+        self.over_edge = false;
+        done
+    }
+
+    /// Whether Up pressed now would go over the edge of a roof. For the prompt.
+    pub fn lip_ahead(&self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        self.path.is_none() && self.state.is_air() && self.lip(world, tune).is_some()
+    }
+
+    /// In Speed mode, Up at the edge of a roof puts a hand on it: a flat, fast leap
+    /// about as far as a jump, with a slide waiting where it lands.
+    pub(super) fn edge_vault(&mut self, world: &impl CollisionWorld, heading: Vec3, tune: &Tuning) -> bool {
+        let speed = self.speed();
+        let run = matches!(self.state, MoveState::Run | MoveState::Slide);
+        if self.vault_control != VaultControl::Toggle || self.vault_mode != VaultMode::Speed || !run || speed < 5.5 {
+            return false;
+        }
+        // A roof, not a step: the drop beyond it is a storey deep.
+        let reach = 0.6 + speed * 0.10;
+        let drop = |k: usize| world.cast_ray(self.pos + heading * (reach * k as f32 / 5.0) + Vec3::Y * 0.5, Vec3::NEG_Y, 3.0).is_none();
+        if !(0..=5).any(drop) {
+            return false;
+        }
+        self.sliding_vault = self.state == MoveState::Slide;
+        let to = self.speedy(speed, Trick::LedgeVault, tune);
+        self.vault_style = VaultMode::Speed;
+        self.vel = heading * to + Vec3::Y * tune.edge_vy;
+        self.redirecting = tune.vault_turn_time;
+        self.leave_ground();
+        self.mark(T::VaultStart);
+        self.mark(T::Vault);
+        true
+    }
+
+    /// Speed out of a speed vault that came in at `entry`, and its name: straight out of
+    /// a dash it is worth more, and has its own.
+    fn speedy(&mut self, entry: f32, plain: Trick, tune: &Tuning) -> f32 {
+        let (trick, extra) = if self.ago(T::Mag).min(self.ago(T::MagDash)) < 1.8 {
+            (Trick::MagVaultDash, 3.2)
+        } else if self.ago(T::Hook) < 2.8 {
+            (Trick::GrappleVaultDash, 3.0)
+        } else if self.ago(T::Dropdown) < 7.0 && self.ago(T::Kick) < 3.5 {
+            self.forget(T::Dropdown);
+            (Trick::DropdownDash, 2.6)
+        } else if self.ago(T::CoilDash) < 3.0 {
+            (Trick::CoilVaultDash, 2.4)
+        } else {
+            (plain, 0.0)
+        };
+        self.trick(trick);
+        self.mark(T::SpeedVault);
+        self.vault_slide = true;
+        // Out of a slide it kicks harder, and there is longer to land back in one.
+        let (extra, window) = if self.sliding_vault { (extra + 1.6, 2.2) } else { (extra, 1.2) };
+        self.vault_slide_for = window;
+        (entry + self.burst(entry, tune) + self.gain(entry, extra)).max(7.0)
+    }
+
     /// Settle what a vault is: its way out, its name.
     fn choose(&mut self, path: &mut Path, mode: VaultMode, tune: &Tuning) {
         let PathKind::Vault(v) = &mut path.kind else { return };
@@ -147,28 +271,7 @@ impl PlayerSim {
                 self.trick(Trick::Vault);
                 (entry + self.gain(entry, tune.monkey_bump)).max(5.5)
             }
-            VaultMode::Speed => {
-                // Straight out of a dash it is worth more, and has its own name.
-                let (trick, extra) = if self.ago(T::Mag).min(self.ago(T::MagDash)) < 1.8 {
-                    (Trick::MagVaultDash, 3.2)
-                } else if self.ago(T::Hook) < 2.8 {
-                    (Trick::GrappleVaultDash, 3.0)
-                } else if self.ago(T::Dropdown) < 7.0 && self.ago(T::Kick) < 3.5 {
-                    self.forget(T::Dropdown);
-                    (Trick::DropdownDash, 2.6)
-                } else if self.ago(T::CoilDash) < 3.0 {
-                    (Trick::CoilVaultDash, 2.4)
-                } else {
-                    (Trick::SpeedVault, 0.0)
-                };
-                self.trick(trick);
-                self.mark(T::SpeedVault);
-                self.vault_slide = true;
-                // Out of a slide it kicks harder, and there is longer to land back in one.
-                let (extra, window) = if self.sliding_vault { (extra + 1.6, 2.2) } else { (extra, 1.2) };
-                self.vault_slide_for = window;
-                (entry + self.burst(entry, tune) + self.gain(entry, extra)).max(7.0)
-            }
+            VaultMode::Speed => self.speedy(entry, if self.over_edge { Trick::LedgeVault } else { Trick::SpeedVault }, tune),
         };
         path.exit = heading * speed;
         path.speed[1] = speed;

@@ -36,18 +36,55 @@ fn two_roofs() -> Lab {
     l
 }
 
-/// Stand at `x`, set a pole ahead, and the other end on the far roof.
+/// Stand at `x`, plant a pole, go over to the far roof and plant the other end there.
 fn string_up(l: &mut Lab, x: f32) {
-    l.p.pos = Vec3::new(x, 0.05, 4.0);
-    l.p.vel = Vec3::ZERO;
-    l.input.yaw = 0.0;
-    l.input.pitch = -0.5;
-    l.run(0.3);
+    stand(l, Vec3::new(x, 0.05, 1.0));
     tap_back(l);
-    // The far roof, over the edge of this one.
-    l.input.pitch = -0.125;
-    l.run(0.05);
+    stand(l, Vec3::new(x, -3.95, -28.0));
     tap_arm(l);
+}
+
+fn stand(l: &mut Lab, at: Vec3) {
+    l.p.pos = at;
+    l.p.vel = Vec3::ZERO;
+    (l.input.yaw, l.input.pitch) = (0.0, 0.0);
+    l.run(0.3);
+}
+
+#[test]
+fn a_pole_is_planted_by_hand_and_never_thrown() {
+    // Wherever the view goes, over the whole roof and the next: within an arm's length.
+    let mut l = two_roofs();
+    stand(&mut l, Vec3::new(0.0, 0.05, -4.0));
+    let mut far = 0f32;
+    for k in 0..90 {
+        l.input.pitch = -1.5 + k as f32 / 60.0;
+        l.run(0.03);
+        let at = l.p.pole_spot(&l.world, &l.tune).expect("there is always room at one's feet");
+        far = far.max(at.distance(l.p.pos));
+    }
+    println!("furthest pole {far:.2} m from the feet");
+    assert!(far > 1.5 && far <= 3.0);
+    // From here the far roof is out of reach, looked at or not.
+    l.input.pitch = -0.5;
+    l.run(0.05);
+    tap_back(&mut l);
+    let first = l.p.line_start.unwrap();
+    assert!(first.distance(l.p.pos) <= 3.0);
+    l.input.pitch = -0.14;
+    l.run(0.05);
+    tap_arm(&mut l);
+    assert!(l.p.lines.is_empty() && l.log.contains(&MoveEvent::Denied(Denied::LineBlocked)), "{:?}", l.log);
+    // Over there the pack's own key finishes it as well.
+    stand(&mut l, Vec3::new(0.0, -3.95, -28.0));
+    tap_back(&mut l);
+    assert!(l.p.lines.len() == 1 && l.p.line_start.is_none(), "{:?}", l.log);
+    // In midair there is nothing to stand it on.
+    let mut l = two_roofs();
+    l.p.pos.y = 9.0;
+    l.tick();
+    tap_back(&mut l);
+    assert!(l.p.line_start.is_none() && l.log.contains(&MoveEvent::GearDenied));
 }
 
 #[test]
@@ -61,8 +98,9 @@ fn three_cables_of_ones_own_and_no_more() {
     println!("cable of {:.1} m, {:.1} down", z.length(), z.a.y - z.b.y);
     assert!(z.a.distance(Vec3::new(0.0, POLE, 1.0)) < 0.5 && (z.b.y - (POLE - 4.0)).abs() < 0.05 && z.b.z < -24.0);
     l.log.clear();
+    stand(&mut l, Vec3::new(-15.0, 0.05, 8.0));
     l.input.pitch = 0.9;
-    l.run(0.3);
+    l.run(0.1);
     tap_back(&mut l);
     assert!(l.log.contains(&MoveEvent::Denied(Denied::Lines)) && l.p.lines.len() == MAX_LINES);
 }
@@ -78,14 +116,14 @@ fn a_cable_carries_both_ways() {
     l.until(1.5, |p| p.state == MoveState::Zipline);
     l.until(6.0, |p| p.state != MoveState::Zipline);
     assert!(l.p.pos.z < -20.0, "{}", l.p.pos);
-    // And back up again, looking the other way.
+    // And back up again with a run at it, looking the other way.
     l.input.wish = Vec2::ZERO;
     l.until(3.0, |p| p.grounded);
     l.run(1.2);
     let z = l.p.lines[0];
     l.p.pos = z.b - Vec3::new(0.0, POLE - 0.05, -2.0);
-    l.p.vel = Vec3::ZERO;
-    l.input.yaw = PI;
+    l.p.vel = Vec3::Z * 12.0;
+    l.input = MoveInput { wish: Vec2::Y, yaw: PI, ..Default::default() };
     l.tick();
     l.tap_jump();
     l.until(1.5, |p| p.state == MoveState::Zipline);
@@ -100,9 +138,7 @@ fn facing_a_cable_takes_it_back() {
     string_up(&mut l, 9.0);
     let keep = l.p.lines[1];
     // At the first one's pole.
-    l.p.pos = Vec3::new(-9.0, 0.05, 6.0);
-    (l.input.yaw, l.input.pitch) = (0.0, 0.0);
-    l.run(0.4);
+    stand(&mut l, Vec3::new(-9.0, 0.05, 6.0));
     tap_back(&mut l);
     assert!(l.p.lines == vec![keep] && l.log.iter().any(|e| matches!(e, MoveEvent::LineBack(_))), "{:?}", l.p.lines);
     // Taking the pack off takes them all down.
@@ -114,14 +150,13 @@ fn facing_a_cable_takes_it_back() {
 #[test]
 fn cables_need_room() {
     let mut l = two_roofs();
-    l.world = shared::BoxWorld::new(&[slab([-20.0, -30.0, -8.0], [20.0, 0.0, 12.0]), slab([-20.0, -30.0, -60.0], [20.0, -4.0, -24.0]), slab([-20.0, 1.0, -16.0], [20.0, 2.2, -15.0])]);
+    l.world = shared::BoxWorld::new(&[slab([-20.0, -30.0, -8.0], [20.0, 0.0, 12.0]), slab([-20.0, -30.0, -60.0], [20.0, -4.0, -24.0]), slab([-20.0, -0.6, -16.0], [20.0, 1.2, -15.0])]);
     string_up(&mut l, 0.0);
     assert!(l.p.lines.is_empty() && l.log.contains(&MoveEvent::Denied(Denied::LineBlocked)), "{:?}", l.log);
     assert!(l.p.line_start.is_some(), "the first pole still stands");
-    // It can be moved, and pressed on once more it is gone.
+    // It can be moved a few steps, and pressed on once more it is gone.
     let first = l.p.line_start;
-    l.input.pitch = -0.8;
-    l.run(0.3);
+    stand(&mut l, Vec3::new(4.0, 0.05, 3.0));
     tap_back(&mut l);
     assert!(l.p.line_start.is_some() && l.p.line_start != first);
     l.run(0.3);
@@ -202,6 +237,8 @@ fn held_it_slips_through_props_by_itself() {
         }
         l.forward();
         l.p.vel = Vec3::new(0.0, 0.0, -speed);
+        // At more than running speed only a slide gets there.
+        l.input.down = speed > 11.0;
         l.run(3.2);
         l
     };

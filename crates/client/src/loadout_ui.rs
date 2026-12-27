@@ -64,7 +64,7 @@ impl Slot {
     /// The key that uses what is worn there.
     fn key(self) -> Option<Action> {
         Some(match self {
-            Self::RightArm => return None,
+            Self::RightArm => Action::UseRightArmGear,
             Self::LeftArm => Action::UseLeftArmGear,
             Self::Back => Action::UseBackGear,
             Self::RightLeg => Action::UseRightLeg,
@@ -145,7 +145,10 @@ fn stats(p: Pick, level: u32) -> String {
     match p {
         Pick::Glove(g) => {
             let (climb, run) = g.power(level);
-            format!("WCP {climb:.0}  WRP {run:.0}")
+            match g {
+                Glove::AnchorHook => format!("Swing, {:.0} m", tune.tether_range),
+                _ => format!("WCP {climb:.0}  WRP {run:.0}"),
+            }
         }
         Pick::Left(left) => match left {
             LeftGear::None => "Skill only".into(),
@@ -171,7 +174,7 @@ fn stats(p: Pick, level: u32) -> String {
         Pick::Leg(leg) => match leg {
             LegGear::None => "No extras".into(),
             LegGear::Impact => format!("Falls {:.0} m shorter", Loadout { leg, ..default() }.perks(level).landing),
-            LegGear::Thrusters => "Crouch + Jump".into(),
+            LegGear::Thrusters => "Once in midair".into(),
             LegGear::Phase => format!("{:.0} m, every {:.0} s", tune.blink_range, tune.blink_cd),
             LegGear::Scope => "x2 to x14".into(),
             LegGear::Radio => format!("{} stations", shared::movement::STATIONS),

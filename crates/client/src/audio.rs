@@ -540,7 +540,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::Wcb | Trick::DoubleWcb | Trick::TripleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
                 // Two hands and a thump; higher up, the push after it. Or one and a rush.
                 Trick::Vault => out(Sfx::Plant, 0.75, vary),
-                Trick::SpeedVault => out(Sfx::Sweep, 0.80, vary),
+                Trick::SpeedVault | Trick::LedgeVault => out(Sfx::Sweep, 0.80, vary),
                 Trick::MonkeyHop => {
                     out(Sfx::Plant, 0.85, vary * 0.94);
                     out(Sfx::Boost, 0.45, 1.25);
@@ -586,7 +586,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::GrappleHigh | Trick::GrappleCancel | Trick::GrappleCoil | Trick::StimHop | Trick::StimReset => out(Sfx::Boost, 0.8, 1.15),
                 Trick::RailHang | Trick::Clamp => out(Sfx::Grab, 0.8, 0.7),
                 Trick::Glide | Trick::FallCancel => out(Sfx::Wing, 0.75, vary),
-                Trick::GlideBoost => {
+                Trick::GlideBoost | Trick::WingBoost => {
                     out(Sfx::Wing, 0.8, 1.2);
                     out(Sfx::Dash, 0.5, 1.15);
                 }

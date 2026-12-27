@@ -58,7 +58,7 @@ slot! {
         Gilded, "Gilded Glove", 46, 50, "As good as grip gets, in gold thread.";
         Celestial, "Celestial Glove", 50, 50, "As good as grip gets, with a night sky in it.";
         Adaptive, "Adaptive Glove", 5, 50, "Grows with you: from bare hands at level 1 to the best there is.";
-        AnchorHook, "Anchor Hook", 6, 20, "Swing from the glowing anchor spots with the left-arm key. Doubles the reach of a Tether Rope.";
+        AnchorHook, "Anchor Hook", 6, 20, "Swing from the glowing anchor spots, on a key of its own: the left mouse button. Reaches 28 metres, 47 together with a Tether Rope.";
         CyberArm, "Cyber Arm", 18, 40, "Two wallruns on the same side before landing, no turning round.";
         VaultHook, "Vault Hook", 14, 75, "A spring behind every vault: falling speed comes out forward, the reach is longer, and a press just before an edge still counts.";
     }
@@ -68,9 +68,9 @@ slot! {
     /// Left arm: active tools.
     LeftGear = None {
         None, "Gearless", 1, 0, "Nothing but skill, and all of the flow.";
-        Tether, "Tether Rope", 2, 15, "Swing from the glowing anchor spots. Hold Down as you catch one to survive any fall.";
-        MagRail, "Mag Rail", 5, 60, "Bounce off any wall the way you look, then dash. Longer wallruns, hang on left walls, ride cables both ways.";
-        Grappler, "Winch Grappler", 4, 50, "One hard yank toward a wall, ledge, prop or cable nearby. Once per airtime. Jump at once to dash, under something to go high.";
+        Tether, "Tether Rope", 2, 15, "Swing from glowing anchor spots up to 28 metres away. Hold Down as you catch one to survive any fall.";
+        MagRail, "Mag Rail", 5, 60, "Bounce off any wall, then dash. Wallruns stay dead level and last longer, cables pull you along even uphill, and left walls hold you.";
+        Grappler, "Winch Grappler", 4, 50, "A steady haul in a straight line to a wall, ledge, prop or cable. Once per airtime. Jump right at the start to dash, under something to go high.";
         Clamp, "Clamp Gauntlet", 8, 40, "Climb even while falling, and run up or down walls wherever you look. The arm key switches that hold.";
         Pulse, "Pulse Gauntlet", 10, 50, "Punches the air and throws you where you look, grounded or not. Two charges; one comes back in midair once both are gone.";
         IceAxe, "Ice Axe", 13, 35, "Thrown into a wall, it reels you in and holds you there. Three throws an airtime.";
@@ -82,10 +82,10 @@ slot! {
     /// On the back or the belt.
     BackGear = None {
         None, "Nothing", 1, 0, "Travel light.";
-        ZipPack, "Zipline Pack", 9, 25, "Set a pole, then the far end with the left-arm key: up to three cables of your own. Face one and press again to take it back.";
+        ZipPack, "Zipline Pack", 9, 25, "Plant a pole where you stand, go to the other end and plant the second: up to three cables of your own. Face one and press again to take it back.";
         Springs, "Spring Pack", 7, 30, "Up to three spring pads, dropped where you aim. They throw anyone high and catch any fall.";
         Glider, "Aero Glider", 6, 30, "Ten seconds of gliding between districts. Charge pushes it on, Charge then Crouch slams down out of it.";
-        Wingsuit, "Apex Wingsuit", 14, 45, "Dive for speed, pull up to spend it. Vaults refill it, dashes throw it forward, landings never hurt.";
+        Wingsuit, "Apex Wingsuit", 14, 45, "Dive for speed, pull up to spend it. Charge fires it forward, vaults refill it, landings never hurt.";
         Overdrive, "Overdrive Stim", 10, 50, "A third faster at everything while it is in, and long jumps with Crouch held go twice as high. Pull it late for a short wait; forget it and it kills you.";
         Resetter, "Kinetic Resetter", 11, 40, "Once before you land: wallruns, climb boosts and midair gear all back at once.";
         Sword, "Phase Sword", 22, 60, "Just before the ground, turns the fall into speed. At a wall, goes straight through the building. Hold it to slip through props by yourself.";
@@ -302,9 +302,9 @@ impl Loadout {
         let (climb, wallrun) = self.glove.power(level);
         let long = matches!(self.left, LeftGear::MagRail | LeftGear::Clamp);
         Perks {
-            // The scale is not a straight line: the top of it is worth 2.2 times the
-            // height and 1.8 times the wall of the bottom.
-            climb: (climb / BASE.0).powf(1.28),
+            // The scale is not a straight line, and steepest at the top: the best gloves
+            // are worth three times the height and 1.8 times the wall of the first.
+            climb: (climb / BASE.0).powf(1.28) * (1.0 + 0.40 * ((climb - BASE.0) / 12.0).max(0.0).powf(1.5)),
             wallrun: (wallrun / BASE.1).powf(2.5) * if long { 1.5 } else { 1.0 },
             landing: if self.leg == LegGear::Impact { 9.0 } else { 0.0 },
             boosts: if self.glove == Glove::Mastery { 3 } else { 2 },

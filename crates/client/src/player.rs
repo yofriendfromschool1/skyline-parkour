@@ -3,7 +3,7 @@
 use crate::args::Args;
 use crate::binds::Action;
 use crate::profile::Profile;
-use crate::settings::Settings;
+use crate::settings::{Settings, Thrusters};
 use crate::trials::Trials;
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
@@ -13,7 +13,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use shared::bot::Bot;
 use bevy::input::mouse::AccumulatedMouseScroll;
-use shared::loadout::{Item, LeftGear, Loadout};
+use shared::loadout::{Item, LeftGear, LegGear, Loadout};
 use crate::loadout_ui::Slot;
 use shared::movement::*;
 use shared::world::CollisionWorld;
@@ -47,6 +47,9 @@ pub struct Player {
     taps: Taps,
     /// Angle still to sweep in a smooth quickturn.
     turning: f32,
+    /// The mouse has just been given back by a menu. The click that did it is no order
+    /// to the gear, however long it is held.
+    stale: bool,
     pub cam: CameraFeel,
     /// Being dressed: the camera walks round the runner.
     pub showroom: Option<Stage>,
@@ -99,6 +102,7 @@ impl Player {
             level: 1,
             taps: Taps::default(),
             turning: 0.0,
+            stale: false,
             cam: CameraFeel::default(),
             showroom: None,
         }
@@ -112,6 +116,12 @@ impl Player {
         self.cam.eye = EYE_STAND;
         self.cam.lag = 0.0;
         self.bot = None;
+    }
+
+    #[cfg(test)]
+    pub fn respawn_here(&mut self) {
+        let (at, yaw) = (self.sim.safe_pos, self.sim.safe_yaw);
+        self.teleport(at, yaw);
     }
 
     /// Whether the camera is behind the runner right now. Through a scope it never is.
@@ -148,6 +158,7 @@ struct Taps {
     charge: bool,
     swap: bool,
     left: bool,
+    right: bool,
     back: bool,
     leg: bool,
     hip: bool,
@@ -205,8 +216,11 @@ pub fn look(
     (args, tools): (Res<Args>, Res<crate::debug::Overlay>),
 ) {
     if !focus.game {
+        player.stale = true;
         return;
     }
+    let first = player.stale;
+    player.stale &= settings.binds.pressed(Action::UseRightArmGear, &keys, &mouse);
     // With the tools open, the main keyboard's = belongs to live tuning.
     let tuning = tools.open && keys.just_pressed(KeyCode::Equal);
     if (settings.binds.just_pressed(Action::VelocityReadout, &keys, &mouse) && !tuning) || (tools.open && keys.just_pressed(KeyCode::F10)) {
@@ -242,7 +256,10 @@ pub fn look(
         player.turning -= sweep;
         player.yaw = (player.yaw + sweep).rem_euclid(TAU);
     }
+    let own_key = settings.gameplay.thrusters_input == Thrusters::Dedicated;
     let taps = &mut player.taps;
+    taps.right |= hit(Action::UseRightArmGear) && !first;
+    taps.leg |= own_key && hit(Action::Thrusters);
     taps.jump |= hit(Action::UpMovement);
     taps.down |= hit(Action::DownMovement);
     taps.crouch |= hit(Action::Crouch);
@@ -286,6 +303,7 @@ pub fn simulate(
     let held = |a: Action| focus.game && settings.binds.pressed(a, &keys, &mouse);
     let axis = |a: Action, b: Action| held(a) as i32 as f32 - held(b) as i32 as f32;
     let taps = std::mem::take(&mut p.taps);
+    let own_key = settings.gameplay.thrusters_input == Thrusters::Dedicated;
     let mut input = MoveInput {
         wish: Vec2::new(axis(Action::MoveRight, Action::MoveLeft), axis(Action::MoveForward, Action::MoveBack)),
         yaw: p.yaw,
@@ -297,8 +315,9 @@ pub fn simulate(
         swap: held(Action::VaultSwap) || taps.swap,
         walk: held(Action::Walk),
         left: held(Action::UseLeftArmGear) || taps.left,
+        right: (held(Action::UseRightArmGear) && !p.stale) || taps.right,
         back: held(Action::UseBackGear) || taps.back,
-        leg: held(Action::UseRightLeg) || taps.leg,
+        leg: held(Action::UseRightLeg) || (own_key && p.loadout.leg == LegGear::Thrusters && held(Action::Thrusters)) || taps.leg,
         hip: held(Action::UseLeftLeg) || taps.hip,
         quickturn: taps.quickturn,
     };
@@ -309,6 +328,9 @@ pub fn simulate(
     p.sim.downshift_mode = settings.gameplay.downshift_mode;
     p.sim.downshift_boots = settings.gameplay.downshift_requires_boots;
     p.sim.vault_control = settings.gameplay.vault_control;
+    p.sim.thrusters_key = own_key;
+    // The runner lets go of Up when it likes.
+    p.sim.hold_to_wallrun = settings.gameplay.hold_to_wallrun && p.bot.is_none();
     p.sim.even = trials.active.is_some();
     p.level = profile.data.level();
 
@@ -423,6 +445,7 @@ pub fn camera(
                 p.cam.punch = 0.6;
             }
             MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::Slj | Trick::Springboard | Trick::MonkeyHop | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
+            MoveEvent::Trick(Trick::WingBoost | Trick::GlideBoost) => p.cam.punch = 1.2,
             MoveEvent::Trick(Trick::SpeedVault) => p.cam.punch = p.cam.punch.max(0.7),
             MoveEvent::Trick(Trick::WallKick) => p.cam.dip_v += 0.7,
             _ => {}
@@ -734,14 +757,14 @@ mod tests {
     #[test]
     fn the_charge_bar_shows_the_window_and_the_wait() {
         let mut g = Game::playing();
-        assert!(g.sees("CHARGE  [MouseMiddle]"));
+        assert!(g.sees("CHARGE  [MMB]"));
         g.press_mouse(MouseButton::Middle);
         g.frames(2);
         assert!(g.sees("CHARGED"));
         g.frames(40);
-        assert!(!g.sees("CHARGE"), "the wait shows its seconds instead");
+        assert!(!g.sees("CHARGED") && !g.sees("READY"), "the wait shows its seconds instead");
         g.frames(90);
-        assert!(g.sees("CHARGE  [MouseMiddle]"));
+        assert!(g.sees("CHARGE  [MMB]"));
     }
 
     #[test]
@@ -760,7 +783,7 @@ mod tests {
         // Wherever the key is moved to, the HUD names it.
         g.app.world_mut().resource_mut::<Settings>().binds.set(Action::VaultSwap, 0, crate::binds::Bind::Mouse(MouseButton::Forward));
         g.tap_mouse(MouseButton::Forward);
-        assert!(g.player().sim.vault_mode == VaultMode::Speed && g.sees("[MouseForward]"));
+        assert!(g.player().sim.vault_mode == VaultMode::Speed && g.sees("[M5]"));
         // On automatic there is nothing to switch.
         g.app.world_mut().resource_mut::<Settings>().gameplay.vault_control = VaultControl::Auto;
         g.frames(2);

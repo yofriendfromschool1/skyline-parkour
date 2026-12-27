@@ -16,6 +16,8 @@ pub struct Rope {
     pub anchor: Vec3,
     pub length: f32,
     pub kind: RopeKind,
+    /// What the length is brought down to, so that the swing clears the ground.
+    goal: f32,
     /// Out of the wall, for an axe, and how far the body has moved along and down it.
     normal: Vec3,
     shift: Vec2,
@@ -42,7 +44,9 @@ impl PlayerSim {
             self.finish_line(world, tune);
             return true;
         }
-        if let Some(a) = self.anchor_in_reach(world, features, tune) {
+        if self.loadout.left == LeftGear::Tether
+            && let Some(a) = self.anchor_in_reach(world, features, tune)
+        {
             self.tie_on(a, world, tune);
             return true;
         }
@@ -50,15 +54,32 @@ impl PlayerSim {
         !self.grounded && (self.state.is_air() || self.flying()) && self.try_zip(world, features, tune, ZIP_GRAB)
     }
 
-    /// How far a rope to an anchor spot reaches: nothing without one, double with both
-    /// a rope and the hook.
-    pub fn tether_reach(&self, tune: &Tuning) -> f32 {
-        let ropes = (self.loadout.left == LeftGear::Tether) as u8 + self.perks.anchor as u8;
-        tune.tether_range * ropes as f32
+    /// The key of the anchor hook: on to a spot, or off the rope.
+    pub(super) fn right_arm(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) {
+        if self.path.is_some() || self.state == MoveState::Dead {
+            return;
+        }
+        if self.rope.is_some_and(|r| r.kind == RopeKind::Anchor) {
+            self.let_go(false, tune);
+        } else if let Some(a) = self.anchor_in_reach(world, features, tune) {
+            self.tie_on(a, world, tune);
+        } else {
+            self.events.push(MoveEvent::GearDenied);
+        }
     }
 
-    /// The anchor spot the arm key would catch. With another tool on that arm, it has
-    /// to be looked at.
+    /// How far a rope to an anchor spot reaches: nothing without one, further still with
+    /// both a rope and the hook.
+    pub fn tether_reach(&self, tune: &Tuning) -> f32 {
+        match (self.loadout.left == LeftGear::Tether, self.perks.anchor) {
+            (true, true) => tune.tether_both,
+            (false, false) => 0.0,
+            _ => tune.tether_range,
+        }
+    }
+
+    /// The anchor spot a rope would catch: anywhere in view, the nearest to its middle
+    /// first.
     pub fn anchor_in_reach(&self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) -> Option<Vec3> {
         let reach = self.tether_reach(tune);
         if reach <= 0.0 {
@@ -66,7 +87,7 @@ impl PlayerSim {
         }
         let eye = self.anchor() + Vec3::Y * self.eye_height();
         let ahead = look_dir(self.yaw, self.pitch);
-        let wide = if matches!(self.loadout.left, LeftGear::Tether | LeftGear::None) { 1.3 } else { 0.6 };
+        let wide = 1.3;
         let near = |a: &Vec3| {
             let to = *a - eye;
             let (d, off) = (to.length(), to.angle_between(ahead));
@@ -101,7 +122,11 @@ impl PlayerSim {
         self.vel = way * speed.max(6.0);
         self.fall_peak = 0.0;
         self.climb_ready = true;
-        self.rope = Some(Rope { anchor, length: to.length().max(3.0), kind: RopeKind::Anchor, normal: Vec3::ZERO, shift: Vec2::ZERO });
+        let length = to.length().max(3.0);
+        // As long as the street allows: feet pass well above it at the bottom.
+        let below = world.cast_ray(anchor - Vec3::Y * 0.5, Vec3::NEG_Y, 90.0).map_or(90.0, |h| h.dist + 0.5);
+        let goal = length.min((below - CHEST.y - tune.tether_clear).max(4.0));
+        self.rope = Some(Rope { anchor, length, goal, kind: RopeKind::Anchor, normal: Vec3::ZERO, shift: Vec2::ZERO });
         if self.loadout.left == LeftGear::Tether {
             self.counts.left = self.counts.left.wrapping_add(1);
         } else {
@@ -131,7 +156,9 @@ impl PlayerSim {
         v += push * tune.tether_pump * dt;
         if input.down {
             // Paying out rope makes a wider arc.
-            rope.length += 4.0 * dt;
+            (rope.length, rope.goal) = (rope.length + 4.0 * dt, rope.length + 4.0 * dt);
+        } else {
+            rope.length = (rope.length - tune.tether_reel * dt).max(rope.goal.min(rope.length));
         }
         let next = body + v * dt;
         let out = next - rope.anchor;
@@ -220,7 +247,7 @@ impl PlayerSim {
         self.deck = None;
         self.legs_down(world);
         let normal = flat(hit.normal).normalize_or(Vec3::X);
-        self.rope = Some(Rope { anchor: hit.point, length: hit.dist, kind: RopeKind::Axe, normal, shift: Vec2::ZERO });
+        self.rope = Some(Rope { anchor: hit.point, length: hit.dist, goal: hit.dist, kind: RopeKind::Axe, normal, shift: Vec2::ZERO });
         self.fall_peak = 0.0;
         self.climb_ready = true;
         self.counts.left = self.counts.left.wrapping_add(1);

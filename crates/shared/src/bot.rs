@@ -181,7 +181,7 @@ impl Bot {
                     }
                 }
                 // Wait until any old momentum has turned toward the platform.
-                let turned = p.vel.dot(ahead) > 0.5;
+                let turned = p.vel.dot(ahead) > (p.speed() * 0.75).max(0.5);
                 jump = !self.backing && if p.grounded { rise > 0.5 && dist < 4.4 && turned } else { rise > 1.45 };
             }
             Leg::Chimney if p.grounded => {
@@ -228,6 +228,8 @@ impl Bot {
                     let time = (left - 1.5).max(0.0) / p.speed().max(5.0);
                     let low = p.pos.y + p.vel.y * time - 2.1 * time * time < wp.pos.y - 0.25;
                     if p.state_t > DASH_OVER && ((left < 6.0 && low) || (p.state_t > 1.1 && left > 3.0)) {
+                        // The kick goes where the view points: at the landing.
+                        self.yaw = yaw_of(to);
                         jump = self.tap;
                         self.tap = !self.tap;
                         self.kicked = side;
@@ -253,6 +255,9 @@ impl Bot {
                     self.yaw = yaw_of(line);
                     jump = p.state_t < 0.1;
                     if p.state_t > DASH_OVER && (p.state_t > 0.95 || left < 7.0) {
+                        // Across to the other wall, or out at the end of it.
+                        let on = if p.state == MoveState::WallrunR { 1.0 } else { -1.0 };
+                        self.yaw = if left < 7.0 { yaw_of(to) } else { yaw_of(line) + on * 0.55 };
                         jump = self.tap;
                         self.tap = !self.tap;
                     }
@@ -287,7 +292,8 @@ impl Bot {
         // Something in the way: over it by hand. High where the way leads up, low and
         // fast where it goes on.
         let up = wp.pos.y - p.pos.y > 1.6 && dist < 6.0;
-        let want = if up { VaultMode::Monkey } else { VaultMode::Speed };
+        // At the edge of a roof Speed is a leap of its own; the crossings want a jump.
+        let want = if up || !matches!(wp.leg, Leg::Run | Leg::Slide) { VaultMode::Monkey } else { VaultMode::Speed };
         self.swapping = p.vault_mode != want && !self.swapping;
         input.swap = self.swapping;
         if !jump && !self.held && !p.state.is_wallrun() && p.vault_ahead(world, &Tuning::default()) {

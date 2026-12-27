@@ -23,6 +23,11 @@ fn approach(mode: VaultMode, speed: f32) -> Lab {
     l.p.vault_mode = mode;
     l.p.pos.z = -20.0 + (0.9 + speed * 0.13);
     l.p.vel = Vec3::NEG_Z * speed;
+    if speed > 11.0 {
+        // Faster than legs run only straight out of the air.
+        (l.p.pos.y, l.p.vel.y) = (0.35, -1.0);
+        (l.p.grounded, l.p.state) = (false, MoveState::Air);
+    }
     l.vaults = true;
     l
 }
@@ -181,21 +186,23 @@ fn a_held_monkey_vault_hops_high_off_the_top() {
             let mut l = press(VaultMode::Monkey, VaultControl::Toggle, speed, hold);
             let mut up = 0f32;
             let mut top = 0f32;
+            let mut on = 0f32;
             for _ in 0..110 {
                 l.tick();
                 up = up.max(l.p.vel.y);
                 top = top.max(l.p.pos.y);
+                on = if l.p.grounded { on } else { l.p.speed() };
             }
-            (l, up, top)
+            (l, up, top, on)
         };
-        let (tap, _, low) = hop(0.07);
-        let (held, up, high) = hop(0.16);
+        let (tap, _, low, _) = hop(0.07);
+        let (held, up, high, on) = hop(0.16);
         println!("at {speed:.1}: tapped {low:.2} m, held {high:.2} m ({up:.1} m/s up); a jump: {jump:.2}");
         assert!(tap.did(Trick::Vault) && !tap.did(Trick::MonkeyHop), "{:?}", tap.tricks());
         assert!(held.did(Trick::MonkeyHop) && !held.did(Trick::Vault), "{:?}", held.tricks());
         assert!((9.0..=11.0).contains(&up), "{up}");
         assert!(high > low + 1.2 && high > TOP + 2.0 && high > jump * 2.0);
-        assert!(held.p.speed() > speed * 0.95);
+        assert!(on > speed * 0.95);
         // Held for longer is no higher still.
         assert!((hop(0.5).2 - high).abs() < 0.2);
     }

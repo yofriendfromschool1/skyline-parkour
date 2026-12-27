@@ -88,6 +88,7 @@ fn mash(r: &mut Rng, yaw: &mut f32) -> MoveInput {
         walk: r.chance(0.05),
         swap: r.chance(0.10),
         left: r.chance(0.40),
+        right: r.chance(0.30),
         back: r.chance(0.35),
         leg: r.chance(0.30),
         hip: r.chance(0.30),

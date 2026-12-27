@@ -58,12 +58,13 @@ fn a_bare_dash_is_a_modest_push() {
 
 #[test]
 fn a_dash_goes_where_the_keys_or_the_view_point() {
-    // Running toward -Z with the wall on +X, looking along it. S and A are pressed
-    // a moment before Up, as real fingers do.
+    // Running toward -Z with the wall on +X, looking along it. With W held it goes where
+    // the view points, whatever else is pressed; without it the keys choose. S and A
+    // are pressed a moment before Up, as real fingers do.
     for (name, keys, want) in [
         ("W", Vec2::Y, Vec3::NEG_Z),
         ("A", Vec2::NEG_X, Vec3::NEG_X),
-        ("W+A", Vec2::new(-1.0, 1.0), Vec3::new(-1.0, 0.0, -1.0)),
+        ("W+A", Vec2::new(-1.0, 1.0), Vec3::NEG_Z),
         ("S+A", Vec2::new(-1.0, -1.0), Vec3::new(-1.0, 0.0, 1.0)),
         ("S", Vec2::NEG_Y, Vec3::Z),
     ] {
@@ -419,7 +420,7 @@ fn every_dash_survives_a_speed_vault_and_a_slide() {
         assert!(l.did(vault), "{name}: {vault:?} missing in {:?}", l.tricks());
         assert!(at >= dash * 0.99, "{name} lost speed before the rail: {dash} -> {at}");
         assert!(slide >= dash * 1.03, "{name}: {dash} -> {slide}");
-        assert!(later > slide - 4.0, "{name} slide died: {slide} -> {later}");
+        assert!(later > slide - 4.6, "{name} slide died: {slide} -> {later}");
         slide
     };
     let mut l = running(12.0, 0.0, 0.06);

@@ -131,6 +131,32 @@ pub struct Gameplay {
     pub telemetry: bool,
     /// One tap throws the ice axe and holds on; off, the key has to be held.
     pub tap_to_ice_axe: bool,
+    /// Wallruns last as long as Up is held, and letting go kicks off.
+    pub hold_to_wallrun: bool,
+    /// `"original"` (Crouch and Up) or `"dedicated"` (a key of their own).
+    #[serde(deserialize_with = "thrusters")]
+    pub thrusters_input: Thrusters,
+}
+
+/// What fires the thrusters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Thrusters {
+    #[default]
+    Original,
+    /// The right-leg key, or the one bound to nothing else.
+    Dedicated,
+}
+
+impl Thrusters {
+    pub const ALL: [Self; 2] = [Self::Original, Self::Dedicated];
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Dedicated => "dedicated",
+        }
+    }
 }
 
 /// One misspelt word must not cost someone the rest of their settings.
@@ -140,6 +166,9 @@ fn forgiving<'de, D: serde::Deserializer<'de>, T: Copy + Default>(d: D, all: &[T
 }
 fn downshift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DownshiftMode, D::Error> {
     forgiving(d, &DownshiftMode::ALL, DownshiftMode::label)
+}
+fn thrusters<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Thrusters, D::Error> {
+    forgiving(d, &Thrusters::ALL, Thrusters::word)
 }
 fn vault<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VaultControl, D::Error> {
     // The word in the file, which the menu may put differently.
@@ -228,7 +257,7 @@ impl Default for Profile {
 }
 impl Default for Gameplay {
     fn default() -> Self {
-        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true }
+        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default() }
     }
 }
 impl Default for Controls {
@@ -470,6 +499,17 @@ mod tests {
         }
         assert_eq!(Settings::parse("[gameplay]\nvault_control = \"AUTO\"\n").unwrap().gameplay.vault_control, VaultControl::Auto);
         assert_eq!(Settings::parse("[gameplay]\nvault_control = \"what\"\n").unwrap().gameplay, Gameplay::default());
+    }
+
+    #[test]
+    fn wallrun_and_thruster_keys_are_kept() {
+        let d = Settings::default().gameplay;
+        assert_eq!((d.hold_to_wallrun, d.thrusters_input), (false, Thrusters::Original));
+        let s = Settings { gameplay: Gameplay { hold_to_wallrun: true, thrusters_input: Thrusters::Dedicated, ..default() }, ..default() };
+        let text = s.to_toml();
+        assert!(text.contains("hold_to_wallrun = true") && text.contains("thrusters_input = \"dedicated\""), "{text}");
+        assert_eq!(Settings::parse(&text).unwrap(), s);
+        assert_eq!(Settings::parse("[gameplay]\nthrusters_input = \"sideways\"\n").unwrap().gameplay, d);
     }
 
     #[test]

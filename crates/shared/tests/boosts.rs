@@ -179,7 +179,7 @@ fn every_glove_tier_is_unmistakably_better() {
         }
         last = (up, start);
     }
-    assert!((10.8..11.3).contains(&last.0), "the best grip is worth eleven metres: {}", last.0);
+    assert!((14.0..16.0).contains(&last.0), "the best grip is worth fifteen metres: {}", last.0);
 }
 
 #[test]

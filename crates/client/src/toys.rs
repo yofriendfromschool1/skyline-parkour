@@ -8,6 +8,7 @@ use crate::session::Session;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use shared::city::ORB;
+use shared::loadout::BackGear;
 use shared::movement::*;
 use shared::world::Zipline;
 use std::collections::HashMap;
@@ -38,9 +39,17 @@ pub struct Opened(HashMap<usize, (f32, bool, f32)>);
 #[derive(Component)]
 pub struct Strung;
 
-/// The cable that would be set now, and the pole that waits for it.
-#[derive(Component)]
-pub struct Preview(bool);
+/// What the zipline pack is about to do.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Preview {
+    /// The cable that would be set now.
+    Cable,
+    /// The pole that waits for it.
+    First,
+    /// Where the next pole goes, right by the feet: a ring on the floor, the pole.
+    Ring,
+    Next,
+}
 
 #[derive(Component)]
 pub struct CanView;
@@ -93,8 +102,9 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         good,
         strung: Vec::new(),
     };
-    commands.spawn((Preview(true), Mesh3d(assets.rod.clone()), MeshMaterial3d(assets.good.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster));
-    commands.spawn((Preview(false), Mesh3d(assets.rod.clone()), MeshMaterial3d(assets.tip.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster));
+    for (what, mesh, mat) in [(Preview::Cable, &assets.rod, &assets.good), (Preview::First, &assets.rod, &assets.tip), (Preview::Ring, &assets.ring, &assets.good), (Preview::Next, &assets.rod, &assets.good)] {
+        commands.spawn((what, Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster));
+    }
     commands.spawn((CanView, Transform::default(), Visibility::Hidden)).with_children(|p| {
         p.spawn((Mesh3d(assets.rod.clone()), MeshMaterial3d(assets.good.clone()), Transform::from_scale(Vec3::new(0.11, 0.17, 0.11))));
         p.spawn((Mesh3d(assets.rod.clone()), MeshMaterial3d(assets.metal.clone()), Transform::from_scale(Vec3::new(0.09, 0.19, 0.09))));
@@ -296,17 +306,29 @@ pub fn cables(
 }
 
 /// The first pole, and the cable as it would run from there right now.
-pub fn preview(player: Res<Player>, world: AvianWorld, mut q: Query<(&Preview, &mut Transform, &mut Visibility)>) {
+pub fn preview(player: Res<Player>, world: AvianWorld, mut q: Query<(&Preview, &mut Transform, &mut Visibility)>, time: Res<Time>) {
     let p = &player.sim;
+    let pack = p.loadout.back == BackGear::ZipPack && p.lines.len() < shared::protocol::MAX_LINES && player.bot.is_none();
     let line = p.line_start.and_then(|_| p.line_end(&world, &player.tune));
+    let next = pack.then(|| p.pole_spot(&world, &player.tune)).flatten().filter(|at| p.grounded && p.line_start.is_none_or(|s| s.distance(*at) > 1.3));
+    let beat = 1.0 + 0.06 * (time.elapsed_secs() * 4.0).sin();
     for (what, mut t, mut v) in &mut q {
-        let shown = match (what.0, p.line_start, line) {
-            (true, _, Some((a, b))) => {
+        let shown = match (what, p.line_start, line, next) {
+            (Preview::Cable, _, Some((a, b)), _) => {
                 *t = rod(a, b, 0.035);
                 true
             }
-            (false, Some(foot), _) => {
+            (Preview::First, Some(foot), ..) => {
                 *t = rod(foot, foot + Vec3::Y * POLE, 0.08);
+                true
+            }
+            (Preview::Ring, _, _, Some(at)) => {
+                *t = Transform::from_translation(at + Vec3::Y * 0.03).with_scale(Vec3::new(0.42, 0.5, 0.42) * beat);
+                true
+            }
+            // Standing somewhere, the other end is in reach: this is where it goes.
+            (Preview::Next, _, Some((_, b)), Some(at)) if (b.y - at.y - POLE).abs() < 0.05 => {
+                *t = rod(at, at + Vec3::Y * POLE, 0.05);
                 true
             }
             _ => false,
