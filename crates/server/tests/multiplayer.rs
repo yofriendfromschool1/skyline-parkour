@@ -199,9 +199,11 @@ fn two_clients_play_together() {
 
 /// Keys and view for one technique, as a function of the controller's own state.
 type Move = fn(&PlayerSim, f32, &mut MoveInput);
+/// Name, start, velocity, view, states to be seen, speed to be seen at, keys.
+type Scene = (&'static str, Vec3, Vec3, f32, &'static [MoveState], f32, Move);
 
 #[test]
-fn boosts_dropdowns_and_downshifts_are_seen_by_others() {
+fn every_new_move_is_seen_by_others() {
     let host = host();
     let mut a = Peer::join(&host, "Ada", 0, Weather::default());
     let mut b = Peer::join(&host, "Bo", 0, Weather::default());
@@ -224,9 +226,12 @@ fn boosts_dropdowns_and_downshifts_are_seen_by_others() {
         })
         .expect("some building has a clear edge");
 
-    let moves: [(&str, Vec3, f32, &[MoveState], Move); 3] = [
-        ("dropdown", edge.0, 0.0, &[MoveState::Dropdown], |_, t, i| i.down = (0.2..0.3).contains(&t)),
-        ("climb boost", edge.1, std::f32::consts::FRAC_PI_2, &[MoveState::WallClimb, MoveState::Boost], |p, t, i| {
+    // Wallrun Alley: its first wall, and the rail across its second deck.
+    let (wall, rail) = (Vec3::new(125.0, 66.6, -298.35), Vec3::new(180.5, 66.06, -300.0));
+    let east = -std::f32::consts::FRAC_PI_2;
+    let moves: [Scene; 5] = [
+        ("dropdown", edge.0, Vec3::ZERO, 0.0, &[MoveState::Dropdown], 0.0, |_, t, i| i.down = (0.2..0.3).contains(&t)),
+        ("climb boost", edge.1, Vec3::ZERO, -east, &[MoveState::WallClimb, MoveState::Boost], 0.0, |p, t, i| {
             i.wish.y = 1.0;
             let hold = p.state == MoveState::WallClimb;
             i.jump = t > 0.1 && (!hold || p.state_t > 0.1) && p.wcb_charges == 2;
@@ -236,19 +241,34 @@ fn boosts_dropdowns_and_downshifts_are_seen_by_others() {
                 i.yaw = std::f32::consts::FRAC_PI_2;
             }
         }),
-        ("downshift", edge.0 + Vec3::new(3.0, 30.0, 0.0), 0.0, &[MoveState::Downshift], |_, t, i| {
+        ("downshift", edge.0 + Vec3::new(3.0, 30.0, 0.0), Vec3::ZERO, 0.0, &[MoveState::Downshift], 0.0, |_, t, i| {
             i.charge = (0.1..0.4).contains(&t);
             i.crouch = (0.2..0.4).contains(&t);
         }),
+        ("wallrun dash", wall, Vec3::new(10.7, 3.0, 0.0), east - 0.12, &[MoveState::WallrunR], 17.0, |_, t, i| {
+            i.wish.y = 1.0;
+            i.jump = (0.0..0.22).contains(&t) || (0.26..0.4).contains(&t);
+        }),
+        ("speed vault", rail, Vec3::new(24.0, 0.0, 0.0), east, &[MoveState::Vault, MoveState::Slide], 25.0, |_, t, i| {
+            i.wish.y = 1.0;
+            i.swap = t < 0.05;
+            i.down = t > 0.3;
+        }),
     ];
-    for (name, at, yaw, states, keys) in moves {
+    for (name, at, vel, yaw, states, speed, keys) in moves {
         a.sim.teleport(at, yaw);
+        a.sim.vel = vel;
         a.warp += 1;
         a.seen_states.clear();
         b.seen_states.clear();
         a.keys = Some(keys);
         a.script_t = 0.0;
-        wait(4.0, name, &mut [&mut a, &mut b], false, |p| states.iter().all(|s| p[1].seen_states.contains(s)));
+        let mut fastest = 0f32;
+        wait(4.0, name, &mut [&mut a, &mut b], false, |p| {
+            let v = p[1].last.get(&ada).map_or(Vec3::ZERO, |s| s.vel);
+            fastest = fastest.max(Vec3::new(v.x, 0.0, v.z).length());
+            states.iter().all(|s| p[1].seen_states.contains(s)) && fastest >= speed
+        });
         // Played back from the jitter buffer it is the same technique, in the
         // same place.
         let shown = b.tracks.get_mut(&ada).and_then(|t| t.advance(0.0)).expect("Bo sees Ada");

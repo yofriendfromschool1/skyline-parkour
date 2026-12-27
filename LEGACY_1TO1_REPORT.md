@@ -1,5 +1,8 @@
 # Movement rules report
 
+> Keys, vaults, climb boosts, dashes and downshifts have changed since. Current numbers
+> are in [FIXES_REPORT.md](FIXES_REPORT.md).
+
 What changed in the movement rules, measured before and after, and what was not
 checked. "Before" is `backup/pre_1to1_movement`, run through the same measurements.
 

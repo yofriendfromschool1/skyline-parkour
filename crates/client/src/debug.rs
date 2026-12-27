@@ -17,7 +17,7 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use shared::bot::Bot;
 use shared::city::District;
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout};
-use shared::movement::Tuning;
+use shared::movement::{Tuning, VaultMode};
 
 #[derive(Resource, Default)]
 pub struct Overlay {
@@ -359,6 +359,8 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         // Into the wall of the shaft, then away and up.
         "wcb" => (Vec3::new(265.35, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.10, 0.13), (UpMovement, 0.165, 0.25)]),
         "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(MoveForward, 0.0, 9.0), (Charge, 0.2, 0.6), (Crouch, 0.3, 0.6)]),
+        // Over the rail of the second deck at dash speed, in Speed mode, into a slide.
+        "speedvault" => (Vec3::new(178.5, 66.06, -300.0), Vec3::new(19.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (DownMovement, 0.5, 0.9)]),
         // One press of the vault key.
         "vault" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(VaultSwap, 0.2, 0.3)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
@@ -371,6 +373,9 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
     if (looping && last > k) || (!looping && last < 0.0) {
         player.teleport(at, -FRAC_PI_2);
         player.sim.vel = vel;
+        if scene == "speedvault" {
+            player.sim.vault_mode = VaultMode::Speed;
+        }
     }
     // The boost needs the flick: round and up as soon as the hands are on.
     let (yaw, pitch) = if scene == "wcb" && k > 0.135 { (2.2, 0.95) } else { (yaw, pitch) };

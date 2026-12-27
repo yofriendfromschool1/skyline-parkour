@@ -390,7 +390,7 @@ pub fn build(
                             p.spawn((Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }, Pickable::IGNORE)).with_children(|p| {
                                 for (d, sign) in [(-1.0, "-"), (1.0, "+")] {
                                     if d > 0.0 {
-                                        p.spawn((Node { width: px(290), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
+                                        p.spawn((Node { width: px(262), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
                                             .with_child((Text::new(&row.values[0]), text(25.0, 500, CYAN), Pickable::IGNORE));
                                     }
                                     p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), button(38.0), BackgroundColor(glass)))
