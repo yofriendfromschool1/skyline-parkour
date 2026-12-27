@@ -521,11 +521,13 @@ pub fn animate(
 }
 
 /// How far to move a body from its feet, so that its neck ends up under and behind
-/// the eyes. `back` is the least it moves backward.
-fn hang(eye: Vec3, neck: Vec3, back: f32) -> Vec3 {
+/// the eyes. `back` is the least it moves backward, `bow` how far the head is bent
+/// down, from 0 to 1: that carries the eyes forward over the chest.
+fn hang(eye: Vec3, neck: Vec3, back: f32, bow: f32) -> Vec3 {
     const BEHIND: f32 = 0.13;
     const BELOW: f32 = 0.13;
-    Vec3::new(eye.x - neck.x, -(neck.y + BELOW - eye.y).max(0.0), (eye.z + BEHIND - neck.z).max(back))
+    let reach = 0.17 * bow;
+    Vec3::new(eye.x - neck.x, -(neck.y + BELOW - eye.y).max(0.0), (eye.z + BEHIND - neck.z).max(back) + reach)
 }
 
 /// Own legs, and the glider overhead.
@@ -571,7 +573,7 @@ pub fn body(
             // Behind as the player looks, even while the body whirls round.
             let turn = Quat::from_rotation_y(player.yaw);
             let neck = Quat::from_rotation_y(p.spin()) * rig.neck();
-            t.translation = feet + turn * hang(turn.inverse() * (cam.translation - feet), neck, set);
+            t.translation = feet + turn * hang(turn.inverse() * (cam.translation - feet), neck, set, ((-player.pitch - 0.5) / 0.8).clamp(0.0, 1.0));
         }
         d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if v.third_person { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin() };
         if dress.0 != profile.data.loadout {
@@ -630,9 +632,9 @@ mod tests {
             (Vec3::new(0.1, 1.6, 0.0), Vec3::new(0.0, 1.57, 0.0), 0.14),
             (Vec3::new(0.0, 1.6, -0.1), Vec3::new(-0.2, 1.1, 0.5), 0.02),
         ] {
-            let n = neck + hang(eye, neck, back);
+            let n = neck + hang(eye, neck, back, 0.0);
             assert!((n.x - eye.x).abs() < 1e-5 && n.y <= eye.y - 0.129 && n.z >= eye.z + 0.129, "{n} for eyes at {eye}");
-            assert!(hang(eye, neck, back).z >= back);
+            assert!(hang(eye, neck, back, 0.0).z >= back && hang(eye, neck, back, 1.0).z > hang(eye, neck, back, 0.0).z + 0.1);
         }
     }
 

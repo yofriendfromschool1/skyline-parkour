@@ -361,12 +361,12 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         // The same, let go of: the jump itself.
         "blink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseLegGear, 0.2, 0.7)]),
         // The runner on the move, for looking at from outside.
-        "run" => (Vec3::new(196.0, 66.1, -300.0), Vec3::new(10.7, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0)]),
+        "run" => (Vec3::new(203.0, 66.06, -300.0), Vec3::new(10.7, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), -0.16, 0.26, &[(UseLeftArmGear, 0.1, 1.2)]),
         "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(MoveForward, 0.0, 9.0), (DownMovement, 0.0, 9.0)]),
-        "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.0, &[]),
+        "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.35, &[]),
         // Runs into a stash bag of the default city.
         "stash" => (Vec3::new(70.2, 24.75, 251.0), Vec3::ZERO, FRAC_PI_2, -0.22, &[(MoveForward, 0.0, 9.0)]),
         // From the edge of a roof of the default city, looking along it.

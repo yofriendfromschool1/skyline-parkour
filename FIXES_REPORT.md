@@ -1,5 +1,7 @@
 # Keybinds, vaults, boosts, dashes, downshifts and the gear menu
 
+Many numbers here have since changed: see [OVERHAUL_V2_REPORT.md](OVERHAUL_V2_REPORT.md).
+
 What was wrong, what it does now, and what has not been checked. "Before" is the
 branch `backup/pre_keybinds_vault_dash_fix`. Speeds and heights come from the test
 suite, at 0.3 m per stud.
