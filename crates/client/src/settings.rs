@@ -81,6 +81,61 @@ impl Lighting {
     }
 }
 
+/// Whether the city is drawn smaller than the window and made large again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Upscaling {
+    #[default]
+    Off,
+    /// AMD FidelityFX Super Resolution 1.
+    Fsr,
+}
+
+impl Upscaling {
+    pub const ALL: [Self; 2] = [Self::Off, Self::Fsr];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off (Native)",
+            Self::Fsr => "AMD FSR 1",
+        }
+    }
+}
+
+/// How much smaller. The shares are AMD's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpscaleQuality {
+    UltraQuality,
+    #[default]
+    Quality,
+    Balanced,
+    Performance,
+}
+
+impl UpscaleQuality {
+    pub const ALL: [Self; 4] = [Self::UltraQuality, Self::Quality, Self::Balanced, Self::Performance];
+
+    /// Share of the window's width and height.
+    pub fn scale(self) -> f32 {
+        1.0 / match self {
+            Self::UltraQuality => 1.3,
+            Self::Quality => 1.5,
+            Self::Balanced => 1.7,
+            Self::Performance => 2.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UltraQuality => "Ultra Quality (77%)",
+            Self::Quality => "Quality (67%)",
+            Self::Balanced => "Balanced (59%)",
+            Self::Performance => "Performance (50%)",
+        }
+    }
+}
+
 /// How finished frames reach the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -225,6 +280,8 @@ pub struct Audio {
 pub struct Graphics {
     pub preset: Preset,
     pub lighting: Lighting,
+    pub upscaling: Upscaling,
+    pub upscale_quality: UpscaleQuality,
     pub window: WindowKind,
     pub resolution: [u32; 2],
     pub sync: Sync,
@@ -282,7 +339,7 @@ impl Default for Audio {
 }
 impl Default for Graphics {
     fn default() -> Self {
-        Self { preset: Preset::Ultra, lighting: Lighting::default(), window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
+        Self { preset: Preset::Ultra, lighting: Lighting::default(), upscaling: Upscaling::default(), upscale_quality: UpscaleQuality::default(), window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
     }
 }
 impl Default for Settings {

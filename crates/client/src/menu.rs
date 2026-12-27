@@ -8,7 +8,7 @@ use crate::hud::{CYAN, ChatBox, ORANGE, text};
 use crate::player::{Focus, MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::{FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, WindowKind};
+use crate::settings::{FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, UpscaleQuality, Upscaling, WindowKind};
 use crate::sky::{NAMES, Skies};
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
@@ -81,6 +81,8 @@ enum Knob {
     Sync,
     LowLatency,
     Lighting,
+    Upscaling,
+    UpscaleQuality,
     FpsCap,
     Master,
     Wind,
@@ -188,6 +190,8 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::Sync => s.graphics.sync.label().into(),
         Knob::LowLatency => s.graphics.low_latency.label().into(),
         Knob::Lighting => s.graphics.lighting.label().into(),
+        Knob::Upscaling => s.graphics.upscaling.label().into(),
+        Knob::UpscaleQuality => if s.graphics.upscaling == Upscaling::Off { "Native (100%)" } else { s.graphics.upscale_quality.label() }.into(),
         Knob::FpsCap => if s.graphics.fps_cap == 0 { "None".into() } else { s.graphics.fps_cap.to_string() },
         Knob::Master => pct(s.audio.master),
         Knob::Wind => pct(s.audio.wind),
@@ -238,6 +242,10 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Sync => s.graphics.sync = cycle(&Sync::ALL, s.graphics.sync, d),
         Knob::LowLatency => s.graphics.low_latency = cycle(&Latency::ALL, s.graphics.low_latency, d),
         Knob::Lighting => s.graphics.lighting = cycle(&Lighting::ALL, s.graphics.lighting, d),
+        Knob::Upscaling => s.graphics.upscaling = cycle(&Upscaling::ALL, s.graphics.upscaling, d),
+        // Choosing how much means wanting some.
+        Knob::UpscaleQuality if s.graphics.upscaling == Upscaling::Off => s.graphics.upscaling = Upscaling::Fsr,
+        Knob::UpscaleQuality => s.graphics.upscale_quality = cycle(&UpscaleQuality::ALL, s.graphics.upscale_quality, d),
         Knob::FpsCap => s.graphics.fps_cap = cycle(&FPS_CAPS, s.graphics.fps_cap, d),
         Knob::Master => step(&mut s.audio.master, 0.1),
         Knob::Wind => step(&mut s.audio.wind, 0.1),
@@ -315,6 +323,8 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         Page::Graphics => vec![
             k(Knob::Preset, "Quality"),
             k(Knob::Lighting, "Lighting mode"),
+            k(Knob::Upscaling, "Upscaling"),
+            k(Knob::UpscaleQuality, "Upscaling quality"),
             k(Knob::Window, "Window"),
             k(Knob::Resolution, "Resolution"),
             k(Knob::Sync, "Display sync"),
@@ -548,6 +558,11 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool) -> (St
             Lighting::Traced => "Hardware rays for sunlight, reflections and one bounce of light, cleaned of noise",
             Lighting::PathTraced => "Twice the rays, three bounces deep. For looking around more than for racing",
         }),
+        Some(Act::Adjust(Knob::Upscaling)) => Some(match settings.graphics.upscaling {
+            Upscaling::Off => "The city is drawn with every pixel the window has",
+            Upscaling::Fsr => "Drawn smaller, then enlarged along its edges and sharpened. Menus stay native",
+        }),
+        Some(Act::Adjust(Knob::UpscaleQuality)) => Some("Share of the window's width and height the city is drawn at. Less is faster and softer"),
         Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
             Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
             Latency::On => "One frame in flight: the mouse is read once the card has only the newest frame left",

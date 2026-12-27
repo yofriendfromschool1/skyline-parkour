@@ -6,6 +6,7 @@ use crate::player::MainCamera;
 use crate::rays::{Able, lighting};
 use crate::settings::{Lighting, Preset, Settings};
 use crate::sky::{Skies, Sun};
+use crate::upscale::Scale;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, VolumetricFog, VolumetricLight};
@@ -13,6 +14,7 @@ use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass};
 use bevy::pbr::{AtmosphereSettings, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, ScreenSpaceAmbientOcclusionQualityLevel as Ssao};
 use bevy::prelude::*;
+use bevy::render::camera::MipBias;
 use bevy::shader::Shader;
 
 /// Everything a preset decides.
@@ -126,8 +128,8 @@ pub fn apply(
     camera: Query<Entity, With<MainCamera>>,
     sun: Query<Entity, With<Sun>>,
     (mut plain, mut facades): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<FacadeMaterial>>),
-    able: Res<Able>,
-    mut was: Local<bool>,
+    (able, scale): (Res<Able>, Res<Scale>),
+    mut was: Local<(bool, f32)>,
 ) {
     let mode = lighting(&settings, &args, *able);
     let traced = mode != Lighting::Standard;
@@ -136,17 +138,17 @@ pub fn apply(
         // Rays find reflections and the shade in corners by themselves.
         (q.taa, q.ssr, q.ssao) = (true, None, false);
     }
-    if *quality == q && fresh.is_empty() && *was == traced {
+    if *quality == q && fresh.is_empty() && *was == (traced, scale.0) {
         return;
     }
     let deferred = q.ssr.is_some() || traced;
-    if (quality.ssr.is_some() || *was) != deferred || !fresh.is_empty() {
+    if (quality.ssr.is_some() || was.0) != deferred || !fresh.is_empty() {
         commands.insert_resource(if deferred { DefaultOpaqueRendererMethod::deferred() } else { DefaultOpaqueRendererMethod::forward() });
         // Materials decide which way they are drawn when they are prepared.
         plain.iter_mut().for_each(|_| ());
         facades.iter_mut().for_each(|_| ());
     }
-    *was = traced;
+    *was = (traced, scale.0);
     *quality = q;
     commands.insert_resource(DirectionalLightShadowMap { size: q.shadow_map });
     for e in &sun {
@@ -172,8 +174,13 @@ pub fn apply(
         // Both screen-space passes need single-sample buffers.
         c.insert(if q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if q.taa {
-            // What blending frames softens, sharpening brings back.
-            c.insert((TemporalAntiAliasing::default(), ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false }));
+            // Fewer pixels ask for coarser textures; the large picture wants the same ones.
+            c.insert((TemporalAntiAliasing::default(), MipBias(MipBias::default().0 + scale.0.log2())));
+            if scale.0 > 0.999 {
+                // What blending frames softens, sharpening brings back. The upscaler has
+                // a pass of its own for it.
+                c.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false });
+            }
         } else if q.preset == Preset::Low {
             c.insert(Smaa { preset: SmaaPreset::Low });
         }

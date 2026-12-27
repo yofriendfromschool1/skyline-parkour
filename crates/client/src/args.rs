@@ -34,6 +34,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --bench <seconds>       Measure frame rate, print it and quit
   --soak <n>              Switch graphics modes n times, check that no memory stays behind
   --lighting <standard|traced|pathtraced>
+  --upscale <off|77|67|59|50>  Draw the city at this share of the window, made large by FSR
   --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
                           For --bench and --shot, in place of the settings
   --help";
@@ -74,6 +75,8 @@ pub struct Args {
     /// Live graphics switches to make while watching the card's memory.
     pub soak: Option<usize>,
     pub lighting: Option<Lighting>,
+    /// Share of the window's size to draw the city at.
+    pub upscale: Option<f32>,
     pub latency: Option<Latency>,
     pub sync: Option<Sync>,
     pub cap: Option<u32>,
@@ -133,6 +136,10 @@ pub fn parse() -> Args {
             "--lighting" => {
                 let v = value();
                 a.lighting = Some(Lighting::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--lighting wants standard, traced or pathtraced")));
+            }
+            "--upscale" => {
+                let v = value();
+                a.upscale = Some(if v == "off" { 1.0 } else { num::<f32>(&flag, &v) / 100.0 });
             }
             "--latency" => {
                 let v = value();

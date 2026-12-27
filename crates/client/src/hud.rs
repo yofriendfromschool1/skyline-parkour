@@ -1164,9 +1164,13 @@ pub fn labels(
     player: Res<Player>,
     camera: Query<(&Camera, &Transform), With<MainCamera>>,
     ui: Res<UiScale>,
+    windows: Query<&Window>,
     mut q: Query<(&WorldLabel, &mut Text, &mut Node, &mut TextColor, &mut Visibility, &ComputedNode)>,
 ) {
     let Ok((cam, tf)) = camera.single() else { return };
+    // The city may be drawn smaller than the window these labels are on.
+    let whole = windows.single().map_or(Vec2::ONE, |w| w.size());
+    let enlarged = cam.logical_viewport_size().map_or(Vec2::ONE, |s| whole / s.max(Vec2::ONE));
     let eye = tf.translation;
     let mut wanted: Vec<(Vec3, String, Color)> = Vec::new();
     for r in session.remotes.values() {
@@ -1221,7 +1225,7 @@ pub fn labels(
         }
         c.set_if_neq(TextColor(*color));
         let half = size.size * size.inverse_scale_factor * 0.5;
-        let spot = make_room(&placed, Rect::from_center_half_size(at / ui.0 - Vec2::Y * half.y, half));
+        let spot = make_room(&placed, Rect::from_center_half_size(at * enlarged / ui.0 - Vec2::Y * half.y, half));
         placed.push(spot);
         n.left = px(spot.min.x);
         n.top = px(spot.min.y);

@@ -88,6 +88,38 @@ pub struct Gate {
     index: usize,
 }
 
+/// The column of light over a gate, which always turns its flat side to the eye.
+#[derive(Component)]
+pub struct Beam;
+
+/// Soft on both sides and at both ends: a glow in the air, not a tube.
+fn beam() -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (mut pos, mut col, mut idx) = (vec![], vec![], vec![]);
+    const ACROSS: [(f32, f32); 5] = [(-1.0, 0.0), (-0.35, 0.30), (0.0, 1.0), (0.35, 0.30), (1.0, 0.0)];
+    const UP: [(f32, f32); 6] = [(0.0, 0.0), (6.0, 0.35), (16.0, 1.0), (45.0, 0.65), (75.0, 0.25), (100.0, 0.0)];
+    for (y, a) in UP {
+        for (x, b) in ACROSS {
+            pos.push([x * 0.9, y, 0.0]);
+            col.push([1.0, 1.0, 1.0, a * b]);
+        }
+    }
+    let n = ACROSS.len() as u32;
+    for r in 0..UP.len() as u32 - 1 {
+        for k in 0..n - 1 {
+            let a = r * n + k;
+            idx.extend([a, a + 1, a + n, a + 1, a + n + 1, a + n]);
+        }
+    }
+    let count = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; count])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
 #[derive(Component)]
 pub struct Ghost;
 
@@ -116,15 +148,16 @@ pub fn setup(
     let after = glow(LinearRgba::rgb(0.5, 0.18, 0.04), 1.2);
     let start = glow(LinearRgba::rgb(0.05, 0.9, 0.75), 7.0);
     let beam_mat = mats.add(StandardMaterial {
-        base_color: Color::srgba(0.05, 0.75, 0.65, 0.16),
+        base_color: Color::srgba(0.10, 0.85, 0.75, 0.30),
         unlit: true,
         alpha_mode: AlphaMode::Add,
+        cull_mode: None,
         fog_enabled: false,
         ..default()
     });
     commands.insert_resource(GateAssets {
         ring: meshes.add(Torus { minor_radius: 0.07, major_radius: 2.1 }.mesh().minor_resolution(10).major_resolution(48)),
-        beam: meshes.add(Cylinder::new(0.55, 90.0).mesh().resolution(16).without_caps()),
+        beam: meshes.add(beam()),
         next,
         after,
         start,
@@ -257,9 +290,20 @@ pub fn gates(
     city: Res<CityRes>,
     assets: Res<GateAssets>,
     old: Query<Entity, With<Gate>>,
-    mut rings: Query<(&Gate, &mut Transform)>,
+    mut rings: Query<(&Gate, &mut Transform), (Without<Beam>, Without<crate::player::MainCamera>)>,
+    mut beams: Query<&mut Transform, (With<Beam>, Without<crate::player::MainCamera>)>,
+    cam: Query<&Transform, With<crate::player::MainCamera>>,
     time: Res<Time>,
 ) {
+    if let Ok(cam) = cam.single() {
+        for mut t in &mut beams {
+            // A sign to find the place by. Whoever is there does not need it.
+            let to = (cam.translation - t.translation).with_y(0.0);
+            let near = ((to.length() - 16.0) / 26.0).clamp(0.0, 1.0);
+            t.rotation = Quat::from_rotation_y(to.x.atan2(to.z));
+            t.scale = Vec3::new((near * (1.0 + to.length() * 0.004)).max(1e-3), 1.0, 1.0);
+        }
+    }
     for (g, mut t) in &mut rings {
         let pulse = 1.0 + ((time.elapsed_secs() * 3.0) + g.index as f32).sin() * 0.03;
         t.scale = Vec3::splat(pulse);
@@ -291,8 +335,8 @@ pub fn gates(
                 Gate { course, index },
                 Mesh3d(assets.beam.clone()),
                 MeshMaterial3d(assets.beam_mat.clone()),
-                Transform::from_translation(at + Vec3::Y * 47.0),
-                NotShadowCaster,
+                Transform::from_translation(at + Vec3::Y * 2.4),
+                (Beam, NotShadowCaster, bevy::light::NotShadowReceiver),
             ));
         }
     };

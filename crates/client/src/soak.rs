@@ -124,7 +124,7 @@ mod tests {
     fn switching_modes_forty_times_leaves_nothing_behind() {
         let mut g = Game::playing();
         g.app.init_asset::<FacadeMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>();
-        g.app.insert_resource(Able(true)).insert_resource(Skies::blank()).insert_resource(Quality::of(Preset::Low));
+        g.app.init_resource::<crate::upscale::Scale>().insert_resource(Able(true)).insert_resource(Skies::blank()).insert_resource(Quality::of(Preset::Low));
         g.app.add_systems(Update, (graphics::apply, city_view::make_materials, sky::apply, rays::switch, rays::furnish, rays::follow).chain().in_set(Phase::World));
         let count = |g: &mut Game| {
             let pieces = g.app.world_mut().query_filtered::<(), With<ForRays>>().iter(g.app.world()).count();
