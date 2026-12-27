@@ -267,6 +267,11 @@ impl Gen {
                     push(self, p, h * (1.2 + 0.25 * k as f32), ext(0.7 - 0.15 * k as f32, 0.03, 0.03), Surface::Metal, Role::Decor);
                 }
                 self.solids.push(Solid::cylinder(Vec3::new(p.x, y + h * 2.0 + 0.08, p.y), 0.12, 0.09, Surface::Beacon, Role::Decor));
+                for k in 0..3 {
+                    // Guy wires.
+                    let a = k as f32 / 3.0 * TAU + 0.5;
+                    self.cable(Vec3::new(p.x, y + h * 1.5, p.y), Vec3::new(p.x + a.cos() * 0.9, y, p.y + a.sin() * 0.9), 0.010, Surface::Metal);
+                }
             }
             9 => {
                 // Silo pair.
@@ -309,6 +314,15 @@ impl Gen {
                     self.solids.push(
                         Solid::block(Vec3::new(p.x + o.x, y + 0.70, p.y + o.y), ext(2.55, 0.035, 0.70), Surface::Skylight, Role::Prop).rotated(tilt(side)),
                     );
+                    // Glazing bars over the panes, and a gutter along the foot.
+                    for k in -4..=4 {
+                        let along = k as f32 * 0.64;
+                        let q = if turn { Vec3::new(o.x, 0.0, along) } else { Vec3::new(along, 0.0, o.y) };
+                        self.solids.push(
+                            Solid::block(Vec3::new(p.x, y + 0.72, p.y) + q, ext(0.028, 0.045, 0.71), Surface::Metal, Role::Decor).rotated(tilt(side)),
+                        );
+                    }
+                    push(self, p + o * 2.05, 0.46, ext(2.66, 0.04, 0.05), Surface::Metal, Role::Decor);
                 }
                 push(self, p, 0.98, ext(2.6, 0.05, 0.06), Surface::Metal, Role::Decor);
             }
@@ -340,6 +354,24 @@ impl Gen {
                     self.cable(Vec3::new(a.x, y, a.y), Vec3::new(b.x, y + 2.6, b.y), 0.05, Surface::Metal);
                 }
                 push(self, p, 1.95, ext(3.8, 0.05, 0.34), Surface::Metal, Role::Decor);
+                // Frame, braces behind, and lamps on arms along the top.
+                for h in [2.0, 5.8] {
+                    push(self, p, h, ext(3.92, 0.07, 0.17), Surface::Metal, Role::Decor);
+                }
+                for s in [-3.86, 3.86] {
+                    let o = if turn { Vec2::new(0.0, s) } else { Vec2::new(s, 0.0) };
+                    push(self, p + o, 3.9, ext(0.07, 1.96, 0.17), Surface::Metal, Role::Decor);
+                }
+                let at = |s: f32, d: f32, h: f32| if turn { Vec3::new(p.x + d, y + h, p.y + s) } else { Vec3::new(p.x + s, y + h, p.y + d) };
+                for s in [-2.6, 0.0] {
+                    self.cable(at(s, 0.24, 2.1), at(s + 2.6, 0.24, 5.7), 0.035, Surface::Metal);
+                    self.cable(at(s + 2.6, 0.24, 2.1), at(s, 0.24, 5.7), 0.035, Surface::Metal);
+                }
+                for s in [-2.5, 0.0, 2.5] {
+                    self.cable(at(s, 0.0, 5.85), at(s, -0.95, 6.15), 0.028, Surface::Metal);
+                    push(self, Vec2::new(at(s, -0.98, 0.0).x, at(s, -0.98, 0.0).z), 6.12, ext(0.26, 0.05, 0.10), Surface::Metal, Role::Decor);
+                    push(self, Vec2::new(at(s, -0.98, 0.0).x, at(s, -0.98, 0.0).z), 6.06, ext(0.22, 0.015, 0.07), Surface::NeonAmber, Role::Decor);
+                }
             }
             _ => {
                 // Big raised pipe: slide under or climb over.

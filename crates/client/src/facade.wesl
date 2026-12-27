@@ -1,11 +1,14 @@
-// Rooms behind the windows.
+// Glass, rooms and wet roofs.
 //
-// Extends the standard PBR shader for building facades. Where the texture marks
-// glass, the view ray is followed into a box-shaped room behind the pane, so
-// ceilings, walls and furniture shift with parallax. Far away, where a window is
-// only a few pixels, the plain texture takes over.
+// Extends the standard PBR shader for building facades and roofs. Where the
+// texture marks glass, the view ray is followed into a box-shaped room behind the
+// pane, so ceilings, walls and furniture shift with parallax; and the pane mirrors
+// a sky and a skyline worked out from the reflected direction alone, each pane
+// tilted a hair its own way. That holds at any distance: far off, rooms become
+// their average colour, but the mirror stays. Roofs get puddles instead.
 
 import bevy_pbr::render::{
+    mesh_view_bindings::view,
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -13,8 +16,16 @@ import bevy_pbr::render::{
 
 struct Rooms {
     // x: brightness of lit rooms, y: daylight reaching unlit ones,
-    // z: mip level at which one window is one texel, w: unused
+    // z: mip level at which one window is one texel, w: 1 for roofs
     power: vec4<f32>,
+    // Sky overhead and at the horizon, as seen in a mirror.
+    sky_top: vec4<f32>,
+    sky_low: vec4<f32>,
+    // Way to the sun, and how strongly it glints.
+    sun: vec4<f32>,
+    sun_color: vec4<f32>,
+    // Buildings in the mirror; w: how many of their windows are lit.
+    city: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var glow_texture: texture_2d<f32>;
@@ -101,41 +112,117 @@ fn room(p: vec3<f32>, d: vec3<f32>, id: vec2<f32>, lamp: vec3<f32>, lit: f32) ->
     return (artificial + glow) * rooms.power.x + daylight * rooms.power.y;
 }
 
+// What a mirror facing along `r` shows: sky, sun, and two rows of buildings.
+fn mirrored(r: vec3<f32>, fine: f32) -> vec3<f32> {
+    let up = max(r.y, 0.0);
+    var c = mix(rooms.sky_low.rgb, rooms.sky_top.rgb, pow(up, 0.42));
+    let s = max(dot(r, rooms.sun.xyz), 0.0);
+    c += rooms.sun_color.rgb * rooms.sun.w * (pow(s, 900.0) * 16.0 + pow(s, 24.0) * 0.30);
+    let turn = atan2(r.x, r.z) / 6.2831853 + 0.5;
+    for (var k = 0; k < 2; k++) {
+        let row = f32(k);
+        let across = turn * mix(64.0, 30.0, row);
+        let id = floor(across);
+        let h = hash(vec2<f32>(id + 5.0, row * 37.0 + 2.0));
+        let top = mix(0.045 + 0.10 * h, 0.02 + 0.34 * h * h, row);
+        if r.y < top {
+            let shade = 0.62 + 0.55 * hash(vec2<f32>(id, row + 71.0));
+            // Farther rows fade into the sky at the horizon.
+            var wall = mix(rooms.sky_low.rgb * 0.55, rooms.city.rgb * shade, mix(0.45, 0.85, row));
+            // Their storeys and lit windows, while there are pixels to show them.
+            let q = vec2<f32>(across * mix(11.0, 17.0, row), r.y * mix(150.0, 105.0, row));
+            let storey = step(0.34, fract(q.y));
+            let lamp = step(1.0 - rooms.city.w, hash(floor(q) + row * 13.0)) * storey * step(0.22, fract(q.x));
+            wall *= 1.0 + (storey - 0.6) * 0.30 * fine;
+            wall += vec3<f32>(1.0, 0.74, 0.42) * lamp * rooms.city.w * mix(0.35, 1.0, fine) * (0.4 + 0.9 * hash(floor(q) + 91.0));
+            c = wall;
+        }
+    }
+    return c;
+}
+
+fn value_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), u.x), mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
     pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
 
-    let cells = in.uv * CELLS;
-    // Window cells per pixel decides between room and flat texture.
-    let grain = max(length(dpdx(cells)), length(dpdy(cells)));
-    let near = 1.0 - smoothstep(0.09, 0.26, grain);
-    let glass = textureSample(orm_texture, orm_sampler, in.uv).a;
-    if near > 0.0 && glass > 0.5 {
-        let n = normalize(in.world_normal);
-        let tangent = normalize(in.world_tangent.xyz);
-        let down = cross(n, tangent) * in.world_tangent.w;
-        let ray = -pbr.V;
-        let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down), max(-dot(ray, n), 0.02)));
-        let id = floor(cells);
-        let p = vec3<f32>(fract(cells) * ROOM.xy, 0.0);
-        // The smallest useful mip holds one average colour per window.
-        let lamp_raw = textureSampleLevel(glow_texture, glow_sampler, (id + 0.5) / CELLS, rooms.power.z).rgb;
-        let level = max(lamp_raw.r, max(lamp_raw.g, lamp_raw.b));
-        let lit = smoothstep(0.02, 0.10, level);
-        let lamp = lamp_raw / max(level, 0.001);
-        var seen = room(p, d, id, lamp, lit);
-        // Blinds, some half way down.
-        let drop = (hash(id + 71.9) - 0.62) * 2.2 * ROOM.y;
-        if p.y < drop {
-            let slat = 0.55 + 0.45 * step(0.35, fract(p.y * 14.0));
-            seen = vec3<f32>(0.62, 0.59, 0.53) * slat * (lamp * lit * 0.55 * rooms.power.x + 0.55 * rooms.power.y);
+    let facing = clamp(dot(pbr.N, pbr.V), 0.0, 1.0);
+
+    if rooms.power.w > 0.5 {
+        // Rain that has not dried: shallow pools where the roof dips, a damp rim
+        // round them. World space, so no two roofs repeat.
+        let w = in.world_position.xz;
+        let broad = value_noise(w * 0.19) * 0.62 + value_noise(w * 0.47 + 19.0) * 0.27 + value_noise(w * 1.7) * 0.11;
+        let level = smoothstep(0.75, 1.0, in.world_normal.y);
+        // From high above, blotches would only be noise.
+        let far = 1.0 - 0.75 * smoothstep(60.0, 260.0, distance(in.world_position.xyz, view.world_position.xyz));
+        let damp = smoothstep(0.50, 0.70, broad) * level * far;
+        let pool = smoothstep(0.665, 0.700, broad) * level * far;
+        let rough = mix(pbr.material.perceptual_roughness, 0.42, damp * 0.55);
+        pbr.material.perceptual_roughness = mix(rough, 0.06, pool);
+        pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * mix(1.0, 0.80, damp) * mix(1.0, 0.70, pool), pbr.material.base_color.a);
+        let up = normalize(in.world_normal);
+        pbr.N = normalize(mix(pbr.N, up, pool));
+        if pool > 0.0 {
+            // A breath of wind on the water.
+            let ripple = vec2<f32>(value_noise(w * 9.0) - 0.5, value_noise(w * 9.0 + 41.0) - 0.5) * 0.012;
+            let r = reflect(-pbr.V, normalize(up + vec3<f32>(ripple.x, 0.0, ripple.y)));
+            // Stronger than real water, or it only reads as a stain at running height.
+            let f = 0.10 + 0.90 * pow(1.0 - clamp(dot(up, pbr.V), 0.0, 1.0), 2.6);
+            pbr.material.emissive += vec4<f32>(mirrored(r, 1.0) * f * pool * 0.9, 0.0);
         }
-        // What is not mirrored by the pane gets through.
-        let facing = clamp(dot(pbr.N, pbr.V), 0.0, 1.0);
-        let through = 0.88 * (1.0 - pow(1.0 - facing, 5.0));
-        let flat_glow = pbr.material.emissive.rgb;
-        pbr.material.emissive = vec4<f32>(mix(flat_glow, seen * through, near), pbr.material.emissive.a);
+    } else {
+        let cells = in.uv * CELLS;
+        // Window cells per pixel decides how much of a room can be made out.
+        let grain = max(length(dpdx(cells)), length(dpdy(cells)));
+        let near = 1.0 - smoothstep(0.12, 0.34, grain);
+        let clear = textureSample(orm_texture, orm_sampler, in.uv).a;
+        // Up close a pixel is glass or it is not; far off it is some of both.
+        let glass = mix(smoothstep(0.15, 0.85, clear), step(0.5, clear), near);
+        if glass > 0.01 {
+            let n = normalize(in.world_normal);
+            let tangent = normalize(in.world_tangent.xyz);
+            let down = cross(n, tangent) * in.world_tangent.w;
+            let ray = -pbr.V;
+            let id = floor(cells);
+            // The smallest useful mip holds one average colour per window.
+            let lamp_raw = textureSampleLevel(glow_texture, glow_sampler, (id + 0.5) / CELLS, rooms.power.z).rgb;
+            let level = max(lamp_raw.r, max(lamp_raw.g, lamp_raw.b));
+            let lit = smoothstep(0.02, 0.10, level);
+            let lamp = lamp_raw / max(level, 0.001);
+            let mood = 0.65 + 0.7 * hash(id + 7.7);
+            // A room from far away: its light, its walls, some blinds.
+            let hue = max(mix(vec3<f32>(dot(lamp, vec3<f32>(0.33))), lamp, 1.7), vec3<f32>(0.0));
+            var seen = hue * lit * 0.40 * mood * rooms.power.x + vec3<f32>(0.42, 0.45, 0.48) * mood * 0.5 * rooms.power.y;
+            if near > 0.0 {
+                let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down), max(-dot(ray, n), 0.02)));
+                let p = vec3<f32>(fract(cells) * ROOM.xy, 0.0);
+                var inside = room(p, d, id, lamp, lit);
+                // Blinds, some half way down.
+                let drop = (hash(id + 71.9) - 0.62) * 2.2 * ROOM.y;
+                if p.y < drop {
+                    let slat = 0.55 + 0.45 * step(0.35, fract(p.y * 14.0));
+                    inside = vec3<f32>(0.62, 0.59, 0.53) * slat * (lamp * lit * 0.55 * rooms.power.x + 0.55 * rooms.power.y);
+                }
+                seen = mix(seen, inside, near);
+            }
+            // No pane hangs quite true: each mirrors its own bit of the city.
+            let loose = 0.030 * (1.0 - smoothstep(0.45, 1.3, grain));
+            let pane = normalize(n + (tangent * (hash(id + 23.0) - 0.5) + down * (hash(id + 57.0) - 0.5)) * loose);
+            let r = reflect(ray, pane);
+            let mirror = 0.20 + 0.80 * pow(1.0 - clamp(dot(pane, pbr.V), 0.0, 1.0), 4.0);
+            let shown = seen * (1.0 - mirror) * 0.95 + mirrored(r, 1.0 - smoothstep(0.05, 0.4, grain)) * mirror;
+            pbr.material.emissive = vec4<f32>(mix(pbr.material.emissive.rgb, shown, glass), pbr.material.emissive.a);
+            // The mirror above stands in for most of the sky's reflection.
+            pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(0.30), glass);
+        }
     }
 
     var out: FragmentOutput;

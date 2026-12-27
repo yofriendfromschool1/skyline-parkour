@@ -2,6 +2,7 @@
 //! pads and the phase hologram. Other players' gear raises the same effects.
 
 use crate::player::{MainCamera, Player};
+use crate::rig::{self, Drive, RigInput, RigMeshes};
 use crate::session::Session;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
@@ -14,6 +15,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub enum Kind {
     /// Off a wall by rail: rings along the way out.
     Mag,
+    /// The same shock as the player who made it sees it.
+    Sweep,
     /// A punch of air: a cone and rings ahead of the fist.
     Pulse,
     /// Gone from here (`at`) to there (`dir` is the way between).
@@ -45,6 +48,16 @@ pub struct Wave {
     alpha: f32,
 }
 
+/// The runner's shape left behind for a moment.
+#[derive(Component)]
+pub struct Echo {
+    age: f32,
+    delay: f32,
+    life: f32,
+    alpha: f32,
+    glass: Handle<StandardMaterial>,
+}
+
 /// A spring pad: which one, counted over everyone's.
 #[derive(Component)]
 pub struct Pad;
@@ -55,8 +68,8 @@ pub struct Hologram;
 #[derive(Resource)]
 pub struct KitAssets {
     ring: Handle<Mesh>,
+    hoop: Handle<Mesh>,
     cone: Handle<Mesh>,
-    body: Handle<Mesh>,
     disc: Handle<Mesh>,
     coil: Handle<Mesh>,
     metal: Handle<StandardMaterial>,
@@ -81,7 +94,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     commands
         .spawn((Hologram, Transform::default(), Visibility::Hidden))
         .with_children(|p| {
-            p.spawn((Mesh3d(body.clone()), MeshMaterial3d(holo.clone()), Transform::from_xyz(0.0, 0.9, 0.0), NotShadowCaster, NotShadowReceiver));
+            p.spawn((Mesh3d(body), MeshMaterial3d(holo.clone()), Transform::from_xyz(0.0, 0.9, 0.0), NotShadowCaster, NotShadowReceiver));
             for (y, s) in [(0.04, 1.5), (0.04, 1.1)] {
                 p.spawn((Mesh3d(ring.clone()), MeshMaterial3d(holo.clone()), Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::new(s, 0.6, s)), NotShadowCaster, NotShadowReceiver));
             }
@@ -93,7 +106,8 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         metal: mats.add(StandardMaterial { base_color: Color::srgb(0.16, 0.17, 0.20), perceptual_roughness: 0.35, metallic: 0.8, ..default() }),
         glow: mats.add(StandardMaterial { base_color: Color::srgb(0.2, 1.0, 0.55), emissive: LinearRgba::rgb(0.05, 1.0, 0.35) * 7.0, ..default() }),
         ring,
-        body,
+        // Thin enough to grow past the camera.
+        hoop: meshes.add(Torus { minor_radius: 0.008, major_radius: 0.5 }.mesh().minor_resolution(6).major_resolution(72)),
         pads: Vec::new(),
     });
 }
@@ -104,6 +118,11 @@ fn own(player: &Player) -> Vec<Show> {
     let at = player.sim.pos + Vec3::Y * 1.0;
     let mut out = Vec::new();
     for e in &player.events {
+        // The rings go off behind the player's back; one more sweeps past the eyes.
+        if let MoveEvent::Spark(_) = e {
+            let look = Vec3::new(-player.yaw.sin() * player.pitch.cos(), player.pitch.sin(), -player.yaw.cos() * player.pitch.cos());
+            out.push(Show { kind: Kind::Sweep, at: player.sim.anchor() + Vec3::Y * player.sim.eye_height() + look * 2.6, dir: look, color: glow });
+        }
         let (kind, at, dir, color) = match e {
             MoveEvent::Spark(p) => (Kind::Mag, *p, player.sim.vel.normalize_or(Vec3::Y), glow),
             MoveEvent::Pulse(d) => (Kind::Pulse, at + *d * 0.9, *d, AIR),
@@ -118,7 +137,10 @@ fn own(player: &Player) -> Vec<Show> {
     out
 }
 
-pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReader<Show>, assets: Res<KitAssets>, mut mats: ResMut<Assets<StandardMaterial>>) {
+const ECHOES: usize = 5;
+
+pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReader<Show>, assets: Res<KitAssets>, rig_meshes: Res<RigMeshes>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    let mut echoes = Vec::new();
     for s in own(&player).into_iter().chain(heard.read().copied()) {
         let c = LinearRgba::rgb(s.color[0], s.color[1], s.color[2]);
         let dir = s.dir.normalize_or(Vec3::Y);
@@ -142,19 +164,26 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
                     wave(&assets.ring, s.at + dir * k * 0.45, face, flat(0.3, 1.0), flat(2.6 - k * 0.5, 0.5), dir * 2.0, (k * 0.035, 0.32, 0.9));
                 }
             }
+            Kind::Sweep => {
+                for k in 0..2 {
+                    let k = k as f32;
+                    wave(&assets.hoop, s.at, face, flat(0.5, 1.0), flat(6.5, 1.0), Vec3::ZERO, (k * 0.045, 0.30, 0.9 - 0.3 * k));
+                }
+            }
             Kind::Pulse => {
                 wave(&assets.cone, s.at + dir * 0.7, face, Vec3::new(0.3, 0.6, 0.3), Vec3::new(1.9, 2.6, 1.9), dir * 5.0, (0.0, 0.24, 0.22));
                 for k in 0..4 {
                     let k = k as f32;
-                    wave(&assets.ring, s.at + dir * (0.4 + k * 0.7), face, flat(0.2, 1.0), flat(1.2 + k * 0.6, 0.5), dir * 6.0, (k * 0.03, 0.26, 0.8));
+                    wave(&assets.hoop, s.at + dir * (0.4 + k * 0.7), face, flat(0.2, 1.0), flat(1.2 + k * 0.6, 1.0), dir * 6.0, (k * 0.03, 0.26, 1.0));
                 }
             }
             Kind::Blink => {
-                // Afterimages thinning out along the way, a ring at each end.
-                let n = 6;
-                for k in 0..n {
-                    let k = k as f32 / (n - 1) as f32;
-                    wave(&assets.body, s.at + s.dir * k + Vec3::Y * 0.9, Quat::IDENTITY, Vec3::splat(1.0), Vec3::new(0.35, 1.05, 0.35), Vec3::ZERO, (k * 0.05, 0.22 + k * 0.22, 0.12 + 0.16 * k));
+                // Afterimages along the way, the last ones the strongest, and a ring
+                // at each end.
+                let run = RigInput { state: MoveState::Run, vel: s.dir.normalize_or_zero() * 9.0, yaw: f32::atan2(-s.dir.x, -s.dir.z), pitch: 0.0, since: 0.0, spin: 0.0 };
+                for k in 0..ECHOES {
+                    let k = k as f32 / (ECHOES - 1) as f32;
+                    echoes.push((s.at + s.dir * k * 0.94, run, k));
                 }
                 for end in [s.at, s.at + s.dir] {
                     wave(&assets.ring, end + Vec3::Y * 0.1, Quat::IDENTITY, flat(0.4, 1.0), flat(3.2, 0.4), Vec3::Y * 1.5, (0.0, 0.38, 0.9));
@@ -174,6 +203,33 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
                 wave(&assets.ring, s.at, Quat::IDENTITY, flat(0.3, 1.0), flat(2.4, 0.4), Vec3::NEG_Y * 2.0, (0.02, 0.30, 0.8));
             }
             Kind::Spring => wave(&assets.ring, s.at + Vec3::Y * 0.1, Quat::IDENTITY, flat(1.2, 1.2), flat(3.4, 0.4), Vec3::Y * 4.0, (0.0, 0.34, 0.9)),
+        }
+    }
+    for (at, run, k) in echoes {
+        let glass = mats.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Add, fog_enabled: false, ..default() });
+        let e = rig::echo(&mut commands, &rig_meshes, &mut mats, &glass);
+        commands.entity(e).insert((
+            Echo { age: 0.0, delay: k * 0.05, life: 0.24 + 0.30 * k, alpha: 0.10 + 0.16 * k, glass: glass.clone() },
+            Drive(run),
+            Transform::from_translation(at),
+        ));
+    }
+}
+
+/// Afterimages thin out and are gone.
+pub fn echoes(mut commands: Commands, mut q: Query<(Entity, &mut Echo)>, mut mats: ResMut<Assets<StandardMaterial>>, time: Res<Time>) {
+    for (e, mut x) in &mut q {
+        x.age += time.delta_secs();
+        let k = (x.age - x.delay) / x.life;
+        if k >= 1.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let a = if k < 0.0 { 0.0 } else { x.alpha * (1.0 - k).powi(2) };
+        if let Some(mut m) = mats.get_mut(&x.glass) {
+            let c = LinearRgba::rgb(PHASE[0], PHASE[1], PHASE[2]);
+            m.base_color = Color::LinearRgba(c.with_alpha(a));
+            m.emissive = c * 7.0 * a;
         }
     }
 }

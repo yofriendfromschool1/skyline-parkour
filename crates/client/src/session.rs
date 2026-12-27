@@ -144,11 +144,17 @@ pub struct RemoteAssets {
     ribbon: Handle<StandardMaterial>,
     rope: Handle<StandardMaterial>,
     rope_mesh: Handle<Mesh>,
+    sheath: Handle<StandardMaterial>,
+    sheath_mesh: Handle<Mesh>,
 }
 
 impl RemoteAssets {
-    pub fn rope_parts(&self) -> (Mesh3d, MeshMaterial3d<StandardMaterial>) {
-        (Mesh3d(self.rope_mesh.clone()), MeshMaterial3d(self.rope.clone()))
+    /// A taut line: a thin bright core in a soft sheath of light, one metre long.
+    pub fn spawn_rope(&self, commands: &mut Commands) -> Entity {
+        commands
+            .spawn((Mesh3d(self.rope_mesh.clone()), MeshMaterial3d(self.rope.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster))
+            .with_child((Mesh3d(self.sheath_mesh.clone()), MeshMaterial3d(self.sheath.clone()), Transform::default(), NotShadowCaster))
+            .id()
     }
 }
 
@@ -167,7 +173,15 @@ pub fn setup(mut commands: Commands, mut mats: ResMut<Assets<StandardMaterial>>,
             emissive: LinearRgba::rgb(0.05, 0.8, 1.0) * 6.0,
             ..default()
         }),
-        rope_mesh: meshes.add(Cylinder::new(0.02, 1.0).mesh().resolution(6)),
+        rope_mesh: meshes.add(Cylinder::new(0.011, 1.0).mesh().resolution(8)),
+        sheath: mats.add(StandardMaterial {
+            base_color: Color::srgba(0.10, 0.75, 1.0, 0.22),
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            fog_enabled: false,
+            ..default()
+        }),
+        sheath_mesh: meshes.add(Cylinder::new(0.040, 1.0).mesh().resolution(10).without_caps()),
     });
 }
 
@@ -270,15 +284,7 @@ pub fn receive(
                         bevy::camera::visibility::NoCpuCulling,
                     ))
                     .id();
-                let rope = commands
-                    .spawn((
-                        Mesh3d(assets.rope_mesh.clone()),
-                        MeshMaterial3d(assets.rope.clone()),
-                        Transform::IDENTITY,
-                        Visibility::Hidden,
-                        NotShadowCaster,
-                    ))
-                    .id();
+                let rope = assets.spawn_rope(&mut commands);
                 let r = Remote {
                     name,
                     color,

@@ -358,11 +358,13 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "springs" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.35, &[(UseBackGear, 0.2, 0.3)]),
         "jets" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, -2.0, 0.0), 0.0, -0.5, &[(MoveForward, 0.0, 9.0), (Crouch, 0.25, 0.5), (UpMovement, 0.3, 0.4)]),
         "phase" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseLegGear, 0.2, 9.0)]),
+        // The same, let go of: the jump itself.
+        "blink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseLegGear, 0.2, 0.7)]),
         // The runner on the move, for looking at from outside.
         "run" => (Vec3::new(196.0, 66.1, -300.0), Vec3::new(10.7, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
-        "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(UseLeftArmGear, 0.1, 1.2)]),
+        "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), -0.16, 0.26, &[(UseLeftArmGear, 0.1, 1.2)]),
         "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(MoveForward, 0.0, 9.0), (DownMovement, 0.0, 9.0)]),
         "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.0, &[]),
         // Runs into a stash bag of the default city.

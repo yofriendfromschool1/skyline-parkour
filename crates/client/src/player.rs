@@ -11,7 +11,6 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
-use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use shared::bot::Bot;
 use shared::loadout::{LeftGear, Loadout};
 use shared::movement::*;
@@ -143,12 +142,6 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
         }),
         Hdr,
         Tonemapping::AcesFitted,
-        ColorGrading {
-            global: ColorGradingGlobal { post_saturation: 1.12, ..default() },
-            shadows: ColorGradingSection { contrast: 1.04, ..default() },
-            midtones: ColorGradingSection { contrast: 1.04, ..default() },
-            highlights: ColorGradingSection::default(),
-        },
         Transform::from_xyz(0.0, 60.0, 0.0),
     ));
 }

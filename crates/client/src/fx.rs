@@ -3,7 +3,9 @@
 use crate::player::{MainCamera, Player};
 use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
 use crate::session::{RemoteAssets, Session, place_rope};
+use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use shared::movement::*;
 use shared::rng::Rng;
@@ -30,6 +32,14 @@ pub struct Puff {
 pub struct SparkAt {
     pub pos: Vec3,
     pub color: [f32; 3],
+}
+
+/// A spark in flight, drawn as a line along its way.
+#[derive(Component)]
+pub struct Streak {
+    vel: Vec3,
+    life: f32,
+    max: f32,
 }
 
 /// Short flash of light that fades out.
@@ -60,7 +70,36 @@ pub struct FxAssets {
     rng: Rng,
 }
 
-const LINES: usize = 54;
+const LINES: usize = 72;
+/// Speed lines start here and are at their strongest that much faster. Running,
+/// even flat out, stays below.
+const LINES_FROM: f32 = 18.0;
+const LINES_RANGE: f32 = 7.0;
+
+/// A line along z that fades out at both ends: two crossed strips.
+fn streak(width: f32, length: f32) -> Mesh {
+    let rows = [(-0.5, 0.0), (-0.15, 0.7), (0.22, 1.0), (0.5, 0.0)];
+    let (mut pos, mut col, mut idx) = (vec![], vec![], vec![]);
+    for across in [Vec3::X, Vec3::Y] {
+        let first = pos.len() as u32;
+        for (z, a) in rows {
+            for side in [-0.5, 0.5] {
+                pos.push((across * side * width * (0.4 + 0.6 * a) + Vec3::Z * z * length).to_array());
+                col.push([1.0, 1.0, 1.0, a]);
+            }
+        }
+        for k in 0..rows.len() as u32 - 1 {
+            let i = first + k * 2;
+            idx.extend([i, i + 1, i + 2, i + 1, i + 3, i + 2]);
+        }
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
+}
 
 pub fn setup(
     mut commands: Commands,
@@ -78,13 +117,13 @@ pub fn setup(
         ..default()
     });
     let Ok(cam) = camera.single() else { return };
-    let streak = meshes.add(Cuboid::new(0.006, 0.006, 1.6));
+    let line = meshes.add(streak(0.020, 2.6));
     let mut rng = Rng::new(8);
     for _ in 0..LINES {
         let l = commands
             .spawn((
                 SpeedLine { angle: rng.f() * TAU, radius: rng.range(1.15, 2.6), z: rng.range(-14.0, 0.0), pace: rng.range(0.8, 1.35) },
-                Mesh3d(streak.clone()),
+                Mesh3d(line.clone()),
                 MeshMaterial3d(lines.clone()),
                 Transform::default(),
                 NotShadowCaster,
@@ -116,7 +155,8 @@ pub fn setup(
 }
 
 pub fn rope(mut commands: Commands, assets: Res<RemoteAssets>) {
-    commands.spawn((OwnRope, assets.rope_parts(), Transform::default(), Visibility::Hidden, NotShadowCaster));
+    let rope = assets.spawn_rope(&mut commands);
+    commands.entity(rope).insert(OwnRope);
 }
 
 pub fn speed_lines(
@@ -128,9 +168,9 @@ pub fn speed_lines(
     time: Res<Time>,
 ) {
     let v = player.sim.vel.length();
-    let k = ((v - 13.0) / 9.0).clamp(0.0, 1.0);
+    let k = ((v - LINES_FROM) / LINES_RANGE).clamp(0.0, 1.0);
     if let Some(mut m) = mats.get_mut(&fx.lines) {
-        m.base_color = Color::srgba(1.0, 1.0, 1.0, k * 0.42);
+        m.base_color = Color::srgba(0.86, 0.95, 1.0, (0.25 * (k * 8.0).min(1.0) + 0.55 * k).min(0.8));
     }
     if k <= 0.0 {
         return;
@@ -146,7 +186,7 @@ pub fn speed_lines(
             l.angle = (l.angle * 7.3 + 1.7).rem_euclid(TAU);
         }
         let p = Vec3::new(l.angle.cos() * l.radius, l.angle.sin() * l.radius, l.z);
-        *t = Transform::from_translation(rot * p).with_rotation(rot).with_scale(Vec3::new(1.0, 1.0, 0.5 + k));
+        *t = Transform::from_translation(rot * p).with_rotation(rot).with_scale(Vec3::new(1.0, 1.0, 0.45 + 1.1 * k));
     }
 }
 
@@ -182,7 +222,6 @@ pub fn bursts(mut commands: Commands, player: Res<Player>, mut fx: ResMut<FxAsse
             MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::SlideJump | Trick::Slj | Trick::MonkeyHop | Trick::SpeedVault) => burst(9, feet, 2.4, 0.8, 0.2, false),
             MoveEvent::Trick(t) if t.grade() == Grade::Dash => burst(14, feet + Vec3::Y * 0.5, 3.6, 1.0, 0.2, false),
             MoveEvent::Trick(Trick::Wcb | Trick::DoubleWcb | Trick::WallKick) => burst(9, feet + Vec3::Y * 0.4, 2.6, 1.0, 0.18, false),
-            MoveEvent::HookFired(at) => burst(8, *at, 2.0, 2.0, 0.07, true),
             _ => {}
         }
     }
@@ -258,17 +297,60 @@ pub fn sparks(mut commands: Commands, player: Res<Player>, mut heard: MessageRea
                 d = (d + Vec3::new(fx.rng.range(-0.9, 0.9), fx.rng.range(-0.9, 0.9), fx.rng.range(-0.9, 0.9))).normalize_or(d);
             }
         }
-        for _ in 0..22 {
-            let v = Vec3::new(fx.rng.range(-1.0, 1.0), fx.rng.range(-0.3, 1.0), fx.rng.range(-1.0, 1.0)) * fx.rng.range(2.0, 7.5);
-            let life = fx.rng.range(0.18, 0.5);
+        fly(&mut commands, fx, s.pos, &mat, 34, 9.5);
+    }
+}
+
+/// Throw `n` sparks out of a point.
+fn fly(commands: &mut Commands, fx: &mut FxAssets, at: Vec3, mat: &Handle<StandardMaterial>, n: usize, pace: f32) {
+    for _ in 0..n {
+        let vel = Vec3::new(fx.rng.range(-1.0, 1.0), fx.rng.range(-0.4, 1.0), fx.rng.range(-1.0, 1.0)).normalize_or(Vec3::Y) * fx.rng.range(0.25, 1.0) * pace;
+        let life = fx.rng.range(0.16, 0.46);
+        commands.spawn((
+            Streak { vel, life, max: life },
+            Mesh3d(fx.arc.clone()),
+            MeshMaterial3d(mat.clone()),
+            Transform::from_translation(at).with_scale(Vec3::ZERO),
+            NotShadowCaster,
+        ));
+    }
+}
+
+/// The hook biting, and sparks from it for as long as it pulls.
+pub fn hook(mut commands: Commands, player: Res<Player>, mut fx: ResMut<FxAssets>, time: Res<Time>, mut due: Local<f32>) {
+    let fx = &mut *fx;
+    let mat = fx.spark.clone();
+    for e in &player.events {
+        if let MoveEvent::HookFired(at) = e {
+            fly(&mut commands, fx, *at, &mat, 26, 7.0);
             commands.spawn((
-                Puff { vel: v, life, max: life, size: fx.rng.range(0.018, 0.045) },
-                Mesh3d(fx.puff.clone()),
-                MeshMaterial3d(mat.clone()),
-                Transform::from_translation(s.pos).with_scale(Vec3::ZERO),
-                NotShadowCaster,
+                Flash { life: 0.18, max: 0.18, power: 500_000.0 },
+                PointLight { color: Color::srgb(0.3, 0.85, 1.0), intensity: 500_000.0, range: 12.0, ..default() },
+                Transform::from_translation(*at),
             ));
         }
+    }
+    let Some(h) = &player.sim.hook else { return };
+    *due -= time.delta_secs();
+    if *due <= 0.0 {
+        *due = 0.035;
+        fly(&mut commands, fx, h.anchor, &mat, 2, 4.5);
+    }
+}
+
+pub fn streaks(mut commands: Commands, mut q: Query<(Entity, &mut Streak, &mut Transform)>, time: Res<Time>) {
+    let dt = time.delta_secs();
+    for (e, mut s, mut t) in &mut q {
+        s.life -= dt;
+        if s.life <= 0.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        s.vel.y -= 13.0 * dt;
+        t.translation += s.vel * dt;
+        let k = s.life / s.max;
+        t.rotation = Quat::from_rotation_arc(Vec3::Y, s.vel.normalize_or(Vec3::Y));
+        t.scale = Vec3::new(0.011 * k, s.vel.length() * 0.040 * k.sqrt(), 0.011 * k);
     }
 }
 

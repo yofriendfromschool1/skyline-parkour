@@ -497,9 +497,10 @@ pub fn animate(
         let spin = p.spin();
         if spin != 0.0 {
             let k = (spin.abs() / TAU * PI).sin() * spin.signum();
-            let fling = Quat::from_rotation_y(k * 1.15) * Quat::from_rotation_z(k * 0.55);
-            t.translation = fling * t.translation + Vec3::new(0.0, 0.07 * k.abs(), 0.0);
-            t.rotation = fling * t.rotation;
+            // Moved more than turned, and low: turned far, the end of the sleeve
+            // would swing into view.
+            t.translation += Vec3::new(-k * 0.20, -0.05 * k.abs(), 0.02 * k.abs());
+            t.rotation = Quat::from_rotation_y(k * 0.30) * Quat::from_rotation_z(k * 0.55) * t.rotation;
         }
     }
     let want = if holding { 1.0 } else { 0.0 };
@@ -519,7 +520,16 @@ pub fn animate(
     }
 }
 
+/// How far to move a body from its feet, so that its neck ends up under and behind
+/// the eyes. `back` is the least it moves backward.
+fn hang(eye: Vec3, neck: Vec3, back: f32) -> Vec3 {
+    const BEHIND: f32 = 0.13;
+    const BELOW: f32 = 0.13;
+    Vec3::new(eye.x - neck.x, -(neck.y + BELOW - eye.y).max(0.0), (eye.z + BEHIND - neck.z).max(back))
+}
+
 /// Own legs, and the glider overhead.
+#[allow(clippy::too_many_arguments)]
 pub fn body(
     player: Res<Player>,
     profile: Res<Profile>,
@@ -530,6 +540,7 @@ pub fn body(
     mut wing: Query<&mut Transform, (With<Canopy>, Without<OwnBody>)>,
     mut vis: Query<&mut Visibility>,
     ids: (Query<Entity, With<OwnBody>>, Query<Entity, With<Canopy>>),
+    cam: Query<&Transform, (With<MainCamera>, Without<OwnBody>, Without<Canopy>)>,
 ) {
     let p = &player.sim;
     let feet = player.smooth_pos(fixed.overstep_fraction());
@@ -552,6 +563,16 @@ pub fn body(
             _ => 0.14,
         };
         t.translation = feet - back * set;
+        if let Ok(cam) = cam.single()
+            && !v.third_person
+        {
+            // Whatever the body does, it hangs from a neck just behind and below the
+            // eyes: a vault lays it flat, and it must not swing across the view.
+            // Behind as the player looks, even while the body whirls round.
+            let turn = Quat::from_rotation_y(player.yaw);
+            let neck = Quat::from_rotation_y(p.spin()) * rig.neck();
+            t.translation = feet + turn * hang(turn.inverse() * (cam.translation - feet), neck, set);
+        }
         d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if v.third_person { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin() };
         if dress.0 != profile.data.loadout {
             dress.0 = profile.data.loadout;
@@ -599,6 +620,21 @@ pub fn see_through(
 mod tests {
     use super::*;
     use crate::harness::Game;
+
+    #[test]
+    fn the_own_body_never_gets_in_front_of_the_eyes() {
+        // A neck ahead of and above the eyes is brought back; one that is well
+        // behind and below them already only follows sideways.
+        for (eye, neck, back) in [
+            (Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.3, 1.3, -0.4), 0.14),
+            (Vec3::new(0.1, 1.6, 0.0), Vec3::new(0.0, 1.57, 0.0), 0.14),
+            (Vec3::new(0.0, 1.6, -0.1), Vec3::new(-0.2, 1.1, 0.5), 0.02),
+        ] {
+            let n = neck + hang(eye, neck, back);
+            assert!((n.x - eye.x).abs() < 1e-5 && n.y <= eye.y - 0.129 && n.z >= eye.z + 0.129, "{n} for eyes at {eye}");
+            assert!(hang(eye, neck, back).z >= back);
+        }
+    }
 
     /// Alphas of every material on the own body, or on the arms.
     fn alphas(g: &mut Game, body: bool) -> Vec<f32> {

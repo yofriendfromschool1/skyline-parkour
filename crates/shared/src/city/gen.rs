@@ -1044,6 +1044,7 @@ pub fn generate(seed: u64) -> City {
     g.furnish();
     g.hide_stashes();
     g.backdrop();
+    g.silhouettes();
     g.courses.sort_by_key(|c| District::ALL.iter().position(|d| *d == c.district));
     let order = [District::Starter, District::Downtown, District::Industrial, District::Spire];
     g.spawns.sort_by_key(|s| order.iter().position(|d| *d == s.district));

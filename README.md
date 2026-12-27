@@ -267,9 +267,10 @@ Four presets under *Settings, Graphics*, changed live.
 | Shadows | 2 cascades, 1K | 3, 2K | 4, 2K | 4, 2K |
 | Ambient occlusion, TAA | | | yes | yes, finer |
 | Volumetric street haze | | | | yes |
+| Mirrored sky and skyline in glass, puddles | yes | yes | yes | yes |
 | Cars | 60 | 160 | 280 | 420 |
 
-Frame rates for each are in [UPGRADE_REPORT.md](UPGRADE_REPORT.md).
+Frame rates for each are in [OVERHAUL_V2_REPORT.md](OVERHAUL_V2_REPORT.md).
 
 ## Files it writes
 
@@ -300,7 +301,10 @@ crates/client   Bevy 0.20 + Avian 0.8 game
   up to 0.5% of crossings may fail, but every time trial must work.
 - **Surfaces** are functions from a point on a tile to colour, roughness, metal,
   occlusion, glow and height; normal maps come from the heights. Windows are not
-  painted on: a small shader follows your view into a room behind each pane.
+  painted on: a small shader follows your view into a room behind each pane, and
+  works out what the pane mirrors (sky, sun, two rows of buildings) from the
+  direction alone, so far towers keep their depth. The same shader puts puddles on
+  the roofs.
 - **Networking** sends 60 snapshots a second at about 37 bytes per player over
   plain `UdpSocket`s. Each remote player is played back through a jitter buffer.
   Players simulate themselves, so a modified client could cheat at movement; the

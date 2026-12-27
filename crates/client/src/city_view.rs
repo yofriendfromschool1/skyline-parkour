@@ -7,7 +7,7 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use shared::city::City;
 use shared::rng::Rng;
@@ -111,6 +111,16 @@ impl Look {
     pub fn is_facade(self) -> bool {
         self <= Look::Panel
     }
+
+    /// Roofs that hold rain.
+    pub fn is_roof(self) -> bool {
+        matches!(self, Look::RoofLight | Look::RoofDark)
+    }
+
+    /// Drawn by our own shader instead of the plain one.
+    fn special(self) -> bool {
+        self.is_facade() || self.is_roof()
+    }
 }
 
 /// Facades extend the standard material with rooms behind their windows.
@@ -124,9 +134,21 @@ pub struct Rooms {
     #[texture(102)]
     #[sampler(103)]
     orm: Handle<Image>,
-    /// Lamp brightness, daylight indoors, mip holding one texel per window.
     #[uniform(104)]
+    pub scene: Scene,
+}
+
+/// The same for every wall and roof at one time of day; see the shader.
+#[derive(Clone, Copy, Debug, Default, ShaderType)]
+pub struct Scene {
+    /// Lamp brightness, daylight indoors, mip holding one texel per window, and
+    /// whether this is a roof.
     pub power: Vec4,
+    pub sky_top: Vec4,
+    pub sky_low: Vec4,
+    pub sun: Vec4,
+    pub sun_color: Vec4,
+    pub city: Vec4,
 }
 
 impl MaterialExtension for Rooms {
@@ -258,7 +280,10 @@ pub fn make_materials(
             if l.is_facade() {
                 // Coated glass mirrors far more of the sky than plain glass.
                 mat.reflectance = 0.95;
-                rooms = Some(Rooms { glow: glow.clone().expect("facades glow"), orm: orm.clone(), power: Vec4::ZERO });
+                rooms = Some(Rooms { glow: glow.clone().expect("facades glow"), orm: orm.clone(), scene: Scene::default() });
+            }
+            if l.is_roof() {
+                rooms = Some(Rooms { glow: orm.clone(), orm: orm.clone(), scene: Scene::default() });
             }
             if l == Look::Skylight {
                 mat.reflectance = 0.9;
@@ -626,6 +651,17 @@ fn street_lamps(batches: &mut BTreeMap<Key, Batch>) {
                 emit(batches, &Solid::block(at(along, base - side * 0.8, 6.75), at(0.10, 0.95, 0.05).abs(), Surface::Metal, Role::Decor), 0);
                 emit(batches, &Solid::block(at(along, base - side * 1.4, 6.68), at(0.12, 0.34, 0.03).abs(), Surface::NeonAmber, Role::Decor), 0);
                 let c = at(along, base - side * 1.4, POOL);
+                // The shaft of light under the lamp.
+                const SIDES: usize = 10;
+                let ring = |j: usize, r: f32, y: f32| {
+                    let a = j as f32 / SIDES as f32 * TAU;
+                    Vec3::new(c.x + a.cos() * r, y, c.z - a.sin() * r)
+                };
+                for j in 0..SIDES {
+                    for (y0, y1, r0, r1, a, b) in [(6.6, 4.2, 0.16, 1.1, 0.34, 0.13), (4.2, 0.4, 1.1, 2.6, 0.13, 0.0)] {
+                        glow_quad(batches, [ring(j, r1, y1), ring(j + 1, r1, y1), ring(j + 1, r0, y0), ring(j, r0, y0)], [b, b, a, a]);
+                    }
+                }
                 const N: usize = 14;
                 let rim = |j: usize, r: f32| {
                     let a = j as f32 / N as f32 * TAU;
@@ -659,7 +695,7 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
     street_lamps(&mut batches);
     for ((cx, cz, layer, look), b) in batches {
         let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY));
-        if look.is_facade() {
+        if look.special() {
             e.insert(MeshMaterial3d(mats.facades[&look].clone()));
         } else {
             e.insert(MeshMaterial3d(mats.plain[&look].clone()));

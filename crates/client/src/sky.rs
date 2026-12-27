@@ -3,7 +3,7 @@
 use crate::args::Args;
 use crate::binds::Action;
 use crate::settings::Settings;
-use crate::city_view::{CityMaterials, FacadeMaterial, Look, cue_color, neon_color};
+use crate::city_view::{CityMaterials, FacadeMaterial, Look, Scene, cue_color, neon_color};
 use crate::player::MainCamera;
 use crate::skybox::{SkyLook, Use, sky_cubemap};
 use crate::graphics::Quality;
@@ -16,6 +16,7 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
 pub const NAMES: [&str; 3] = ["Day", "Sunset", "Neon Night"];
 
@@ -39,6 +40,13 @@ struct TimeOfDay {
     mist: (Color, f32, f32),
     /// Water by the shore and at the horizon.
     sea: (LinearRgba, LinearRgba),
+    /// The mirror image in glass and puddles: sky overhead, sky low down, the sun's
+    /// glint, and the buildings opposite with the share of their lit windows.
+    mirror: (Vec3, Vec3, f32, Vec3, f32),
+    /// Haze along the horizon: colour and how thick.
+    rim: (LinearRgba, f32),
+    /// Grading: warmth, saturation, contrast.
+    grade: (f32, f32, f32),
     windows: f32,
     /// Daylight reaching the rooms behind the glass.
     indoors: f32,
@@ -73,14 +81,17 @@ fn preset(i: usize) -> TimeOfDay {
             sun_color: Color::srgb(1.0, 0.955, 0.87),
             sun_lux: 8_600.0,
             space_lux: 9_600.0,
-            fog: Color::srgb(0.60, 0.76, 0.91),
+            fog: Color::srgb(0.58, 0.75, 0.93),
             fog_sun: Color::srgba(1.0, 0.95, 0.85, 0.35),
             haze: 4200.0,
-            mist: (Color::srgb(0.80, 0.90, 1.0), 0.0050, 3.4),
+            mist: (Color::srgb(0.80, 0.90, 1.0), 0.0050, 2.2),
             sea: (LinearRgba::rgb(0.030, 0.095, 0.150), LinearRgba::rgb(0.52, 0.66, 0.74)),
+            mirror: (Vec3::new(0.09, 0.27, 0.70), Vec3::new(0.62, 0.78, 0.92), 1.0, Vec3::new(0.40, 0.43, 0.47), 0.02),
+            rim: (LinearRgba::rgb(0.62, 0.76, 0.90), 0.80),
+            grade: (-0.010, 1.20, 1.05),
             windows: 0.0,
             indoors: 0.42,
-            neon: 4.0,
+            neon: 2.4,
             cue: 0.0,
             bloom: 0.09,
         },
@@ -103,11 +114,14 @@ fn preset(i: usize) -> TimeOfDay {
             sun_color: Color::srgb(1.0, 0.62, 0.33),
             sun_lux: 7_800.0,
             space_lux: 21_000.0,
-            fog: Color::srgb(0.74, 0.43, 0.33),
-            fog_sun: Color::srgba(1.0, 0.62, 0.28, 0.8),
-            haze: 2600.0,
-            mist: (Color::srgb(1.0, 0.80, 0.62), 0.0075, 3.6),
+            fog: Color::srgb(0.56, 0.38, 0.47),
+            fog_sun: Color::srgba(1.0, 0.70, 0.42, 0.22),
+            haze: 3700.0,
+            mist: (Color::srgb(1.0, 0.76, 0.66), 0.0050, 0.9),
             sea: (LinearRgba::rgb(0.120, 0.080, 0.095), LinearRgba::rgb(0.84, 0.62, 0.42)),
+            mirror: (Vec3::new(0.13, 0.14, 0.38), Vec3::new(1.05, 0.50, 0.22), 1.6, Vec3::new(0.21, 0.12, 0.13), 0.22),
+            rim: (LinearRgba::rgb(0.86, 0.42, 0.26), 0.72),
+            grade: (0.012, 1.14, 1.06),
             windows: 0.75,
             indoors: 0.16,
             neon: 5.0,
@@ -129,15 +143,18 @@ fn preset(i: usize) -> TimeOfDay {
             },
             sky_brightness: 1000.0,
             backdrop: 1000.0,
-            env: 4300.0,
+            env: 3500.0,
             sun_color: Color::srgb(0.60, 0.72, 1.0),
             sun_lux: 2300.0,
             space_lux: 2300.0,
-            fog: Color::srgb(0.13, 0.14, 0.25),
+            fog: Color::srgb(0.13, 0.11, 0.27),
             fog_sun: Color::srgba(0.5, 0.6, 1.0, 0.08),
             haze: 2000.0,
-            mist: (Color::srgb(0.62, 0.62, 0.86), 0.0062, 6.5),
+            mist: (Color::srgb(0.62, 0.62, 0.86), 0.0062, 4.2),
             sea: (LinearRgba::rgb(0.007, 0.012, 0.030), LinearRgba::rgb(0.085, 0.065, 0.165)),
+            mirror: (Vec3::new(0.012, 0.016, 0.060), Vec3::new(0.120, 0.070, 0.190), 0.25, Vec3::new(0.030, 0.028, 0.052), 0.34),
+            rim: (LinearRgba::rgb(0.105, 0.060, 0.170), 0.85),
+            grade: (-0.006, 1.22, 1.07),
             windows: 1.9,
             indoors: 0.015,
             neon: 7.0,
@@ -159,9 +176,20 @@ pub struct Skies {
 #[derive(Component)]
 pub struct Sun;
 
-/// Haze pooled in the streets.
+/// Haze pooled in the streets around the camera.
 #[derive(Component)]
 pub struct Mist;
+
+/// How wide it is. Past the range of the shadow maps mist takes light and gives
+/// none back, which would paint the horizon black.
+const MIST: f32 = 800.0;
+
+pub fn drift(cam: Query<&Transform, (With<MainCamera>, Without<Mist>)>, mut mist: Query<&mut Transform, With<Mist>>) {
+    let Ok(cam) = cam.single() else { return };
+    for mut t in &mut mist {
+        (t.translation.x, t.translation.z) = (cam.translation.x, cam.translation.z);
+    }
+}
 
 #[derive(Component)]
 pub struct Planet;
@@ -193,6 +221,38 @@ fn sea(near: LinearRgba, far: LinearRgba) -> Mesh {
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// Haze standing round the edge of the world.
+#[derive(Component)]
+pub struct Rim;
+
+/// A wide band, thickest just above the horizon and gone a little further up.
+fn rim(c: LinearRgba, thick: f32) -> Mesh {
+    const N: u32 = 64;
+    const R: f32 = 3300.0;
+    let rows = [(-420.0, 0.75), (-20.0, 1.0), (60.0, 0.92), (180.0, 0.55), (360.0, 0.20), (620.0, 0.0)];
+    let (mut pos, mut col, mut idx) = (vec![], vec![], vec![]);
+    for (y, a) in rows {
+        for k in 0..=N {
+            let (s, co) = (k as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
+            pos.push([s * R, y, co * R]);
+            col.push([c.red, c.green, c.blue, a * thick]);
+        }
+    }
+    for r in 0..rows.len() as u32 - 1 {
+        for k in 0..N {
+            let a = r * (N + 1) + k;
+            let up = a + N + 1;
+            idx.extend([a, a + 1, up, a + 1, up + 1, up]);
+        }
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
         .with_inserted_indices(Indices::U32(idx))
 }
@@ -234,24 +294,36 @@ pub fn setup(
         NotShadowCaster,
         NoFrustumCulling,
     ));
-    // Thick at street level, gone by the rooftops.
-    let layers = 64u32;
+    commands.spawn((
+        Rim,
+        Mesh3d(meshes.add(rim(LinearRgba::BLACK, 0.0))),
+        MeshMaterial3d(mats.add(StandardMaterial { unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() })),
+        Transform::default(),
+        NotShadowCaster,
+        NoFrustumCulling,
+    ));
+    // Thick at street level, gone by the rooftops, and thinning out sideways.
+    const LAYERS: u32 = 64;
+    const ACROSS: u32 = 24;
     let mut data = Vec::new();
-    for _z in 0..4 {
-        for y in 0..layers {
-            let h = 1.0 - (y as f32 + 0.5) / layers as f32;
+    for z in 0..ACROSS {
+        for y in 0..LAYERS {
+            let h = 1.0 - (y as f32 + 0.5) / LAYERS as f32;
             let edge = (h * 8.0).min(1.0) * ((1.0 - h) * 40.0).min(1.0);
-            for _x in 0..4 {
-                data.push(((-h * 3.6).exp() * edge * 255.0) as u8);
+            for x in 0..ACROSS {
+                let side = |k: u32| (k as f32 + 0.5) / ACROSS as f32 * 2.0 - 1.0;
+                let out = Vec2::new(side(x), side(z)).length();
+                let fade = 1.0 - ((out - 0.55) / 0.40).clamp(0.0, 1.0);
+                data.push(((-h * 3.6).exp() * edge * fade * 255.0) as u8);
             }
         }
     }
-    let size = Extent3d { width: 4, height: layers, depth_or_array_layers: 4 };
+    let size = Extent3d { width: ACROSS, height: LAYERS, depth_or_array_layers: ACROSS };
     let density = Image::new(size, TextureDimension::D3, data, TextureFormat::R8Unorm, RenderAssetUsages::RENDER_WORLD);
     commands.spawn((
         Mist,
         FogVolume { density_texture: Some(images.add(density)), ..default() },
-        Transform::from_xyz(0.0, 70.0, 0.0).with_scale(Vec3::new(1500.0, 140.0, 1500.0)),
+        Transform::from_xyz(0.0, 70.0, 0.0).with_scale(Vec3::new(MIST, 140.0, MIST)),
         Visibility::Hidden,
     ));
 }
@@ -278,7 +350,8 @@ pub fn apply(
     mut assets: ResMut<Assets<StandardMaterial>>,
     mut facades: ResMut<Assets<FacadeMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut water: Query<&mut Mesh3d, With<Sea>>,
+    mut water: Query<&mut Mesh3d, (With<Sea>, Without<Rim>)>,
+    mut edge: Query<&mut Mesh3d, With<Rim>>,
 ) {
     if !skies.is_changed() && fresh.is_empty() {
         return;
@@ -305,6 +378,9 @@ pub fn apply(
     for mut m in &mut water {
         m.0 = meshes.add(sea(t.sea.0, t.sea.1));
     }
+    for mut m in &mut edge {
+        m.0 = meshes.add(rim(t.rim.0, t.rim.1));
+    }
     let image = skies.images[skies.current].clone();
     // By night the painted glow and stars are the sky; moonlit air adds to it.
     let (seen, bright) = if real && !night { (skies.backdrops[skies.current].clone(), t.backdrop) } else { (image.clone(), t.sky_brightness) };
@@ -330,6 +406,12 @@ pub fn apply(
                 falloff: FogFalloff::from_visibility_squared(if real { t.haze * 1.35 } else { t.haze }),
             },
             Bloom { intensity: t.bloom, ..Bloom::NATURAL },
+            ColorGrading {
+                global: ColorGradingGlobal { temperature: t.grade.0, post_saturation: t.grade.1, ..default() },
+                shadows: ColorGradingSection { contrast: t.grade.2, saturation: 1.08, ..default() },
+                midtones: ColorGradingSection { contrast: t.grade.2, ..default() },
+                highlights: ColorGradingSection { saturation: 0.94, ..default() },
+            },
         ));
     }
     for (look, handle) in &mats.plain {
@@ -352,11 +434,21 @@ pub fn apply(
         };
         m.emissive.alpha = 1.0;
     }
-    for handle in mats.facades.values() {
+    let mip = (quality.texture as f32 / 8.0).log2();
+    let (top, low, glint, city, lit) = t.mirror;
+    let sun = t.sky.sun;
+    for (look, handle) in &mats.facades {
         let Some(mut m) = facades.get_mut(handle) else { continue };
-        m.base.emissive = LinearRgba::rgb(1.0, 1.0, 1.0) * t.windows;
-        let mip = (quality.texture as f32 / 8.0).log2();
-        m.extension.power = Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, 0.0);
+        let roof = look.is_roof();
+        m.base.emissive = if roof { LinearRgba::BLACK } else { LinearRgba::WHITE * t.windows };
+        m.extension.scene = Scene {
+            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, roof as u8 as f32),
+            sky_top: top.extend(0.0),
+            sky_low: low.extend(0.0),
+            sun: t.sky.sun_dir.extend(glint),
+            sun_color: sun.extend(0.0),
+            city: city.extend(lit),
+        };
     }
 }
 

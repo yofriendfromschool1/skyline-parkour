@@ -234,11 +234,20 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
 
 /// Spawn a rig and return its root. The root sits at the feet.
 pub fn spawn(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMaterial>, skin: Skin) -> Entity {
+    build(commands, m, mats, skin, &m.ghost)
+}
+
+/// A ghost in a material of its own, so it can fade by itself.
+pub fn echo(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMaterial>, glass: &Handle<StandardMaterial>) -> Entity {
+    build(commands, m, mats, Skin::Ghost, glass)
+}
+
+fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMaterial>, skin: Skin, glass: &Handle<StandardMaterial>) -> Entity {
     let tint = match skin {
         Skin::Solid(c) | Skin::Own(c) => Some(c),
         _ => None,
     };
-    let ghost = || m.ghost.clone();
+    let ghost = || glass.clone();
     // Trim in the player's colour, the same as light, and the plain materials. The
     // local player's are copies, because theirs can be faded.
     let mut own = |h: &Handle<StandardMaterial>| match skin {
@@ -359,6 +368,18 @@ impl Rig {
     /// Joints that would be in the way of one's own eyes: head and both arms.
     pub fn in_the_way(&self) -> [Entity; 3] {
         [Joint::Head, Joint::ArmL, Joint::ArmR].map(|j| self.joints[j as usize])
+    }
+
+    /// Where the neck is in the current pose, as seen from the feet facing -Z.
+    pub fn neck(&self) -> Vec3 {
+        let turn = |j: Joint| {
+            let r = self.pose.rot[j as usize];
+            Quat::from_euler(EulerRot::YXZ, r.y, r.x, r.z)
+        };
+        let hips = turn(Joint::Hips);
+        let spine = hips * turn(Joint::Spine);
+        let chest = spine * turn(Joint::Chest);
+        self.pose.hips + hips * (Vec3::Y * 0.05) + spine * (Vec3::Y * 0.17) + chest * (Vec3::Y * 0.405)
     }
 }
 

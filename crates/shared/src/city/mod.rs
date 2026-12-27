@@ -4,6 +4,7 @@
 mod r#gen;
 mod pieces;
 mod props;
+mod silhouette;
 mod spire;
 
 use crate::bot::Waypoint;

@@ -44,6 +44,13 @@ const PALE: Color = Color::srgb(0.94, 0.97, 1.0);
 const DIM: Color = Color::srgba(0.92, 0.96, 1.0, 0.92);
 const TRACK: Color = Color::srgba(0.02, 0.05, 0.09, 0.80);
 
+/// A plate behind loose words, so they hold up against a white wall in the sun.
+fn plate() -> impl Bundle {
+    (Node { padding: UiRect::axes(px(9), px(2)), border_radius: BorderRadius::all(px(5)), ..default() }, BackgroundColor(Color::NONE))
+}
+
+const PLATE: f32 = 0.60;
+
 /// Move feed colours: how demanding a technique is.
 fn grade_color(g: Grade) -> Color {
     match g {
@@ -319,9 +326,9 @@ pub fn setup(mut commands: Commands) {
                 p.spawn((Item::Goal, Text::default(), text(19.0, 500, DIM)));
             });
             // Move feed.
-            p.spawn(Node { width: percent(100), bottom: px(148), justify_content: JustifyContent::Center, column_gap: px(14), ..abs() }).with_children(|p| {
+            p.spawn(Node { width: percent(100), bottom: px(148), justify_content: JustifyContent::Center, align_items: AlignItems::Center, column_gap: px(6), ..abs() }).with_children(|p| {
                 for i in (0..FEED).rev() {
-                    p.spawn((Item::Feed(i), Text::default(), text(27.0, 700, PALE)));
+                    p.spawn((Item::Feed(i), Text::default(), text(27.0, 700, PALE), plate()));
                     if i > 0 {
                         p.spawn((Item::Arrow(i), Text::default(), text(27.0, 700, DIM)));
                     }
@@ -381,7 +388,7 @@ pub fn setup(mut commands: Commands) {
                 });
             // Charge: green while it can be used, amber while it comes back.
             p.spawn(Node { width: percent(100), bottom: px(56), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4), ..abs() }).with_children(|p| {
-                p.spawn((Item::ChargeText, Text::default(), text(16.0, 700, DIM)));
+                p.spawn((Item::ChargeText, Text::default(), text(16.0, 700, DIM), plate())).insert(BackgroundColor(TRACK.with_alpha(PLATE)));
                 p.spawn((
                     Item::ChargeFrame,
                     Node { width: px(300), height: px(14), padding: UiRect::all(px(2)), border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
@@ -449,9 +456,9 @@ pub fn setup(mut commands: Commands) {
                 p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(19.0, 600, ORANGE)));
             });
             // Chat.
-            p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, row_gap: px(4), ..abs() }).with_children(|p| {
+            p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
                 for i in (0..CHAT_ROWS).rev() {
-                    p.spawn((Item::Chat(i), Text::default(), text(20.0, 500, PALE)));
+                    p.spawn((Item::Chat(i), Text::default(), text(20.0, 500, PALE), plate()));
                 }
                 p.spawn((
                     Item::ChatInput,
@@ -641,7 +648,7 @@ pub fn update(
                 let (s, c) = match (left > 0.0, back < 1.0) {
                     (true, _) => ("CHARGED".to_string(), GREEN),
                     (_, true) => (format!("{wait:.1} s"), AMBER.with_alpha(0.85)),
-                    _ => (format!("CHARGE  [{}]", settings.binds.short(Action::Charge)), DIM.with_alpha(0.55)),
+                    _ => (format!("CHARGE  [{}]", settings.binds.short(Action::Charge)), DIM.with_alpha(0.85)),
                 };
                 set(text, s);
                 paint(color, c);
@@ -663,6 +670,10 @@ pub fn update(
                 let n = feed.moves.len();
                 let f = n.checked_sub(1 + *i as usize).map(|k| feed.moves[k]);
                 set(text, f.map_or(String::new(), |f| f.0.label().to_string()));
+                if let Some(mut b) = bg {
+                    let a = if f.is_some() { feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8)) } else { 0.0 };
+                    b.set_if_neq(BackgroundColor(TRACK.with_alpha(PLATE * a)));
+                }
                 if let Some((t, age)) = f {
                     // New moves flash white, then settle into their grade's colour.
                     let base = grade_color(t.grade());
@@ -905,9 +916,13 @@ pub fn update(
             }
             Item::Chat(i) => {
                 let line = session.feed.iter().rev().nth(*i as usize).filter(|l| chat.open || l.age < 10.0);
+                let a = line.map_or(0.0, |l| if chat.open { 1.0 } else { fade(l.age, 8.5) });
                 set(text, line.map_or(String::new(), |l| l.text.clone()));
+                if let Some(mut b) = bg {
+                    b.set_if_neq(BackgroundColor(TRACK.with_alpha(PLATE * a)));
+                }
                 if let Some(l) = line {
-                    paint(color, l.color.with_alpha(if chat.open { 1.0 } else { fade(l.age, 8.5) }));
+                    paint(color, l.color.with_alpha(a));
                 }
             }
             Item::ChatInput => {

@@ -151,6 +151,21 @@ fn no_broken_or_overlapping_colliders() {
 }
 
 #[test]
+fn wires_over_the_street_stay_off_the_roofs_and_out_of_the_way() {
+    let (c, _) = city();
+    // Their radius tells them from everything else.
+    let wires: Vec<&Solid> = c.solids.iter().filter(|s| s.half.x == 0.022 && s.half.y > 0.5).collect();
+    assert!(wires.len() > 300, "{} pieces of wire", wires.len());
+    for w in wires {
+        assert!(!w.collides(), "a wire at {} can be run into", w.center);
+        assert!(w.center.y > 6.0, "a wire at {} hangs in the traffic", w.center);
+        let p = Vec2::new(w.center.x, w.center.z);
+        let inside = c.buildings.iter().find(|b| p.cmpgt(b.min).all() && p.cmplt(b.max).all());
+        assert!(inside.is_none(), "a wire at {} runs through a house", w.center);
+    }
+}
+
+#[test]
 fn spawns_are_clear_and_supported() {
     let (c, w) = city();
     for d in District::ALL {
