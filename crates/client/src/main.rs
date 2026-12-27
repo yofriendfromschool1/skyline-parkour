@@ -115,7 +115,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply, rays::switch).chain(), sky::settle, sky::drift, (menu::window, pace::window)).chain().in_set(Phase::World),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply, rays::switch).chain(), sky::settle, sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),

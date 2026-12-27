@@ -13,6 +13,7 @@ use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass};
 use bevy::pbr::{AtmosphereSettings, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, ScreenSpaceAmbientOcclusionQualityLevel as Ssao};
 use bevy::prelude::*;
+use bevy::shader::Shader;
 
 /// Everything a preset decides.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
@@ -80,7 +81,7 @@ impl Quality {
                 detail: 370.0,
                 ssao: Some(1),
                 taa: true,
-                ssr: Some(12),
+                ssr: Some(28),
                 atmosphere: true,
                 shafts: None,
                 traffic: 280,
@@ -97,7 +98,7 @@ impl Quality {
                 detail: 460.0,
                 ssao: Some(2),
                 taa: true,
-                ssr: Some(18),
+                ssr: Some(56),
                 atmosphere: true,
                 shafts: Some(14),
                 traffic: 420,
@@ -181,9 +182,9 @@ pub fn apply(
             c.insert(ScreenSpaceReflections {
                 // From mirrors on.
                 min_perceptual_roughness: 0.0..0.0,
-                max_perceptual_roughness: 0.42..0.58,
+                max_perceptual_roughness: 0.30..0.45,
                 linear_steps: steps,
-                linear_march_exponent: 2.0,
+                linear_march_exponent: 1.5,
                 bisection_steps: 5,
                 use_secant: true,
                 thickness: 0.7,
@@ -209,9 +210,53 @@ pub fn apply(
     skies.set_changed();
 }
 
+/// Bevy's screen-space reflections march a ray, from a random starting point, for every
+/// pixel, also where the result is then multiplied by nothing. That costs a lot and
+/// makes smooth glass sparkle. It also adds the shine of the surroundings to surfaces
+/// too rough for it, which have it from the lighting already. Three lines of the shader
+/// are changed as it is loaded: no march where it cannot show, no dice for mirrors, and
+/// no second helping.
+pub fn calm_reflections(mut shaders: ResMut<Assets<Shader>>, assets: Res<AssetServer>, mut held: Local<Option<Handle<Shader>>>, mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    let handle = held.get_or_insert_with(|| assets.load("embedded://bevy_pbr/ssr.wesl"));
+    let Some(s) = shaders.get(&*handle) else { return };
+    *done = true;
+    match calmed(s.source.as_str()) {
+        Some(source) => {
+            let path = s.path.clone();
+            let _ = shaders.insert(&*handle, Shader::from_wesl(source, path));
+        }
+        None => warn!("reflections are left as Bevy has them: their shader has changed"),
+    }
+}
+
+fn calmed(source: &str) -> Option<String> {
+    let march = "    let ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter);";
+    let after = "    var ssr_specular = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if fade > 0.0 {
+        let even = perceptual_roughness < 0.15;
+        ssr_specular = evaluate_ssr(select(R_stochastic, reflect(-V, N), even), world_position, select(raymarch_jitter, 0.5, even));
+    }";
+    let shine = "    indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);";
+    let once = "    if perceptual_roughness <= ssr_settings.max_perceptual_roughness && perceptual_roughness >= ssr_settings.min_perceptual_roughness {
+        indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);
+    }";
+    [march, shine].iter().all(|l| source.matches(l).count() == 1).then(|| source.replace(march, after).replace(shine, once))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reflection_shader_is_changed_or_left_alone() {
+        let known = "fn f() {\n    let ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter);\n    indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);\n}";
+        let new = calmed(known).unwrap();
+        assert!(new.contains("if fade > 0.0") && new.contains("evaluate_ssr(select(") && new.contains("if perceptual_roughness <="));
+        assert_eq!(calmed("something else entirely"), None);
+    }
 
     #[test]
     fn presets_only_ever_add() {
