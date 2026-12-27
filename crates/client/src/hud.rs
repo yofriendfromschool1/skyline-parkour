@@ -873,7 +873,16 @@ pub fn update(
             }
             Item::Vault => {
                 let key = settings.binds.short(Action::VaultSwap);
+                // Up pressed now would go over something: say so, and how.
+                let ready = p.vault_ahead(&world, &player.tune);
+                if let Some(mut b) = bg {
+                    b.0 = if ready { vault_color(p.vault_mode).with_alpha(0.34) } else { Color::srgba(0.02, 0.05, 0.09, 0.70) };
+                }
                 let (s, c) = match p.vault_control {
+                    _ if ready => (
+                        format!("[{}]  {}", settings.binds.short(Action::UpMovement), if p.vault_control == VaultControl::Auto { "VAULT".into() } else { format!("{} VAULT", p.vault_mode.label().to_uppercase()) }),
+                        Color::WHITE,
+                    ),
                     VaultControl::Toggle => (format!("[{key}]  VAULT: {}", p.vault_mode.label().to_uppercase()), vault_color(p.vault_mode)),
                     VaultControl::Auto => ("VAULT: BY PRESS".to_string(), PALE),
                 };

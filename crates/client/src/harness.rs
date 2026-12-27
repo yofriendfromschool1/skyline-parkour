@@ -134,6 +134,17 @@ impl Game {
         self.app.world_mut().write_message(e);
         self.app.world_mut().write_message(WindowEvent::from(e));
     }
+    /// Letters, as a keyboard with this layout sends them.
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            let e = |state| KeyboardInput { key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified), logical_key: Key::Character(c.to_string().into()), state, text: Some(c.to_string().into()), repeat: false, window: self.window };
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                self.app.world_mut().write_message(e(state));
+            }
+            self.frames(1);
+        }
+    }
+
     pub fn press(&mut self, k: KeyCode) {
         self.key(k, ButtonState::Pressed);
         self.frames(1);

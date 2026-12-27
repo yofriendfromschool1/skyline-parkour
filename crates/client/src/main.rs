@@ -166,7 +166,7 @@ fn interface(app: &mut App) {
         .add_systems(
             Update,
             (
-                (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::scale, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
                 (hud::visibility, (hud::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), menu::build, loadout_ui::build).in_set(Phase::Show),
                 player::clear_events.in_set(Phase::End),
             ),

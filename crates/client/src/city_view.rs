@@ -359,6 +359,21 @@ impl Batch {
         self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
     }
 
+    /// A corner cut off, or any other small triangle, facing `n`.
+    fn tri(&mut self, p: [Vec3; 3], n: Vec3, uv: Vec2, c: Vec3) {
+        let first = self.pos.len() as u32;
+        let t = n.any_orthonormal_vector();
+        for q in p {
+            self.pos.push(q.to_array());
+            self.nor.push(n.to_array());
+            self.tan.push([t.x, t.y, t.z, 1.0]);
+            self.uv.push(uv.to_array());
+            self.col.push([c.x, c.y, c.z, 1.0]);
+        }
+        let out = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) > 0.0;
+        self.idx.extend(if out { [first, first + 1, first + 2] } else { [first, first + 2, first + 1] });
+    }
+
     fn mesh(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
@@ -405,6 +420,158 @@ fn chunk(l: Layer, look: Look) -> f32 {
     }
 }
 
+/// How much of a block's edges is taken off, metres. A little on everything, so that
+/// edges catch the light the way real ones do.
+fn bevel(s: &Solid) -> f32 {
+    let least = s.half.min_element();
+    if s.shape != Shape::Box || s.role == Role::Ground || least < 0.05 || matches!(s.surface, Surface::Sign | Surface::Asphalt | Surface::Sidewalk) {
+        0.0
+    } else if s.surface.is_facade() {
+        0.14
+    } else {
+        (least * 0.22).min(0.05)
+    }
+}
+
+/// The strips along the edges of a block, and the triangles where they meet.
+fn edges(batches: &mut BTreeMap<Key, Batch>, s: &Solid, key: Key, color: Vec3, scale: f32) {
+    let b = bevel(s);
+    if b <= 0.0 {
+        return;
+    }
+    let turn = Mat3::from_quat(s.rot);
+    let axis = |i: usize, v: f32| {
+        let mut a = Vec3::ZERO;
+        a[i] = v;
+        a
+    };
+    let hidden = |y: f32| y < 0.0 && s.center.y - s.half.y < 0.5;
+    // Corners of a house are plain posts, and its rim a coping.
+    let (key, color, scale) = if s.surface.is_facade() { ((key.0, key.1, key.2, Look::Paint), if s.surface == Surface::FacadeGlass { Vec3::splat(0.34) } else { Vec3::splat(0.62) }, scale_of(Look::Paint)) } else { (key, color, scale) };
+    let batch = batches.entry(key).or_default();
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        for (si, sj) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0f32)] {
+            let y = if i == 1 { si } else if j == 1 { sj } else { 0.0 };
+            if hidden(y) {
+                continue;
+            }
+            let (one, two) = (axis(i, si * s.half[i]) + axis(j, sj * (s.half[j] - b)), axis(i, si * (s.half[i] - b)) + axis(j, sj * s.half[j]));
+            let long = axis(k, s.half[k] - b);
+            let n = (axis(i, si) + axis(j, sj)).normalize();
+            let mut p = [one - long, one + long, two + long, two - long];
+            if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0 {
+                p.swap(1, 3);
+            }
+            let at = |q: Vec3| Vec2::new((q + s.center)[k], (q + s.center)[i] + (q + s.center)[j]) / scale;
+            batch.quad(p.map(|q| s.center + turn * q), turn * n, (turn * axis(k, 1.0), turn * n.cross(axis(k, 1.0))), p.map(at), color);
+        }
+    }
+    for c in 0..8 {
+        let g = Vec3::new(if c & 1 == 0 { -1.0 } else { 1.0 }, if c & 2 == 0 { -1.0 } else { 1.0 }, if c & 4 == 0 { -1.0 } else { 1.0 });
+        if hidden(g.y) {
+            continue;
+        }
+        let inner = s.half - b;
+        let p = [0, 1, 2].map(|i| g * (inner + axis(i, b)));
+        batch.tri(p.map(|q| s.center + turn * q), turn * g.normalize(), (s.center.xy() + p[0].xy()) / scale, color);
+    }
+}
+
+/// Relief on the walls of houses, lined up with their windows: fins on glass, piers on
+/// concrete, courses of stone on brick, joints on panels, and a coping round the roof.
+/// Nothing here is thicker than a hand, and nobody can bump into it.
+fn relief(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
+    if !s.surface.is_facade() || s.shape != Shape::Box || s.rot != Quat::IDENTITY || layer(s) == Layer::Far || s.half.min_element() < 1.5 {
+        return;
+    }
+    let (look, _, _) = style(s.surface, s.tint);
+    let mut bar = |center: Vec3, half: Vec3, stuff: Look, shade: f32| {
+        let size = chunk(Layer::Detail, stuff);
+        let key = ((center.x / size).floor() as i32, (center.z / size).floor() as i32, Layer::Detail, stuff);
+        let batch = batches.entry(key).or_default();
+        let scale = scale_of(stuff);
+        for i in 0..3 {
+            for g in [-1.0f32, 1.0] {
+                let mut n = Vec3::ZERO;
+                n[i] = g;
+                // The side against the wall is never seen, nor the ends of long bars.
+                let out = (center - s.center) * Vec3::new(1.0, 0.0, 1.0);
+                let inward = i != 1 && n.dot(out) < 0.0 && (out[i].abs() - s.half[i]).abs() < 0.4;
+                if inward {
+                    continue;
+                }
+                let (u, v) = (if i == 0 { Vec3::Z } else { Vec3::X }, if i == 1 { Vec3::Z } else { Vec3::Y });
+                let (hu, hv) = (u * half, v * half);
+                let c = center + n * half;
+                let mut p = [c - hu - hv, c + hu - hv, c + hu + hv, c - hu + hv];
+                if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0 {
+                    p.swap(1, 3);
+                }
+                batch.quad(p, n, (u, -v), p.map(|q| Vec2::new(q.dot(u), -q.dot(v)) / scale), Vec3::splat(shade));
+            }
+        }
+    };
+    let (roof, foot) = (s.center.y + s.half.y, (s.center.y - s.half.y).max(0.0));
+    let storey = FACADE_M.y / 8.0;
+    let tall = roof - foot;
+    for side in 0..4 {
+        let (axis, g) = (if side < 2 { 0 } else { 2 }, if side % 2 == 0 { -1.0f32 } else { 1.0 });
+        let along = 2 - axis;
+        let wide = s.half[along] * 2.0;
+        let cells = (wide / (FACADE_M.x / 8.0)).round().max(1.0) as i32;
+        let place = |a: f32, y: f32, deep: f32| {
+            let mut p = s.center;
+            p[axis] += g * (s.half[axis] + deep);
+            p[along] += a;
+            p.y = y;
+            p
+        };
+        let size = |a: f32, y: f32, deep: f32| {
+            let mut h = Vec3::splat(deep);
+            h[along] = a;
+            h.y = y;
+            h
+        };
+        let line = |i: i32| (i as f32 / cells as f32 - 0.5) * wide;
+        let mid = foot + tall * 0.5;
+        match look {
+            Look::Glass => {
+                for i in 1..cells {
+                    bar(place(line(i), mid, 0.045), size(0.030, tall * 0.5 - 0.15, 0.045), Look::Steel, 0.50);
+                }
+                // Every fourth floor a heavier transom.
+                let mut y = roof - storey * 4.0;
+                while y > foot + 2.0 {
+                    bar(place(0.0, y, 0.055), size(wide * 0.5 - 0.15, 0.075, 0.055), Look::Steel, 0.42);
+                    y -= storey * 4.0;
+                }
+            }
+            Look::Concrete => {
+                for i in (0..=cells).step_by(2).filter(|i| *i > 0 && *i < cells) {
+                    bar(place(line(i), mid, 0.060), size(0.21, tall * 0.5 - 0.15, 0.060), Look::Paint, 0.60);
+                }
+            }
+            Look::Brick => {
+                let mut y = roof - storey;
+                while y > foot + 2.0 {
+                    bar(place(0.0, y, 0.045), size(wide * 0.5 - 0.02, 0.085, 0.045), Look::Paint, 0.58);
+                    y -= storey * 3.0;
+                }
+            }
+            _ => {
+                let mut y = roof - storey * 2.0;
+                while y > foot + 2.0 {
+                    bar(place(0.0, y, 0.025), size(wide * 0.5 - 0.15, 0.035, 0.025), Look::Steel, 0.36);
+                    y -= storey * 2.0;
+                }
+            }
+        }
+        // Coping: a lip right at the edge of the roof, clear of the lights below it.
+        bar(place(0.0, roof - 0.215, 0.040), size(wide * 0.5 + 0.04, 0.065, 0.040), Look::Paint, if look == Look::Glass { 0.40 } else { 0.72 });
+    }
+}
+
 fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
     let lay = layer(s);
     let size = chunk(lay, style(s.surface, s.tint).0);
@@ -415,6 +582,8 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
     let mut r = Rng::new(index as u64);
     let shift = Vec2::new(r.below(8) as f32, r.below(8) as f32) / 8.0;
     let r3 = Mat3::from_quat(s.rot);
+    edges(batches, s, (cx, cz, lay, look), color, scale);
+    let off = bevel(s);
     match s.shape {
         Shape::Box => {
             for axis in 0..3 {
@@ -466,8 +635,15 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                         };
                         [w(p[0]), w(p[1]), w(p[2]), w(p[3])]
                     };
+                    // What the edges took is missing here, picture and all.
+                    let (iu, iv) = (off / (hu * 2.0).max(0.01), off / (hv * 2.0).max(0.01));
+                    let within = |q: [Vec2; 4]| {
+                        let (du, dv) = ((q[1] - q[0]) * iu, (q[3] - q[0]) * iv);
+                        [q[0] + du + dv, q[1] - du + dv, q[2] - du - dv, q[3] + du - dv]
+                    };
+                    let inner = [p[0] + ua * off + va * off, p[1] - ua * off + va * off, p[2] - ua * off - va * off, p[3] + ua * off - va * off];
                     let b = batches.entry((cx, cz, lay, look)).or_default();
-                    b.quad(p.map(|q| s.center + r3 * q), wn, dirs, uv, color);
+                    b.quad(inner.map(|q| s.center + r3 * q), wn, dirs, within(uv), color);
                 }
             }
         }
@@ -518,6 +694,7 @@ pub fn ray_batches(city: &City) -> Vec<((Look, Vec3), Mesh)> {
     let mut one = BTreeMap::new();
     for (i, s) in city.solids.iter().enumerate() {
         emit(&mut one, s, i);
+        relief(&mut one, s);
         for ((_, _, _, look), b) in std::mem::take(&mut one) {
             const CHUNK: f32 = 300.0;
             let at = ((s.center.x / CHUNK).floor() as i32, (s.center.z / CHUNK).floor() as i32);
@@ -723,6 +900,7 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
     let mut batches = BTreeMap::new();
     for (i, s) in city.solids.iter().enumerate() {
         emit(&mut batches, s, i);
+        relief(&mut batches, s);
         contact(&mut batches, s);
         wall_wash(&mut batches, s);
     }
@@ -775,11 +953,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocks_stay_closed_when_their_edges_go() {
+        // Free in the air, so that all sides are there: what faces out has to add up.
+        for (surface, half) in [(Surface::Concrete, Vec3::new(1.0, 0.5, 2.0)), (Surface::FacadeGlass, Vec3::new(9.0, 20.0, 7.0)), (Surface::RunnerRed, Vec3::new(3.0, 0.08, 0.2))] {
+            let s = Solid::block(Vec3::Y * 40.0, half, surface, Role::Prop);
+            let mut b = BTreeMap::new();
+            emit(&mut b, &s, 0);
+            let mut volume = 0.0;
+            for b in b.values() {
+                for t in b.idx.chunks(3) {
+                    let [p, q, r] = [t[0], t[1], t[2]].map(|i| Vec3::from(b.pos[i as usize]) - s.center);
+                    volume += p.dot(q.cross(r)) / 6.0;
+                }
+            }
+            let (whole, cut) = (half.x * half.y * half.z * 8.0, bevel(&s));
+            // Twelve edges, each half a square of the cut.
+            let want = whole - cut * cut * 0.5 * 4.0 * (half.element_sum() * 2.0 - 6.0 * cut) - cut.powi(3) * 8.0 * 5.0 / 6.0;
+            assert!((volume - want).abs() < whole * 0.002 + 1e-4, "{surface:?}: {volume} of {want}");
+        }
+    }
+
+    #[test]
     fn rays_meet_the_same_city() {
         let city = City::generate(shared::DEFAULT_SEED);
         let mut drawn = BTreeMap::new();
         for (i, s) in city.solids.iter().enumerate() {
             emit(&mut drawn, s, i);
+            relief(&mut drawn, s);
         }
         let drawn: usize = drawn.values().map(|b| b.idx.len()).sum();
         let met = ray_batches(&city);

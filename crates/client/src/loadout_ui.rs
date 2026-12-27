@@ -1,5 +1,5 @@
-//! Gear & Gloves: five slots, colourways, level and the sandbox switch. It leaves
-//! the bottom of the view clear, so the hands show every change as it is made.
+//! Gear & Gloves: five slots with search and filters on a pane of glass, and beside it
+//! the runner, turning to show every change as it is made.
 
 use crate::audio::{Sfx, Sounds, play};
 use crate::binds::Action;
@@ -8,6 +8,7 @@ use crate::menu::{Menu, Page};
 use crate::player::Focus;
 use crate::profile::Profile;
 use crate::settings::Settings;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, SKINS};
@@ -31,6 +32,68 @@ pub enum Pick {
     Glowing,
     Cycle,
     Sandbox,
+    /// Show one slot only, or all of them.
+    Only(Option<Slot>),
+    /// Empty the search.
+    Clear,
+}
+
+/// Where something is worn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Slot {
+    RightArm,
+    LeftArm,
+    Back,
+    RightLeg,
+    LeftLeg,
+}
+
+impl Slot {
+    const ALL: [Self; 5] = [Self::RightArm, Self::LeftArm, Self::Back, Self::RightLeg, Self::LeftLeg];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::RightArm => "RIGHT ARM",
+            Self::LeftArm => "LEFT ARM",
+            Self::Back => "BACK",
+            Self::RightLeg => "RIGHT LEG",
+            Self::LeftLeg => "LEFT LEG",
+        }
+    }
+
+    /// The key that uses what is worn there.
+    fn key(self) -> Option<Action> {
+        Some(match self {
+            Self::RightArm => return None,
+            Self::LeftArm => Action::UseLeftArmGear,
+            Self::Back => Action::UseBackGear,
+            Self::RightLeg => Action::UseRightLeg,
+            Self::LeftLeg => Action::UseLeftLeg,
+        })
+    }
+
+    fn items(self) -> Vec<Pick> {
+        match self {
+            Self::RightArm => Glove::ALL.iter().map(|g| Pick::Glove(*g)).collect(),
+            Self::LeftArm => LeftGear::ALL.iter().map(|g| Pick::Left(*g)).collect(),
+            Self::Back => BackGear::ALL.iter().map(|g| Pick::Back(*g)).collect(),
+            Self::RightLeg => LegGear::ALL.iter().map(|g| Pick::Leg(*g)).collect(),
+            Self::LeftLeg => HipGear::ALL.iter().map(|g| Pick::Hip(*g)).collect(),
+        }
+    }
+}
+
+impl Pick {
+    fn slot(self) -> Option<Slot> {
+        Some(match self {
+            Self::Glove(_) | Self::GloveSkin(_) | Self::Accent(_) | Self::Glowing | Self::Cycle => Slot::RightArm,
+            Self::Left(_) | Self::LeftSkin(_) => Slot::LeftArm,
+            Self::Back(_) => Slot::Back,
+            Self::Leg(_) => Slot::RightLeg,
+            Self::Hip(_) => Slot::LeftLeg,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Resource, Default)]
@@ -39,6 +102,25 @@ pub struct Screen {
     /// The locked item last clicked, to say what would open it.
     refused: Option<Pick>,
     built: bool,
+    /// Only this slot, and only what has this in its name or text.
+    only: Option<Slot>,
+    query: String,
+}
+
+impl Screen {
+    /// What the runner should be showing: whatever is being chosen.
+    pub fn showing(&self) -> Option<Slot> {
+        self.over.and_then(Pick::slot).or(self.only)
+    }
+
+    fn wanted(&self, p: Pick, level: u32) -> bool {
+        let q = self.query.trim().to_lowercase();
+        self.only.is_none_or(|s| p.slot() == Some(s)) && (q.is_empty() || {
+            let (name, info) = describe(p, level);
+            let all = format!("{name} {info} {}", stats(p, level)).to_lowercase();
+            q.split_whitespace().all(|w| all.contains(w))
+        })
+    }
 }
 
 pub fn toggle(
@@ -139,6 +221,7 @@ fn describe(p: Pick, level: u32) -> (String, String) {
             });
             (s.name.into(), need)
         }
+        Pick::Only(_) | Pick::Clear => default(),
         Pick::Accent(_) => ("Accent colour".into(), "Colours the Pro Custom Glove, and the light of any glove that glows.".into()),
         Pick::Glowing => ("Glowing glove".into(), "The whole glove gives off the accent colour.".into()),
         Pick::Cycle => ("Colour cycle".into(), "Runs the light through all colours, on the Twin Star Glove and everything above it.".into()),
@@ -164,161 +247,207 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
     let (level, k) = level_of(p.xp);
     let over = screen.over;
     let gear_level = p.gear_level();
-    let pale = Color::srgba(0.90, 0.94, 1.0, 0.9);
+    let pale = Color::srgba(0.90, 0.94, 1.0, 0.92);
     let faint = Color::srgba(0.85, 0.92, 1.0, 0.62);
-    let glass = Color::srgba(1.0, 1.0, 1.0, 0.07);
+    let glass = Color::srgba(1.0, 1.0, 1.0, 0.065);
+    let pane = Color::srgba(0.014, 0.030, 0.058, 0.90);
+    let rim = |a: f32| BorderColor::all(Color::srgba(0.55, 0.85, 1.0, a));
+    let on = p.sandbox;
 
-    commands
+    let root = commands
+        .spawn((Root, GlobalZIndex(10), Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() }, Pickable::IGNORE))
+        .id();
+    // --- the pane with everything there is to wear ---
+    let list = commands
         .spawn((
-            Root,
-            GlobalZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
-                width: percent(100),
-                height: px(872),
-                padding: UiRect::new(px(60), px(60), px(22), px(12)),
+                left: px(28),
+                top: px(24),
+                bottom: px(24),
+                width: percent(65),
+                padding: UiRect::axes(px(28), px(18)),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::SpaceBetween,
-                border: UiRect::bottom(px(3)),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(18)),
                 ..default()
             },
-            BorderColor::all(CYAN.with_alpha(0.55)),
-            BackgroundColor(Color::srgba(0.012, 0.028, 0.055, 0.972)),
+            rim(0.22),
+            BackgroundColor(pane),
         ))
         .with_children(|root| {
-            // Header: title and level.
             root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|r| {
-                    r.spawn((Text::new("GEAR & GLOVES"), text(54.0, 700, Color::WHITE)));
-                    r.spawn((Text::new(format!("Click to equip. {} or Escape goes back to the game", settings.binds.short(Action::Loadout))), text(19.0, 500, faint)));
+                    r.spawn((Text::new("GEAR & GLOVES"), text(44.0, 700, Color::WHITE)));
+                    r.spawn((Text::new(format!("Click to equip. {} or Escape goes back to the game", settings.binds.short(Action::Loadout))), text(17.0, 500, faint)));
                 });
-                r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(8), ..default() }).with_children(|r| {
-                    r.spawn((Text::new(format!("{}   Level {level}", settings.player.name)), text(29.0, 700, Color::WHITE)));
-                    r.spawn((Node { width: px(380), height: px(9), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14))))
+                r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(6), ..default() }).with_children(|r| {
+                    r.spawn((Text::new(format!("{}   Level {level}", settings.player.name)), text(25.0, 700, Color::WHITE)));
+                    r.spawn((Node { width: px(320), height: px(8), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14))))
                         .with_child((Node { width: percent(k * 100.0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
-                    r.spawn((
-                        Text::new(format!("{} XP    bags {} common  {} rare  {} epic", p.xp, p.common, p.rare, p.epic)),
-                        text(18.0, 500, faint),
-                    ));
+                    r.spawn((Text::new(format!("{} XP    bags {} common  {} rare  {} epic", p.xp, p.common, p.rare, p.epic)), text(16.0, 500, faint)));
                 });
             });
 
-            // The sandbox switch, right across the top.
-            let on = p.sandbox;
-            root.spawn((
-                Pick::Sandbox,
-                Hovered(false),
-                Node {
-                    width: percent(100),
-                    height: px(46),
-                    padding: UiRect::horizontal(px(20)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::SpaceBetween,
-                    border: UiRect::all(px(2)),
-                    border_radius: BorderRadius::all(px(6)),
-                    ..default()
-                },
-                BorderColor::all(if over == Some(Pick::Sandbox) { Color::WHITE } else { ORANGE }),
-                BackgroundColor(ORANGE.with_alpha(if on { 0.62 } else { 0.10 })),
-            ))
-            .with_children(|r| {
-                r.spawn((Node { align_items: AlignItems::Center, column_gap: px(18), ..default() }, Pickable::IGNORE)).with_children(|r| {
+            // Search, one chip for each slot, and the sandbox switch.
+            root.spawn(Node { width: percent(100), column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                let typed = !screen.query.is_empty();
+                r.spawn((
+                    Node { width: px(252), height: px(40), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                    rim(if typed { 0.85 } else { 0.28 }),
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+                ))
+                .with_children(|r| {
+                    r.spawn((Text::new(if typed { format!("{}_", screen.query) } else { "Type to search".into() }), text(18.0, 600, if typed { Color::WHITE } else { faint }), Pickable::IGNORE));
+                    if typed {
+                        r.spawn((Pick::Clear, Hovered(false), Node { width: px(24), height: px(24), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16))))
+                            .with_child((Text::new("x"), text(16.0, 700, Color::WHITE), Pickable::IGNORE));
+                    }
+                });
+                for (only, label) in std::iter::once((None, "All")).chain(Slot::ALL.into_iter().zip(["Arm R", "Arm L", "Back", "Leg R", "Leg L"]).map(|(s, l)| (Some(s), l))) {
+                    let (picked, hot) = (screen.only == only, over == Some(Pick::Only(only)));
+                    r.spawn((
+                        Pick::Only(only),
+                        Hovered(false),
+                        Node { height: px(40), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                        if picked { BorderColor::all(CYAN) } else { rim(0.18) },
+                        BackgroundColor(if picked { CYAN.with_alpha(0.24) } else if hot { Color::srgba(1.0, 1.0, 1.0, 0.16) } else { glass }),
+                    ))
+                    .with_child((Text::new(label), text(17.0, 600, if picked { Color::WHITE } else { pale }), Pickable::IGNORE));
+                }
+                r.spawn(Node { flex_grow: 1.0, ..default() });
+                r.spawn((
+                    Pick::Sandbox,
+                    Hovered(false),
+                    Node { height: px(40), padding: UiRect::horizontal(px(14)), column_gap: px(12), align_items: AlignItems::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                    BorderColor::all(if over == Some(Pick::Sandbox) { Color::WHITE } else { ORANGE }),
+                    BackgroundColor(ORANGE.with_alpha(if on { 0.55 } else { 0.10 })),
+                ))
+                .with_children(|r| {
+                    r.spawn((Text::new(format!("Sandbox: Unlock All Gear   {}", if on { "ON" } else { "OFF" })), text(17.0, 700, Color::WHITE), Pickable::IGNORE));
                     // A switch: the knob sits where the state is.
                     r.spawn((
-                        Node { width: px(58), height: px(28), padding: UiRect::all(px(4)), justify_content: if on { JustifyContent::FlexEnd } else { JustifyContent::FlexStart }, border_radius: BorderRadius::MAX, ..default() },
+                        Node { width: px(46), height: px(23), padding: UiRect::all(px(3)), justify_content: if on { JustifyContent::FlexEnd } else { JustifyContent::FlexStart }, border_radius: BorderRadius::MAX, ..default() },
                         BackgroundColor(if on { Color::srgba(1.0, 1.0, 1.0, 0.92) } else { Color::srgba(1.0, 1.0, 1.0, 0.22) }),
                         Pickable::IGNORE,
                     ))
-                    .with_child((Node { width: px(20), height: px(20), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(if on { ORANGE } else { Color::WHITE }), Pickable::IGNORE));
-                    r.spawn((Text::new(format!("Sandbox: Unlock All Gear   {}", if on { "ON" } else { "OFF" })), text(23.0, 700, Color::WHITE), Pickable::IGNORE));
+                    .with_child((Node { width: px(17), height: px(17), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(if on { ORANGE } else { Color::WHITE }), Pickable::IGNORE));
                 });
-                r.spawn((
-                    Text::new(if on { "Everything can be equipped. Your real level is untouched" } else { "Click to equip and try everything right now" }),
-                    text(19.0, 500, if on { Color::WHITE } else { pale }),
-                    Pickable::IGNORE,
-                ));
             });
 
-            // Five slots. The gloves are many enough for two columns, the legs few enough
-            // to share one.
-            root.spawn(Node { width: percent(100), column_gap: px(14), align_items: AlignItems::FlexStart, ..default() }).with_children(|r| {
-                let key = |a| format!("   [{}]", settings.binds.short(a));
-                let cards = |v: Vec<(Pick, bool, bool)>| v;
-                let gloves = cards(Glove::ALL.iter().map(|g| (Pick::Glove(*g), p.has(*g), l.glove == *g)).collect());
-                let lefts = cards(LeftGear::ALL.iter().map(|g| (Pick::Left(*g), p.has(*g), l.left == *g)).collect());
-                let backs = cards(BackGear::ALL.iter().map(|g| (Pick::Back(*g), p.has(*g), l.back == *g)).collect());
-                let legs = cards(LegGear::ALL.iter().map(|g| (Pick::Leg(*g), p.has(*g), l.leg == *g)).collect());
-                let hips = cards(HipGear::ALL.iter().map(|g| (Pick::Hip(*g), p.has(*g), l.hip == *g)).collect());
-                let columns = [
-                    vec![("RIGHT ARM".to_string(), gloves[..9].to_vec())],
-                    vec![("GLOVES & TOOLS".to_string(), gloves[9..].to_vec())],
-                    vec![(format!("LEFT ARM{}", key(Action::UseLeftArmGear)), lefts)],
-                    vec![(format!("BACK{}", key(Action::UseBackGear)), backs)],
-                    vec![(format!("RIGHT LEG{}", key(Action::UseRightLeg)), legs), (format!("LEFT LEG{}", key(Action::UseLeftLeg)), hips)],
-                ];
-                for column in columns {
-                    r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|r| {
-                        for (n, (title, items)) in column.into_iter().enumerate() {
-                            r.spawn((Text::new(title), text(20.0, 700, CYAN), Node { margin: UiRect::new(px(0), px(0), px(if n > 0 { 8 } else { 0 }), px(1)), ..default() }));
-                            for (pick, have, worn) in items {
-                                let (name, hinder, need) = card(pick);
-                                let hot = over == Some(pick) && have;
-                                r.spawn((
-                                    pick,
-                                    Hovered(false),
-                                    Node {
-                                        width: percent(100),
-                                        height: px(45),
-                                        padding: UiRect::horizontal(px(12)),
-                                        align_items: AlignItems::Center,
-                                        justify_content: JustifyContent::SpaceBetween,
-                                        border: UiRect::left(px(5)),
-                                        border_radius: BorderRadius::all(px(4)),
-                                        ..default()
-                                    },
-                                    BorderColor::all(if worn { ORANGE } else { Color::NONE }),
-                                    BackgroundColor(if worn { Color::srgba(1.0, 0.45, 0.12, 0.30) } else if hot { Color::srgba(1.0, 1.0, 1.0, 0.17) } else { glass }),
-                                ))
-                                .with_children(|r| {
-                                    let dim = Color::srgba(0.8, 0.86, 0.92, 0.45);
-                                    r.spawn((Node { flex_direction: FlexDirection::Column, ..default() }, Pickable::IGNORE)).with_children(|r| {
-                                        r.spawn((Text::new(name), text(20.0, 600, if have { Color::WHITE } else { dim }), Pickable::IGNORE));
-                                        r.spawn((Text::new(stats(pick, gear_level)), text(14.0, 500, if have { pale } else { dim }), Pickable::IGNORE));
-                                    });
-                                    r.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }, Pickable::IGNORE)).with_children(|r| {
-                                        let (tag, c) = if have {
-                                            (if worn { "ON" } else { "" }.to_string(), Color::srgb(1.0, 0.72, 0.45))
-                                        } else {
-                                            (format!("lv {need}"), dim)
-                                        };
-                                        r.spawn((Text::new(tag), text(14.0, 700, c), Pickable::IGNORE));
-                                        // What it costs in combo flow.
-                                        let cost = if hinder > 0 { format!("-{hinder}%") } else { "0%".into() };
-                                        r.spawn((Text::new(cost), text(14.0, 600, if hinder > 0 { Color::srgb(1.0, 0.62, 0.42) } else { Color::srgb(0.45, 0.95, 0.62) }), Pickable::IGNORE));
-                                    });
-                                });
+            // The cards: every slot side by side, or one of them with more to read.
+            let one = |r: &mut ChildSpawnerCommands, pick: Pick, wide: bool| {
+                let (have, worn) = match pick {
+                    Pick::Glove(g) => (p.has(g), l.glove == g),
+                    Pick::Left(g) => (p.has(g), l.left == g),
+                    Pick::Back(g) => (p.has(g), l.back == g),
+                    Pick::Leg(g) => (p.has(g), l.leg == g),
+                    Pick::Hip(g) => (p.has(g), l.hip == g),
+                    _ => (true, false),
+                };
+                let (name, hinder, need) = card(pick);
+                let hot = over == Some(pick);
+                let dim = Color::srgba(0.8, 0.86, 0.92, 0.45);
+                r.spawn((
+                    pick,
+                    Hovered(false),
+                    Node {
+                        width: if wide { percent(32.4) } else { percent(100) },
+                        height: px(if wide { 104 } else { 48 }),
+                        padding: UiRect::axes(px(10), px(if wide { 9 } else { 0 })),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: if wide { JustifyContent::FlexStart } else { JustifyContent::Center },
+                        border: UiRect::all(px(1.5)),
+                        border_radius: BorderRadius::all(px(8)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BorderColor::all(if worn { ORANGE } else if hot { Color::srgba(1.0, 1.0, 1.0, 0.65) } else { Color::srgba(1.0, 1.0, 1.0, 0.05) }),
+                    BackgroundColor(if worn { Color::srgba(1.0, 0.45, 0.12, 0.26) } else if hot && have { Color::srgba(1.0, 1.0, 1.0, 0.15) } else { glass }),
+                ))
+                .with_children(|r| {
+                    r.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|r| {
+                        r.spawn((Node { flex_direction: FlexDirection::Column, ..default() }, Pickable::IGNORE)).with_children(|r| {
+                            r.spawn((Text::new(name), text(if wide { 20.0 } else { 17.5 }, 600, if have { Color::WHITE } else { dim }), Pickable::IGNORE));
+                            r.spawn((Text::new(stats(pick, gear_level)), text(13.0, 500, if have { pale } else { dim }), Pickable::IGNORE));
+                        });
+                        r.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }, Pickable::IGNORE)).with_children(|r| {
+                            let (tag, c) = if have { (if worn { "ON" } else { "" }.to_string(), Color::srgb(1.0, 0.72, 0.45)) } else { (format!("lv {need}"), dim) };
+                            r.spawn((Text::new(tag), text(13.0, 700, c), Pickable::IGNORE));
+                            // What it costs in combo flow.
+                            let cost = if hinder > 0 { format!("-{hinder}%") } else { "0%".into() };
+                            r.spawn((Text::new(cost), text(13.0, 600, if hinder > 0 { Color::srgb(1.0, 0.62, 0.42) } else { Color::srgb(0.45, 0.95, 0.62) }), Pickable::IGNORE));
+                        });
+                    });
+                    if wide {
+                        r.spawn((Text::new(describe(pick, gear_level).1), text(13.0, 500, if have { faint } else { dim }), Pickable::IGNORE));
+                    }
+                });
+            };
+            let shown = |s: Slot| s.items().into_iter().filter(|i| screen.wanted(*i, gear_level)).collect::<Vec<_>>();
+            let title = |s: Slot| match s.key() {
+                Some(a) => format!("{}   [{}]", s.title(), settings.binds.short(a)),
+                None => s.title().to_string(),
+            };
+            let grid = Node { width: percent(100), height: px(570), column_gap: px(10), align_items: AlignItems::FlexStart, ..default() };
+            if let Some(slot) = screen.only {
+                root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..grid }).with_children(|r| {
+                    r.spawn((Text::new(title(slot)), text(18.0, 700, CYAN)));
+                    r.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: percent(1.3), row_gap: px(8), align_content: AlignContent::FlexStart, ..default() }).with_children(|r| {
+                        // Eighteen gloves do not fit with their texts.
+                        let v = shown(slot);
+                        let wide = v.len() <= 15;
+                        for i in v {
+                            if wide {
+                                one(r, i, true);
+                            } else {
+                                r.spawn(Node { width: percent(32.4), ..default() }).with_children(|r| one(r, i, false));
                             }
                         }
                     });
-                }
-            });
+                });
+            } else {
+                root.spawn(grid).with_children(|r| {
+                    let gloves = shown(Slot::RightArm);
+                    let half = gloves.len().min(9);
+                    let columns = [
+                        vec![(title(Slot::RightArm), gloves[..half].to_vec())],
+                        vec![("GLOVES & TOOLS".to_string(), gloves[half..].to_vec())],
+                        vec![(title(Slot::LeftArm), shown(Slot::LeftArm))],
+                        vec![(title(Slot::Back), shown(Slot::Back))],
+                        vec![(title(Slot::RightLeg), shown(Slot::RightLeg)), (title(Slot::LeftLeg), shown(Slot::LeftLeg))],
+                    ];
+                    for column in columns {
+                        r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|r| {
+                            for (n, (title, items)) in column.into_iter().filter(|c| !c.1.is_empty()).enumerate() {
+                                r.spawn((Text::new(title), text(17.0, 700, CYAN), Node { margin: UiRect::new(px(0), px(0), px(if n > 0 { 6 } else { 0 }), px(0)), ..default() }));
+                                items.into_iter().for_each(|i| one(r, i, false));
+                            }
+                        });
+                    }
+                });
+            }
+            if Slot::ALL.iter().all(|s| shown(*s).is_empty()) {
+                root.spawn((Text::new(format!("Nothing called \"{}\"", screen.query)), text(20.0, 600, pale), Node { position_type: PositionType::Absolute, left: px(28), top: px(200), ..default() }));
+            }
 
-            // Colourways, light, and what all of it leaves of the flow.
+            // Colourways and light.
+            let swatch = |size: f32| Node {
+                width: px(size),
+                height: px(size),
+                border: UiRect::all(px(2.5)),
+                border_radius: BorderRadius::all(px(7)),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::FlexEnd,
+                overflow: Overflow::clip(),
+                ..default()
+            };
+            let edge = |pick: Pick, worn: bool| BorderColor::all(if worn { ORANGE } else if over == Some(pick) { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.15) });
             root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                let swatch = |size: f32| Node {
-                    width: px(size),
-                    height: px(size),
-                    border: UiRect::all(px(3)),
-                    border_radius: BorderRadius::all(px(6)),
-                    flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::FlexEnd,
-                    overflow: Overflow::clip(),
-                    ..default()
-                };
-                let edge = |pick: Pick, worn: bool| BorderColor::all(if worn { ORANGE } else if over == Some(pick) { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.15) });
                 for (title, glove) in [("GLOVE COLOURWAY", true), ("GEAR COLOURWAY", false)] {
                     r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), ..default() }).with_children(|r| {
-                        r.spawn((Text::new(title), text(18.0, 700, CYAN)));
+                        r.spawn((Text::new(title), text(16.0, 700, CYAN)));
                         r.spawn(Node { column_gap: px(6), ..default() }).with_children(|r| {
                             for (i, s) in SKINS.iter().enumerate() {
                                 let pick = if glove { Pick::GloveSkin(i) } else { Pick::LeftSkin(i) };
@@ -333,51 +462,142 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                         });
                     });
                 }
+            });
+            root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), ..default() }).with_children(|r| {
-                    r.spawn((Text::new("ACCENT & LIGHT"), text(18.0, 700, CYAN)));
+                    r.spawn((Text::new("ACCENT & LIGHT"), text(16.0, 700, CYAN)));
                     r.spawn(Node { column_gap: px(3), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         for i in 0..ACCENTS {
                             let c = crate::models::accent(i);
-                            r.spawn((Pick::Accent(i), Hovered(false), Node { width: px(21), ..swatch(37.0) }, edge(Pick::Accent(i), l.accent == i), BackgroundColor(Color::linear_rgb(c[0], c[1], c[2]))));
+                            r.spawn((Pick::Accent(i), Hovered(false), Node { width: px(24), ..swatch(34.0) }, edge(Pick::Accent(i), l.accent == i), BackgroundColor(Color::linear_rgb(c[0], c[1], c[2]))));
                         }
                         for (pick, on, label) in [(Pick::Glowing, l.glowing, format!("Glow {}", if l.glowing { "On" } else { "Off" })), (Pick::Cycle, l.cycle > 0, format!("Cycle {}", ["Off", "Slow", "Fast", "Wild"][l.cycle as usize % 4]))] {
                             r.spawn((
                                 pick,
                                 Hovered(false),
-                                Node { height: px(37), width: px(104), margin: UiRect::left(px(8)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(5)), ..default() },
+                                Node { height: px(34), width: px(104), margin: UiRect::left(px(8)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
                                 edge(pick, on),
                                 BackgroundColor(if on { ORANGE.with_alpha(0.35) } else { glass }),
                             ))
-                            .with_child((Text::new(label), text(16.0, 700, Color::WHITE), Pickable::IGNORE));
+                            .with_child((Text::new(label), text(15.0, 700, Color::WHITE), Pickable::IGNORE));
                         }
                     });
                 });
                 r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                    r.spawn((Text::new(format!("COMBO FLOW UP TO +{}%", l.flow(gear_level))), text(24.0, 700, ORANGE)));
-                    r.spawn((Text::new(format!("+{FLOW}% with nothing on, over 50 s of combo")), text(15.0, 500, faint)));
+                    r.spawn((Text::new(format!("COMBO FLOW UP TO +{}%", l.flow(gear_level))), text(23.0, 700, ORANGE)));
+                    r.spawn((Text::new(format!("+{FLOW}% with nothing on, over 50 s of combo")), text(14.0, 500, faint)));
                 });
             });
+        })
+        .id();
 
-            // What the pointer is on, or what is worn.
-            let (name, info, c) = match screen.refused.filter(|r| over.is_none_or(|o| o == *r)) {
-                Some(r) => {
-                    let (name, how) = describe(r, gear_level);
-                    let need = match r {
-                        Pick::GloveSkin(_) | Pick::LeftSkin(_) => how,
-                        r => format!("Unlocks at level {}.", card(r).2),
-                    };
-                    (format!("{name} is locked"), format!("{need} Turn on Sandbox above to use it right now."), ORANGE)
-                }
-                None => {
-                    let (name, info) = describe(over.unwrap_or(Pick::Glove(l.glove)), gear_level);
-                    (name, info, pale)
-                }
+    // --- beside the runner: whatever the pointer is on, or the glove that is worn ---
+    let (name, info, c) = match screen.refused.filter(|r| over.is_none_or(|o| o == *r)) {
+        Some(r) => {
+            let (name, how) = describe(r, gear_level);
+            let need = match r {
+                Pick::GloveSkin(_) | Pick::LeftSkin(_) => how,
+                r => format!("Unlocks at level {}.", card(r).2),
             };
-            root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), height: px(62), ..default() }).with_children(|r| {
-                r.spawn((Text::new(name), text(26.0, 700, if c == ORANGE { ORANGE } else { Color::WHITE })));
-                r.spawn((Text::new(info), text(20.0, 500, pale)));
-            });
-        });
+            (format!("{name} is locked"), format!("{need} Turn on Sandbox above to use it right now."), ORANGE)
+        }
+        None => {
+            let (name, info) = describe(over.filter(|o| !matches!(o, Pick::Only(_) | Pick::Clear)).unwrap_or(Pick::Glove(l.glove)), gear_level);
+            (name, info, pale)
+        }
+    };
+    let detail = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(28),
+                bottom: px(24),
+                width: percent(30.5),
+                min_height: px(128),
+                padding: UiRect::axes(px(24), px(16)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(18)),
+                ..default()
+            },
+            rim(0.22),
+            BackgroundColor(pane.with_alpha(0.82)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|r| {
+            r.spawn((Text::new(name), text(26.0, 700, if c == ORANGE { ORANGE } else { Color::WHITE })));
+            r.spawn((Text::new(info), text(17.0, 500, pale)));
+        })
+        .id();
+    commands.entity(root).add_children(&[list, detail]);
+}
+
+/// Light on the runner while it is being dressed, whatever the hour.
+#[derive(Component)]
+pub struct ShowLight;
+
+/// Put the runner on show while this is open.
+pub fn stage(
+    mut commands: Commands,
+    menu: Res<Menu>,
+    mut screen: ResMut<Screen>,
+    args: Res<crate::args::Args>,
+    state: Res<State<crate::session::Screen>>,
+    mut player: ResMut<crate::player::Player>,
+    lamp: Query<Entity, With<ShowLight>>,
+    cam: Query<Entity, With<crate::player::MainCamera>>,
+) {
+    let open = menu.page == Page::Loadout && *state.get() == crate::session::Screen::Playing;
+    if !open {
+        if player.showroom.is_some() {
+            player.showroom = None;
+            lamp.iter().for_each(|e| commands.entity(e).despawn());
+        }
+        return;
+    }
+    let slot = screen.showing();
+    if let Some(s) = &mut player.showroom {
+        if s.slot != slot {
+            s.slot = slot;
+        }
+    } else {
+        player.showroom = Some(crate::player::Stage::new(slot));
+        // For pictures of one slot.
+        match args.ui.as_deref() {
+            Some("loadoutback") => screen.only = Some(Slot::Back),
+            Some("loadoutarm") => screen.only = Some(Slot::LeftArm),
+            _ => {}
+        }
+        if let Ok(cam) = cam.single() {
+            commands.entity(cam).with_child((ShowLight, PointLight { intensity: 260_000.0, range: 14.0, color: Color::srgb(1.0, 0.96, 0.90), ..default() }, Transform::from_xyz(2.6, 1.6, 0.2)));
+        }
+    }
+}
+
+/// Letters go to the search, wherever the pointer is.
+pub fn typing(menu: Res<Menu>, settings: Res<Settings>, mut keys: MessageReader<KeyboardInput>, mut screen: ResMut<Screen>) {
+    if menu.page != Page::Loadout {
+        keys.clear();
+        if !screen.query.is_empty() || screen.only.is_some() {
+            (screen.query, screen.only) = (String::new(), None);
+        }
+        return;
+    }
+    for k in keys.read().filter(|k| k.state.is_pressed()) {
+        // The key that closes this is not a letter here.
+        if settings.binds.get(Action::Loadout).contains(&crate::binds::Bind::Key(k.key_code)) {
+            continue;
+        }
+        match &k.logical_key {
+            Key::Character(c) if screen.query.chars().count() < 18 => {
+                screen.query.extend(c.chars().filter(|c| c.is_alphanumeric() || *c == '+'));
+            }
+            Key::Space if !screen.query.is_empty() && screen.query.len() < 18 => screen.query.push(' '),
+            Key::Backspace if !screen.query.is_empty() => drop(screen.query.pop()),
+            _ => {}
+        }
+    }
 }
 
 pub fn input(
@@ -401,6 +621,15 @@ pub fn input(
         screen.over = over;
     }
     let Some(pick) = over.filter(|_| mouse.just_pressed(MouseButton::Left)) else { return };
+    match pick {
+        Pick::Only(s) => screen.only = s,
+        Pick::Clear => screen.query.clear(),
+        _ => {}
+    }
+    if matches!(pick, Pick::Only(_) | Pick::Clear) {
+        play(&mut commands, &sounds, Sfx::Tick, settings.audio.master * settings.audio.sfx, 1.0);
+        return;
+    }
     let p = &mut profile.data;
     let mut l = p.loadout;
     let ok = match pick {
@@ -454,7 +683,10 @@ pub fn input(
     p.repair();
     profile.touch();
     screen.refused = (!ok).then_some(pick);
-    play(&mut commands, &sounds, if ok { Sfx::Click } else { Sfx::Miss }, settings.audio.master * settings.audio.sfx, if ok { 1.1 } else { 1.0 });
+    // What was put on answers with a sound of its own.
+    if !ok {
+        play(&mut commands, &sounds, Sfx::Miss, settings.audio.master * settings.audio.sfx, 1.0);
+    }
 }
 
 #[cfg(test)]
@@ -605,31 +837,81 @@ mod tests {
     }
 
     #[test]
-    fn everything_fits_above_the_hands() {
+    fn everything_fits_beside_the_runner() {
         for size in [UVec2::new(1280, 720), UVec2::new(1600, 900), UVec2::new(3440, 1440)] {
-            let mut g = Game::sized(size);
-            {
-                let mut p = g.app.world_mut().resource_mut::<Profile>();
-                p.data.sandbox = true;
-                p.data.loadout = Loadout { glove: Glove::Adaptive, left: LeftGear::Grappler, back: BackGear::Overdrive, leg: LegGear::Impact, hip: HipGear::Can, ..default() };
-            }
-            g.tap(KeyCode::Tab);
-            g.frames(3);
-            let lines: Vec<(String, Rect)> = g.texts().into_iter().map(|t| (t.1, t.2)).collect();
-            assert!(lines.len() > 120);
-            // Longest numbers next to the tag that says it is on: still one line each.
-            for t in ["10.5 to 18.5 m, once", "15 s in, wait 5-26 s", "+55 health, or a hop", "75 m/s or no limit"] {
-                let r = lines.iter().find(|l| l.0 == t).unwrap_or_else(|| panic!("no \"{t}\"")).1;
-                assert!(r.height() < 22.0 * size.y as f32 / 1080.0, "\"{t}\" wraps at {size}: {r:?}");
-            }
-            let clear = size.y as f32 * 0.81;
-            for (i, (t, r)) in lines.iter().enumerate() {
-                assert!(r.min.x > 0.0 && r.max.x < size.x as f32 && r.min.y > 0.0 && r.max.y < clear, "\"{t}\" at {size}: {r:?}");
-                for (u, q) in &lines[i + 1..] {
-                    let o = r.intersect(*q).size();
-                    assert!(o.x <= 1.0 || o.y <= 3.0, "\"{t}\" covers \"{u}\" at {size}");
+            for only in std::iter::once(None).chain(Slot::ALL.into_iter().map(Some)) {
+                let mut g = Game::sized(size);
+                {
+                    let mut p = g.app.world_mut().resource_mut::<Profile>();
+                    p.data.sandbox = true;
+                    p.data.loadout = Loadout { glove: Glove::Adaptive, left: LeftGear::Grappler, back: BackGear::Overdrive, leg: LegGear::Impact, hip: HipGear::Can, ..default() };
+                }
+                g.tap(KeyCode::Tab);
+                g.app.world_mut().resource_mut::<Screen>().only = only;
+                g.frames(3);
+                let lines: Vec<(String, Rect)> = g.texts().into_iter().map(|t| (t.1, t.2)).collect();
+                assert!(lines.len() > if only.is_none() { 120 } else { 20 });
+                if only.is_none() {
+                    // Longest numbers next to the tag that says it is on: one line each.
+                    for t in ["10.5 to 18.5 m, once", "15 s in, wait 5-26 s", "+55 health, or a hop", "75 m/s or no limit"] {
+                        let r = lines.iter().find(|l| l.0 == t).unwrap_or_else(|| panic!("no \"{t}\"")).1;
+                        assert!(r.height() < 22.0 * size.y as f32 / 1080.0, "\"{t}\" wraps at {size}: {r:?}");
+                    }
+                }
+                // Nothing runs out of its card at the bottom.
+                let cards: Vec<Entity> = g.app.world_mut().query::<(Entity, &Pick)>().iter(g.app.world()).filter(|p| !card(*p.1).0.is_empty()).map(|p| p.0).collect();
+                for r in cards.into_iter().map(|e| g.place(e).unwrap()) {
+                    for (t, q) in lines.iter().filter(|l| r.contains(Vec2::new(l.1.center().x, l.1.min.y + 1.0))) {
+                        assert!(q.max.y <= r.max.y + 1.0, "\"{t}\" is cut off at {size}, {only:?}: {q:?} in {r:?}");
+                    }
+                }
+                let (w, h) = (size.x as f32, size.y as f32);
+                for (i, (t, r)) in lines.iter().enumerate() {
+                    assert!(r.min.x > 0.0 && r.max.x < w && r.min.y > 0.0 && r.max.y < h, "\"{t}\" at {size}, {only:?}: {r:?}");
+                    // Between the pane and the card below, the runner has the view alone.
+                    assert!(r.max.x < w * 0.68 || r.min.y > h * 0.70, "\"{t}\" stands in front of the runner at {size}: {r:?}");
+                    for (u, q) in &lines[i + 1..] {
+                        let o = r.intersect(*q).size();
+                        assert!(o.x <= 1.0 || o.y <= 3.0, "\"{t}\" covers \"{u}\" at {size}, {only:?}");
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn search_and_filters_find_things() {
+        let mut g = Game::playing();
+        g.tap(KeyCode::Tab);
+        g.frames(2);
+        let find = |g: &mut Game, q: &str| {
+            g.app.world_mut().resource_mut::<Screen>().query = q.into();
+            g.frames(2);
+            let mut v: Vec<&'static str> = g.app.world_mut().query::<&Pick>().iter(g.app.world()).map(|p| card(*p).0).filter(|n| !n.is_empty()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(find(&mut g, "").len(), Glove::ALL.len() + LeftGear::ALL.len() + BackGear::ALL.len() + LegGear::ALL.len() + HipGear::ALL.len());
+        // By name, by what it says, by its numbers, by several words.
+        assert_eq!(find(&mut g, "clamp"), ["Clamp Gauntlet"]);
+        assert!(find(&mut g, "wallrun +50").contains(&"Mag Rail"));
+        assert_eq!(find(&mut g, "cyber leg"), ["Cyber Leg"]);
+        assert!(find(&mut g, "zzz").is_empty() && g.sees("Nothing called \"zzz\""));
+        // One slot alone, with its texts; and back.
+        find(&mut g, "");
+        g.click("Back");
+        g.frames(2);
+        assert!(g.sees("Phase Sword") && !g.sees("Radiant Glove") && g.sees(BackGear::Sword.text()));
+        g.click("All");
+        g.frames(2);
+        assert!(g.sees("Radiant Glove"));
+        // Typing goes there, and closing forgets it.
+        g.type_text("ice");
+        g.frames(2);
+        assert!(g.sees("ice_") && g.sees("Ice Axe") && !g.sees("Radiant Glove"));
+        g.tap(KeyCode::Tab);
+        g.tap(KeyCode::Tab);
+        g.frames(2);
+        assert!(g.sees("Type to search") && g.sees("Radiant Glove"));
     }
 }

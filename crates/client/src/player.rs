@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use shared::bot::Bot;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use shared::loadout::{Item, LeftGear, Loadout};
+use crate::loadout_ui::Slot;
 use shared::movement::*;
 use shared::world::CollisionWorld;
 use shared::protocol::PlayerState;
@@ -47,6 +48,40 @@ pub struct Player {
     /// Angle still to sweep in a smooth quickturn.
     turning: f32,
     pub cam: CameraFeel,
+    /// Being dressed: the camera walks round the runner.
+    pub showroom: Option<Stage>,
+}
+
+/// The camera of the loadout screen.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stage {
+    /// What it should be looking at.
+    pub slot: Option<Slot>,
+    age: f32,
+    /// Round from the front, how high, and how far off, as they are now.
+    round: f32,
+    high: f32,
+    far: f32,
+}
+
+impl Stage {
+    pub fn new(slot: Option<Slot>) -> Self {
+        Self { slot, ..default() }
+    }
+
+    /// Where each slot is best seen from: to the side, height, distance.
+    fn goal(slot: Option<Slot>, age: f32) -> (f32, f32, f32) {
+        // Never quite still, so that the light plays on it.
+        let sway = (age * 0.45).sin();
+        match slot {
+            None => (0.42 + sway * 0.50, 0.93, 4.9),
+            Some(Slot::RightArm) => (-0.82 + sway * 0.22, 1.00, 3.0),
+            Some(Slot::LeftArm) => (0.82 + sway * 0.22, 1.00, 3.0),
+            Some(Slot::Back) => (PI - 0.55 + sway * 0.25, 1.12, 3.4),
+            Some(Slot::RightLeg) => (-0.72 + sway * 0.22, 0.58, 3.2),
+            Some(Slot::LeftLeg) => (0.72 + sway * 0.22, 0.58, 3.2),
+        }
+    }
 }
 
 impl Player {
@@ -65,6 +100,7 @@ impl Player {
             taps: Taps::default(),
             turning: 0.0,
             cam: CameraFeel::default(),
+            showroom: None,
         }
     }
 
@@ -80,7 +116,7 @@ impl Player {
 
     /// Whether the camera is behind the runner right now. Through a scope it never is.
     pub fn seen_from_outside(&self, settings: &Settings) -> bool {
-        settings.visuals.third_person && !self.sim.scoped
+        self.showroom.is_some() || settings.visuals.third_person && !self.sim.scoped
     }
 
     /// Feet position blended between ticks.
@@ -480,6 +516,33 @@ pub fn camera(
     c.zoom += (zoom - c.zoom) * ease(16.0);
     if let Projection::Perspective(pp) = &mut *proj {
         pp.fov = 2.0 * ((vertical_fov(c.fov, pp.aspect_ratio) * 0.5).tan() / c.zoom).atan();
+    }
+
+    let front = p.yaw + PI;
+    if let Some(s) = &mut p.showroom
+        && let Projection::Perspective(pp) = &mut *proj
+    {
+        const FOV: f32 = 0.52;
+        let (mut round, high, far) = Stage::goal(s.slot, s.age);
+        let chest = feet + Vec3::Y * 1.1;
+        // From wherever around there nothing stands in between.
+        let free = |a: f32| world.cast_ray(chest, Quat::from_rotation_y(front + a) * Vec3::Z, far + 0.3).is_none();
+        round += [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3].into_iter().find(|d| free(round + d)).unwrap_or(0.0);
+        if s.age == 0.0 {
+            (s.round, s.high, s.far) = (round, high, far + 0.6);
+        }
+        s.age += dt;
+        let k = 1.0 - (-5.0 * dt).exp();
+        s.round += ((round - s.round + PI).rem_euclid(TAU) - PI) * k;
+        (s.high, s.far) = (s.high + (high - s.high) * k, s.far + (far - s.far) * k);
+        pp.fov = FOV;
+        // Right of the glass, and a little above the card with the details.
+        let half = (FOV * 0.5).tan() * s.far;
+        let look = Quat::from_euler(EulerRot::YXZ, front + s.round, -0.05, 0.0);
+        let at = feet + Vec3::Y * (s.high - half * 0.16) + look * Vec3::new(-0.67 * half * pp.aspect_ratio, 0.0, 0.0);
+        let way = look * Vec3::Z;
+        let room = world.cast_ray(chest, (at + way * s.far - chest).normalize(), s.far + 0.3).map_or(s.far, |h| (h.dist - 0.3).max(1.0));
+        *tf = Transform::from_translation(at + way * room.min(s.far)).with_rotation(look);
     }
 }
 

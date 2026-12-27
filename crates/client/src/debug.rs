@@ -276,7 +276,7 @@ pub fn automate(
             Some("settings") => menu.open(Page::Settings),
             Some("gameplay") => menu.open(Page::Gameplay),
             Some("visuals") => menu.open(Page::Visuals),
-            Some("loadout") => menu.open(Page::Loadout),
+            Some("loadout" | "loadoutarm" | "loadoutback") => menu.open(Page::Loadout),
             Some("binds") => menu.open(Page::Keybinds),
             Some("graphics") => menu.open(Page::Graphics),
             _ => {}

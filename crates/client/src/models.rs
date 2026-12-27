@@ -585,7 +585,7 @@ mod tests {
                 assert!(a != b, "{:?} and {:?} are the same thing", Glove::ALL[i], Glove::ALL[j]);
             }
         }
-        for g in LeftGear::ALL.into_iter().skip(1) {
+        for g in LeftGear::ALL.iter().skip(1) {
             assert!(left_tool(*g).len() > 6, "{g:?}");
         }
         // Lights that tell something are on the tools that have something to tell.
