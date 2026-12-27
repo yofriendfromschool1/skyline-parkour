@@ -50,7 +50,8 @@ enum Phase {
 
 fn main() {
     let args = args::parse();
-    let settings = Settings::load();
+    let mut settings = Settings::load();
+    settings.gameplay.telemetry |= args.telemetry;
     let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
     let spawn = city.spawn(District::Starter);
 

@@ -3,7 +3,7 @@
 use super::pieces::{Face, launch_arc};
 use super::*;
 use crate::bot::{Leg, Waypoint};
-use crate::movement::STAND;
+use crate::movement::{STAND, Tuning};
 use crate::rng::Rng;
 use crate::world::{CollisionWorld, Features, LandingMat, Pad, Role, Solid, Surface, Zipline};
 use glam::Quat;
@@ -98,6 +98,15 @@ impl End {
     fn inside(&self, k: f32) -> f32 {
         self.edge - self.out * k
     }
+}
+
+/// Highest edge a running jump across `gap` can still catch. Nobody climbs while
+/// falling, so all that counts is where the hands are when the wall arrives.
+fn grab_height(gap: f32) -> f32 {
+    let t = Tuning::default();
+    let late = gap / (t.run_speed - 0.6) - t.jump_vy / t.gravity_up;
+    let feet = t.jump_vy * t.jump_vy / (2.0 * t.gravity_up) - 0.5 * t.gravity_down * late.max(0.0).powi(2);
+    feet + 2.0
 }
 
 impl Gen {
@@ -409,7 +418,7 @@ impl Gen {
         // Upward.
         if dh <= 1.0 {
             self.link(LinkKind::Jump, lo.b, hi.b, vec![Waypoint::new(run(&lo), Leg::Run), Waypoint::new(land(&hi), Leg::Jump)]);
-        } else if dh <= 5.4 {
+        } else if dh <= grab_height(x.gap()) {
             self.link(LinkKind::Climb, lo.b, hi.b, vec![Waypoint::new(run(&lo), Leg::Run), Waypoint::new(land(&hi), Leg::Climb)]);
         } else {
             // Balcony on the taller facade, then a window-washer rig.
@@ -468,7 +477,8 @@ impl Gen {
             return;
         }
         let roll = r.f();
-        if rise <= 1.4 && roll < 0.45 {
+        // One wallrun and a kick off it is all there is: wider gaps get a bridge.
+        if rise <= 1.4 && roll < 0.45 && x.gap() <= 22.0 {
             self.panel(x, &ea, &eb, r);
         } else if kind == District::Industrial && rise <= 6.0 && roll < 0.6 && hi.depth > 13.0 && lo.depth > 9.0 {
             self.crane(x, &hi, &lo);

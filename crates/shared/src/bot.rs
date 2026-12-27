@@ -16,7 +16,7 @@ pub enum Leg {
     Climb,
     /// Jump straight for a platform edge above.
     Ledge,
-    /// Alternate climb boosts between two walls.
+    /// Up between two walls: a crisp boost off each, then climb out.
     Chimney,
     /// Jump at the edge and run along the wall on the given side (+1 right).
     Wallrun(f32),
@@ -146,12 +146,14 @@ impl Bot {
         let mut jump = false;
         match wp.leg {
             Leg::Run | Leg::Pad | Leg::Land => {}
-            Leg::Jump => jump = at_edge || (!p.grounded && self.held),
+            Leg::Jump => jump = at_edge,
             Leg::LongJump => {
-                jump = at_edge || (!p.grounded && self.held);
-                input.crouch = at_edge;
+                jump = at_edge;
+                input.charge = at_edge;
             }
-            Leg::Climb => jump = at_edge || (!p.grounded && self.held) || dist < 2.2,
+            // Held only while the edge is out of reach: into something low it
+            // would mean a springboard.
+            Leg::Climb => jump = at_edge || (!p.grounded && self.held && wp.pos.y - p.pos.y > 2.2) || (p.grounded && dist < 2.2),
             Leg::Ledge => {
                 let rise = wp.pos.y - p.pos.y;
                 // Ran underneath the platform: back out for another go.
@@ -171,7 +173,7 @@ impl Bot {
                 }
                 // Wait until any old momentum has turned toward the platform.
                 let turned = p.vel.dot(ahead) > 0.5;
-                jump = !self.backing && rise > 0.5 && ((dist < 4.4 && turned) || !p.grounded);
+                jump = !self.backing && if p.grounded { rise > 0.5 && dist < 4.4 && turned } else { rise > 1.45 };
             }
             Leg::Chimney if p.grounded => {
                 // Walk up to the pillar, then a fresh press starts the climb.
@@ -184,13 +186,13 @@ impl Bot {
                 match p.wall_normal() {
                     Some(n) if p.state == MoveState::WallClimb => {
                         self.yaw = yaw_of(-n);
-                        // Nearly at the exit ledge: just finish the climb.
-                        let topping = wp.pos.y - p.pos.y < 3.4 && to.dot(-n) > 0.0;
-                        if p.state_t > 0.62 && !topping {
+                        // In reach of the exit: just finish the climb.
+                        let topping = wp.pos.y - p.pos.y < 5.0 && to.dot(-n) > 0.0;
+                        if p.wcb_charges > 0 && !topping {
+                            // Let go, flick round and up, press again: a crisp boost.
                             self.yaw = yaw_of(n);
-                            // Release for one tick, then press: a clean boost.
-                            jump = self.tap;
-                            self.tap = !self.tap;
+                            input.pitch = 1.0;
+                            jump = p.state_t > 0.045;
                         }
                     }
                     _ if !p.grounded && wp.pos.y > p.pos.y + 0.2 => {
@@ -212,7 +214,7 @@ impl Bot {
                     // Kick only when the run alone will not make it; kicks throw wide.
                     let time = (left - 1.5).max(0.0) / p.speed().max(5.0);
                     let low = p.pos.y + p.vel.y * time - 2.1 * time * time < wp.pos.y - 0.25;
-                    if p.state_t > 0.3 && ((left < 6.0 && low) || (p.state_t > 1.45 && left > 3.0)) {
+                    if p.state_t > 0.3 && ((left < 6.0 && low) || (p.state_t > 1.1 && left > 3.0)) {
                         jump = self.tap;
                         self.tap = !self.tap;
                     }

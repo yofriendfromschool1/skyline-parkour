@@ -320,11 +320,19 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::HookFired(_) => out(Sfx::Hook, 0.7, vary),
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
-            MoveEvent::Clean => out(Sfx::Clean, 0.65, 1.0),
+            // The better the timing, the brighter the ring.
+            MoveEvent::Boost(b) => match b.grade {
+                BoostGrade::Crisp => out(Sfx::Clean, 0.65, 1.0),
+                BoostGrade::Good => out(Sfx::Clean, 0.35, 0.8),
+                BoostGrade::Fail => out(Sfx::Miss, 0.45, 1.1),
+            },
+            MoveEvent::Denied(_) => out(Sfx::Miss, 0.3, 0.7),
             MoveEvent::Banked { chain, .. } if *chain >= 6 => out(Sfx::Start, 0.45, 1.2),
             MoveEvent::Banked { .. } => {}
             MoveEvent::Trick(t) => match t {
                 Trick::LongJump | Trick::Slj => out(Sfx::Boost, 0.75, vary),
+                Trick::HighJump | Trick::SlideJump => out(Sfx::Jump, 0.7, vary * 1.12),
+                Trick::Failboost => out(Sfx::Kick, 0.4, 0.8),
                 // Boosts climb in pitch as the combo grows.
                 Trick::Wcb | Trick::DoubleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
                 Trick::Vault => out(Sfx::Vault, 0.6, vary),
@@ -352,6 +360,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                     out(Sfx::Dash, 0.7, 1.05);
                 }
                 Trick::GrappleDash | Trick::GrappleWallDash | Trick::Downshift => out(Sfx::Dash, 0.8, 0.9),
+                Trick::Downslam => out(Sfx::Dash, 0.95, 0.7),
                 Trick::GrappleHigh | Trick::StimHop => out(Sfx::Boost, 0.8, 1.15),
                 Trick::RailHang | Trick::Clamp => out(Sfx::Grab, 0.8, 0.7),
                 Trick::Glide | Trick::FallCancel => out(Sfx::Wing, 0.75, vary),

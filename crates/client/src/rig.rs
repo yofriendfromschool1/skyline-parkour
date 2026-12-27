@@ -308,18 +308,49 @@ fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             set(ShinL, -2.05, 0.0, 0.0);
             set(ShinR, -1.95, 0.0, 0.0);
         }
-        MoveState::Hang => {
-            let sway = (d.since * 2.2).sin() * 0.05;
-            set(Chest, 0.05, 0.0, 0.0);
-            set(Head, 0.30, 0.0, 0.0);
-            set(ArmL, 2.95, 0.0, -0.10);
-            set(ArmR, 2.95, 0.0, 0.10);
-            set(ForeL, 0.10, 0.0, 0.0);
-            set(ForeR, 0.10, 0.0, 0.0);
-            set(ThighL, 0.45 + sway, 0.0, 0.0);
-            set(ThighR, 0.20 - sway, 0.0, 0.0);
-            set(ShinL, -0.9, 0.0, 0.0);
-            set(ShinR, -0.5, 0.0, 0.0);
+        MoveState::Dropdown => {
+            // One hand trailing up the wall, knees ready.
+            let k = (d.since * 4.0).min(1.0);
+            set(Hips, -0.10, 0.0, 0.16);
+            set(Chest, -0.12, 0.30, -0.06);
+            set(Head, 0.10 + d.pitch * 0.4, -0.25, 0.0);
+            set(ArmL, 2.95 - k * 0.25, 0.0, -0.30);
+            set(ArmR, 0.45, 0.0, 0.75);
+            set(ForeL, 0.15, 0.0, 0.0);
+            set(ForeR, 0.60, 0.0, 0.0);
+            set(ThighL, 0.95, 0.0, -0.10);
+            set(ThighR, 0.35, 0.0, 0.10);
+            set(ShinL, -1.35, 0.0, 0.0);
+            set(ShinR, -0.80, 0.0, 0.0);
+        }
+        MoveState::Boost => {
+            // Thrown upward off the wall: arms high, one leg still pushing.
+            set(Hips, 0.16, 0.0, lean);
+            set(Chest, 0.14, 0.0, 0.0);
+            set(Head, 0.35 + d.pitch * 0.3, 0.0, 0.0);
+            set(ArmL, 2.75, 0.0, -0.35);
+            set(ArmR, 2.60, 0.0, 0.40);
+            set(ForeL, 0.30, 0.0, 0.0);
+            set(ForeR, 0.35, 0.0, 0.0);
+            set(ThighL, 1.35, 0.0, -0.05);
+            set(ThighR, -0.35, 0.0, 0.05);
+            set(ShinL, -1.60, 0.0, 0.0);
+            set(ShinR, -0.15, 0.0, 0.0);
+        }
+        MoveState::Downshift => {
+            // Feet first, body in one line, arms out behind.
+            let shiver = (d.since * 31.0).sin() * 0.03;
+            set(Hips, 0.22, 0.0, lean);
+            set(Chest, -0.18, 0.0, 0.0);
+            set(Head, -0.25, 0.0, 0.0);
+            set(ArmL, -0.75 + shiver, 0.0, -0.55);
+            set(ArmR, -0.75 - shiver, 0.0, 0.55);
+            set(ForeL, 0.35, 0.0, 0.0);
+            set(ForeR, 0.35, 0.0, 0.0);
+            set(ThighL, 0.30, 0.0, -0.03);
+            set(ThighR, 0.10, 0.0, 0.03);
+            set(ShinL, -0.20, 0.0, 0.0);
+            set(ShinR, -0.10, 0.0, 0.0);
         }
         MoveState::Slide => {
             hips.y = 0.32;
@@ -458,7 +489,7 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
         let want = (turn / dt.max(1e-3) * 0.05).clamp(-0.35, 0.35) * (speed / 8.0).min(1.0);
         rig.lean += (want - rig.lean) * (1.0 - (-7.0 * dt).exp());
         let goal = target(&d, rig.phase, rig.lean);
-        let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide | MoveState::Coil | MoveState::Hang);
+        let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide | MoveState::Coil | MoveState::Dropdown | MoveState::Boost | MoveState::Downshift);
         let k = 1.0 - (-(if quick { 26.0 } else { 16.0 }) * dt).exp();
         rig.pose.hips = rig.pose.hips.lerp(goal.hips, k);
         for j in 0..JOINTS {

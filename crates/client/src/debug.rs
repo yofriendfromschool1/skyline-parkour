@@ -46,8 +46,8 @@ const FIELDS: [Field; 12] = [
     ("gravity down", 0.5, |t| &mut t.gravity_down),
     ("long jump speed", 0.2, |t| &mut t.long_min),
     ("climb velocity", 0.2, |t| &mut t.climb_vy),
-    ("climb boost up", 0.2, |t| &mut t.wcb_vy),
-    ("climb boost out", 0.2, |t| &mut t.wcb_out),
+    ("climb boost height", 0.2, |t| &mut t.wcb_height),
+    ("climb boost limit", 0.01, |t| &mut t.wcb_fail),
     ("wallrun time", 0.1, |t| &mut t.wallrun_time),
     ("wallrun gravity", 0.2, |t| &mut t.wallrun_gravity),
     ("wall kick out", 0.2, |t| &mut t.kick_out),
@@ -200,7 +200,7 @@ pub fn overlay(
         s += &format!("{} {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " });
     }
     s += &format!(
-        "[ ] pick    - = change    0 reset\n\nF5 Starter   F6 Downtown   F7 Industrial   F8 Spire\nF9 watch the runner   {} respawn   {} restart trial",
+        "[ ] pick    - = change    0 reset\n\nF5 Starter   F6 Downtown   F7 Industrial   F8 Spire\nF9 watch the runner   F10 telemetry   {} respawn   {} restart trial",
         settings.binds.short(Action::Respawn),
         settings.binds.short(Action::RestartTrial)
     );
@@ -263,6 +263,7 @@ pub fn automate(
             Some("pause") => menu.open(Page::Pause),
             Some("courses") => menu.open(Page::Courses),
             Some("settings") => menu.open(Page::Settings),
+            Some("gameplay") => menu.open(Page::Gameplay),
             Some("loadout") => menu.open(Page::Loadout),
             Some("binds") => menu.open(Page::Keybinds),
             Some("graphics") => menu.open(Page::Graphics),
@@ -338,6 +339,11 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<K
         "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.0, &[]),
         // Runs into a stash bag of the default city.
         "stash" => (Vec3::new(70.2, 24.75, 251.0), Vec3::ZERO, FRAC_PI_2, -0.22, &[(KeyCode::KeyW, 0.0, 9.0)]),
+        // From the edge of a roof of the default city, looking along it.
+        "dropdown" => (Vec3::new(-556.0, 23.25, 561.03), Vec3::ZERO, 0.0, -0.10, &[(KeyCode::ControlLeft, 0.35, 0.45)]),
+        // Into the wall of the shaft, then away and up.
+        "wcb" => (Vec3::new(264.9, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::Space, 0.10, 0.13), (KeyCode::Space, 0.165, 0.25)]),
+        "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::ShiftLeft, 0.2, 0.6), (KeyCode::ControlLeft, 0.3, 0.6)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         _ => return,
     };
@@ -349,9 +355,12 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<K
         player.teleport(at, -FRAC_PI_2);
         player.sim.vel = vel;
     }
+    // The boost needs the flick: round and up as soon as the hands are on.
+    let (yaw, pitch) = if scene == "wcb" && k > 0.135 { (2.2, 0.95) } else { (yaw, pitch) };
     player.yaw = -FRAC_PI_2 + yaw;
     player.pitch = pitch;
-    for (key, from, to) in held {
-        if (*from..*to).contains(&k) { keys.press(*key) } else { keys.release(*key) }
+    let down = |key: KeyCode| held.iter().any(|(h, from, to)| *h == key && (*from..*to).contains(&k));
+    for (key, ..) in held {
+        if down(*key) { keys.press(*key) } else { keys.release(*key) }
     }
 }

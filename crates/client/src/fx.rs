@@ -179,7 +179,7 @@ pub fn bursts(mut commands: Commands, player: Res<Player>, mut fx: ResMut<FxAsse
             MoveEvent::MatLanding => burst(12, feet, 3.0, 1.0, 0.3, false),
             MoveEvent::Trick(Trick::Roll) => burst(18, feet, 3.4, 1.5, 0.30, false),
             MoveEvent::Trick(Trick::Springboard) => burst(16, feet, 3.0, 7.0, 0.08, true),
-            MoveEvent::Trick(Trick::LongJump | Trick::Slj | Trick::DashVault | Trick::SpeedVault) => burst(9, feet, 2.4, 0.8, 0.2, false),
+            MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::SlideJump | Trick::Slj | Trick::DashVault | Trick::SpeedVault) => burst(9, feet, 2.4, 0.8, 0.2, false),
             MoveEvent::Trick(t) if t.grade() == Grade::Dash => burst(14, feet + Vec3::Y * 0.5, 3.6, 1.0, 0.2, false),
             MoveEvent::Trick(Trick::Wcb | Trick::DoubleWcb | Trick::WallKick) => burst(9, feet + Vec3::Y * 0.4, 2.6, 1.0, 0.18, false),
             MoveEvent::HookFired(at) => burst(8, *at, 2.0, 2.0, 0.07, true),

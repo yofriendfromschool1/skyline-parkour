@@ -91,29 +91,88 @@ pub enum Item {
     Dot,
     /// Ring round the crosshair: dash and boost timing.
     Cue,
-    Readout,
+    /// Telemetry: the panel, a row's value, and the two wallrun arms.
+    Telemetry,
+    Tele(Tele),
+    TeleArm(u8),
+    /// Climb boost timing, big, just under the crosshair.
+    Boost,
+    /// Why something did not happen.
+    Notice,
     Hurt,
     Hint,
 }
 
+/// Lines of the telemetry panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tele {
+    Speed,
+    Arms,
+    Boosts,
+    LastBoost,
+    State,
+    Fall,
+    Downshift,
+}
+
+impl Tele {
+    const ROWS: [(Tele, &'static str); 7] = [
+        (Tele::Speed, "Vel (H / V)"),
+        (Tele::Arms, "Wallruns"),
+        (Tele::Boosts, "WCB"),
+        (Tele::LastBoost, "Last WCB"),
+        (Tele::State, "State"),
+        (Tele::Fall, "Fall risk"),
+        (Tele::Downshift, "Downshift"),
+    ];
+}
+
+const GREEN: Color = Color::srgb(0.40, 1.0, 0.55);
+const AMBER: Color = Color::srgb(1.0, 0.78, 0.25);
+const RED: Color = Color::srgb(1.0, 0.38, 0.30);
+
+fn boost_color(g: BoostGrade) -> Color {
+    match g {
+        BoostGrade::Crisp => GREEN,
+        BoostGrade::Good => AMBER,
+        BoostGrade::Fail => RED,
+    }
+}
+
+fn risk_color(r: FallRisk) -> Color {
+    match r {
+        FallRisk::Safe => GREEN,
+        FallRisk::Roll => AMBER,
+        FallRisk::RollOrDie => ORANGE,
+        FallRisk::Deadly => RED,
+    }
+}
+
 /// Recent moves, newest last, with their age.
 #[derive(Resource, Default)]
-pub struct Feed(Vec<(Trick, f32)>);
+pub struct Feed {
+    moves: Vec<(Trick, f32)>,
+    /// The last climb boost and the last refusal, with their age.
+    boost: Option<(Boost, f32)>,
+    denied: Option<(Denied, f32)>,
+}
 
 /// One-line lessons, each gone for good once the move has been done.
 /// `{X}` is replaced by the key bound to action X.
-const TIPS: [(&str, &[Trick]); 11] = [
+const TIPS: [(&str, &[Trick]); 13] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
-    ("Hold {Charge} and press {UpMovement} while running: long jump", &[Trick::LongJump]),
+    ("Hold {Charge} and press {UpMovement} at a roof edge: long jump", &[Trick::LongJump]),
+    ("Away from an edge, {Charge} + {UpMovement} is a high jump", &[Trick::HighJump]),
     ("Run at a low wall to vault it. Tap {UpMovement} as you do for a dash vault", &[Trick::Vault, Trick::SpeedVault, Trick::DashVault]),
     ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
-    ("While climbing, turn away and press {UpMovement} again: climb boost", &[Trick::Wcb, Trick::DoubleWcb]),
+    ("The moment you grab a wall, flick away, look up and tap {UpMovement}: climb boost. Faster is higher", &[Trick::Wcb, Trick::DoubleWcb]),
     ("Jump along a wall and keep {UpMovement} held to wallrun. Press it again to kick off", &[Trick::Wallrun]),
     ("Tap {Charge} just before a hard landing to roll", &[Trick::Roll]),
-    ("Standing still? {Charge} + {UpMovement} is a static long jump", &[Trick::Slj]),
+    ("In midair with a wall behind you, {Charge} + {UpMovement} kicks off it. No WASD goes straight up", &[Trick::Slj]),
     ("Tap {Crouch} in midair to coil your legs over an edge", &[Trick::Coil]),
     ("Early in a wallrun, turn a little away and press {UpMovement}: wallrun dash", &[Trick::WallrunDash, Trick::CoilDash, Trick::DropDash]),
-    ("Back over a roof edge holding {Crouch} to drop down and hang", &[Trick::Dropdown]),
+    ("Near a roof edge, press {Crouch} to drop down the wall and land softer", &[Trick::Dropdown]),
+    ("In midair, {Charge} then {Crouch} slams you down at full speed. Hold {Crouch} to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
 ];
 
 /// Fill in the player's own keys.
@@ -228,7 +287,42 @@ pub fn setup(mut commands: Commands) {
                     }
                 }
             });
-            p.spawn(Node { right: px(54), bottom: px(222), ..abs() }).with_child((Item::Readout, Text::default(), text(17.0, 500, DIM)));
+            // Timing of the last climb boost, where the eyes already are.
+            p.spawn(Node { width: percent(100), top: percent(57), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(2), ..abs() }).with_children(|p| {
+                p.spawn((Item::Boost, Text::default(), text(36.0, 700, PALE)));
+                p.spawn((Item::Notice, Text::default(), text(20.0, 600, DIM)));
+            });
+            p.spawn((
+                Item::Telemetry,
+                Node {
+                    right: px(54),
+                    bottom: px(228),
+                    width: px(330),
+                    padding: UiRect::axes(px(14), px(10)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(3),
+                    border_radius: BorderRadius::all(px(5)),
+                    ..abs()
+                },
+                BackgroundColor(TRACK),
+                Visibility::Hidden,
+            ))
+            .with_children(|p| {
+                for (row, label) in Tele::ROWS {
+                    p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(16), ..default() }).with_children(|p| {
+                        p.spawn((Text::new(label), text(17.0, 500, DIM.with_alpha(0.70))));
+                        if row == Tele::Arms {
+                            p.spawn(Node { column_gap: px(8), ..default() }).with_children(|p| {
+                                for i in 0..2 {
+                                    p.spawn((Item::TeleArm(i), Text::new(["[L]", "[R]"][i as usize]), text(17.0, 700, PALE)));
+                                }
+                            });
+                        } else {
+                            p.spawn((Item::Tele(row), Text::default(), text(17.0, 700, PALE)));
+                        }
+                    });
+                }
+            });
             p.spawn(Node { width: percent(100), bottom: percent(30), justify_content: JustifyContent::Center, ..abs() })
                 .with_child((
                     Item::Hint,
@@ -378,19 +472,31 @@ pub fn update(
     let p = &player.sim;
     let near = p.senses(&world, &player.tune);
     let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
-    for f in &mut feed.0 {
+    let feed = &mut *feed;
+    for f in &mut feed.moves {
         f.1 += dt;
     }
+    if let Some(b) = &mut feed.boost {
+        b.1 += dt;
+    }
+    if let Some(d) = &mut feed.denied {
+        d.1 += dt;
+    }
     for e in &player.events {
-        if let MoveEvent::Trick(t) = e {
-            feed.0.push((*t, 0.0));
+        match e {
+            MoveEvent::Trick(t) => feed.moves.push((*t, 0.0)),
+            MoveEvent::Boost(b) => feed.boost = Some((*b, 0.0)),
+            MoveEvent::Denied(d) => feed.denied = Some((*d, 0.0)),
+            _ => {}
         }
     }
-    if p.flow.chain == 0 && feed.0.last().is_some_and(|f| f.1 > 2.2) {
-        feed.0.clear();
+    if p.flow.chain == 0 && feed.moves.last().is_some_and(|f| f.1 > 2.2) {
+        feed.moves.clear();
     }
-    let extra = feed.0.len().saturating_sub(FEED as usize);
-    feed.0.drain(..extra);
+    let extra = feed.moves.len().saturating_sub(FEED as usize);
+    feed.moves.drain(..extra);
+    let telemetry = settings.gameplay.telemetry;
+    let risk = telemetry.then(|| p.fall_risk(&world, &player.tune)).flatten();
 
     // The number is smoothed a touch so it can be read at a glance.
     *shown += (p.vel.length() - *shown) * (1.0 - (-14.0 * dt).exp());
@@ -451,20 +557,20 @@ pub fn update(
                 }
             }
             Item::Feed(i) => {
-                let n = feed.0.len();
-                let f = n.checked_sub(1 + *i as usize).map(|k| feed.0[k]);
+                let n = feed.moves.len();
+                let f = n.checked_sub(1 + *i as usize).map(|k| feed.moves[k]);
                 set(text, f.map_or(String::new(), |f| f.0.label().to_string()));
                 if let Some((t, age)) = f {
                     // New moves flash white, then settle into their grade's colour.
                     let base = grade_color(t.grade());
-                    let a = feed.0.last().map_or(0.0, |l| fade(l.1, 1.8));
+                    let a = feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8));
                     paint(color, base.mix(&Color::WHITE, (1.0 - age * 4.0).max(0.0)).with_alpha(a));
                 }
             }
             Item::Arrow(i) => {
-                let on = feed.0.len() > *i as usize;
+                let on = feed.moves.len() > *i as usize;
                 set(text, if on { "\u{203A}".to_string() } else { String::new() });
-                paint(color, DIM.with_alpha(feed.0.last().map_or(0.0, |l| fade(l.1, 1.8)) * 0.8));
+                paint(color, DIM.with_alpha(feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8)) * 0.8));
             }
             Item::Cue => {
                 // Dash window: ring closes in as it runs out. Boost: shrinks from full.
@@ -481,15 +587,50 @@ pub fn update(
                     b.set_if_neq(BorderColor::all(if k >= 0.0 { c.with_alpha(0.9) } else { Color::NONE }));
                 }
             }
-            Item::Readout => {
-                let s = if player.readout {
-                    let (x, y, z) = (p.vel.x, p.vel.y, p.vel.z);
-                    let extra = p.dash_cue(&player.tune).map_or(String::new(), |k| format!("   dash {:.0}%", k * 100.0));
-                    format!("{x:+6.1} {y:+6.1} {z:+6.1}   flat {:.1}   {}{extra}", p.speed(), p.state.label())
-                } else {
-                    String::new()
+            Item::Telemetry => show(vis, telemetry),
+            Item::Tele(_) | Item::TeleArm(_) if !telemetry => {}
+            Item::TeleArm(i) => paint(color, if p.arm_used(*i as usize) { RED.with_alpha(0.55) } else { GREEN }),
+            Item::Tele(row) => {
+                let (s, c) = match row {
+                    Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
+                    Tele::Boosts => (format!("{}/{MAX_WCB}", p.wcb_charges), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
+                    Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
+                    Tele::State => (format!("{}  {:.2} s", p.state.label(), p.state_t), PALE),
+                    Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
+                    Tele::Downshift => (p.downshift_mode.label().to_uppercase(), PALE),
+                    Tele::Arms => continue,
                 };
                 set(text, s);
+                paint(color, c);
+            }
+            Item::Boost => {
+                // Counting while the hands are on, then what it came to.
+                let live = p.boost_clock().filter(|_| p.state == MoveState::WallClimb && player.bot.is_none());
+                let (s, c) = match (live, feed.boost) {
+                    (Some(t), _) => (format!("WCB {:.0}ms", t * 1000.0), boost_color(BoostGrade::of(t, &player.tune)).with_alpha(0.55)),
+                    (None, Some((b, age))) if age < 1.9 => (format!("WCB {:.0}ms", b.ms), boost_color(b.grade).with_alpha(fade(age, 1.1))),
+                    _ => (String::new(), Color::NONE),
+                };
+                set(text, s);
+                paint(color, c);
+            }
+            Item::Notice => {
+                let refused = feed.denied.filter(|d| d.1 < 1.7);
+                let (s, c) = match (refused, feed.boost) {
+                    (Some((d, age)), b) if b.is_none_or(|b| b.1 >= age) => {
+                        let s = match d {
+                            Denied::Arm(0) => "Left arm used until you land",
+                            Denied::Arm(_) => "Right arm used until you land",
+                            Denied::Boost => "Both climb boosts used until you land",
+                            Denied::Downshift => "New downshift needs Shock Boots",
+                        };
+                        (s.to_string(), PALE.with_alpha(0.85 * fade(age, 0.9)))
+                    }
+                    (_, Some((b, age))) if age < 1.9 => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
+                    _ => (String::new(), Color::NONE),
+                };
+                set(text, s);
+                paint(color, c);
             }
             Item::Hint => {
                 let s = match p.state {
@@ -578,7 +719,12 @@ pub fn update(
             }
             Item::Side(i) => {
                 if let Some(mut b) = bg {
-                    b.0 = if near.sides[*i as usize] { CYAN.with_alpha(0.95) } else { Color::NONE };
+                    // Lit while that arm has its run, a dull red once it is spent.
+                    b.0 = match near.sides[*i as usize] {
+                        Some(true) => CYAN.with_alpha(0.95),
+                        Some(false) => RED.with_alpha(0.45),
+                        None => Color::NONE,
+                    };
                 }
             }
             Item::Edge => {

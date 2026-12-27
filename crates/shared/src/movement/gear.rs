@@ -2,7 +2,7 @@
 //! overdrive belt and shock boots.
 
 use super::*;
-use crate::loadout::{Active, BackGear, LeftGear, Outfit};
+use crate::loadout::{Active, BackGear, Outfit};
 
 /// Holding on to a wall with a rail or clamp.
 #[derive(Clone, Copy, Debug)]
@@ -15,8 +15,8 @@ pub(super) struct Grip {
 /// See [`PlayerSim::senses`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Senses {
-    /// A fresh wall to run on, left and right.
-    pub sides: [bool; 2],
+    /// A wall beside the left or right arm: whether that arm still has its run.
+    pub sides: [Option<bool>; 2],
     /// An edge that can be grabbed or vaulted.
     pub ledge: bool,
     /// Distance to something the winch can hold.
@@ -75,8 +75,8 @@ impl PlayerSim {
             }
         }
         // Gear then jump, in one motion: the dash version.
-        if self.dash_ready && self.ago(T::JumpPress) < tune.buffer && self.ago(T::Mag) < tune.mag_link && matches!(self.state, MoveState::Air | MoveState::Coil) {
-            self.mag_dash(tune);
+        if self.dash_ready && self.ago(T::JumpPress) < tune.buffer && self.ago(T::Mag) < tune.mag_link && self.state.is_air() {
+            self.mag_dash(tune, false);
         }
         match self.loadout.back {
             BackGear::Glider if back_press => self.toggle_glider(tune),
@@ -90,11 +90,9 @@ impl PlayerSim {
                     self.events.push(MoveEvent::GearDenied);
                 }
             }
-            BackGear::ShockBoots => {
-                let chord = input.charge && input.crouch && (self.ago(T::ChargePress) < dt * 1.5 || self.ago(T::CrouchPress) < dt * 1.5);
-                if chord || back_press {
-                    self.downshift_now(world, tune);
-                }
+            // The boots have a button of their own for it, whatever the rules.
+            BackGear::ShockBoots if back_press && self.state.is_air() && self.ago(T::Jump) > 0.05 => {
+                self.try_dive(world, tune, self.ago(T::Zip) < 0.6);
             }
             _ => {}
         }
@@ -178,7 +176,7 @@ impl PlayerSim {
         let mut s = Senses::default();
         if !self.grounded {
             for (i, d) in [-r, r].into_iter().enumerate() {
-                s.sides[i] = self.wall_ahead(world, d, 0.9).is_some_and(|h| !self.spent_side[i].is_some_and(|w| w.same_as(&Wall::new(&h))));
+                s.sides[i] = self.wall_ahead(world, d, 0.9).map(|_| !self.arm_used(i));
             }
         }
         s.ledge = self.probe_ledge(world, f, 1.1, 2.3).is_some_and(|l| l.top - self.pos.y > 0.4);
@@ -197,7 +195,8 @@ impl PlayerSim {
     fn off_wall(&mut self) {
         self.wall = None;
         self.grip = None;
-        self.spent_climb = None;
+        self.dive = None;
+        self.climb_ready = true;
         self.forget(T::Climb);
         self.forget(T::Wallrun);
         self.mark(T::Kick);
@@ -207,18 +206,23 @@ impl PlayerSim {
         self.clock[T::JumpPress as usize] = jump;
     }
 
-    fn mag_dash(&mut self, tune: &Tuning) {
+    /// A burst along or away from the wall. It takes the wallrun of the arm on the
+    /// wall, so that arm must still have it, unless the run it was hanging from
+    /// has `paid` already.
+    fn mag_dash(&mut self, tune: &Tuning, paid: bool) {
         let (before, wall, side) = self.mag_from;
+        self.dash_ready = false;
+        let arm = (side > 0.0) as usize;
+        if !paid && self.arm_used(arm) {
+            self.events.push(MoveEvent::Denied(Denied::Arm(arm as u8)));
+            return;
+        }
+        self.use_arm(arm);
         let facing = look_flat(self.yaw);
         let away = facing.dot(wall.normal);
         let dir = (facing + wall.normal * (0.22 - away).max(0.0)).normalize_or(wall.normal);
         let speed = before.max(8.5);
         self.vel = dir * (speed + soft_gain(speed, tune.mag_dash)) + Vec3::Y * 3.4;
-        // The burst uses up the wallrun on that side.
-        if side.abs() > 0.3 {
-            self.begin_run((side > 0.0) as usize, wall);
-        }
-        self.dash_ready = false;
         self.forget(T::JumpPress);
         self.mark(T::MagDash);
         self.zaps = self.zaps.wrapping_add(1);
@@ -263,24 +267,19 @@ impl PlayerSim {
             if rail {
                 let side = right_of(look_flat(self.yaw)).dot(-wall.normal);
                 self.mag_from = (grip.run.map_or(9.0, |r| r.2).max(9.0), wall, side);
+                let paid = grip.run.is_some_and(|r| r.0 == (side > 0.0) as usize);
                 self.off_wall();
-                self.mag_dash(tune);
+                self.mag_dash(tune, paid);
                 return;
             }
-            // From a clamp the usual choices are open: climb on, or boost away.
+            // From a clamp the usual choices are open: climb on, or boost away. The
+            // grip was no quick grab, so a boost from it is good but never crisp.
             self.grip = None;
-            self.spent_climb = None;
-            self.last_climb = Some(wall);
-            self.mark(T::Climb);
             if look_flat(self.yaw).dot(wall.normal) < -0.7 {
-                self.wall = Some(wall);
-                self.spent_climb = Some(wall);
-                self.vel = Vec3::Y * tune.climb_vy;
-                self.leave_ground();
-                self.enter(MoveState::WallClimb);
+                self.start_climb(wall, tune);
                 self.trick(Trick::WallClimb);
             } else {
-                self.wall_exit_jump(tune);
+                self.boost(wall, (tune.wcb_crisp + tune.wcb_fail) * 0.5, tune);
             }
             return;
         }
@@ -294,7 +293,8 @@ impl PlayerSim {
                 let along = (f - wall.normal * f.dot(wall.normal)).normalize_or(f);
                 self.vel = along * pace.max(tune.wallrun_min) + Vec3::Y * 2.2;
                 self.run_side = side;
-                self.spent_side[side] = Some(wall);
+                self.run_wall = Some(wall);
+                self.run_gap = 0.0;
                 self.enter(if side == 1 { MoveState::WallrunR } else { MoveState::WallrunL });
                 self.state_t = used;
             } else {
@@ -344,13 +344,11 @@ impl PlayerSim {
                 self.hook = Some(Hook { anchor: h.point, len: h.dist });
                 self.zip = None;
                 self.wall = None;
-                self.spent_climb = None;
-                self.spent_side = [None; 2];
+                self.dive = None;
+                self.climb_ready = true;
                 self.grounded = false;
                 self.pos.y += 0.03;
                 self.vel.y = self.vel.y.max(3.0);
-                // Extends a climb: a third boost's worth of strength.
-                self.stamina = (self.stamina + 0.3).min(1.0);
                 self.mag_from.0 = self.speed();
                 self.mark(T::Hook);
                 self.enter(MoveState::Swing);
@@ -429,7 +427,7 @@ impl PlayerSim {
             self.enter(MoveState::Air);
             return;
         }
-        if self.grounded || !matches!(self.state, MoveState::Air | MoveState::Coil) || self.glide_fuel < 0.08 {
+        if self.grounded || !self.state.is_air() || self.path.is_some() || self.glide_fuel < 0.08 {
             self.events.push(MoveEvent::GearDenied);
             return;
         }
@@ -447,6 +445,7 @@ impl PlayerSim {
             self.trick(Trick::Glide);
         }
         self.fall_peak = 0.0;
+        self.dive = None;
         self.enter(MoveState::Glide);
     }
 
@@ -486,18 +485,5 @@ impl PlayerSim {
         } else if hit.is_some() && self.speed() < speed * 0.5 {
             self.enter(MoveState::Air);
         }
-    }
-
-    /// Slam down without giving up a metre per second of forward speed.
-    fn downshift_now(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
-        if self.grounded || self.slam || !matches!(self.state, MoveState::Air | MoveState::Coil) || self.ago(T::Jump) < 0.08 {
-            return;
-        }
-        if self.cap == COILED {
-            self.uncoil(world);
-        }
-        self.vel.y = (self.vel.y - 12.0).min(-tune.downshift);
-        self.slam = true;
-        self.trick(Trick::Downshift);
     }
 }

@@ -44,17 +44,24 @@ tricks! {
     Dropdown, "DROPDOWN", 16.0, Basic;
     Springboard, "SPRINGBOARD", 19.0, Basic;
     Zipline, "ZIPLINE", 19.0, Basic;
+    HighJump, "HIGH JUMP", 12.0, Basic;
+    /// A climb boost that came too late.
+    Failboost, "FAILBOOST", 6.0, Basic;
     /// Midair leg tuck.
     Coil, "COIL", 12.0, Link;
-    /// Static long jump: a burst from (nearly) standing.
+    /// Static long jump: off a wall behind the back.
     Slj, "SLJ", 21.0, Link;
     LongJump, "LONG JUMP", 25.0, Link;
     Wallrun, "WALLRUN", 25.0, Link;
     WallKick, "WALL KICK", 28.0, Link;
     Roll, "ROLL", 25.0, Link;
+    SlideJump, "SLIDE JUMP", 22.0, Link;
+    Downshift, "DOWNSHIFT", 30.0, Link;
+    /// Downshift out of a coil: heavier, and nearly straight down.
+    Downslam, "DOWNSLAM", 26.0, Link;
     Wcb, "WCB", 36.0, Link;
     DoubleWcb, "DOUBLE WCB", 48.0, Link;
-    /// Quickturn in a wallrun: straight back along the same wall.
+    /// Turned round on one wall: the other arm runs back along it.
     DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
     DashVault, "DASH VAULT", 28.0, Dash;
     SpeedVault, "SPEED VAULT", 30.0, Dash;
@@ -78,7 +85,6 @@ tricks! {
     GrappleWallDash, "GRAPPLE WALLRUN DASH", 52.0, Gear;
     Glide, "GLIDE", 14.0, Gear;
     FallCancel, "FALL CANCEL", 20.0, Gear;
-    Downshift, "DOWNSHIFT", 30.0, Gear;
     StimHop, "STIM HOP", 24.0, Gear;
 }
 

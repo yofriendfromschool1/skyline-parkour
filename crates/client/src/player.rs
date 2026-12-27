@@ -40,8 +40,6 @@ pub struct Player {
     pub events: Vec<MoveEvent>,
     pub bot: Option<Bot>,
     pub loadout: Loadout,
-    /// Compact velocity readout on the HUD.
-    pub readout: bool,
     level: u32,
     // Input latched between fixed ticks so quick taps are never missed.
     taps: Taps,
@@ -62,7 +60,6 @@ impl Player {
             events: Vec::new(),
             bot: None,
             loadout: Loadout::default(),
-            readout: false,
             level: 1,
             taps: Taps::default(),
             turning: 0.0,
@@ -154,16 +151,24 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
 pub fn look(
     mut player: ResMut<Player>,
     motion: Res<AccumulatedMouseMotion>,
-    settings: Res<Settings>,
+    mut settings: ResMut<Settings>,
     focus: Res<Focus>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
     mut profile: ResMut<Profile>,
+    (args, tools): (Res<Args>, Res<crate::debug::Overlay>),
 ) {
     if !focus.game {
         return;
     }
+    // With the tools open, the main keyboard's = belongs to live tuning.
+    let tuning = tools.open && keys.just_pressed(KeyCode::Equal);
+    if (settings.binds.just_pressed(Action::VelocityReadout, &keys, &mouse) && !tuning) || (tools.open && keys.just_pressed(KeyCode::F10)) {
+        settings.gameplay.telemetry = !settings.gameplay.telemetry;
+        crate::menu::save(&settings, &args);
+    }
+    let settings = &*settings;
     let hit = |a: Action| settings.binds.just_pressed(a, &keys, &mouse);
     if player.bot.is_none() {
         let k = settings.controls.sensitivity * 0.01f32.to_radians();
@@ -183,9 +188,6 @@ pub fn look(
         let sweep = player.turning.min((player.turning * 22.0 + 3.0) * time.delta_secs());
         player.turning -= sweep;
         player.yaw = (player.yaw + sweep).rem_euclid(TAU);
-    }
-    if hit(Action::VelocityReadout) {
-        player.readout = !player.readout;
     }
     let taps = &mut player.taps;
     taps.jump |= hit(Action::UpMovement);
@@ -241,6 +243,7 @@ pub fn simulate(
     };
     p.loadout = profile.data.loadout;
     p.sim.loadout = p.loadout;
+    p.sim.downshift_mode = settings.gameplay.downshift_mode;
     p.sim.even = trials.active.is_some();
     p.level = profile.data.level();
 
@@ -316,7 +319,12 @@ pub fn camera(
                 p.cam.punch = 0.8;
             }
             MoveEvent::HookFired(_) => p.cam.punch = 0.5,
-            MoveEvent::Trick(Trick::LongJump | Trick::Slj | Trick::Springboard | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
+            // Weight dropping: the view sinks and opens up.
+            MoveEvent::Trick(Trick::Downshift | Trick::Downslam) => {
+                p.cam.dip_v -= 2.2;
+                p.cam.punch = 0.6;
+            }
+            MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::Slj | Trick::Springboard | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
             MoveEvent::Trick(Trick::WallKick) => p.cam.dip_v += 0.7,
             _ => {}
         }
@@ -326,7 +334,7 @@ pub fn camera(
 
     // Steps and vaults move the feet abruptly; let the view catch up.
     let jump = feet.y - c.last_y;
-    let scripted = matches!(p.sim.state, MoveState::Vault | MoveState::Mantle) || p.sim.grounded;
+    let scripted = matches!(p.sim.state, MoveState::Vault | MoveState::Mantle | MoveState::Dropdown) || p.sim.grounded;
     if scripted && jump > 0.02 && jump < 1.2 {
         c.lag -= jump * 0.75;
     }
@@ -424,6 +432,9 @@ mod tests {
             .insert_resource(Focus { game: true })
             .init_resource::<Profile>()
             .init_resource::<Trials>()
+            .init_resource::<crate::debug::Overlay>()
+            // Automated: nothing here may touch a real settings file.
+            .insert_resource(Args { bench: Some(1.0), ..default() })
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -459,5 +470,14 @@ mod tests {
         app.update();
         let turned = shared::interp::lerp_angle(yaw, app.world().resource::<Player>().yaw, 1.0) - yaw;
         assert!(turned < -0.01, "{turned}");
+
+        // The downshift setting reaches the controller on the next tick, and the
+        // telemetry key flips its setting.
+        assert_eq!(app.world().resource::<Player>().sim.downshift_mode, DownshiftMode::Legacy);
+        app.world_mut().resource_mut::<Settings>().gameplay.downshift_mode = DownshiftMode::New;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::NumpadAdd);
+        app.update();
+        assert_eq!(app.world().resource::<Player>().sim.downshift_mode, DownshiftMode::New);
+        assert!(app.world().resource::<Settings>().gameplay.telemetry);
     }
 }

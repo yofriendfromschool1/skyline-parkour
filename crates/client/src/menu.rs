@@ -17,6 +17,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
+use shared::movement::DownshiftMode;
 use shared::protocol::{MAX_NAME, format_ms};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ pub enum Page {
     Pause,
     Settings,
     Gameplay,
+    Camera,
     Keybinds,
     Graphics,
     Sound,
@@ -56,6 +58,8 @@ enum Act {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Knob {
+    Downshift,
+    Telemetry,
     Sensitivity,
     InvertY,
     Quickturn,
@@ -126,6 +130,8 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
     let onoff = |b: bool| if b { "On" } else { "Off" }.to_string();
     let [w, h] = s.graphics.resolution;
     match k {
+        Knob::Downshift => s.gameplay.downshift_mode.label().into(),
+        Knob::Telemetry => onoff(s.gameplay.telemetry),
         Knob::Sensitivity => format!("{:.1}", s.controls.sensitivity),
         Knob::InvertY => onoff(s.controls.invert_y),
         Knob::Quickturn => if s.controls.smooth_quickturn { "Smooth" } else { "Instant" }.into(),
@@ -156,6 +162,8 @@ fn cycle<T: Copy + PartialEq>(list: &[T], now: T, d: f32) -> T {
 fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
     let step = |v: &mut f32, by: f32| *v = ((*v / by).round() + d) * by;
     match k {
+        Knob::Downshift => s.gameplay.downshift_mode = cycle(&DownshiftMode::ALL, s.gameplay.downshift_mode, d),
+        Knob::Telemetry => s.gameplay.telemetry = !s.gameplay.telemetry,
         Knob::Sensitivity => step(&mut s.controls.sensitivity, 0.5),
         Knob::InvertY => s.controls.invert_y = !s.controls.invert_y,
         Knob::Quickturn => s.controls.smooth_quickturn = !s.controls.smooth_quickturn,
@@ -205,21 +213,27 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         ],
         Page::Settings => vec![
             r(Act::Open(Page::Keybinds), "Keybinds", ""),
-            r(Act::Open(Page::Gameplay), "Mouse and camera", ""),
+            r(Act::Open(Page::Gameplay), "Gameplay", &format!("Downshift: {}", s.gameplay.downshift_mode.label())),
+            r(Act::Open(Page::Camera), "Mouse and camera", ""),
             r(Act::Open(Page::Graphics), "Graphics", &format!("{:?}", s.graphics.preset)),
             r(Act::Open(Page::Sound), "Sound", ""),
             back,
         ],
         Page::Gameplay => vec![
+            k(Knob::Downshift, "Downshift"),
+            k(Knob::Quickturn, "Quickturn"),
+            k(Knob::Telemetry, "Debug telemetry"),
+            k(Knob::Time, "Time of day"),
+            back,
+        ],
+        Page::Camera => vec![
             k(Knob::Sensitivity, "Mouse sensitivity"),
             k(Knob::InvertY, "Invert vertical look"),
-            k(Knob::Quickturn, "Quickturn"),
             k(Knob::Fov, "Field of view"),
             k(Knob::FovMax, "Field of view at speed"),
             k(Knob::Roll, "Camera lean"),
             k(Knob::Bob, "Camera bob"),
             k(Knob::Shake, "Landing shake"),
-            k(Knob::Time, "Time of day"),
             back,
         ],
         Page::Graphics => vec![
@@ -292,7 +306,8 @@ pub fn build(
         Page::Main => ("SKYLINE", "Rooftop parkour, together"),
         Page::Pause => ("PAUSED", "The city keeps moving"),
         Page::Settings => ("SETTINGS", "Saved to config/settings.toml"),
-        Page::Gameplay => ("CAMERA", "Changes apply straight away"),
+        Page::Gameplay => ("GAMEPLAY", "Changes apply straight away"),
+        Page::Camera => ("CAMERA", "Changes apply straight away"),
         Page::Graphics => ("GRAPHICS", "Changes apply straight away"),
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
@@ -392,10 +407,20 @@ pub fn build(
                 });
             }
             p.spawn(Node { height: px(if dense { 12 } else { 22 }), ..default() });
+            // What the choice under the cursor means, where a name is not enough.
+            let about = match menu.rows.get(menu.selected).map(|r| r.act) {
+                Some(Act::Adjust(Knob::Downshift)) => Some(match settings.gameplay.downshift_mode {
+                    DownshiftMode::Legacy => "Legacy: no gear needed. Coil first for a downslam",
+                    DownshiftMode::New => "New: needs Shock Boots. Can be steered, and faster off cables",
+                }),
+                Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
+                _ => None,
+            };
             let (note, color) = match (problem, connecting, &menu.note) {
                 (Some(e), ..) => (e, Color::srgb(1.0, 0.5, 0.4)),
                 (None, true, _) => (format!("Connecting to {}...", session.label), CYAN),
                 (_, _, Some(n)) => (n.clone(), ORANGE),
+                _ if about.is_some() => (about.unwrap_or_default().into(), CYAN),
                 _ => ("Arrow keys and Enter, or the mouse. Escape goes back".into(), Color::srgba(0.85, 0.92, 1.0, 0.5)),
             };
             p.spawn((Text::new(note), text(20.0, 500, color), Pickable::IGNORE));
@@ -564,7 +589,7 @@ pub fn input(
         Act::Back => match menu.page {
             Page::Pause | Page::Loadout => menu.open(Page::Closed),
             Page::Main => {}
-            Page::Gameplay | Page::Keybinds | Page::Graphics | Page::Sound => menu.open(Page::Settings),
+            Page::Gameplay | Page::Camera | Page::Keybinds | Page::Graphics | Page::Sound => menu.open(Page::Settings),
             _ => menu.open(home),
         },
         Act::Resume => menu.open(Page::Closed),

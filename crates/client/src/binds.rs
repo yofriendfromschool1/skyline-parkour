@@ -100,7 +100,7 @@ actions! {
     GearLoadout, "Loadout", [K(C::Tab)];
     DebugOverlay, "Tools overlay", [K(C::F1)];
     LightingCycle, "Time of day", [K(C::F2)];
-    VelocityReadout, "Velocity readout", [K(C::Equal), K(C::NumpadAdd)];
+    VelocityReadout, "Debug telemetry", [K(C::Equal), K(C::NumpadAdd)];
     Chat, "Chat", [K(C::KeyT)];
     Respawn, "Respawn", [K(C::Backspace)];
     RestartTrial, "Restart trial", [K(C::F4)];

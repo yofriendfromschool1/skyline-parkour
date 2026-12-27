@@ -8,7 +8,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 4;
+pub const PROTOCOL: u16 = 5;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;

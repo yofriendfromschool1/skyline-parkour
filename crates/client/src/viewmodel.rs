@@ -359,7 +359,14 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         }
         MoveState::Crouch => (v(0.30, -0.36, -0.48), 8.0),
         MoveState::Coil => (v(0.24, -0.36, -0.44), 16.0),
-        MoveState::Hang => (v(0.22, 0.30, -0.40), 24.0),
+        // The near hand slides down the wall, both fly up in a boost, and in a
+        // downshift they are pressed down and back.
+        MoveState::Dropdown => match brace(0.18) {
+            Some(h) => (h, 24.0),
+            None => (v(0.34, -0.20, -0.46), 16.0),
+        },
+        MoveState::Boost => (v(0.27, 0.16 + 0.10 * (t * 6.0).min(1.0), -0.46), 22.0),
+        MoveState::Downshift => (v(0.44, -0.44, -0.34), 24.0),
         MoveState::Air => {
             let fall = (-vy / 14.0).clamp(-0.5, 1.0);
             (v(0.39 + 0.08 * fall, -0.28 + 0.12 * fall, -0.54), 9.0)

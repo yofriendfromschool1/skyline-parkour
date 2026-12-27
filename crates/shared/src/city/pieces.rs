@@ -75,6 +75,10 @@ pub fn launch_arc(from: Vec3, v: Vec3, to_y: f32) -> Vec<Vec3> {
 /// Tallest single step in a scaffold: a standing jump plus a ledge grab.
 const STEP_UP: f32 = 3.2;
 pub const BALCONY: f32 = 4.0;
+/// Highest shaft two climb boosts and a climb out are asked to do.
+const SHAFT: f32 = 13.4;
+/// Depth of the step halfway up a tall shaft.
+const STEP_BACK: f32 = 1.4;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Piece {
@@ -139,26 +143,35 @@ impl Gen {
         }
     }
 
-    /// Shaft between a hanging fin and a solid pillar whose top is the exit.
+    /// Shaft between a hanging fin and a solid pillar whose top is the exit. Two
+    /// climb boosts only go so high, so tall shafts get a step to stand on halfway.
     pub fn chimney(&mut self, f: Face, s: f32, y: f32, rise: f32, exit_len: f32, floor: bool) -> (f32, Vec<Waypoint>) {
-        let top = y + rise;
         if floor {
             self.solids.push(f.block([s - 1.0, s + 5.9], [0.0, BALCONY], [y - 0.4, y], Surface::White, Role::Route));
         }
         let red = self.accent(y);
-        self.solids.push(f.block([s + 1.0, s + 1.6], [0.0, 3.5], [y + 2.4, top + 1.6], Surface::Concrete, Role::Route));
-        self.solids.push(f.block([s + 5.9, s + 5.9 + exit_len], [0.0, BALCONY], [y - 0.4, top], Surface::Concrete, Role::Route));
+        let lane = 1.75;
+        let mut path = vec![Waypoint::new(f.at(s, lane, y), Leg::Run)];
+        let stages = if rise > SHAFT { 2 } else { 1 };
+        let h = rise / stages as f32;
+        let head = y + rise + 1.6;
+        self.solids.push(f.block([s + 1.0, s + 1.6], [0.0, 3.5], [y + 2.4, head], Surface::Concrete, Role::Route));
+        for k in 0..stages {
+            let (y0, y1) = (y + h * k as f32, y + h * (k + 1) as f32);
+            let last = k + 1 == stages;
+            // The lower half stands closer in, which leaves the step on top of it.
+            let pillar = s + 5.9 - if last { 0.0 } else { STEP_BACK };
+            self.solids.push(f.block([pillar, s + 5.9 + exit_len], [0.0, BALCONY], [if k == 0 { y - 0.4 } else { y0 }, y1], Surface::Concrete, Role::Route));
+            for d in [1.0, 2.5] {
+                self.solids.push(f.block([pillar - 0.03, pillar + 0.01], [d - 0.12, d + 0.12], [y0 + 0.4, y1 - 0.1], red, Role::Decor));
+            }
+            path.push(Waypoint::new(f.at(pillar + if last { 1.5 } else { 0.7 }, lane, y1), Leg::Chimney));
+        }
         // Climb stripes on both working faces.
         for d in [1.0, 2.5] {
-            self.solids.push(f.block([s + 1.59, s + 1.63], [d - 0.12, d + 0.12], [y + 2.6, top + 1.4], red, Role::Decor));
-            self.solids.push(f.block([s + 5.87, s + 5.91], [d - 0.12, d + 0.12], [y + 0.4, top - 0.1], red, Role::Decor));
+            self.solids.push(f.block([s + 1.59, s + 1.63], [d - 0.12, d + 0.12], [y + 2.6, head - 0.2], red, Role::Decor));
         }
-        let lane = 1.75;
-        let path = vec![
-            Waypoint::new(f.at(s, lane, y), Leg::Run),
-            Waypoint::new(f.at(s + 5.9 + 1.5, lane, top), Leg::Chimney),
-        ];
-        (s + 5.9 + 1.5, path)
+        (s + 7.4, path)
     }
 
     /// Facade wallrun to a balcony at the same height.

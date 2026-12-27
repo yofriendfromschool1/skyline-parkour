@@ -3,6 +3,7 @@
 use crate::binds::Binds;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+use shared::movement::DownshiftMode;
 use shared::protocol::{MAX_NAME, clean};
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,23 @@ pub struct Profile {
     pub server: String,
     /// 0 day, 1 sunset, 2 neon night.
     pub time_of_day: usize,
+}
+
+/// Rules and readouts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gameplay {
+    /// `"legacy"` or `"new"`.
+    #[serde(deserialize_with = "forgiving")]
+    pub downshift_mode: DownshiftMode,
+    /// The compact movement readout in the corner.
+    pub telemetry: bool,
+}
+
+/// One misspelt word must not cost someone the rest of their settings.
+fn forgiving<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DownshiftMode, D::Error> {
+    let word = String::deserialize(d)?;
+    Ok(DownshiftMode::ALL.into_iter().find(|m| m.label().eq_ignore_ascii_case(word.trim())).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,6 +102,7 @@ pub struct Graphics {
 pub struct Settings {
     pub version: u32,
     pub player: Profile,
+    pub gameplay: Gameplay,
     pub controls: Controls,
     pub view: View,
     pub audio: Audio,
@@ -121,6 +140,7 @@ impl Default for Settings {
         Self {
             version: VERSION,
             player: Profile::default(),
+            gameplay: Gameplay::default(),
             controls: Controls::default(),
             view: View::default(),
             audio: Audio::default(),
@@ -289,6 +309,35 @@ mod tests {
         assert_eq!(s.player.name, "Runner");
         assert_eq!(s.player.time_of_day, 2);
         assert!(Settings::parse("this is not toml").is_err());
+    }
+
+    #[test]
+    fn downshift_rules_are_kept_as_a_plain_word() {
+        assert_eq!(Settings::default().gameplay.downshift_mode, DownshiftMode::Legacy);
+        for (mode, line) in [(DownshiftMode::Legacy, "downshift_mode = \"legacy\""), (DownshiftMode::New, "downshift_mode = \"new\"")] {
+            let s = Settings { gameplay: Gameplay { downshift_mode: mode, telemetry: true }, ..default() };
+            let text = s.to_toml();
+            assert!(text.contains("[gameplay]") && text.contains(line), "{text}");
+            assert_eq!(Settings::parse(&text).unwrap().gameplay, s.gameplay);
+        }
+        // Typed by hand, and files from before the setting existed.
+        assert_eq!(Settings::parse("[gameplay]\ndownshift_mode = \"New\"\n").unwrap().gameplay.downshift_mode, DownshiftMode::New);
+        let odd = Settings::parse("[gameplay]\ndownshift_mode = \"nwe\"\n[view]\nfov = 80\n").unwrap();
+        assert_eq!((odd.gameplay.downshift_mode, odd.view.fov), (DownshiftMode::Legacy, 80.0));
+        assert_eq!(Settings::parse("[view]\nfov = 80\n").unwrap().gameplay, Gameplay::default());
+    }
+
+    /// The setting must reach the controller, not just the file.
+    #[test]
+    fn the_file_on_disk_round_trips() {
+        let dir = std::env::temp_dir().join(format!("skyline-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.toml");
+        let mut s = Settings::default();
+        s.gameplay.downshift_mode = DownshiftMode::New;
+        std::fs::write(&file, s.to_toml()).unwrap();
+        assert_eq!(Settings::parse(&std::fs::read_to_string(&file).unwrap()).unwrap(), s);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

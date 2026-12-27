@@ -35,17 +35,23 @@ fn carving_keeps_speed() {
     assert!(l.p.speed() > before * 0.95, "{} -> {}", before, l.p.speed());
 }
 
+/// A runway that ends at z = -14, with more of it 4 m further on.
+fn two_roofs() -> [Solid; 2] {
+    [slab([-30.0, -2.0, -14.0], [30.0, 0.0, 10.0]), slab([-30.0, -2.0, -300.0], [30.0, 0.0, -18.0])]
+}
+
 fn jump_stats(long: bool) -> (f32, f32) {
-    let mut l = Lab::full_speed(&[runway(200.0)]);
+    let mut l = Lab::new(&two_roofs(), Vec3::new(0.0, 0.05, 5.0));
+    l.forward().until(4.0, |p| p.pos.z < -13.2);
     let z0 = l.p.pos.z;
-    l.input.crouch = long;
+    l.input.charge = long;
     l.input.jump = true;
     l.tick();
     l.input.jump = false;
+    l.input.charge = false;
     let mut apex = 0f32;
     while !l.p.grounded {
         l.tick();
-        l.input.crouch = false;
         apex = apex.max(l.p.pos.y);
     }
     (z0 - l.p.pos.z, apex)
@@ -58,7 +64,7 @@ fn jump_arcs_match_design() {
     println!("jump {d:.2} m / {h:.2} m high, long jump {ld:.2} m / {lh:.2} m high");
     assert!((6.6..8.2).contains(&d), "sprint jump {d}");
     assert!((1.3..1.7).contains(&h), "sprint apex {h}");
-    assert!((8.8..11.0).contains(&ld), "long jump {ld}");
+    assert!((9.0..11.5).contains(&ld), "long jump {ld}");
     assert!(lh < h, "long jump should be the lower arc");
 }
 
@@ -104,11 +110,12 @@ fn coyote_time_and_jump_buffer() {
 
 #[test]
 fn long_jump_carries_speed_into_the_next_run() {
-    let mut l = Lab::full_speed(&[runway(300.0)]);
-    l.input.crouch = true;
+    let mut l = Lab::new(&two_roofs(), Vec3::new(0.0, 0.05, 5.0));
+    l.forward().until(4.0, |p| p.pos.z < -13.2);
+    l.input.charge = true;
     l.input.jump = true;
     l.tick();
-    l.input.crouch = false;
+    l.input.charge = false;
     l.input.jump = false;
     l.until(2.0, |p| p.grounded);
     l.run(0.3);
@@ -184,28 +191,9 @@ fn wall_climb_height() {
         peak = peak.max(l.p.pos.y);
     }
     println!("wall climb gain {:.2} m", peak - y0);
-    assert!((3.8..5.6).contains(&(peak - y0)), "{}", peak - y0);
+    assert!((3.0..4.2).contains(&(peak - y0)), "{}", peak - y0);
     let climbs = l.log.iter().filter(|e| **e == MoveEvent::Trick(Trick::WallClimb)).count();
     assert!(climbs <= 2, "same wall climbed again without touching ground");
-}
-
-#[test]
-fn climb_boost_gains_height_and_leaves_the_wall() {
-    let mut l = wall_lab();
-    l.until(1.0, |p| p.state == MoveState::WallClimb);
-    l.run(0.6);
-    let y0 = l.p.pos.y;
-    l.input.yaw = PI; // turn away
-    l.tap_jump();
-    assert!(l.did(Trick::Wcb));
-    let mut peak = y0;
-    for _ in 0..60 {
-        l.tick();
-        peak = peak.max(l.p.pos.y);
-    }
-    println!("WCB gain {:.2} m", peak - y0);
-    assert!((2.0..3.2).contains(&(peak - y0)), "{}", peak - y0);
-    assert!(l.p.vel.z > 6.0, "not launched outward: {}", l.p.vel);
 }
 
 #[test]
@@ -218,25 +206,24 @@ fn facing_the_wall_gives_no_boost() {
 }
 
 #[test]
-fn double_wall_climb_scales_a_chimney() {
-    // Two parallel walls, 4.4 m apart, nothing to stand on.
+fn double_climb_boost_scales_a_shaft() {
+    // Two parallel walls, 4.4 m apart, and nothing to stand on between them.
     let walls = [
-        runway(200.0),
+        runway(100.0),
         slab([-10.0, 0.0, -14.0], [10.0, 60.0, -10.0]),
         slab([-10.0, 0.0, -5.6], [10.0, 60.0, -1.6]),
     ];
-    let mut l = Lab::new(&walls, Vec3::new(0.0, 0.05, -8.0));
-    l.forward();
-    let mut peak = 0f32;
-    let mut target = 0.0;
-    for _ in 0..(9.0 / SIM_DT) as usize {
-        l.input.yaw = target;
-        l.input.jump = true;
-        if l.p.state == MoveState::WallClimb && l.p.state_t > 0.62 {
-            target = if target == 0.0 { PI } else { 0.0 };
-            l.input.yaw = target;
-            l.tap_jump();
-            l.input.jump = true;
+    let mut l = Lab::new(&walls, Vec3::new(0.0, 0.05, -9.5));
+    l.input.wish = Vec2::Y;
+    l.input.jump = true;
+    let (mut peak, mut wall) = (0f32, 0.0);
+    for _ in 0..(6.0 / SIM_DT) as usize {
+        // Boost off each wall about 60 ms after getting there.
+        if l.p.state == MoveState::WallClimb && l.p.wcb_charges > 0 {
+            l.input.jump = l.p.state_t > 0.05;
+            (l.input.yaw, l.input.pitch) = (wall + PI, 1.0);
+        } else if l.p.state == MoveState::Boost {
+            wall = l.input.yaw;
         }
         l.tick();
         peak = peak.max(l.p.pos.y);
@@ -244,10 +231,9 @@ fn double_wall_climb_scales_a_chimney() {
             break;
         }
     }
-    println!("chimney height on one stamina bar {peak:.1} m");
-    assert!(l.did(Trick::DoubleWcb));
-    assert!(peak > 15.0, "{peak}");
-    assert!(peak < 40.0, "stamina should limit an endless climb: {peak}");
+    println!("shaft: {peak:.1} m on two boosts and a climb");
+    assert!(l.did(Trick::Wcb) && l.did(Trick::DoubleWcb));
+    assert!((12.0..16.0).contains(&peak), "{peak}");
 }
 
 #[test]
@@ -261,7 +247,7 @@ fn wallrun_both_sides() {
         l.until(3.0, |p| !p.state.is_wallrun());
         let dist = start.z - l.p.pos.z;
         println!("wallrun {dist:.1} m, height change {:.1} m", l.p.pos.y - y0);
-        assert!((14.0..20.0).contains(&dist), "{dist}");
+        assert!((12.0..16.0).contains(&dist), "{dist}");
         assert!((-3.0..1.5).contains(&(l.p.pos.y - y0)), "height change {}", l.p.pos.y - y0);
         // No re-attaching to the same facade.
         l.run(0.4);
@@ -290,7 +276,7 @@ fn wallrun_corridor_chains_between_walls() {
         slab([-2.5, -2.0, 0.0], [2.5, 0.0, 14.0]),
         slab([2.5, -60.0, -60.0], [8.0, 30.0, 0.0]),
         slab([-8.0, -60.0, -60.0], [-2.5, 30.0, 0.0]),
-        slab([-2.5, -4.0, -60.0], [2.5, -2.0, -44.0]),
+        slab([-2.5, -4.0, -60.0], [2.5, -2.0, -36.0]),
         slab([-20.0, -4.0, -140.0], [20.0, -2.0, -60.0]),
     ];
     let mut l = Lab::new(&course, Vec3::new(1.0, 0.05, 12.0));
@@ -299,18 +285,19 @@ fn wallrun_corridor_chains_between_walls() {
     l.input.jump = true;
     let mut kicks = 0;
     for _ in 0..(8.0 / SIM_DT) as usize {
-        if l.p.state.is_wallrun() && l.p.state_t > 0.9 && l.p.pos.z > -42.0 {
+        if l.p.state.is_wallrun() && l.p.state_t > 0.9 && l.p.pos.z > -34.0 {
             l.tap_jump();
             l.input.jump = true;
             kicks += 1;
         }
         l.tick();
-        if l.p.pos.z < -46.0 && l.p.grounded {
+        if l.p.pos.z < -37.0 && l.p.grounded {
             break;
         }
     }
     assert!(l.p.grounded && l.p.pos.y > -3.0, "fell: {} {:?}", l.p.pos, l.p.state);
     assert!(kicks >= 1);
+    assert!(l.p.left_wallrun_used || l.tricks().iter().filter(|t| **t == Trick::Wallrun).count() <= 2);
 }
 
 #[test]
@@ -462,7 +449,7 @@ fn flow_rewards_variety_and_decays() {
     l.input.jump = true;
     l.tick();
     l.input = MoveInput { wish: Vec2::Y, ..Default::default() };
-    assert!(l.did(Trick::LongJump) && l.did(Trick::SpeedVault) && l.did(Trick::Slide));
+    assert!(l.did(Trick::SlideJump) && l.did(Trick::SpeedVault) && l.did(Trick::Slide));
     assert!(l.p.flow.meter > 30.0 && l.p.flow.chain >= 3);
     l.until(18.0, |p| p.flow.chain == 0);
     assert_eq!(l.p.flow.chain, 0);
@@ -525,30 +512,6 @@ fn rotate_helpers_agree_with_camera_convention() {
 }
 
 // --- advanced techniques -----------------------------------------------------
-
-#[test]
-fn static_long_jump_bursts_from_standing() {
-    let mut l = Lab::new(&[runway(200.0)], Vec3::new(0.0, 0.05, 0.0));
-    assert!(l.p.speed() < 0.1);
-    l.input.charge = true;
-    l.input.wish = Vec2::Y;
-    let z0 = l.p.pos.z;
-    l.input.jump = true;
-    l.tick();
-    l.input.jump = false;
-    assert!(l.did(Trick::Slj) && !l.did(Trick::LongJump));
-    assert!(l.p.speed() > 12.0, "SLJ gave {}", l.p.speed());
-    l.until(2.0, |p| p.grounded);
-    let slj = z0 - l.p.pos.z;
-
-    // The same jump without charge, for scale.
-    let mut n = Lab::new(&[runway(200.0)], Vec3::new(0.0, 0.05, 0.0));
-    n.input.wish = Vec2::Y;
-    n.tap_jump();
-    n.until(2.0, |p| p.grounded);
-    println!("standing jump {:.1} m, static long jump {slj:.1} m", -n.p.pos.z);
-    assert!(slj > 7.0 && slj > -n.p.pos.z * 1.8);
-}
 
 #[test]
 fn coil_lifts_the_feet_without_moving_the_head() {
@@ -623,12 +586,12 @@ fn drop_dash_turns_the_fall_into_speed() {
     // Launch pad 9 m above the wall's lower part: fall first, then connect.
     let wall = slab([1.6, -60.0, -120.0], [5.0, 30.0, -10.0]);
     let floor = slab([-10.0, -2.0, -6.0], [10.0, 0.0, 14.0]);
-    let mut l = Lab::new(&[wall, floor], Vec3::new(0.6, 0.05, -4.0));
+    let mut l = Lab::new(&[wall, floor], Vec3::new(0.6, 0.05, -5.3));
     l.input.wish = Vec2::Y;
     l.input.charge = true;
     l.tap_jump();
     l.input.charge = false;
-    assert!(l.did(Trick::Slj));
+    assert!(l.did(Trick::LongJump));
     // Stay off the wall until falling near the cutoff.
     l.until(3.0, |p| p.vel.y < -11.0);
     l.input.yaw = -0.2;
@@ -667,7 +630,7 @@ fn coil_dash_beats_a_plain_dash() {
     let floor = slab([-10.0, -2.0, -6.0], [10.0, 0.0, 40.0]);
     let pit = slab([-50.0, -42.0, -160.0], [50.0, -40.0, 20.0]);
     let mut l = Lab::new(&[wall, floor, pit], Vec3::new(0.0, 0.05, 30.0));
-    l.forward().run(1.3);
+    l.forward().run(2.0);
     l.tap_jump();
     l.run(0.3);
     l.input.crouch = true;
@@ -675,7 +638,7 @@ fn coil_dash_beats_a_plain_dash() {
     l.input.crouch = false;
     l.until(1.0, |p| p.grounded);
     assert!(l.did(Trick::Coil));
-    l.until(3.0, |p| p.pos.z < -4.6 || p.pos.z < 1.0);
+    l.until(3.0, |p| p.pos.z < -4.6);
     l.input.charge = true;
     l.input.yaw = -0.1;
     l.tap_jump();
@@ -708,93 +671,16 @@ fn springboard_dash_trades_height_for_distance() {
     assert!(out.p.speed() > up.p.speed() + 5.0 && out.p.vel.y < up.p.vel.y * 0.65);
 }
 
-/// Roof 20 m up whose +X edge can be dropped from; street 6 m below the hang.
-fn dropdown_lab() -> Lab {
-    let course = [
-        slab([-12.0, 0.0, -80.0], [0.0, 20.0, 80.0]),
-        slab([0.0, 0.0, -80.0], [14.0, 13.0, 80.0]),
-        // Rail across the landing strip.
-        slab([0.0, 13.0, 22.0], [14.0, 13.9, 22.4]),
-    ];
-    let mut l = Lab::new(&course, Vec3::new(-1.6, 20.05, 0.0));
-    // Face the roof, back over the edge with crouch held.
+#[test]
+fn crouching_away_from_edges_never_drops_down() {
+    // Backing toward an edge without Down pressed near it does nothing either.
+    let mut l = Lab::new(&[slab([-12.0, 0.0, -80.0], [0.0, 20.0, 80.0])], Vec3::new(-6.0, 20.05, 0.0));
     l.input.yaw = FRAC_PI_2;
-    l.input.wish = Vec2::new(0.0, -1.0);
     l.input.crouch = true;
-    l.until(2.0, |p| p.state == MoveState::Hang);
-    l.input.wish = Vec2::ZERO;
-    l
-}
-
-#[test]
-fn dropdown_hangs_from_the_edge_and_lets_go() {
-    let mut l = dropdown_lab();
-    assert!(l.did(Trick::Dropdown));
-    assert!((l.p.pos.y - 18.14).abs() < 0.1 && l.p.pos.x > 0.3, "{}", l.p.pos);
-    // Hangs as long as crouch is held.
-    l.run(1.0);
-    assert_eq!(l.p.state, MoveState::Hang);
-    // Jump while facing the wall climbs back up.
-    l.input.wish = Vec2::Y;
-    l.tap_jump();
-    l.until(2.0, |p| p.grounded);
-    assert!(l.p.pos.y > 19.9, "{}", l.p.pos);
-    // Letting go drops beside the wall.
-    let mut l = dropdown_lab();
-    l.input.crouch = false;
-    l.until(1.0, |p| p.state == MoveState::Air);
-    assert!(l.p.pos.x < 0.6 && l.p.vel.y < 0.0);
-}
-
-#[test]
-fn backing_up_without_crouch_never_grabs_the_edge() {
-    let mut l = Lab::new(&[slab([-12.0, 0.0, -80.0], [0.0, 20.0, 80.0])], Vec3::new(-1.6, 20.05, 0.0));
-    l.input.yaw = FRAC_PI_2;
+    l.run(0.4);
     l.input.wish = Vec2::new(0.0, -1.0);
-    l.run(0.6);
-    assert!(!l.did(Trick::Dropdown));
-}
-
-#[test]
-fn dropdown_speed_vault_dash_chain() {
-    // Dropdown -> SLJ -> wallrun -> quickturn -> dash -> roll -> speed vault -> slide.
-    let mut l = dropdown_lab();
-    l.input.yaw = -0.35; // along the wall toward -Z, a little outward
-    l.input.wish = Vec2::Y;
-    l.input.charge = true;
-    l.tap_jump();
-    l.input.charge = false;
-    l.input.crouch = false;
-    assert!(l.did(Trick::Slj), "{:?}", l.tricks());
-    l.input.yaw = 0.30;
-    l.input.jump = true;
-    l.until(2.0, |p| p.state == MoveState::WallrunL);
-    l.input.yaw = 0.0;
-    l.run(0.3);
-    assert_eq!(l.p.state, MoveState::WallrunL, "{} {}", l.p.pos, l.p.vel);
-    // Quickturn: same wall, other hand, other way.
-    l.input.yaw = PI;
-    l.input.quickturn = true;
-    l.tick();
-    l.input.quickturn = false;
-    assert_eq!(l.p.state, MoveState::WallrunR);
-    assert!(l.p.vel.z > 9.0, "{}", l.p.vel);
-    l.run(0.35);
-    l.kick(PI + 0.4);
-    let dash = l.p.speed();
-    assert!(l.did(Trick::WallrunDash), "{:?}", l.tricks());
-    l.input.yaw = PI;
-    l.until(3.0, |p| p.vel.y < -14.5);
-    l.input.charge = true;
-    l.until(3.0, |p| p.grounded);
-    l.input.charge = false;
-    assert!(l.did(Trick::Roll));
-    l.until(3.0, |p| p.state == MoveState::Vault);
-    l.input.crouch = true;
-    l.until(2.0, |p| p.state == MoveState::Slide);
-    println!("chain {:?}: dash {dash:.1}, slide {:.1} m/s", l.tricks(), l.p.speed());
-    assert!(l.did(Trick::DropdownDash) && l.did(Trick::Slide));
-    assert!(l.p.speed() > dash, "the chain must end faster than its dash");
+    l.until(4.0, |p| !p.grounded);
+    assert!(!l.did(Trick::Dropdown), "{:?}", l.tricks());
 }
 
 #[test]
@@ -893,37 +779,14 @@ fn dash_chains_are_never_clamped() {
 }
 
 #[test]
-fn repeating_long_jumps_is_not_a_speed_exploit() {
+fn repeating_charged_jumps_is_not_a_speed_exploit() {
     let mut l = Lab::full_speed(&[runway(900.0)]);
     l.input.charge = true;
     for _ in 0..12 {
         l.until(2.0, |p| p.grounded);
         l.tap_jump();
     }
-    assert!(l.p.speed() < 18.5, "{}", l.p.speed());
-}
-
-#[test]
-fn clean_climb_boost_rewards_the_flick() {
-    let boost = |delay: f32| {
-        let mut l = wall_lab();
-        l.until(1.0, |p| p.state == MoveState::WallClimb);
-        l.run(0.35);
-        l.input.yaw = PI;
-        l.run(delay);
-        let cue = l.p.boost_cue(&l.tune).expect("ready to boost");
-        let stamina = l.p.stamina;
-        l.tap_jump();
-        assert!(l.did(Trick::Wcb));
-        (l.p.vel.y, l.log.contains(&MoveEvent::Clean), cue, stamina - l.p.stamina)
-    };
-    let (fast, clean, cue, cost) = boost(0.03);
-    let (slow, late, faded, late_cost) = boost(0.32);
-    println!("boost {fast:.2} m/s clean, {slow:.2} m/s late");
-    assert!(clean && !late);
-    assert!(fast > slow + 0.5);
-    assert!(cue > 0.6 && faded == 0.0);
-    assert!(cost < late_cost, "clean boosts cost less");
+    assert!(l.p.speed() < 12.0, "{}", l.p.speed());
 }
 
 #[test]
@@ -944,5 +807,5 @@ fn combos_bank_their_score_when_they_end() {
     l.until(12.0, |p| p.flow.chain == 0);
     let banked = l.log.iter().find_map(|e| if let MoveEvent::Banked { score, chain } = e { Some((*score, *chain)) } else { None });
     let (score, chain) = banked.expect("nothing banked");
-    assert!((score - 30.0).abs() < 0.01 && chain == 1, "25 points plus the gearless bonus, got {score}");
+    assert!((score - 14.4).abs() < 0.01 && chain == 1, "12 points plus the gearless bonus, got {score}");
 }

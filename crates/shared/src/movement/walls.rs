@@ -1,0 +1,594 @@
+//! Everything done against a wall: climbs, climb boosts, wallruns, wall jumps.
+//!
+//! Each airtime has a fixed budget, refilled only by walkable ground or a
+//! springboard: one wallrun per arm and two climb boosts. Nothing else gives
+//! them back, no matter how many walls are touched in between.
+
+use super::*;
+
+/// How well a climb boost was timed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BoostGrade {
+    Fail,
+    Good,
+    Crisp,
+}
+
+impl BoostGrade {
+    /// What a boost this many seconds after grabbing on is worth.
+    pub fn of(held: f32, tune: &Tuning) -> Self {
+        match held {
+            t if t > tune.wcb_fail => Self::Fail,
+            t if t > tune.wcb_crisp => Self::Good,
+            _ => Self::Crisp,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fail => "FAILBOOST",
+            Self::Good => "GOOD",
+            Self::Crisp => "CRISP",
+        }
+    }
+}
+
+/// One climb boost: how long after grabbing the wall it came, and what it gave.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Boost {
+    pub ms: f32,
+    pub grade: BoostGrade,
+    /// Metres it will rise from the kick.
+    pub height: f32,
+}
+
+/// Something asked for that the rules do not allow right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Denied {
+    /// That arm has already had its wallrun this airtime: 0 left, 1 right.
+    Arm(u8),
+    /// Both climb boosts are used.
+    Boost,
+    /// The newer downshift rules need boots.
+    Downshift,
+}
+
+/// How long a wall jump waits for the view to finish turning.
+const TURN_GRACE: f32 = 0.08;
+
+/// Height a boost gives, in metres above the kick.
+pub fn boost_height(tune: &Tuning, held: f32, pitch: f32, climb_perk: f32) -> f32 {
+    let time = if held <= tune.wcb_crisp {
+        let k = ((held - tune.wcb_min) / (tune.wcb_crisp - tune.wcb_min)).clamp(0.0, 1.0);
+        1.0 - 0.07 * k
+    } else {
+        let k = ((held - tune.wcb_crisp) / (tune.wcb_fail - tune.wcb_crisp)).clamp(0.0, 1.0);
+        0.93 - 0.33 * k
+    };
+    tune.wcb_height * time * (0.45 + 0.55 * look_up(pitch)) * climb_perk.powf(1.8)
+}
+
+/// 0 for a level view, 1 from fifty degrees up.
+fn look_up(pitch: f32) -> f32 {
+    let k = (pitch / 50f32.to_radians()).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
+impl PlayerSim {
+    // --- budgets -----------------------------------------------------------------
+
+    /// Ground or a springboard underfoot: everything is available again.
+    pub(super) fn refill(&mut self) {
+        self.left_wallrun_used = false;
+        self.right_wallrun_used = false;
+        self.wcb_charges = MAX_WCB;
+        self.climb_ready = true;
+        self.slj_ready = true;
+        self.coil_spent = false;
+        self.cushion = 0.0;
+        self.carry = 0.0;
+        // The other arm may catch the same wall again, but not after a landing.
+        self.run_wall = None;
+        self.forget(T::LastRun);
+    }
+
+    /// Whether an arm has had its wallrun this airtime: 0 left, 1 right.
+    pub fn arm_used(&self, side: usize) -> bool {
+        if side == 0 { self.left_wallrun_used } else { self.right_wallrun_used }
+    }
+
+    /// Spend an arm. The other techniques that need a fresh wall come back.
+    pub(super) fn use_arm(&mut self, side: usize) {
+        if side == 0 {
+            self.left_wallrun_used = true;
+        } else {
+            self.right_wallrun_used = true;
+        }
+        self.climb_ready = true;
+        self.slj_ready = true;
+    }
+
+    /// Charge is held, or was tapped a moment ago: `Charge` then something.
+    pub(super) fn primed(&self) -> bool {
+        self.charging || self.ago(T::ChargePress) < PRIME
+    }
+
+    /// Outward normal of the wall being used, if any.
+    pub fn wall_normal(&self) -> Option<Vec3> {
+        self.wall.map(|w| w.normal)
+    }
+
+    /// While climbing: how much of the boost window is left, 1 to 0. For the
+    /// crosshair ring.
+    pub fn boost_cue(&self, tune: &Tuning) -> Option<f32> {
+        self.boost_clock().map(|t| (1.0 - t / tune.wcb_fail).max(0.0))
+    }
+
+    /// Seconds since the hands went on, while a boost is still possible.
+    pub fn boost_clock(&self) -> Option<f32> {
+        (self.ago(T::Climb) < CLIMB_GRACE && self.wcb_charges > 0).then(|| self.ago(T::Grab))
+    }
+
+    /// In a wallrun: progress through the dash window, 0 to 1.
+    pub fn dash_cue(&self, tune: &Tuning) -> Option<f32> {
+        let k = (self.state_t - tune.wallrun_hold) / (tune.dash_close - tune.wallrun_hold);
+        (self.state.is_wallrun() && (0.0..=1.0).contains(&k)).then_some(k)
+    }
+
+    pub(super) fn wall_ahead(&self, world: &impl CollisionWorld, dir: Vec3, reach: f32) -> Option<Hit> {
+        // Chest height, so low obstacles do not count.
+        let h = world.cast_ray(self.pos + Vec3::Y * 1.15, dir, self.cap.radius + reach)?;
+        (h.normal.y.abs() < 0.2 && h.dist > 0.0).then_some(h)
+    }
+
+    // --- climbing ----------------------------------------------------------------
+
+    pub(super) fn try_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        let facing = look_flat(self.yaw);
+        if input.crouch || !self.climb_ready || self.wish.dot(facing) < 0.3 {
+            return false;
+        }
+        // Only from the ground or on the way up. Hands with a clamp hold anyway.
+        let rising = self.grounded || self.ago(T::Ground) < tune.coyote || self.vel.y >= -APEX;
+        if !rising && self.loadout.left != LeftGear::Clamp {
+            return false;
+        }
+        let Some(hit) = self.wall_ahead(world, facing, 0.45) else {
+            return false;
+        };
+        let wall = Wall::new(&hit);
+        if wall.normal.dot(facing) > -0.72 {
+            return false;
+        }
+        // The face must continue above head height, otherwise it is a ledge.
+        if world.cast_ray(self.pos + Vec3::Y * 2.0, -wall.normal, self.cap.radius + 0.8).is_none() {
+            return false;
+        }
+        let first = self.ago(T::Climbed) > 4.0;
+        self.start_climb(wall, tune);
+        if first {
+            self.trick(Trick::WallClimb);
+        }
+        true
+    }
+
+    pub(super) fn start_climb(&mut self, wall: Wall, tune: &Tuning) {
+        self.wall = Some(wall);
+        self.last_climb = Some(wall);
+        self.climb_ready = false;
+        let base = tune.climb_vy * self.climb_power();
+        // Coming in faster than a climb goes keeps its extra lift.
+        self.climb_extra = (self.vel.y - base).max(0.0);
+        self.vel = Vec3::Y * (base + self.climb_extra);
+        self.leave_ground();
+        for t in [T::Grab, T::Climb, T::Climbed] {
+            self.mark(t);
+        }
+        self.enter(MoveState::WallClimb);
+    }
+
+    /// Better gloves climb faster and for longer.
+    fn climb_power(&self) -> f32 {
+        1.0 + (self.perks.climb - 1.0) * 0.5
+    }
+
+    pub(super) fn step_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
+        let Some(wall) = self.wall else {
+            self.enter(MoveState::Air);
+            return;
+        };
+        self.mark(T::Climb);
+        self.fall_peak = 0.0;
+        if self.ago(T::JumpPress) < tune.buffer && self.climb_jump(wall, tune) {
+            return;
+        }
+        let time = tune.climb_time * self.climb_power();
+        let facing = look_flat(self.yaw);
+        let toward = -wall.normal;
+        if self.state_t > 0.04
+            && let Some(l) = self.probe_ledge(world, toward, 0.5, 2.25)
+            && self.start_path(world, l, None, 5.4)
+        {
+            self.trick(Trick::Ledge);
+            return;
+        }
+        let k = (self.state_t / time).min(1.0);
+        self.climb_extra = (self.climb_extra - tune.gravity_up * dt).max(0.0);
+        self.vel = Vec3::Y * (tune.climb_vy * self.climb_power() * (1.0 - 0.72 * k) + self.climb_extra) + toward * 1.2;
+        self.slide_move(world, dt);
+        let on_wall = world.cast_ray(self.pos + Vec3::Y * 0.9, toward, self.cap.radius + 0.5).is_some();
+        // Looking away to line up a boost must not drop the climb.
+        let holding = input.jump || self.wish.dot(facing) > 0.3 || self.state_t < 0.15;
+        if self.state_t >= time || !on_wall || !holding || self.vel.y < 0.5 || input.crouch {
+            self.enter(MoveState::Air);
+        }
+    }
+
+    /// `UpMovement` during a climb or just after it. True once it has acted; a
+    /// press that arrives too early waits for the hands to be on and the view to
+    /// have turned.
+    pub(super) fn climb_jump(&mut self, wall: Wall, tune: &Tuning) -> bool {
+        let held = self.ago(T::Grab);
+        if held < tune.wcb_min {
+            return false;
+        }
+        if look_flat(self.yaw).dot(wall.normal) > -0.25 {
+            self.boost(wall, held, tune);
+            return true;
+        }
+        if self.ago(T::JumpPress) < TURN_GRACE {
+            return false;
+        }
+        // Still facing the wall: a small hop back, nothing gained.
+        self.vel = wall.normal * 4.6 + Vec3::Y * 6.2;
+        self.events.push(MoveEvent::Jump);
+        self.kicked_off();
+        true
+    }
+
+    /// Kick away from a climb. The sooner after grabbing on and the further up
+    /// the view points, the higher it goes.
+    pub(super) fn boost(&mut self, wall: Wall, held: f32, tune: &Tuning) {
+        let facing = look_flat(self.yaw);
+        let away = facing.dot(wall.normal);
+        // Always a little outward, even looking along the wall.
+        let dir = (facing + wall.normal * (0.22 - away).max(0.0)).normalize_or(wall.normal);
+        if self.wcb_charges == 0 {
+            // Both are gone: no more than a push off the wall.
+            self.vel = dir * tune.fail_out + Vec3::Y * 4.5;
+            self.events.push(MoveEvent::Denied(Denied::Boost));
+            self.events.push(MoveEvent::Jump);
+            self.kicked_off();
+            return;
+        }
+        self.wcb_charges -= 1;
+        // Whatever it was worth, the next climb and wall jump are open again.
+        self.climb_ready = true;
+        self.slj_ready = true;
+        let grade = BoostGrade::of(held, tune);
+        let height = if grade == BoostGrade::Fail { tune.fail_height } else { boost_height(tune, held, self.pitch, self.perks.climb) };
+        let out = if grade == BoostGrade::Fail { tune.fail_out } else { tune.wcb_out + (tune.wcb_out_high - tune.wcb_out) * look_up(self.pitch) };
+        // Lift brought along into the climb is added on top, not swallowed.
+        let base = tune.climb_vy * self.climb_power();
+        let spare = if self.climb_extra > 0.0 { (base + self.climb_extra).powi(2) - base * base } else { 0.0 };
+        self.vel = dir * out + Vec3::Y * (2.0 * tune.gravity_up * height + spare).sqrt();
+        let boost = Boost { ms: held * 1000.0, grade, height };
+        self.last_boost = Some(boost);
+        self.events.push(MoveEvent::Boost(boost));
+        if grade == BoostGrade::Fail {
+            self.trick(Trick::Failboost);
+        } else {
+            let second = self.wcb_charges == 0 && self.ago(T::Wcb) < 6.0;
+            self.trick(if second { Trick::DoubleWcb } else { Trick::Wcb });
+            self.mark(T::Wcb);
+        }
+        self.kicked_off();
+    }
+
+    fn kicked_off(&mut self) {
+        self.climb_extra = 0.0;
+        self.forget(T::Grab);
+        self.forget(T::Climb);
+        self.mark(T::Kick);
+        self.wall = None;
+        self.leave_ground();
+    }
+
+    // --- static long jump --------------------------------------------------------
+
+    /// A wall close behind the back; right after a dropdown the sides count too.
+    fn wall_behind(&self, world: &impl CollisionWorld) -> Option<Wall> {
+        let f = look_flat(self.yaw);
+        let r = Vec3::new(-f.z, 0.0, f.x);
+        let back = [-f, (-f + r * 0.8).normalize(), (-f - r * 0.8).normalize()];
+        let sides: &[Vec3] = if self.ago(T::Dropdown) < 1.2 { &[r, -r] } else { &[] };
+        back.iter()
+            .chain(sides)
+            .flat_map(|d| [(1.15, d), (0.35, d)])
+            .filter_map(|(up, d)| world.cast_ray(self.pos + Vec3::Y * up, *d, self.cap.radius + SLJ_REACH))
+            .filter(|h| h.normal.y.abs() < 0.2 && h.dist > 0.0)
+            .min_by(|a, b| a.dist.total_cmp(&b.dist))
+            .map(|h| Wall::new(&h))
+    }
+
+    /// `Charge` then `UpMovement` in midair with a wall behind. Holding a
+    /// direction goes that way; holding none goes straight up.
+    pub(super) fn try_slj(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        if self.grounded || !self.slj_ready || !self.primed() || self.ago(T::JumpPress) >= tune.buffer || self.vel.y < -tune.slj_fall {
+            return false;
+        }
+        let Some(wall) = self.wall_behind(world) else {
+            return false;
+        };
+        self.slj_ready = false;
+        self.climb_ready = true;
+        if self.wish.length() < 0.1 {
+            // Height adds to whatever climb is already under way.
+            self.vel = Vec3::Y * self.vel.y.max(0.0).hypot((2.0 * tune.gravity_up * tune.slj_height).sqrt());
+        } else {
+            let wish = self.wish.normalize();
+            let dir = (wish + wall.normal * (0.12 - wish.dot(wall.normal)).max(0.0)).normalize_or(wall.normal);
+            let speed = self.speed().max(self.carry);
+            // From a dropdown it stays flat, or the wall would end above it.
+            let vy = if self.ago(T::Dropdown) < 1.5 { tune.slj_vy * 0.55 } else { tune.slj_vy };
+            self.vel = dir * (speed + soft_gain(speed, 1.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
+        }
+        self.carry = 0.0;
+        self.mark(T::Slj);
+        self.trick(Trick::Slj);
+        self.mark(T::Kick);
+        self.forget(T::Wallrun);
+        self.wall = None;
+        self.leave_ground();
+        true
+    }
+
+    // --- wallruns ----------------------------------------------------------------
+
+    /// Run along a wall beside the left or right arm. Which arm is decided by
+    /// where the player looks, so turning round puts the other one on the wall.
+    pub(super) fn try_wallrun(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        let moving = self.speed();
+        let speed = moving.max(self.carry);
+        if speed < 5.0 || self.ago(T::Jump) < 0.06 || self.vel.y < -15.0 {
+            return false;
+        }
+        // A run levels a steep climb off, so only a press starts one from that.
+        if self.vel.y > 6.0 && self.ago(T::JumpPress) >= 0.2 {
+            return false;
+        }
+        let v = flat(self.vel) / moving.max(0.01);
+        let facing = look_flat(self.yaw);
+        let right = Vec3::new(-facing.z, 0.0, facing.x);
+        for (side, dir) in [(1, right), (0, -right)] {
+            // Kicked off this wall a moment ago with the other arm: turning round
+            // is enough to catch it again, from further out and with speed intact.
+            let second = self.ago(T::LastRun) < 0.9 && self.run_side != side;
+            let hit = self
+                .wall_ahead(world, dir, 0.42)
+                .or_else(|| self.wall_ahead(world, (dir + facing * 0.7).normalize(), 0.62))
+                .or_else(|| second.then(|| self.wall_ahead(world, dir, SECOND_REACH)).flatten());
+            let Some(hit) = hit else { continue };
+            let wall = Wall::new(&hit);
+            let double = second && self.run_wall.is_some_and(|w| w.same_as(&wall));
+            let gap = (self.pos - hit.point).dot(wall.normal) - self.cap.radius;
+            if gap > 0.7 && !double {
+                continue;
+            }
+            // Looking along the wall, not into it or away from it.
+            let along = facing - wall.normal * facing.dot(wall.normal);
+            if along.length() < 0.55 {
+                continue;
+            }
+            let ahead = along.normalize();
+            // The body has to be going that way too, unless it is turning back.
+            if !double && self.carry <= moving && (v.dot(ahead) < 0.5 || wall.normal.dot(v) < -0.8) {
+                continue;
+            }
+            // Needs air under the feet, otherwise it is just running next to a wall.
+            if world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 0.9).is_some() && self.vel.y < 2.0 {
+                continue;
+            }
+            // Something solid just ahead is a ledge or a dead end, not a run.
+            if world.cast_capsule(self.cap, self.pos + Vec3::Y * 0.1 + wall.normal * 0.05, ahead, 2.2).is_some() {
+                continue;
+            }
+            if self.arm_used(side) {
+                if self.ago(T::JumpPress) < 0.012 {
+                    self.events.push(MoveEvent::Denied(Denied::Arm(side as u8)));
+                }
+                continue;
+            }
+            if self.cap == COILED && !self.uncoil(world) {
+                continue;
+            }
+            let pace = if double { speed.max(self.run_entry * 0.95) } else { speed };
+            self.begin_run(side, wall, ahead, pace, gap.max(0.0), tune);
+            self.trick(if double { Trick::DoubleWallrun } else { Trick::Wallrun });
+            return true;
+        }
+        false
+    }
+
+    fn begin_run(&mut self, side: usize, wall: Wall, ahead: Vec3, speed: f32, gap: f32, tune: &Tuning) {
+        self.use_arm(side);
+        self.wall = Some(wall);
+        self.run_wall = Some(wall);
+        self.run_side = side;
+        self.run_gap = gap;
+        self.run_fall = (-self.vel.y).max(0.0);
+        self.run_entry = speed.max(tune.wallrun_min);
+        self.carry = 0.0;
+        // Fresh off an edge there is no wall above to rise along.
+        let lift = if self.ago(T::Dropdown) < 3.0 { 0.8 } else { 2.8 };
+        self.vel = ahead * speed.max(tune.wallrun_min - 1.6) + Vec3::Y * self.vel.y.clamp(lift, 4.4);
+        self.forget(T::JumpPress);
+        self.mark(T::Wallrun);
+        self.mark(T::LastRun);
+        self.state = if side == 1 { MoveState::WallrunR } else { MoveState::WallrunL };
+        self.state_t = 0.0;
+    }
+
+    /// Turned round on the wall: the other arm takes over, once.
+    fn swap_arms(&mut self, wall: Wall, along: Vec3, speed: f32, tune: &Tuning) -> bool {
+        let other = 1 - self.run_side;
+        if self.arm_used(other) || self.state_t < tune.wallrun_hold {
+            return false;
+        }
+        self.begin_run(other, wall, -along, speed.max(self.run_entry * 0.95), 0.0, tune);
+        self.run_fall = 0.0;
+        self.trick(Trick::DoubleWallrun);
+        true
+    }
+
+    pub(super) fn step_wallrun(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
+        let Some(wall) = self.wall else {
+            self.enter(MoveState::Air);
+            return;
+        };
+        self.mark(T::Wallrun);
+        self.mark(T::LastRun);
+        // Only motion along the wall counts; the inward press must not add up.
+        let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
+        let speed = along.length();
+        let along = along.normalize_or_zero();
+        let facing = look_flat(self.yaw);
+        let reversed = facing.dot(along) < -0.6;
+        if (input.quickturn || (reversed && input.jump)) && self.swap_arms(wall, along, speed, tune) {
+            return;
+        }
+        if self.ago(T::JumpPress) < tune.buffer && self.state_t >= tune.wallrun_hold {
+            let away = facing.dot(wall.normal);
+            // Back to the wall with charge: a wall jump instead of a kick.
+            if away > if self.wish.length() < 0.1 { 0.3 } else { 0.93 } && self.try_slj(world, tune) {
+                return;
+            }
+            self.run_exit(wall, tune);
+            return;
+        }
+        // A ledge at the end of the run is a grab, not a crash.
+        if self.wish.dot(along) > 0.3
+            && let Some(l) = self.probe_ledge(world, along, 0.4, 2.3)
+            && l.top - self.pos.y > 0.3
+            && self.start_path(world, l, None, 6.0)
+        {
+            self.wall = None;
+            self.trick(Trick::Ledge);
+            return;
+        }
+        // Speed carries in and lasts at first, then bleeds away faster and faster.
+        let time = tune.wallrun_time * self.perks.wallrun;
+        let speed = if speed < self.run_entry && self.state_t < 0.3 {
+            (speed + 8.0 * dt).min(self.run_entry)
+        } else {
+            speed - self.run_entry * tune.wallrun_bleed * 2.0 * (self.state_t / time) / time * dt
+        };
+        // The rail carries part of the weight on its own side.
+        let rail = self.loadout.left == LeftGear::MagRail && self.state == MoveState::WallrunL;
+        let vy = self.vel.y - tune.wallrun_gravity * if rail { 0.45 } else { 1.0 } * dt;
+        let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
+        self.vel = along * speed - wall.normal * press + Vec3::Y * vy;
+        self.fall_peak = 0.0;
+        self.slide_move(world, dt);
+        self.step_dist += speed * dt;
+        if self.step_dist > 1.9 {
+            self.step_dist = 0.0;
+            self.events.push(MoveEvent::Step);
+        }
+        if let Some((d, n)) = self.probe_ground(world, 0.03)
+            && self.vel.y <= 0.0
+        {
+            self.pos.y -= d - GAP;
+            self.grounded = true;
+            self.ground_normal = n;
+            self.vel.y = 0.0;
+            self.enter(MoveState::Run);
+            return;
+        }
+        // Must reach further than the entry probes, or runs drop as they start.
+        // Hip height counts too, so running along the top of a wall holds.
+        let reach = 1.0f32.max(self.run_gap + 0.4);
+        let attached = self.wall_ahead(world, -wall.normal, reach).or_else(|| {
+            let h = world.cast_ray(self.pos + Vec3::Y * 0.45, -wall.normal, self.cap.radius + reach)?;
+            (h.normal.y.abs() < 0.2 && h.dist > 0.0).then_some(h)
+        });
+        if let Some(h) = &attached {
+            // Follow gently curved or faceted walls.
+            self.run_gap = (h.dist - self.cap.radius).max(0.0);
+            let w = Wall::new(h);
+            if w.normal.dot(wall.normal) > 0.8 {
+                self.wall = Some(w);
+                self.run_wall = Some(w);
+            }
+        }
+        let forward = self.wish.dot(along);
+        if self.state_t > time
+            || attached.is_none()
+            || forward < -0.1
+            || (forward < 0.2 && self.state_t > 0.25)
+            || flat(self.vel).dot(along) < 3.5
+            || input.crouch
+        {
+            self.wall = None;
+            // Drop the inward press so leaving at a corner flies straight.
+            let v = flat(self.vel);
+            self.vel -= wall.normal * v.dot(wall.normal);
+            self.enter(MoveState::Air);
+        }
+    }
+
+    /// Kick off a wallrun, or a moment after it: a dash early on with the view
+    /// turned out from the wall, an ordinary kick otherwise.
+    pub(super) fn run_exit(&mut self, wall: Wall, tune: &Tuning) {
+        let facing = look_flat(self.yaw);
+        let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
+        let speed = along.length().max(tune.wallrun_min * 0.8);
+        let away = facing.dot(wall.normal);
+        if self.dash_cue(tune).is_some() && (0.17..0.93).contains(&away) {
+            self.wallrun_dash(facing, wall.normal, speed, away, tune);
+        } else {
+            let dir = if away > 0.15 {
+                // Go where the player looks, and carry the speed.
+                facing * (speed + 1.0) + wall.normal * 1.5
+            } else {
+                along.normalize_or(facing) * (speed + 0.4) + wall.normal * tune.kick_out
+            };
+            self.vel = dir.clamp_length_max((speed + 2.5).max(12.0)) + Vec3::Y * tune.kick_vy;
+            self.trick(Trick::WallKick);
+        }
+        self.forget(T::Wallrun);
+        self.mark(T::Kick);
+        self.wall = None;
+        self.leave_ground();
+    }
+
+    /// Turning out of a wallrun while it is fresh: height is traded for speed.
+    /// What came before the run decides how much, and what it is called.
+    fn wallrun_dash(&mut self, facing: Vec3, normal: Vec3, speed: f32, away: f32, tune: &Tuning) {
+        let coiled = self.ago(T::CoilJump) < 3.0;
+        let dropped = self.run_fall >= 8.0;
+        let hooked = self.ago(T::Hook) < 2.2;
+        let mut gain = tune.dash_gain + if hooked { 2.0 } else { 0.0 };
+        if coiled {
+            gain += tune.coil_gain;
+        }
+        if dropped {
+            gain += (self.run_fall * tune.drop_convert).min(4.5);
+        }
+        // Worth everything at first, then less the longer the wall is held.
+        let stale = ((self.state_t - tune.dash_fresh) / (tune.dash_close - tune.dash_fresh)).clamp(0.0, 1.0);
+        gain *= 1.0 - 0.6 * stale;
+        let dir = (facing + normal * (0.28 - away).max(0.0)).normalize();
+        self.vel = dir * (speed + soft_gain(speed, gain)) + Vec3::Y * tune.dash_vy;
+        self.forget(T::CoilJump);
+        self.trick(if hooked {
+            Trick::GrappleWallDash
+        } else if dropped {
+            Trick::DropDash
+        } else if coiled {
+            Trick::CoilDash
+        } else {
+            Trick::WallrunDash
+        });
+    }
+}

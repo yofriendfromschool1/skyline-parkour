@@ -6,7 +6,8 @@ use shared::city::{City, District};
 use shared::glam::Vec3;
 use shared::interp::Track;
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, Outfit};
-use shared::movement::{MoveInput, MoveState, PlayerSim, Tuning, yaw_of};
+use shared::movement::{MoveInput, MoveState, PlayerSim, STAND, Tuning, yaw_of};
+use shared::world::CollisionWorld;
 use shared::net::{NetClient, NetEvent, Status, Weather};
 use shared::protocol::{PlayerId, PlayerState};
 use shared::trials::{Run, TrialEvent};
@@ -46,6 +47,8 @@ struct Peer {
     script: Option<fn(f32, &mut MoveInput)>,
     script_t: f32,
     scripted: Option<fn(f32, &mut MoveInput)>,
+    /// The same, for techniques that depend on what the body is doing.
+    keys: Option<Move>,
 }
 
 impl Peer {
@@ -67,6 +70,7 @@ impl Peer {
             script: None,
             script_t: 0.0,
             scripted: None,
+            keys: None,
         }
     }
 
@@ -97,6 +101,10 @@ impl Peer {
             if let Some(f) = self.scripted {
                 self.script_t += SIM_DT;
                 f(self.script_t, &mut input);
+            }
+            if let Some(f) = self.keys {
+                self.script_t += SIM_DT;
+                f(&self.sim, self.script_t, &mut input);
             }
             self.sim.step(&input, w, &c.features, &Tuning::default(), SIM_DT);
             self.sim.events.clear();
@@ -186,6 +194,66 @@ fn two_clients_play_together() {
     assert_eq!(b.net.players.len(), 1);
     assert_eq!(b.net.status(), Status::Connected);
     drop(b);
+    assert!(host.shutdown(), "server thread panicked");
+}
+
+/// Keys and view for one technique, as a function of the controller's own state.
+type Move = fn(&PlayerSim, f32, &mut MoveInput);
+
+#[test]
+fn boosts_dropdowns_and_downshifts_are_seen_by_others() {
+    let host = host();
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, Weather::default());
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let (c, w) = city();
+    let ada = a.net.id;
+
+    // A roof edge with nothing in front of it, and the wall below as the place to
+    // climb: the foot of the same building, if the street there is clear.
+    let edge = c
+        .buildings
+        .iter()
+        .find_map(|b| {
+            let at = Vec3::new(b.max.x - 0.9, b.roof + 0.04, b.center().y);
+            let foot = Vec3::new(b.max.x + 0.6, 0.2, b.center().y);
+            let clear = !w.overlaps(STAND, at) && !w.overlaps(STAND, at + Vec3::X * 1.5 + Vec3::Y * 0.5);
+            let deep = w.cast_ray(at + Vec3::X * 1.5, Vec3::NEG_Y, 15.0).is_none();
+            let street = !w.overlaps(STAND, foot) && w.cast_capsule(STAND, foot, Vec3::Y, 9.0).is_none() && w.cast_capsule(STAND, foot, Vec3::X, 5.0).is_none();
+            (clear && deep && street).then_some((at, foot))
+        })
+        .expect("some building has a clear edge");
+
+    let moves: [(&str, Vec3, f32, &[MoveState], Move); 3] = [
+        ("dropdown", edge.0, 0.0, &[MoveState::Dropdown], |_, t, i| i.crouch = (0.2..0.3).contains(&t)),
+        ("climb boost", edge.1, std::f32::consts::FRAC_PI_2, &[MoveState::WallClimb, MoveState::Boost], |p, t, i| {
+            i.wish.y = 1.0;
+            let hold = p.state == MoveState::WallClimb;
+            i.jump = t > 0.1 && (!hold || p.state_t > 0.1) && p.wcb_charges == 2;
+            if hold || p.wcb_charges < 2 {
+                (i.yaw, i.pitch) = (-std::f32::consts::FRAC_PI_2, 1.0);
+            } else {
+                i.yaw = std::f32::consts::FRAC_PI_2;
+            }
+        }),
+        ("downshift", edge.0 + Vec3::new(3.0, 30.0, 0.0), 0.0, &[MoveState::Downshift], |_, t, i| {
+            i.charge = (0.1..0.4).contains(&t);
+            i.crouch = (0.2..0.4).contains(&t);
+        }),
+    ];
+    for (name, at, yaw, states, keys) in moves {
+        a.sim.teleport(at, yaw);
+        a.warp += 1;
+        a.seen_states.clear();
+        b.seen_states.clear();
+        a.keys = Some(keys);
+        a.script_t = 0.0;
+        wait(4.0, name, &mut [&mut a, &mut b], false, |p| states.iter().all(|s| p[1].seen_states.contains(s)));
+        // Played back from the jitter buffer it is the same technique, in the
+        // same place.
+        let shown = b.tracks.get_mut(&ada).and_then(|t| t.advance(0.0)).expect("Bo sees Ada");
+        assert!(shown.pos.distance(a.sim.pos) < 6.0, "{name}: shown {} m away", shown.pos.distance(a.sim.pos));
+    }
     assert!(host.shutdown(), "server thread panicked");
 }
 

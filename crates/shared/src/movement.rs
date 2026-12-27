@@ -4,8 +4,12 @@
 //! and advances exactly one [`crate::SIM_DT`]. No engine types, no randomness,
 //! no wall-clock time, so the same inputs always give the same run.
 
+mod drops;
 mod gear;
+mod walls;
+pub use drops::{DownshiftMode, FallRisk};
 pub use gear::Senses;
+pub use walls::{Boost, BoostGrade, Denied, boost_height};
 
 use crate::loadout::{LeftGear, Loadout, Perks};
 pub use crate::tricks::{Flow, Grade, MAX_TIER, Trick};
@@ -21,8 +25,8 @@ pub enum MoveState {
     Air,
     /// Legs tucked in midair.
     Coil,
-    /// Hanging from an edge after a dropdown.
-    Hang,
+    /// Going over an edge and down the wall below it, under control.
+    Dropdown,
     Crouch,
     Slide,
     Roll,
@@ -41,6 +45,10 @@ pub enum MoveState {
     Glide,
     Stagger,
     Dead,
+    /// The first moments of a climb boost, arms thrown up.
+    Boost,
+    /// Slamming down, feet first.
+    Downshift,
 }
 
 impl MoveState {
@@ -50,7 +58,7 @@ impl MoveState {
             Self::Run => "RUN",
             Self::Air => "AIR",
             Self::Coil => "COIL",
-            Self::Hang => "HANG",
+            Self::Dropdown => "DROPDOWN",
             Self::Crouch => "CROUCH",
             Self::Slide => "SLIDE",
             Self::Roll => "ROLL",
@@ -66,7 +74,14 @@ impl MoveState {
             Self::Glide => "GLIDE",
             Self::Stagger => "STAGGER",
             Self::Dead => "DOWN",
+            Self::Boost => "BOOST",
+            Self::Downshift => "DOWNSHIFT",
         }
+    }
+
+    /// In the air with nothing but momentum: free to start any technique.
+    pub fn is_air(self) -> bool {
+        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown)
     }
 
     pub fn is_wallrun(self) -> bool {
@@ -78,8 +93,10 @@ impl MoveState {
 pub enum MoveEvent {
     Trick(Trick),
     Jump,
-    /// A technique hit its tight timing window.
-    Clean,
+    /// A climb boost, with its timing.
+    Boost(Boost),
+    /// Asked for more than this airtime has left.
+    Denied(Denied),
     /// A combo ended and its points are safe: score and number of moves.
     Banked { score: f32, chain: u32 },
     Step,
@@ -137,33 +154,54 @@ pub struct Tuning {
     pub long_vy: f32,
     pub climb_vy: f32,
     pub climb_time: f32,
-    pub climb_cost: f32,
-    pub wcb_vy: f32,
+    /// Climb boosts: height of a perfect one with bare hands, and how it is timed
+    /// (seconds since the hands went on).
+    pub wcb_height: f32,
+    pub wcb_min: f32,
+    pub wcb_crisp: f32,
+    pub wcb_fail: f32,
+    /// Outward speed looking level, and looking up.
     pub wcb_out: f32,
-    pub wcb_cost: f32,
+    pub wcb_out_high: f32,
+    pub fail_height: f32,
+    pub fail_out: f32,
     pub wallrun_time: f32,
     pub wallrun_gravity: f32,
     pub wallrun_min: f32,
-    pub wallrun_cost: f32,
+    /// Shortest hold before a kick or dash registers.
+    pub wallrun_hold: f32,
+    /// Share of its speed a wallrun loses if held to the end.
+    pub wallrun_bleed: f32,
     pub kick_out: f32,
     pub kick_vy: f32,
     /// Extra top speed while charging.
     pub charge_speed: f32,
     pub slj_speed: f32,
     pub slj_vy: f32,
-    /// Speed a wallrun dash adds, and the part of the run in which it works.
+    /// Height a wall jump adds when no direction is held.
+    pub slj_height: f32,
+    /// Fastest fall it can still catch.
+    pub slj_fall: f32,
+    /// Take-off speed of a high jump.
+    pub high_vy: f32,
+    /// Speed a wallrun dash adds, how long it is worth all of that, and when it
+    /// stops working.
     pub dash_gain: f32,
-    pub dash_open: f32,
+    pub dash_fresh: f32,
     pub dash_close: f32,
     pub dash_vy: f32,
     /// How much of the fall into a wallrun a dash turns into speed.
     pub drop_convert: f32,
     pub coil_gain: f32,
     pub speed_vault: f32,
-    /// Tight window for a clean climb boost.
-    pub clean: f32,
     pub slide_boost: f32,
     pub slide_friction: f32,
+    pub slide_steer: f32,
+    /// Extra take-off speed per m/s of slide, and at most.
+    pub slide_jump: f32,
+    pub slide_jump_max: f32,
+    /// Take-off speed from an obstacle kicked in midair.
+    pub spring_vy: f32,
     pub roll_window: f32,
     pub roll_late: f32,
     pub safe_impact: f32,
@@ -185,6 +223,21 @@ pub struct Tuning {
     pub overdrive_time: f32,
     pub overdrive_cd: f32,
     pub downshift: f32,
+    pub downslam: f32,
+    /// Share of forward speed a downslam keeps.
+    pub downslam_keep: f32,
+    /// Speed multiplier for downshifting off a cable under the newer rules.
+    pub cable_dive: f32,
+    /// Dropdown: how near an edge has to be, how deep the drop beyond it, how
+    /// long the controlled part lasts and how fast it begins.
+    pub dropdown_reach: f32,
+    pub dropdown_min: f32,
+    pub dropdown_time: f32,
+    pub dropdown_vy: f32,
+    /// Share of speed kept over the edge, and metres of fall it forgives on top of
+    /// the 2.5 m the slow start is worth.
+    pub dropdown_keep: f32,
+    pub dropdown_cushion: f32,
 }
 
 impl Default for Tuning {
@@ -202,34 +255,45 @@ impl Default for Tuning {
             air_accel: 34.0,
             air_wish: 2.6,
             air_soft_cap: 17.0,
-            long_min: 14.2,
+            long_min: 15.0,
             long_add: 3.6,
             long_vy: 6.7,
             climb_vy: 7.4,
-            climb_time: 0.95,
-            climb_cost: 0.20,
-            wcb_vy: 9.8,
-            wcb_out: 7.6,
-            wcb_cost: 0.07,
-            wallrun_time: 1.75,
+            climb_time: 0.70,
+            wcb_height: 4.6,
+            wcb_min: 0.030,
+            wcb_crisp: 0.140,
+            wcb_fail: 0.220,
+            wcb_out: 8.4,
+            wcb_out_high: 6.4,
+            fail_height: 1.0,
+            fail_out: 4.4,
+            wallrun_time: 1.35,
             wallrun_gravity: 4.2,
             wallrun_min: 9.6,
-            wallrun_cost: 0.09,
+            wallrun_hold: 0.015,
+            wallrun_bleed: 0.25,
             kick_out: 6.4,
             kick_vy: 7.7,
             charge_speed: 0.9,
             slj_speed: 12.2,
             slj_vy: 6.6,
+            slj_height: 2.75,
+            slj_fall: 20.0,
+            high_vy: 9.9,
             dash_gain: 4.6,
-            dash_open: 0.16,
+            dash_fresh: 0.30,
             dash_close: 0.62,
             dash_vy: 3.8,
             drop_convert: 0.30,
             coil_gain: 1.8,
             speed_vault: 1.8,
-            clean: 0.20,
             slide_boost: 2.6,
             slide_friction: 3.4,
+            slide_steer: 2.6,
+            slide_jump: 0.32,
+            slide_jump_max: 4.2,
+            spring_vy: 10.8,
             roll_window: 0.35,
             roll_late: 0.10,
             safe_impact: 14.5,
@@ -249,7 +313,16 @@ impl Default for Tuning {
             glide_sink: 2.3,
             overdrive_time: 4.0,
             overdrive_cd: 14.0,
-            downshift: 27.0,
+            downshift: 23.0,
+            downslam: 31.0,
+            downslam_keep: 0.3,
+            cable_dive: 1.35,
+            dropdown_reach: 1.15,
+            dropdown_min: 2.0,
+            dropdown_time: 0.55,
+            dropdown_vy: 3.2,
+            dropdown_keep: 0.75,
+            dropdown_cushion: 5.0,
         }
     }
 }
@@ -266,6 +339,22 @@ pub const ZIP_HANG: f32 = 2.15;
 const STEP: f32 = 0.46;
 /// Lowest walkable normal, about 48 degrees.
 const WALKABLE: f32 = 0.66;
+/// Climb boosts per airtime.
+pub const MAX_WCB: u8 = 2;
+/// How long after a tap `Charge` still counts as "first Charge, then...".
+const PRIME: f32 = 0.25;
+/// Downward speed that still counts as "not falling": about a fortieth of a
+/// second past the top of a jump.
+const APEX: f32 = 0.5;
+/// A boost still works this long after a climb ends.
+const CLIMB_GRACE: f32 = 0.22;
+/// How far behind the back a wall may be for a wall jump.
+const SLJ_REACH: f32 = 1.3;
+/// How far a wall may be to catch it again with the other arm.
+const SECOND_REACH: f32 = 2.4;
+/// A downshift this soon after coiling is a downslam.
+const COIL_LINGER: f32 = 0.25;
+
 #[derive(Clone, Copy, Debug)]
 struct Wall {
     normal: Vec3,
@@ -283,13 +372,15 @@ impl Wall {
     }
 }
 
-/// Scripted (but still swept) motion for vaults and ledge pulls.
+/// Scripted (but still swept) motion for vaults, ledge pulls and dropdowns.
 #[derive(Clone, Copy, Debug)]
 struct Path {
-    points: [Vec3; 2],
+    points: [Vec3; 3],
     next: usize,
-    speed: [f32; 2],
+    speed: [f32; 3],
     exit: Vec3,
+    /// A foot on an obstacle instead of a hand: no dash vault out of it.
+    spring: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -345,8 +436,27 @@ pub struct PlayerSim {
     mag_from: (f32, Wall, f32),
     dash_ready: bool,
     zaps: u8,
-    /// Downshifting: the next landing is armoured and slides.
-    slam: bool,
+    /// Which rules downshifts follow. A setting, not something that wears off.
+    pub downshift_mode: DownshiftMode,
+    dive: Option<drops::Dive>,
+    /// Each arm has one wallrun per airtime.
+    pub left_wallrun_used: bool,
+    pub right_wallrun_used: bool,
+    /// Climb boosts left this airtime.
+    pub wcb_charges: u8,
+    /// The most recent boost, for the HUD.
+    pub last_boost: Option<Boost>,
+    /// One climb and one wall jump each time the ground, an arm or a boost is used.
+    climb_ready: bool,
+    slj_ready: bool,
+    /// Upward speed beyond what the current climb makes itself.
+    climb_extra: f32,
+    /// Speed held back by a dropdown for the next move.
+    carry: f32,
+    /// Metres of the current fall that will not hurt.
+    cushion: f32,
+    /// World-space movement input of this tick.
+    wish: Vec3,
     pub zip: Option<ZipRide>,
     /// Where a respawn puts the player.
     pub safe_pos: Vec3,
@@ -356,14 +466,13 @@ pub struct PlayerSim {
     pub events: Vec<MoveEvent>,
     cap: Capsule,
     wall: Option<Wall>,
-    spent_climb: Option<Wall>,
-    /// Last facade run on each side, left then right. Cleared by landing or by
-    /// running on a different wall.
-    spent_side: [Option<Wall>; 2],
-    /// Downward speed and pace when the current wallrun began.
+    /// The last wallrun: its wall, arm (0 left, 1 right), pace and fall going in,
+    /// and the distance to the wall.
+    run_wall: Option<Wall>,
+    run_side: usize,
     run_fall: f32,
     run_entry: f32,
-    run_side: usize,
+    run_gap: f32,
     coil_spent: bool,
     charging: bool,
     /// A speed vault flows into a slide on touchdown.
@@ -389,7 +498,15 @@ const LONG_AGO: f32 = 100.0;
 /// Things whose recency matters.
 #[derive(Clone, Copy)]
 enum T {
+    /// Hands on a wall right now, or until just now.
     Climb,
+    /// When they went on.
+    Grab,
+    /// The last climb, whatever came of it.
+    Climbed,
+    /// Running on a wall, whatever came of it.
+    LastRun,
+    Coiled,
     Wallrun,
     Wcb,
     Kick,
@@ -408,9 +525,6 @@ enum T {
     Slj,
     Dropdown,
     SpeedVault,
-    Quickturn,
-    /// Since the view turned away from the wall being climbed.
-    Turned,
     Land,
     LeftPress,
     Mag,
@@ -494,7 +608,18 @@ impl PlayerSim {
             mag_from: (0.0, Wall { normal: Vec3::X, offset: 0.0 }, 0.0),
             dash_ready: false,
             zaps: 0,
-            slam: false,
+            downshift_mode: DownshiftMode::default(),
+            dive: None,
+            left_wallrun_used: false,
+            right_wallrun_used: false,
+            wcb_charges: MAX_WCB,
+            last_boost: None,
+            climb_ready: true,
+            slj_ready: true,
+            climb_extra: 0.0,
+            carry: 0.0,
+            cushion: 0.0,
+            wish: Vec3::ZERO,
             zip: None,
             safe_pos: pos,
             safe_yaw: yaw,
@@ -502,11 +627,11 @@ impl PlayerSim {
             events: Vec::new(),
             cap: STAND,
             wall: None,
-            spent_climb: None,
-            spent_side: [None; 2],
+            run_wall: None,
+            run_side: 0,
             run_fall: 0.0,
             run_entry: 0.0,
-            run_side: 0,
+            run_gap: 0.0,
             coil_spent: false,
             charging: false,
             vault_slide: false,
@@ -546,29 +671,12 @@ impl PlayerSim {
         if self.cap == COILED { self.pos - Vec3::Y * TUCK } else { self.pos }
     }
 
-    /// While climbing with the view turned away: how much of the clean boost
-    /// window is left, 1 to 0. For the crosshair and the audio cue.
-    pub fn boost_cue(&self, tune: &Tuning) -> Option<f32> {
-        let ready = self.ago(T::Climb) < 0.22 && self.last_climb.is_some_and(|w| look_flat(self.yaw).dot(w.normal) > -0.25);
-        ready.then(|| (1.0 - self.ago(T::Turned) / tune.clean).max(0.0))
-    }
-
-    /// In a wallrun: progress through the dash window, 0 to 1.
-    pub fn dash_cue(&self, tune: &Tuning) -> Option<f32> {
-        let k = (self.state_t - tune.dash_open) / (tune.dash_close - tune.dash_open);
-        (self.state.is_wallrun() && (0.0..=1.0).contains(&k)).then_some(k)
-    }
-
-    /// Outward normal of the wall being used, if any.
-    pub fn wall_normal(&self) -> Option<Vec3> {
-        self.wall.map(|w| w.normal)
-    }
-
     /// Move the player somewhere else with a clean slate.
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
-        let (loadout, events, lock) = (self.loadout, std::mem::take(&mut self.events), self.lock_safe);
+        let (loadout, mode, events, lock) = (self.loadout, self.downshift_mode, std::mem::take(&mut self.events), self.lock_safe);
         *self = Self::new(pos, yaw);
         self.loadout = loadout;
+        self.downshift_mode = mode;
         self.perks = loadout.perks();
         self.events = events;
         self.lock_safe = lock;
@@ -605,10 +713,6 @@ impl PlayerSim {
 
     fn run_cap(&self, tune: &Tuning) -> f32 {
         tune.run_speed + tune.flow_speed * self.flow.tier as f32 + if self.overdrive > 0.0 { 2.6 } else { 0.0 }
-    }
-
-    fn wall_side(state: MoveState) -> usize {
-        (state == MoveState::WallrunR) as usize
     }
 
     /// Advance one fixed tick.
@@ -668,16 +772,16 @@ impl PlayerSim {
         if self.state == MoveState::Stagger {
             wish *= 0.2;
         }
+        self.wish = wish;
 
         self.step_gear(input, world, tune, dt);
 
         match self.state {
-            MoveState::Vault | MoveState::Mantle => self.step_path(world, dt),
+            _ if self.path.is_some() => self.step_path(world, dt),
             MoveState::Zipline => self.step_zip(world, features, tune, dt),
             MoveState::Swing => self.step_swing(input, wish, world, tune, dt),
-            MoveState::WallClimb => self.step_climb(input, wish, world, tune, dt),
-            MoveState::WallrunL | MoveState::WallrunR => self.step_wallrun(input, wish, world, tune, dt),
-            MoveState::Hang => self.step_hang(input, world, tune, dt),
+            MoveState::WallClimb => self.step_climb(input, world, tune, dt),
+            MoveState::WallrunL | MoveState::WallrunR => self.step_wallrun(input, world, tune, dt),
             MoveState::MagHang | MoveState::WallSlide => self.step_grip(input, world, tune, dt),
             MoveState::Glide => self.step_glide(input, wish, world, features, tune, dt),
             _ if self.grounded => self.step_ground(input, wish, world, tune, dt),
@@ -686,10 +790,7 @@ impl PlayerSim {
 
         self.late_landing(tune);
         self.check_pads(features);
-        self.regen(tune, dt);
-        if input.quickturn {
-            self.mark(T::Quickturn);
-        }
+        self.regen(dt);
         if let Some((score, chain)) = self.flow.tick(dt, self.vel.length()) {
             self.events.push(MoveEvent::Banked { score, chain });
         }
@@ -781,6 +882,7 @@ impl PlayerSim {
         self.cap = COILED;
         self.coil_spent = true;
         self.mark(T::Coil);
+        self.mark(T::Coiled);
         self.enter(MoveState::Coil);
         self.trick(Trick::Coil);
     }
@@ -876,10 +978,11 @@ impl PlayerSim {
         let vault = kick.is_some();
         let exit_speed = (entry + kick.unwrap_or(0.0)).max(min_speed);
         self.path = Some(Path {
-            points: [up, over],
+            points: [up, over, over],
             next: 0,
-            speed: if vault { [(entry * 0.9).max(9.0), exit_speed] } else { [6.6, 6.0] },
+            speed: if vault { [(entry * 0.9).max(9.0), exit_speed, exit_speed] } else { [6.6, 6.0, 6.0] },
             exit: heading * exit_speed,
+            spring: false,
         });
         self.cap = LOW;
         self.grounded = false;
@@ -890,58 +993,71 @@ impl PlayerSim {
     }
 
     fn step_path(&mut self, world: &impl CollisionWorld, dt: f32) {
-        let Some(mut path) = self.path else {
-            self.enter(MoveState::Air);
-            return;
-        };
+        let Some(mut path) = self.path else { return };
         let mut budget = dt;
-        while budget > 0.0 && path.next < 2 {
+        while budget > 0.0 && path.next < path.points.len() {
             let to = path.points[path.next] - self.pos;
             let len = to.length();
             let step = (path.speed[path.next] * budget).min(len);
             if len > 1e-4 {
                 self.pos += to / len * step;
             }
+            budget -= step / path.speed[path.next];
             if len - step < 1e-3 {
                 path.next += 1;
             }
-            budget -= (step / path.speed[path.next.min(1)]).max(1e-4);
         }
         // Pressing jump at any point in a vault turns it into a dash vault.
-        if self.state == MoveState::Vault && self.ago(T::JumpPress) < dt * 1.5 {
+        if self.state == MoveState::Vault && !path.spring && self.ago(T::JumpPress) < dt * 1.5 {
             let v = path.exit.length();
             path.exit = path.exit.normalize_or_zero() * (v + soft_gain(v, 2.4)) + Vec3::Y * 4.6;
             self.vault_slide = false;
             self.forget(T::JumpPress);
             self.trick(Trick::DashVault);
         }
-        if path.next >= 2 {
-            self.vel = path.exit;
-            self.path = None;
-            self.mark(T::Vault);
-            self.mark(T::Ground);
-            self.set_stance(world, false);
-            self.enter(MoveState::Air);
-        } else {
+        if path.next < path.points.len() {
             self.path = Some(path);
+            return;
         }
+        self.vel = path.exit;
+        self.path = None;
+        self.set_stance(world, false);
+        if self.state == MoveState::Dropdown {
+            // From here it is a descent close to the wall.
+            self.state_t = 0.0;
+            self.mark(T::Dropdown);
+            return;
+        }
+        if path.spring {
+            self.refill();
+            self.leave_ground();
+            return;
+        }
+        self.mark(T::Vault);
+        self.mark(T::Ground);
+        self.climb_ready = true;
+        self.enter(MoveState::Air);
     }
 
     // --- ground ----------------------------------------------------------------
 
     fn step_ground(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         self.mark(T::Ground);
-        self.spent_climb = None;
-        self.spent_side = [None; 2];
-        self.last_climb = None;
+        self.refill();
         self.wall = None;
-        self.coil_spent = false;
+        self.dive = None;
         let speed = self.speed();
         let crouch_buf = self.ago(T::CrouchPress) < 0.25;
+        // Before anything else crouch might mean: over the edge, if there is one.
+        if self.try_dropdown(world, tune) {
+            return;
+        }
 
         // Transitions out of the current ground state.
         #[allow(clippy::collapsible_match)] // a guard may not borrow `self` mutably
         match self.state {
+            // Held through the roll, it comes out as a slide with nothing lost.
+            MoveState::Roll if input.crouch && self.state_t > 0.24 && speed > 3.4 => self.start_slide(tune),
             MoveState::Roll if self.state_t > 0.42 => self.enter(MoveState::Run),
             MoveState::Stagger if self.state_t > 0.75 && self.pending.is_none() => self.enter(MoveState::Run),
             MoveState::Slide => {
@@ -975,10 +1091,6 @@ impl PlayerSim {
         if self.ago(T::JumpPress) < tune.buffer && can_jump && self.try_jump(input, wish, world, tune) {
             return;
         }
-        if self.try_dropdown(input, world) {
-            return;
-        }
-
         self.ground_velocity(input, wish, tune, dt);
 
         // Automatic vault when running into something waist high.
@@ -1003,15 +1115,15 @@ impl PlayerSim {
 
     fn start_slide(&mut self, tune: &Tuning) {
         let speed = self.speed();
+        let boots = self.dive.take().is_some_and(|d| d.boots);
         // Out of a speed vault the slide always kicks: that is the dash chain.
-        if self.slide_cd <= 0.0 || self.vault_slide || self.slam {
+        if self.slide_cd <= 0.0 || self.vault_slide || boots {
             let dir = flat(self.vel).normalize_or_zero();
-            let slam = if self.slam { 3.2 } else { 0.0 };
+            let slam = if boots { 3.2 } else { 0.0 };
             self.vel += dir * soft_gain(speed, tune.slide_boost * self.perks.slide + slam);
             self.trick(Trick::Slide);
         }
         self.vault_slide = false;
-        self.slam = false;
         self.slide_cd = 0.9;
         self.cap = LOW;
         self.enter(MoveState::Slide);
@@ -1032,7 +1144,7 @@ impl PlayerSim {
                 let slowed = (speed - friction * dt).max(0.0);
                 v = v.normalize_or_zero() * slowed;
                 if wish.length() > 0.1 && slowed > 1.0 {
-                    v = rotate_toward(v / slowed, wish.normalize(), 1.6 * dt) * slowed;
+                    v = rotate_toward(v / slowed, wish.normalize(), tune.slide_steer * dt) * slowed;
                 }
             }
             MoveState::Roll => {
@@ -1040,7 +1152,7 @@ impl PlayerSim {
                     v = rotate_toward(v / speed, wish.normalize(), 2.4 * dt) * speed;
                 }
                 // Not pushing onward digs the heels in: rolls end before edges.
-                if speed > 0.5 && wish.dot(v / speed) < 0.2 {
+                if speed > 0.5 && !input.crouch && wish.dot(v / speed) < 0.2 {
                     v *= (speed - 26.0 * dt).max(0.0) / speed;
                 }
             }
@@ -1147,42 +1259,50 @@ impl PlayerSim {
                     return true;
                 }
             }
-            if self.try_climb(input, wish, world, tune) {
+            if self.try_climb(input, world, tune) {
                 return true;
             }
         }
+        let sliding = self.state == MoveState::Slide;
         if !self.set_stance(world, false) {
             return false;
         }
         let facing_wish = if wish.length() > 0.1 { wish.normalize() } else { facing };
         let ramp = self.vel.y.max(0.0) * 0.6;
-        let primed = self.ago(T::Coil) < 1.6;
-        let coil_add = if primed { 1.0 } else { 0.0 };
-        if (input.charge || input.crouch || self.ago(T::CrouchPress) < 0.25) && speed > 4.0 {
-            let dir = rotate_toward(flat(self.vel) / speed, facing_wish, 0.5);
-            // Repeating it does not stack: speed comes from linking other moves.
-            let stale = self.long_cd > 0.0 || self.flow.last() == Some(Trick::LongJump);
-            let add = if stale { 0.4 } else { tune.long_add } + coil_add;
-            let target = (speed + soft_gain(speed, add)).max(tune.long_min + coil_add);
-            self.vel = dir * target + Vec3::Y * (tune.long_vy + ramp);
-            self.long_cd = 0.5;
+        let coiled = self.ago(T::Coil) < 1.6;
+        let coil_add = if coiled { 1.0 } else { 0.0 };
+        let heading = if speed > 4.0 { rotate_toward(flat(self.vel) / speed, facing_wish, 0.5) } else { facing_wish };
+        let primed = self.primed();
+        if primed && self.near_edge(world, heading, 0.9 + speed * 0.1) {
+            // Charge then jump at an edge: all the speed at once, and more.
+            let target = (speed + soft_gain(speed, tune.long_add + coil_add)).max(tune.long_min + coil_add);
+            self.vel = heading * target + Vec3::Y * (tune.long_vy + ramp);
             self.trick(Trick::LongJump);
-        } else if input.charge {
-            self.static_jump(facing_wish, tune.slj_speed + coil_add, tune.slj_vy + ramp);
+            if coiled {
+                self.mark(T::CoilJump);
+                self.forget(T::Coil);
+            }
+        } else if primed {
+            // Anywhere else it goes up instead.
+            self.vel.y = tune.high_vy + ramp;
+            self.trick(Trick::HighJump);
+        } else if sliding {
+            // Speed becomes height, and the longer flight becomes distance.
+            let extra = ((speed - 5.0) * tune.slide_jump).clamp(0.6, tune.slide_jump_max);
+            self.vel.y = tune.jump_vy + ramp + extra;
+            self.trick(Trick::SlideJump);
         } else {
             self.vel.y = tune.jump_vy + ramp + if self.overdrive > 0.0 { 1.1 } else { 0.0 };
             self.events.push(MoveEvent::Jump);
-            self.stim_hop();
-            self.leave_ground();
-            return true;
         }
         self.stim_hop();
-        if primed {
-            self.mark(T::CoilJump);
-            self.forget(T::Coil);
-        }
         self.leave_ground();
         true
+    }
+
+    /// Whether the floor ends within `reach` in a direction.
+    fn near_edge(&self, world: &impl CollisionWorld, dir: Vec3, reach: f32) -> bool {
+        (0..=5).any(|k| world.cast_ray(self.pos + dir * (reach * k as f32 / 5.0) + Vec3::Y * 0.5, Vec3::NEG_Y, 1.7).is_none())
     }
 
     /// Overdrive rewards jumping again the instant the feet touch.
@@ -1191,94 +1311,6 @@ impl PlayerSim {
         if self.overdrive > 0.0 && self.ago(T::Land) < 0.16 && speed > 5.0 {
             self.vel += flat(self.vel) / speed * soft_gain(speed, 2.0);
             self.trick(Trick::StimHop);
-        }
-    }
-
-    /// Static long jump: all the speed at once, from standing.
-    fn static_jump(&mut self, dir: Vec3, speed: f32, vy: f32) {
-        self.vel = dir * speed + Vec3::Y * vy;
-        self.mark(T::Slj);
-        self.trick(Trick::Slj);
-    }
-
-    /// Backing over an edge with crouch held: turn to the wall and hang.
-    fn try_dropdown(&mut self, input: &MoveInput, world: &impl CollisionWorld) -> bool {
-        if !input.crouch || input.wish.y > -0.3 || self.speed() > 6.0 || self.pos.y < 2.5 {
-            return false;
-        }
-        let out = -look_flat(self.yaw);
-        // Nothing underfoot just behind...
-        if world.cast_ray(self.pos + out * 0.62 + Vec3::Y * 0.4, Vec3::NEG_Y, 1.8).is_some() {
-            return false;
-        }
-        // ...and a proper wall below the edge.
-        let Some(hit) = world.cast_ray(self.pos + out * 1.0 - Vec3::Y * 0.6, -out, 1.6) else {
-            return false;
-        };
-        if hit.normal.y.abs() > 0.2 || hit.normal.dot(out) < 0.7 {
-            return false;
-        }
-        let wall = Wall::new(&hit);
-        let at = Vec3::new(hit.point.x, self.pos.y - 1.86, hit.point.z) + wall.normal * (STAND.radius + 0.05);
-        if world.overlaps(STAND, at) {
-            return false;
-        }
-        self.pos = at;
-        self.cap = STAND;
-        self.vel = Vec3::ZERO;
-        self.grounded = false;
-        self.wall = Some(wall);
-        self.spent_climb = None;
-        self.spent_side = [None; 2];
-        self.fall_peak = 0.0;
-        self.mark(T::Dropdown);
-        self.forget(T::JumpPress);
-        self.enter(MoveState::Hang);
-        self.trick(Trick::Dropdown);
-        true
-    }
-
-    fn step_hang(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
-        let Some(wall) = self.wall else {
-            self.enter(MoveState::Air);
-            return;
-        };
-        self.fall_peak = 0.0;
-        self.vel = Vec3::ZERO;
-        self.mark(T::Dropdown);
-        self.stamina -= 0.03 * dt;
-        let facing = look_flat(self.yaw);
-        let away = facing.dot(wall.normal);
-        if self.ago(T::JumpPress) < tune.buffer {
-            if input.charge {
-                // Static long jump off the wall, never into it.
-                let dir = (facing + wall.normal * (0.30 - away).max(0.0)).normalize_or(wall.normal);
-                // Flat, or the wall would end under the runner's hands.
-                self.static_jump(dir, tune.slj_speed, 2.6);
-            } else if away < -0.3 {
-                self.forget(T::JumpPress);
-                if let Some(l) = self.probe_ledge(world, -wall.normal, 0.5, 2.3)
-                    && self.start_path(world, l, None, 5.0)
-                {
-                    self.trick(Trick::Ledge);
-                    return;
-                }
-            } else {
-                self.vel = facing * 6.5 + wall.normal * 2.5 + Vec3::Y * 6.4;
-                self.events.push(MoveEvent::Jump);
-            }
-            self.mark(T::Kick);
-            self.wall = None;
-            self.leave_ground();
-            return;
-        }
-        // Let go by releasing crouch, or when the arms give out: drop close to
-        // the wall, ready to run or climb it.
-        if (!input.crouch && self.state_t > 0.25) || self.stamina <= 0.0 {
-            self.stamina = self.stamina.max(0.0);
-            self.vel = Vec3::NEG_Y * 2.0;
-            self.wall = None;
-            self.enter(MoveState::Air);
         }
     }
 
@@ -1309,7 +1341,11 @@ impl PlayerSim {
         if l.top - self.pos.y <= min_h {
             return false;
         }
-        let button = self.ago(T::JumpPress) < 0.22 || (input.jump && !self.grounded && self.ago(T::Jump) > 0.2);
+        let button = self.ago(T::JumpPress) < 0.22;
+        // Still holding the jump that led here: a foot goes on it, not a hand.
+        if !button && input.jump && !self.grounded && self.dive.is_none() {
+            return self.spring_off(world, l, tune);
+        }
         // Fast approaches flow over; slow ones clamber.
         let fast = !button && speed >= 9.0;
         // Dropdown, run the wall, vault, slide: the longest chain there is.
@@ -1349,6 +1385,25 @@ impl PlayerSim {
         ok
     }
 
+    /// Kick off the top of something low: a high arc, or with charge a flat one.
+    fn spring_off(&mut self, world: &impl CollisionWorld, l: Ledge, tune: &Tuning) -> bool {
+        let speed = self.speed();
+        if !self.start_path(world, l, Some(0.0), 0.0) {
+            return false;
+        }
+        let dash = self.primed();
+        if let Some(p) = &mut self.path {
+            // One foot on the edge is enough, wherever the far side is.
+            p.points[1] = p.points[0] + (p.points[1] - p.points[0]).clamp_length_max(l.gap + self.cap.radius * 2.0);
+            p.points[2] = p.points[1];
+            p.spring = true;
+            p.exit = p.exit.normalize_or_zero() * if dash { speed + soft_gain(speed, 5.5) } else { speed * 0.95 };
+            p.exit.y = tune.spring_vy * if dash { 0.55 } else { 1.0 };
+        }
+        self.trick(if dash { Trick::SpringboardDash } else { Trick::Springboard });
+        true
+    }
+
     // --- air -------------------------------------------------------------------
 
     fn step_air(
@@ -1368,22 +1423,55 @@ impl PlayerSim {
         {
             return;
         }
-        if self.ago(T::JumpPress) < tune.buffer && self.wall_exit_jump(tune) {
+        if self.ago(T::JumpPress) < tune.buffer && self.late_wall_jump(world, tune) {
             return;
         }
         if self.cap == LOW {
             self.set_stance(world, false);
         }
+        if self.dive_pressed() && self.try_dive(world, tune, self.ago(T::Zip) < 0.6) {
+            return;
+        }
         if self.cap == COILED {
+            self.mark(T::Coiled);
             if !input.crouch || self.ago(T::Coil) > 0.9 {
                 self.uncoil(world);
             }
-        } else if !self.coil_spent && !self.slam && self.ago(T::CrouchPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 {
+        } else if !self.coil_spent && self.dive.is_none() && self.ago(T::CrouchPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 {
             self.coil();
         }
-        self.enter(if self.cap == COILED { MoveState::Coil } else { MoveState::Air });
+        self.enter(if self.cap == COILED {
+            MoveState::Coil
+        } else if self.dive.is_some() {
+            MoveState::Downshift
+        } else if self.dropping(tune) {
+            MoveState::Dropdown
+        } else if self.ago(T::Wcb) < 0.4 && self.vel.y > 0.0 {
+            MoveState::Boost
+        } else {
+            MoveState::Air
+        });
         if self.try_zip(features) {
             return;
+        }
+        // Down a wall: stay by it and come down gently.
+        if self.state != MoveState::Dropdown {
+            self.wall = None;
+        }
+        let hug = self.hugging(world, tune);
+        let mut wish = wish;
+        if let Some(w) = hug {
+            wish -= w.normal * wish.dot(w.normal).max(0.0);
+            self.vel -= w.normal * (self.vel.dot(w.normal) + 1.0);
+        }
+        // A dive goes where it was going; under the newer rules it can be led.
+        if let Some(d) = self.dive {
+            let speed = self.speed();
+            if d.mode == DownshiftMode::New && speed > 1.0 && wish.length() > 0.1 {
+                let v = rotate_toward(flat(self.vel) / speed, wish.normalize(), 1.8 * dt) * speed;
+                (self.vel.x, self.vel.z) = (v.x, v.z);
+            }
+            wish = Vec3::ZERO;
         }
 
         // Air strafing: speed can only be added along the wish direction, up to
@@ -1410,14 +1498,20 @@ impl PlayerSim {
         }
 
         let facing = look_flat(self.yaw);
-        let forward = wish.dot(facing) > 0.3;
-        if forward {
+        let forward = self.wish.dot(facing) > 0.3;
+        // Nothing grabs an edge by itself while it is being dropped from.
+        let fresh = self.ago(T::JumpPress) < 0.2;
+        if forward && self.dive.is_none() {
             // Ledge first, then climb, then wallrun: whichever fits.
-            if self.ago(T::Wcb) > 0.12 && self.ago(T::Wallrun) > 0.12 && self.vel.y < 5.5 {
-                if self.auto_vault(wish, world, tune, input) {
+            if self.ago(T::Kick) > 0.12 && (hug.is_none() || fresh) {
+                // A foot can go on something at any point of a jump, hands only
+                // once it slows down.
+                let low = self.vel.y < 5.5;
+                if (low || input.jump) && self.auto_vault(wish, world, tune, input) {
                     return;
                 }
-                if let Some(l) = self.probe_ledge(world, facing, 0.38, 2.3)
+                if low
+                    && let Some(l) = self.probe_ledge(world, facing, 0.38, 2.3)
                     && (input.jump || self.vel.y < 1.0)
                     && l.top - self.pos.y > 0.3
                     && self.start_path(world, l, None, 5.0)
@@ -1426,14 +1520,13 @@ impl PlayerSim {
                     return;
                 }
             }
-            let wants_wall = input.jump || self.ago(T::JumpPress) < 0.2;
-            if wants_wall && (self.try_climb(input, wish, world, tune) || self.try_wallrun(world, tune)) {
+            if (input.jump || fresh) && (self.try_climb(input, world, tune) || self.try_wallrun(world, tune)) {
                 return;
             }
         }
 
         // Gravity, integrated with the midpoint rule for accurate arcs.
-        let g = if self.vel.y > 0.0 { tune.gravity_up } else { tune.gravity_down };
+        let g = if self.vel.y > 0.0 { tune.gravity_up } else { tune.gravity_down } * if hug.is_some() { 0.45 } else { 1.0 };
         let vy = (self.vel.y - g * dt).max(-tune.terminal);
         self.vel.y = (self.vel.y + vy) * 0.5;
         let fall_before = -vy;
@@ -1453,8 +1546,33 @@ impl PlayerSim {
         }
     }
 
+    /// A wall jump pressed in midair: out of a climb or wallrun that has only just
+    /// ended, or off whatever wall is behind.
+    fn late_wall_jump(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        if self.ago(T::Climb) < CLIMB_GRACE
+            && let Some(w) = self.last_climb
+        {
+            return self.climb_jump(w, tune);
+        }
+        // Turned round after a run: that is for the other arm, not a kick.
+        if self.ago(T::LastRun) < 0.9 && !self.arm_used(1 - self.run_side) && self.wish.dot(look_flat(self.yaw)) > 0.3 && self.try_wallrun(world, tune) {
+            return true;
+        }
+        if self.try_slj(world, tune) {
+            return true;
+        }
+        if self.ago(T::Wallrun) < 0.16
+            && let Some(w) = self.run_wall
+        {
+            self.run_exit(w, tune);
+            return true;
+        }
+        false
+    }
+
     fn land(&mut self, normal: Vec3, features: &Features, input: &MoveInput, tune: &Tuning, world: &impl CollisionWorld) {
-        let impact = self.fall_peak;
+        let raw = self.fall_peak;
+        let impact = self.judged(self.pos.y, raw, tune);
         self.fall_peak = 0.0;
         self.grounded = true;
         self.ground_normal = normal;
@@ -1469,22 +1587,37 @@ impl PlayerSim {
             return;
         }
         if features.mat_at(self.pos).is_some() {
-            if impact > 9.0 {
+            if raw > 9.0 {
                 self.events.push(MoveEvent::MatLanding);
             }
             self.enter(MoveState::Run);
             return;
         }
-        self.events.push(MoveEvent::Land { impact });
-        if self.slam {
-            // The boots take the hit; momentum goes straight into a slide.
-            if self.speed() > 4.0 {
-                self.start_slide(tune);
-            } else {
-                self.slam = false;
-                self.enter(MoveState::Run);
+        self.events.push(MoveEvent::Land { impact: raw });
+        // Speed held back over an edge comes out where the player runs next.
+        if self.carry > self.speed() && self.ago(T::Dropdown) < 1.5 && self.wish.length() > 0.3 {
+            self.vel = self.wish.normalize() * self.carry;
+        }
+        if let Some(d) = self.dive {
+            if d.boots {
+                // The boots take the hit; momentum goes straight into a slide.
+                if self.speed() > 4.0 {
+                    self.start_slide(tune);
+                } else {
+                    self.enter(MoveState::Run);
+                }
+                return;
             }
-            return;
+            if input.crouch && impact <= tune.roll_max_impact {
+                // Still holding down: roll, then slide, with nothing lost.
+                if self.speed() > 3.4 {
+                    self.start_roll(flat(self.vel), world);
+                } else {
+                    self.set_stance(world, true);
+                    self.enter(MoveState::Crouch);
+                }
+                return;
+            }
         }
         let armour = self.perks.landing;
         let rolled = self.ago(T::ChargePress) < tune.roll_window && impact > 7.0;
@@ -1542,347 +1675,11 @@ impl PlayerSim {
         self.hook = None;
         self.zip = None;
         self.grip = None;
-        self.slam = false;
+        self.dive = None;
         self.overdrive = 0.0;
         self.flow.reset();
         self.enter(MoveState::Dead);
         self.events.push(MoveEvent::Died);
-    }
-
-    // --- walls -----------------------------------------------------------------
-
-    fn wall_ahead(&self, world: &impl CollisionWorld, dir: Vec3, reach: f32) -> Option<Hit> {
-        // Chest height, so low obstacles do not count.
-        let h = world.cast_ray(self.pos + Vec3::Y * 1.15, dir, self.cap.radius + reach)?;
-        (h.normal.y.abs() < 0.2 && h.dist > 0.0).then_some(h)
-    }
-
-    fn try_climb(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        let facing = look_flat(self.yaw);
-        if input.crouch || self.stamina < 0.08 || wish.dot(facing) < 0.3 {
-            return false;
-        }
-        let Some(hit) = self.wall_ahead(world, facing, 0.45) else {
-            return false;
-        };
-        let wall = Wall::new(&hit);
-        if wall.normal.dot(facing) > -0.72 {
-            return false;
-        }
-        // One climb per wall until the player touches ground or another wall.
-        if self.spent_climb.is_some_and(|w| w.same_as(&wall)) {
-            return false;
-        }
-        // The face must continue above head height, otherwise it is a ledge.
-        if world.cast_ray(self.pos + Vec3::Y * 2.0, -wall.normal, self.cap.radius + 0.8).is_none() {
-            return false;
-        }
-        // Falling too fast to catch hold, unless clamped.
-        if self.vel.y < -16.0 && self.loadout.left != LeftGear::Clamp {
-            return false;
-        }
-        let first = self.last_climb.is_none();
-        self.wall = Some(wall);
-        self.spent_climb = Some(wall);
-        self.spent_side = [None; 2];
-        let power = 1.0 + (self.perks.climb - 1.0) * 0.5;
-        self.vel = Vec3::Y * (tune.climb_vy * power).max(self.vel.y.min(tune.climb_vy + 1.5));
-        self.leave_ground();
-        self.enter(MoveState::WallClimb);
-        if first {
-            self.trick(Trick::WallClimb);
-        }
-        true
-    }
-
-    fn step_climb(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
-        let Some(wall) = self.wall else {
-            self.enter(MoveState::Air);
-            return;
-        };
-        // Better gloves climb faster and for longer on the same stamina.
-        let power = 1.0 + (self.perks.climb - 1.0) * 0.5;
-        let time = tune.climb_time * power;
-        self.stamina -= tune.climb_cost / time * dt;
-        self.mark(T::Climb);
-        self.last_climb = Some(wall);
-        self.fall_peak = 0.0;
-        if look_flat(self.yaw).dot(wall.normal) <= -0.25 {
-            self.mark(T::Turned);
-        }
-
-        if self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.06 && self.wall_exit_jump(tune) {
-            return;
-        }
-        let facing = look_flat(self.yaw);
-        let toward = -wall.normal;
-        if self.state_t > 0.04
-            && let Some(l) = self.probe_ledge(world, toward, 0.5, 2.25)
-            && self.start_path(world, l, None, 5.4)
-        {
-            self.trick(Trick::Ledge);
-            return;
-        }
-        let k = (self.state_t / time).min(1.0);
-        self.vel = Vec3::Y * (tune.climb_vy * power * (1.0 - 0.72 * k)) + toward * 1.2;
-        self.slide_move(world, dt);
-        let on_wall = world.cast_ray(self.pos + Vec3::Y * 0.9, toward, self.cap.radius + 0.5).is_some();
-        // Looking away to line up a boost must not drop the climb.
-        let holding = input.jump || wish.dot(facing) > 0.3 || self.state_t < 0.15;
-        if self.state_t >= time || self.stamina <= 0.0 || !on_wall || !holding || self.vel.y < 0.5 || input.crouch {
-            self.stamina = self.stamina.max(0.0);
-            self.enter(MoveState::Air);
-        }
-    }
-
-    /// Jumping off a wall: climb boost, or a wallrun kick. Works during the move
-    /// and for a short grace period after it.
-    fn wall_exit_jump(&mut self, tune: &Tuning) -> bool {
-        let facing = look_flat(self.yaw);
-        if self.ago(T::Climb) < 0.22
-            && let Some(w) = self.last_climb
-        {
-            let away = facing.dot(w.normal);
-            if away > -0.25 && self.stamina >= tune.wcb_cost * 0.5 {
-                // Turned away: full boost along the view, always clear of the wall.
-                // Flick and jump in one motion and it is stronger and free.
-                let clean = self.ago(T::Turned) <= tune.clean;
-                let dir = (facing + w.normal * (0.35 - away).max(0.0)).normalize_or(w.normal);
-                self.vel = dir * (tune.wcb_out + if clean { 0.9 } else { 0.0 }) + Vec3::Y * (tune.wcb_vy + if clean { 0.7 } else { 0.0 });
-                if clean {
-                    self.events.push(MoveEvent::Clean);
-                }
-                self.stamina = (self.stamina - tune.wcb_cost * if clean { 0.4 } else { 1.0 }).max(0.0);
-                let chained = self.ago(T::Wcb) < 2.4;
-                self.trick(if chained { Trick::DoubleWcb } else { Trick::Wcb });
-                self.mark(T::Wcb);
-            } else {
-                // Still facing the wall: small hop back.
-                self.vel = w.normal * 4.6 + Vec3::Y * 6.2;
-                self.events.push(MoveEvent::Jump);
-            }
-            self.forget(T::Climb);
-            self.mark(T::Kick);
-            self.wall = None;
-            self.leave_ground();
-            return true;
-        }
-        if self.ago(T::Wallrun) < 0.16
-            && let Some(w) = self.spent_side[self.run_side]
-        {
-            let along = flat(self.vel) - w.normal * self.vel.dot(w.normal);
-            let speed = along.length().max(tune.wallrun_min * 0.8);
-            let away = facing.dot(w.normal);
-            let in_window = self.state.is_wallrun() && (tune.dash_open..=tune.dash_close).contains(&self.state_t);
-            if in_window && (0.17..0.93).contains(&away) {
-                self.wallrun_dash(facing, w.normal, speed, away, tune);
-            } else {
-                let dir = if away > 0.15 {
-                    // Go where the player looks, and carry the speed.
-                    facing * (speed + 1.0) + w.normal * 1.5
-                } else {
-                    along.normalize_or(facing) * (speed + 0.4) + w.normal * tune.kick_out
-                };
-                self.vel = dir.clamp_length_max((speed + 2.5).max(12.0)) + Vec3::Y * tune.kick_vy;
-                self.trick(Trick::WallKick);
-            }
-            self.forget(T::Wallrun);
-            self.mark(T::Kick);
-            self.wall = None;
-            self.spent_climb = None;
-            self.leave_ground();
-            return true;
-        }
-        false
-    }
-
-    /// Turning out of a wallrun at its fastest: height is traded for speed.
-    /// What came before the run decides how much, and what it is called.
-    fn wallrun_dash(&mut self, facing: Vec3, normal: Vec3, speed: f32, away: f32, tune: &Tuning) {
-        let coiled = self.ago(T::CoilJump) < 3.0;
-        let dropped = self.run_fall >= 8.0;
-        let hooked = self.ago(T::Hook) < 2.2;
-        let mut gain = tune.dash_gain + if hooked { 2.0 } else { 0.0 };
-        if coiled {
-            gain += tune.coil_gain;
-        }
-        if dropped {
-            gain += (self.run_fall * tune.drop_convert).min(4.5);
-        }
-        let dir = (facing + normal * (0.28 - away).max(0.0)).normalize();
-        self.vel = dir * (speed + soft_gain(speed, gain)) + Vec3::Y * tune.dash_vy;
-        self.forget(T::CoilJump);
-        self.trick(if hooked {
-            Trick::GrappleWallDash
-        } else if dropped {
-            Trick::DropDash
-        } else if coiled {
-            Trick::CoilDash
-        } else {
-            Trick::WallrunDash
-        });
-    }
-
-    fn try_wallrun(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        let speed = self.speed();
-        if speed < 5.0 || self.stamina < 0.05 || self.ago(T::Jump) < 0.06 || self.vel.y < -15.0 {
-            return false;
-        }
-        let v = flat(self.vel) / speed;
-        let right = Vec3::new(-v.z, 0.0, v.x);
-        for (side, state) in [(right, MoveState::WallrunR), (-right, MoveState::WallrunL)] {
-            // Probe slightly ahead as well, so approaching at an angle connects.
-            let Some(hit) = self
-                .wall_ahead(world, side, 0.42)
-                .or_else(|| self.wall_ahead(world, (side + v * 0.7).normalize(), 0.62))
-            else {
-                continue;
-            };
-            let wall = Wall::new(&hit);
-            let id = Self::wall_side(state);
-            if self.spent_side[id].is_some_and(|w| w.same_as(&wall)) || wall.normal.dot(v) < -0.8 {
-                continue;
-            }
-            let along = v - wall.normal * v.dot(wall.normal);
-            // Looking along the wall or slightly into it, not away from it.
-            if look_flat(self.yaw).dot(along) < 0.3 || along.length() < 0.55 {
-                continue;
-            }
-            // Needs air under the feet, otherwise it is just running next to a wall.
-            if world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 0.9).is_some() && self.vel.y < 2.0 {
-                continue;
-            }
-            // Something solid just ahead is a ledge or a dead end, not a run.
-            let ahead = along.normalize();
-            if world.cast_capsule(self.cap, self.pos + Vec3::Y * 0.1 + wall.normal * 0.05, ahead, 2.2).is_some() {
-                continue;
-            }
-            self.wall = Some(wall);
-            if self.cap == COILED && !self.uncoil(world) {
-                continue;
-            }
-            self.begin_run(id, wall);
-            self.spent_climb = None;
-            self.run_fall = (-self.vel.y).max(0.0);
-            self.run_entry = speed.max(tune.wallrun_min);
-            let s = speed.max(tune.wallrun_min - 1.6);
-            // Fresh off an edge there is no wall above to rise along.
-            let lift = if self.ago(T::Dropdown) < 1.5 { 0.8 } else { 2.8 };
-            self.vel = ahead * s + Vec3::Y * self.vel.y.clamp(lift, 4.4);
-            self.forget(T::JumpPress);
-            self.enter(state);
-            self.trick(Trick::Wallrun);
-            return true;
-        }
-        false
-    }
-
-    /// Note a facade as used on one side. A different wall frees the other side.
-    fn begin_run(&mut self, side: usize, wall: Wall) {
-        self.spent_side[side] = Some(wall);
-        if self.spent_side[1 - side].is_some_and(|w| !w.same_as(&wall)) {
-            self.spent_side[1 - side] = None;
-        }
-        self.run_side = side;
-    }
-
-    fn step_wallrun(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
-        let Some(wall) = self.wall else {
-            self.enter(MoveState::Air);
-            return;
-        };
-        self.mark(T::Wallrun);
-        self.stamina -= tune.wallrun_cost / self.perks.wallrun * dt;
-        if self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.08 && self.wall_exit_jump(tune) {
-            return;
-        }
-        // Only motion along the wall counts; the inward press must not add up.
-        let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
-        let speed = along.length();
-        let along = along.normalize_or_zero();
-        // A ledge at the end of the run is a grab, not a crash.
-        if wish.dot(along) > 0.3
-            && let Some(l) = self.probe_ledge(world, along, 0.4, 2.3)
-            && l.top - self.pos.y > 0.3
-            && self.start_path(world, l, None, 6.0)
-        {
-            self.wall = None;
-            self.trick(Trick::Ledge);
-            return;
-        }
-        // Quickturn: the same wall is now on the other side, if that side is free.
-        if input.quickturn {
-            let other = 1 - self.run_side;
-            if self.state_t > 0.1 && self.spent_side[other].is_none_or(|w| !w.same_as(&wall)) {
-                self.begin_run(other, wall);
-                let lift = if self.ago(T::Dropdown) < 3.0 { 0.8 } else { 2.6 };
-                self.vel = -along * speed.max(tune.wallrun_min) + Vec3::Y * self.vel.y.max(lift);
-                self.run_fall = 0.0;
-                self.run_entry = speed.max(tune.wallrun_min);
-                self.state = if other == 1 { MoveState::WallrunR } else { MoveState::WallrunL };
-                self.state_t = 0.0;
-                self.trick(Trick::DoubleWallrun);
-                return;
-            }
-        }
-        // Builds to a peak in the first half second, then fades: the dash window
-        // sits on that peak.
-        let speed = if self.state_t < 0.45 {
-            speed + (self.run_entry + 1.2 - speed).clamp(0.0, 8.0 * dt)
-        } else {
-            speed - 1.0 * dt
-        };
-        // The rail carries part of the weight on its own side.
-        let rail = self.loadout.left == LeftGear::MagRail && self.state == MoveState::WallrunL;
-        let vy = self.vel.y - tune.wallrun_gravity * if rail { 0.45 } else { 1.0 } * dt;
-        self.vel = along * speed - wall.normal * 3.0 + Vec3::Y * vy;
-        self.fall_peak = 0.0;
-        self.slide_move(world, dt);
-        self.step_dist += speed * dt;
-        if self.step_dist > 1.9 {
-            self.step_dist = 0.0;
-            self.events.push(MoveEvent::Step);
-        }
-        if let Some((d, n)) = self.probe_ground(world, 0.03)
-            && self.vel.y <= 0.0
-        {
-            self.pos.y -= d - GAP;
-            self.grounded = true;
-            self.ground_normal = n;
-            self.vel.y = 0.0;
-            self.enter(MoveState::Run);
-            return;
-        }
-        // Must reach further than the entry probes, or runs drop as they start.
-        // Hip height counts too, so running along the top of a wall holds.
-        let attached = self.wall_ahead(world, -wall.normal, 1.0).or_else(|| {
-            let h = world.cast_ray(self.pos + Vec3::Y * 0.45, -wall.normal, self.cap.radius + 1.0)?;
-            (h.normal.y.abs() < 0.2 && h.dist > 0.0).then_some(h)
-        });
-        if let Some(h) = &attached {
-            // Follow gently curved or faceted walls.
-            let w = Wall::new(h);
-            if w.normal.dot(wall.normal) > 0.8 {
-                self.wall = Some(w);
-                self.spent_side[self.run_side] = Some(w);
-            }
-        }
-        let forward = wish.dot(along);
-        if self.state_t > tune.wallrun_time * self.perks.wallrun
-            || attached.is_none()
-            || forward < -0.1
-            || (forward < 0.2 && self.state_t > 0.25)
-            || flat(self.vel).dot(along) < 3.5
-            || self.stamina <= 0.0
-            || input.crouch
-        {
-            self.stamina = self.stamina.max(0.0);
-            self.wall = None;
-            // Drop the inward press so leaving at a corner flies straight.
-            let v = flat(self.vel);
-            self.vel -= wall.normal * v.dot(wall.normal);
-            self.enter(MoveState::Air);
-        }
     }
 
     // --- pads, cables, gear ------------------------------------------------------
@@ -1908,8 +1705,8 @@ impl PlayerSim {
         }
         self.path = None;
         self.pending = None;
-        self.spent_climb = None;
-        self.spent_side = [None; 2];
+        self.dive = None;
+        self.refill();
         self.leave_ground();
         self.mark(T::Pad);
         self.trick(if dash { Trick::SpringboardDash } else { Trick::Springboard });
@@ -1933,8 +1730,8 @@ impl PlayerSim {
         let dir = z.dir() * sign;
         self.zip = Some(ZipRide { zip, t, sign, speed: self.vel.dot(dir).clamp(8.0, 24.0) });
         self.fall_peak = 0.0;
-        self.spent_climb = None;
-        self.spent_side = [None; 2];
+        self.dive = None;
+        self.climb_ready = true;
         self.enter(MoveState::Zipline);
         self.trick(Trick::Zipline);
         true
@@ -1974,6 +1771,17 @@ impl PlayerSim {
             }
         }
         self.zip = Some(ride);
+        if self.dive_pressed() && self.state_t > 0.15 {
+            // Straight off the cable and down.
+            let v = flat(self.vel);
+            self.zip = None;
+            self.mark(T::Zip);
+            self.leave_ground();
+            self.vel = v;
+            if self.try_dive(world, tune, true) {
+                return;
+            }
+        }
         let hop = self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.15;
         if hop || done {
             self.zip = None;
@@ -1985,7 +1793,7 @@ impl PlayerSim {
 
     // --- upkeep ----------------------------------------------------------------
 
-    fn regen(&mut self, _tune: &Tuning, dt: f32) {
+    fn regen(&mut self, dt: f32) {
         let rate = match self.state {
             MoveState::MagHang | MoveState::WallSlide | MoveState::Glide => 0.12,
             // Sprinting on charge costs a little instead of recovering.

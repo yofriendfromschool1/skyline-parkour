@@ -4,7 +4,7 @@
 use shared::bot::{Bot, Leg, Waypoint};
 use shared::city::{BLOCKS, City, District, LinkKind, PITCH, Rarity};
 use shared::glam::{Vec2, Vec3};
-use shared::movement::{MoveEvent, MoveInput, PlayerSim, STAND, Tuning, ZIP_HANG, yaw_of};
+use shared::movement::{MoveEvent, MoveInput, MoveState, PlayerSim, STAND, Tuning, ZIP_HANG, yaw_of};
 use shared::trials::{Run, TrialEvent};
 use shared::world::{Capsule, CollisionWorld, Role, Solid};
 use shared::{BoxWorld, DEFAULT_SEED, SIM_DT};
@@ -324,6 +324,57 @@ fn courses_do_not_depend_on_luck() {
     });
     let bad: Vec<String> = results.into_iter().filter_map(Result::err).collect();
     assert!(bad.is_empty(), "{} of 56 runs failed\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn dropdowns_work_along_every_roof_edge() {
+    // Stand still beside each kerb in the city, looking anywhere, and press Down.
+    let (c, w) = city();
+    let tune = Tuning::default();
+    let rows = parallel((0..c.buildings.len()).collect(), |&i| {
+        let b = &c.buildings[i];
+        let (mut tried, mut bad) = (0, vec![]);
+        for side in 0..4 {
+            let out = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z][side];
+            let (lo, hi) = if side % 2 == 0 { (b.min.y, b.max.y) } else { (b.min.x, b.max.x) };
+            for k in 0..((hi - lo - 3.0) / 5.0) as usize {
+                let u = lo + 1.5 + k as f32 * 5.0;
+                let d = 0.86;
+                let p = match side {
+                    0 => Vec3::new(b.max.x - d, b.roof, u),
+                    1 => Vec3::new(u, b.roof, b.max.y - d),
+                    2 => Vec3::new(b.min.x + d, b.roof, u),
+                    _ => Vec3::new(u, b.roof, b.min.y + d),
+                };
+                // Skip what is occupied, and edges with something right below or
+                // in front of them.
+                let over = p + out * 1.35 + Vec3::Y * 0.5;
+                if w.overlaps(STAND, p + Vec3::Y * 0.05) || w.overlaps(STAND, over) || w.cast_capsule(STAND, over, Vec3::NEG_Y, 2.6).is_some() {
+                    continue;
+                }
+                let mut input = MoveInput { yaw: u * 1.7, ..Default::default() };
+                let mut p1 = PlayerSim::new(p + Vec3::Y * 0.04, input.yaw);
+                for _ in 0..20 {
+                    p1.step(&input, w, &c.features, &tune, SIM_DT);
+                }
+                if !p1.grounded || p1.pos.distance(p) > 0.3 {
+                    continue;
+                }
+                tried += 1;
+                input.crouch = true;
+                p1.step(&input, w, &c.features, &tune, SIM_DT);
+                if p1.state != MoveState::Dropdown {
+                    bad.push(format!("building {i} side {side} at {p:.2}: {:?}", p1.state));
+                }
+            }
+        }
+        (tried, bad)
+    });
+    let tried: usize = rows.iter().map(|r| r.0).sum();
+    let bad: Vec<String> = rows.into_iter().flat_map(|r| r.1).collect();
+    println!("{}/{tried} standing dropdowns", tried - bad.len());
+    // A billboard can stand so close to a roof that there is no room to fall.
+    assert!(tried > 10_000 && bad.len() * 2000 < tried, "{}", bad.join("\n"));
 }
 
 #[test]

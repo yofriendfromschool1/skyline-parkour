@@ -125,7 +125,8 @@ fn mag_boost_and_mag_jump_link_techniques() {
     l.input.wish = Vec2::Y;
     l.input.jump = true;
     l.until(1.0, |p| p.state == MoveState::WallClimb);
-    l.run(0.3);
+    l.run(0.05);
+    l.input.pitch = 0.9;
     l.kick(PI);
     assert!(l.did(Trick::Wcb));
     l.until(1.0, |p| p.pos.z > -7.6);
@@ -134,11 +135,10 @@ fn mag_boost_and_mag_jump_link_techniques() {
     assert!(l.did(Trick::MagBoost), "{:?}", l.tricks());
     assert!(l.p.vel.y > 12.5);
 
-    // Static long jump along a wall, then the rail.
-    let course = [runway(120.0), slab([1.4, 0.0, -120.0], [5.0, 40.0, 8.0])];
-    let mut l = Lab::new(&course, Vec3::new(0.4, 0.05, 4.0));
-    wearing(&mut l, LeftGear::MagRail);
-    l.input.wish = Vec2::Y;
+    // Back to the wall, static long jump along it, then the rail.
+    let mut l = air_by_wall(LeftGear::MagRail, Vec3::Y * 2.0);
+    l.input.yaw = PI * 0.5;
+    l.input.wish = Vec2::X;
     l.input.charge = true;
     l.tap_jump();
     assert!(l.did(Trick::Slj));
@@ -171,10 +171,10 @@ fn rail_holds_height_on_left_walls_only() {
         l.until(1.0, |p| p.state.is_wallrun());
         let y = l.p.pos.y;
         l.input.yaw = 0.0;
-        l.run(1.6);
+        l.run(1.3);
         l.p.pos.y - y
     };
-    assert!(drop(false, LeftGear::MagRail) > drop(false, LeftGear::None) + 2.0);
+    assert!(drop(false, LeftGear::MagRail) > drop(false, LeftGear::None) + 1.5);
     assert!((drop(true, LeftGear::MagRail) - drop(true, LeftGear::None)).abs() < 0.2);
 }
 
@@ -313,21 +313,22 @@ fn grapple_dash_early_and_high_jump_late() {
 }
 
 #[test]
-fn grapple_feeds_a_wallrun_dash_and_a_third_boost() {
+fn grapple_feeds_a_wallrun_dash_but_refunds_nothing() {
     let mut l = wallrun_lab(true);
     wearing(&mut l, LeftGear::Grappler);
     l.input.pitch = 0.0;
-    l.p.stamina = 0.3;
     // Tag the wall ahead, let go, run it, dash.
     l.input.yaw = -0.5;
     l.input.jump = false;
     l.tap_jump();
     l.run(0.08);
+    // The pull carries on upward, but no charge comes back with it.
+    (l.p.left_wallrun_used, l.p.wcb_charges) = (true, 0);
     l.input.left = true;
     l.run(0.14);
     l.input.left = false;
     assert!(l.did(Trick::Grapple), "{:?}", l.log);
-    assert!(l.p.stamina > 0.45, "the winch lends strength: {}", l.p.stamina);
+    assert!(l.p.left_wallrun_used && l.p.wcb_charges == 0);
     l.input.yaw = -0.1;
     l.input.jump = true;
     l.until(1.5, |p| p.state.is_wallrun());
@@ -480,12 +481,12 @@ fn downshift_slams_down_and_slides_on() {
     let (l, v, vy) = fall(BackGear::ShockBoots);
     println!("downshift at {vy:.0} m/s, slide {v:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::Downshift) && !l.did(Trick::Coil));
-    assert!(vy < -26.0);
+    assert!((vy + 23.0).abs() < 0.5);
     assert_eq!((l.p.state, l.p.health), (MoveState::Slide, 100.0));
     assert!(l.p.speed() > v + 4.0, "{v} -> {}", l.p.speed());
-    // Without the boots the same keys just coil.
-    let (l, ..) = fall(BackGear::None);
-    assert!(!l.did(Trick::Downshift) && l.did(Trick::Coil));
+    // The boots skip the roll and kick harder than bare feet do.
+    let (bare, ..) = fall(BackGear::None);
+    assert!(bare.did(Trick::Downshift) && bare.p.state == MoveState::Roll && bare.p.speed() < l.p.speed() - 2.0);
 }
 
 // --- gloves ------------------------------------------------------------------------------
