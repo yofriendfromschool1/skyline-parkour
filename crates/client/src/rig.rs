@@ -49,6 +49,9 @@ enum Joint {
 
 const JOINTS: usize = 12;
 
+/// The middle of the glider's bar, seen from the feet.
+const BAR: Vec3 = Vec3::new(0.0, 1.42, -0.74);
+
 /// Joint angles in radians plus where the hips are.
 #[derive(Clone, Copy, Debug)]
 struct Pose {
@@ -813,16 +816,16 @@ fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             set(ShinR, -0.65, 0.0, 0.0);
         }
         MoveState::Glide => {
-            // Prone under the wing.
+            // Prone under the wing, hands on its bar.
             let sway = (d.since * 1.9).sin() * 0.04;
             hips.y = 1.45;
             set(Hips, -1.05, 0.0, lean * 1.5);
             set(Chest, -0.12, 0.0, 0.0);
             set(Head, 0.95 + d.pitch * 0.4, 0.0, 0.0);
-            set(ArmL, 2.55, 0.0, -0.45);
-            set(ArmR, 2.55, 0.0, 0.45);
-            set(ForeL, 0.35, 0.0, 0.0);
-            set(ForeR, 0.35, 0.0, 0.0);
+            set(ArmL, 1.25, 0.0, -0.35);
+            set(ArmR, 1.25, 0.0, 0.35);
+            set(ForeL, 1.65, 0.0, 0.0);
+            set(ForeR, 1.65, 0.0, 0.0);
             set(ThighL, -0.08 + sway, 0.0, -0.05);
             set(ThighR, -0.08 - sway, 0.0, 0.05);
             set(ShinL, -0.22, 0.0, 0.0);
@@ -1263,7 +1266,19 @@ pub fn attire(
                 worn.sometimes.push((fit.cloth(root, &m.wing[0], &canvas, Transform::from_xyz(0.0, 2.34, -0.15).with_rotation(Quat::from_rotation_x(-0.20))), When::Flying));
                 worn.sometimes.push((fit.cloth(root, &m.wing[1], &steel, Transform::from_xyz(0.0, 2.34, -0.15).with_rotation(Quat::from_rotation_x(-0.20))), When::Flying));
                 // Its bar, and lines up to it.
-                let bar = fit.group(root, Transform::from_xyz(0.0, 0.0, -0.55), &[(&m.cube, &steel, [0.0, 1.62, 0.0], [0.80, 0.022, 0.022]), (&m.cube, &dark, [-0.38, 1.95, 0.20], [0.010, 0.72, 0.010]), (&m.cube, &dark, [0.38, 1.95, 0.20], [0.010, 0.72, 0.010])]);
+                let bar = fit.group(
+                    root,
+                    Transform::from_translation(BAR),
+                    &[
+                        (&m.cube, &steel, [0.0, 0.0, 0.0], [0.80, 0.020, 0.020]),
+                        (&m.cube, &trim, [-0.30, 0.0, 0.0], [0.13, 0.028, 0.028]),
+                        (&m.cube, &trim, [0.30, 0.0, 0.0], [0.13, 0.028, 0.028]),
+                        (&m.cube, &dark, [-0.39, 0.425, 0.0], [0.010, 0.85, 0.010]),
+                        (&m.cube, &dark, [0.39, 0.425, 0.0], [0.010, 0.85, 0.010]),
+                        // What the runner hangs from.
+                        (&m.cube, &dark, [0.0, 0.52, 0.59], [0.022, 0.70, 0.010]),
+                    ],
+                );
                 worn.sometimes.push((bar, When::Flying));
             }
             BackGear::Overdrive => {
@@ -1435,6 +1450,35 @@ pub fn sometimes(q: Query<(&Drive, &Worn)>, mut vis: Query<(&mut Visibility, &mu
                     t.scale = models::unfold(d.0.since);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a palm is in this pose, seen from the feet.
+    fn palm(p: &Pose, left: bool) -> Vec3 {
+        let turn = |j: Joint| {
+            let r = p.rot[j as usize];
+            Quat::from_euler(EulerRot::YXZ, r.y, r.x, r.z)
+        };
+        let (arm, fore, side) = if left { (Joint::ArmL, Joint::ForeL, -1.0) } else { (Joint::ArmR, Joint::ForeR, 1.0) };
+        let (mut at, mut q) = (p.hips, turn(Joint::Hips));
+        for (step, j) in [(Vec3::Y * 0.05, Joint::Spine), (Vec3::Y * 0.17, Joint::Chest), (Vec3::new(side * 0.212, 0.222, 0.0), arm), (Vec3::Y * -0.28, fore)] {
+            at += q * step;
+            q *= turn(j);
+        }
+        at + q * (Vec3::Y * -0.325)
+    }
+
+    #[test]
+    fn the_glider_is_held_by_its_bar() {
+        let p = target(&RigInput { state: MoveState::Glide, ..Drive::default().0 }, 0.0, 0.0);
+        for left in [true, false] {
+            let off = palm(&p, left) - BAR;
+            assert!(off.yz().length() < 0.03 && (0.2..0.37).contains(&off.x.abs()), "{off}");
         }
     }
 }

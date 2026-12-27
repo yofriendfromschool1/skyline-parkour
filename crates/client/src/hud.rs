@@ -37,9 +37,15 @@ pub fn text(size: f32, weight: u16, color: Color) -> impl Bundle {
     (
         TextFont { font: font(), font_size: FontSize::Px(size), weight: FontWeight(weight), ..default() },
         TextColor(color),
-        TextShadow { offset: Vec2::splat((size * 0.05).max(1.0)), color: Color::srgba(0.0, 0.02, 0.05, 0.75) },
+        TextShadow { offset: Vec2::splat((size * 0.05).max(1.0)), color: SHADE },
     )
 }
+
+/// Behind every letter.
+const SHADE: Color = Color::srgba(0.0, 0.02, 0.05, 0.75);
+
+/// Numbers change their width all the time: a line that only just fits must not break.
+const ONE_LINE: TextLayout = TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
 
 pub const ORANGE: Color = Color::srgb(1.0, 0.45, 0.12);
 pub const CYAN: Color = Color::srgb(0.25, 0.90, 1.0);
@@ -349,16 +355,16 @@ pub fn setup(mut commands: Commands) {
                 });
             // Trial clock.
             p.spawn(Node { width: percent(100), top: px(34), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
-                p.spawn((Item::Clock, Text::default(), text(54.0, 700, PALE)));
-                p.spawn((Item::Delta, Text::default(), text(27.0, 600, CYAN)));
-                p.spawn((Item::Goal, Text::default(), text(19.0, 500, DIM)));
+                p.spawn((Item::Clock, Text::default(), ONE_LINE, text(54.0, 700, PALE)));
+                p.spawn((Item::Delta, Text::default(), ONE_LINE, text(27.0, 600, CYAN)));
+                p.spawn((Item::Goal, Text::default(), ONE_LINE, text(19.0, 500, DIM)));
             });
             // Move feed.
             p.spawn(Node { width: percent(100), bottom: px(148), justify_content: JustifyContent::Center, align_items: AlignItems::Center, column_gap: px(6), ..abs() }).with_children(|p| {
                 for i in (0..FEED).rev() {
-                    p.spawn((Item::Feed(i), Text::default(), text(27.0, 700, PALE), plate()));
+                    p.spawn((Item::Feed(i), Text::default(), ONE_LINE, text(27.0, 700, PALE), plate()));
                     if i > 0 {
-                        p.spawn((Item::Arrow(i), Text::default(), text(27.0, 700, DIM)));
+                        p.spawn((Item::Arrow(i), Text::default(), ONE_LINE, text(27.0, 700, DIM)));
                     }
                 }
             });
@@ -367,12 +373,12 @@ pub fn setup(mut commands: Commands) {
                 for (w, h) in [(px(150), px(1)), (px(1), px(150))] {
                     p.spawn((Node { width: w, height: h, ..abs() }, BackgroundColor(CYAN.with_alpha(0.55))));
                 }
-                p.spawn((Item::ScopeText, Text::default(), text(24.0, 700, CYAN), Node { margin: UiRect::top(px(560)), padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..abs() }, BackgroundColor(TRACK)));
+                p.spawn((Item::ScopeText, Text::default(), ONE_LINE, text(24.0, 700, CYAN), Node { margin: UiRect::top(px(560)), padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..abs() }, BackgroundColor(TRACK)));
             });
             // What is within reach right now.
             p.spawn(Node { width: percent(100), top: percent(53.5), justify_content: JustifyContent::Center, ..abs() }).with_child((
                 Item::Prompt,
-                Text::default(),
+                Text::default(), ONE_LINE,
                 text(22.0, 700, CYAN),
                 Node { padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..default() },
                 BackgroundColor(Color::NONE),
@@ -380,8 +386,8 @@ pub fn setup(mut commands: Commands) {
             // Timing of the last climb boost, where the eyes already are.
             p.spawn(Node { width: percent(100), top: percent(57), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(2), ..abs() }).with_children(|p| {
                 let chip = |x: f32| Node { padding: UiRect::axes(px(x), px(3)), border_radius: BorderRadius::all(px(5)), ..default() };
-                p.spawn((Item::Boost, Text::default(), text(36.0, 700, PALE), chip(14.0), BackgroundColor(Color::NONE)));
-                p.spawn((Item::Notice, Text::default(), text(20.0, 600, DIM), chip(12.0), BackgroundColor(Color::NONE)));
+                p.spawn((Item::Boost, Text::default(), ONE_LINE, text(36.0, 700, PALE), chip(14.0), BackgroundColor(Color::NONE)));
+                p.spawn((Item::Notice, Text::default(), ONE_LINE, text(20.0, 600, DIM), chip(12.0), BackgroundColor(Color::NONE)));
             });
             p.spawn((
                 Item::Telemetry,
@@ -409,7 +415,7 @@ pub fn setup(mut commands: Commands) {
                                 }
                             });
                         } else {
-                            p.spawn((Item::Tele(row), Text::default(), text(17.0, 700, PALE)));
+                            p.spawn((Item::Tele(row), Text::default(), ONE_LINE, text(17.0, 700, PALE)));
                         }
                     });
                 }
@@ -417,7 +423,7 @@ pub fn setup(mut commands: Commands) {
             p.spawn(Node { width: percent(100), bottom: percent(30), justify_content: JustifyContent::Center, ..abs() })
                 .with_child((
                     Item::Hint,
-                    Text::default(),
+                    Text::default(), ONE_LINE,
                     text(23.0, 600, PALE),
                     Node { padding: UiRect::axes(px(20), px(10)), border_radius: BorderRadius::all(px(6)), ..default() },
                     BackgroundColor(Color::NONE),
@@ -431,7 +437,7 @@ pub fn setup(mut commands: Commands) {
                 });
             // Charge: green while it can be used, amber while it comes back.
             p.spawn(Node { width: percent(100), bottom: px(56), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4), ..abs() }).with_children(|p| {
-                p.spawn((Item::ChargeText, Text::default(), text(16.0, 700, DIM), plate())).insert(BackgroundColor(TRACK.with_alpha(PLATE)));
+                p.spawn((Item::ChargeText, Text::default(), ONE_LINE, text(16.0, 700, DIM), plate())).insert(BackgroundColor(TRACK.with_alpha(PLATE)));
                 p.spawn((
                     Item::ChargeFrame,
                     Node { width: px(300), height: px(14), padding: UiRect::all(px(2)), border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
@@ -444,16 +450,16 @@ pub fn setup(mut commands: Commands) {
             p.spawn(Node { right: px(54), bottom: px(44), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
                 p.spawn((
                     Item::Vault,
-                    Text::default(),
+                    Text::default(), ONE_LINE,
                     text(20.0, 700, CYAN),
                     Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), ..default() },
                     BackgroundColor(TRACK),
                 ));
                 p.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(8), ..default() }).with_children(|p| {
-                    p.spawn((Item::Speed, Text::default(), text(84.0, 700, PALE)));
+                    p.spawn((Item::Speed, Text::default(), ONE_LINE, text(84.0, 700, PALE)));
                     p.spawn((Text::new("m/s"), text(25.0, 500, DIM)));
                 });
-                p.spawn((Item::Tier, Text::default(), text(25.0, 700, ORANGE)));
+                p.spawn((Item::Tier, Text::default(), ONE_LINE, text(25.0, 700, ORANGE)));
                 p.spawn((Node { width: px(270), height: px(9), margin: UiRect::top(px(6)), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
                     .with_child((Item::FlowBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
             });
@@ -467,7 +473,7 @@ pub fn setup(mut commands: Commands) {
                             BackgroundColor(TRACK),
                         ))
                         .with_children(|p| {
-                            p.spawn((Item::SlotName(i), Text::default(), text(18.0, 600, PALE)));
+                            p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(18.0, 600, PALE)));
                             p.spawn((Node { width: percent(100), height: px(3), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12))))
                                 .with_child((Item::SlotBar(i), Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(CYAN)));
                         });
@@ -475,7 +481,7 @@ pub fn setup(mut commands: Commands) {
                 });
                 p.spawn((
                     Item::GearKey,
-                    Text::default(),
+                    Text::default(), ONE_LINE,
                     text(18.0, 700, PALE),
                     Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
                     BackgroundColor(TRACK),
@@ -485,13 +491,13 @@ pub fn setup(mut commands: Commands) {
                     BackgroundColor(TRACK),
                 ))
                 .with_children(|p| {
-                    p.spawn((Item::Level, Text::default(), text(18.0, 700, PALE)));
+                    p.spawn((Item::Level, Text::default(), ONE_LINE, text(18.0, 700, PALE)));
                     p.spawn((Node { width: px(170), height: px(5), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
                         .with_child((Item::LevelBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
                 });
                 p.spawn((
                     Item::Stash,
-                    Text::default(),
+                    Text::default(), ONE_LINE,
                     text(18.0, 700, PALE),
                     Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
                     BackgroundColor(Color::NONE),
@@ -501,7 +507,7 @@ pub fn setup(mut commands: Commands) {
             // Chat.
             p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
                 for i in (0..CHAT_ROWS).rev() {
-                    p.spawn((Item::Chat(i), Text::default(), text(20.0, 500, PALE), plate()));
+                    p.spawn((Item::Chat(i), Text::default(), ONE_LINE, text(20.0, 500, PALE), plate()));
                 }
                 p.spawn((
                     Item::ChatInput,
@@ -520,6 +526,16 @@ pub fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
         let s = (w.height() / 1080.0).clamp(0.45, 3.0);
         if (ui.0 - s).abs() > 0.005 {
             ui.0 = s;
+        }
+    }
+}
+
+/// Shadows fade along with their letters.
+pub fn shades(mut q: Query<(&TextColor, &mut TextShadow), Changed<TextColor>>) {
+    for (c, mut s) in &mut q {
+        let want = SHADE.with_alpha(SHADE.alpha() * c.0.alpha().clamp(0.0, 1.0));
+        if s.color != want {
+            s.color = want;
         }
     }
 }
@@ -1174,5 +1190,27 @@ mod tests {
         // Nothing in the way: stays put.
         let free = Rect::new(900.0, 0.0, 950.0, 20.0);
         assert_eq!(make_room(&placed, free), free);
+    }
+
+    /// Numbers change their width every frame; the line must never break for it.
+    #[test]
+    fn short_lines_stay_on_one_line() {
+        use bevy::text::TextLayoutInfo;
+        for size in [UVec2::new(1600, 900), UVec2::new(1920, 1080), UVec2::new(2560, 1440)] {
+            let mut g = crate::harness::Game::sized(size);
+            g.frames(3);
+            for i in 0..60 {
+                let ms = 31.0 + i as f32 * 3.7;
+                g.app.world_mut().resource_mut::<Feed>().boost = Some((Boost { ms, height: ms * 0.1, grade: BoostGrade::Crisp }, 0.0));
+                g.frames(1);
+                let all: Vec<(String, f32, f32)> = g.app.world_mut().query::<(&Text, &TextLayoutInfo, &ComputedNode, &Item)>().iter(g.app.world()).filter(|t| !t.0.0.is_empty()).map(|(t, l, n, _)| (t.0.clone(), l.size.y, n.content_box().height())).collect();
+                assert!(all.iter().any(|t| t.0.starts_with("WCB ")));
+                let shades = g.app.world_mut().query::<(&TextColor, &TextShadow)>().iter(g.app.world()).all(|(c, s)| s.color.alpha() <= c.0.alpha() * SHADE.alpha() + 1e-3);
+                assert!(shades, "a shadow outlives its letters");
+                for (t, drawn, room) in all {
+                    assert!(drawn <= room * 1.3 + 1.0, "\"{t}\" takes {drawn} of {room} at {size}");
+                }
+            }
+        }
     }
 }
