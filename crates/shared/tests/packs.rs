@@ -118,6 +118,15 @@ fn cables_need_room() {
     string_up(&mut l, 0.0);
     assert!(l.p.lines.is_empty() && l.log.contains(&MoveEvent::Denied(Denied::LineBlocked)), "{:?}", l.log);
     assert!(l.p.line_start.is_some(), "the first pole still stands");
+    // It can be moved, and pressed on once more it is gone.
+    let first = l.p.line_start;
+    l.input.pitch = -0.8;
+    l.run(0.3);
+    tap_back(&mut l);
+    assert!(l.p.line_start.is_some() && l.p.line_start != first);
+    l.run(0.3);
+    tap_back(&mut l);
+    assert_eq!(l.p.line_start, None);
 }
 
 // --- phase sword -----------------------------------------------------------------
@@ -277,6 +286,20 @@ fn the_uncapper_takes_the_limit_off() {
     assert!((speed(BackGear::None, false) - 75.0).abs() < 0.1, "250 studs a second for everyone");
     assert!((speed(BackGear::Uncapper, false) - 75.0).abs() < 0.1);
     assert!(speed(BackGear::Uncapper, true) > 89.9);
+    // The suit has no limit of its own then either.
+    let dive = |off: bool| {
+        let mut l = midair(&[], Vec3::Y * 900.0, Vec3::new(0.0, -50.0, -10.0));
+        wearing(&mut l, BackGear::Uncapper);
+        if off {
+            tap_back(&mut l);
+        }
+        l.input.pitch = -1.4;
+        l.run(4.5);
+        -l.p.vel.y
+    };
+    let (capped, free) = (dive(false), dive(true));
+    println!("falling head first for four and a half seconds: {capped:.0} m/s capped, {free:.0} uncapped");
+    assert!(capped < 75.1 && free > 120.0);
     // What a long jump adds no longer shrinks with speed.
     let jump = |off: bool| {
         let mut l = Lab::full_speed(&[runway(30.0)]);

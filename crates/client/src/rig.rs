@@ -796,6 +796,79 @@ pub fn shimmer(q: Query<&Shimmer>, mut mats: ResMut<Assets<StandardMaterial>>, t
     }
 }
 
+/// Ribbon behind the right hand, for gloves that leave one.
+#[derive(Component)]
+pub struct Trail {
+    ribbon: Entity,
+    points: std::collections::VecDeque<Vec3>,
+    age: f32,
+}
+
+/// The strip itself, and whose hand it follows.
+#[derive(Component)]
+pub struct RibbonOf(Entity);
+
+/// Lay the ribbon along where the hand has been.
+#[allow(clippy::type_complexity)]
+pub fn trails(
+    mut commands: Commands,
+    assets: Res<crate::session::RemoteAssets>,
+    mut q: Query<(Entity, &Rig, &Dress, &InheritedVisibility, Option<&mut Trail>)>,
+    joints: Query<&GlobalTransform>,
+    mut strips: Query<(Entity, &RibbonOf, &Mesh3d, &mut Visibility), Without<Rig>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    cam: Query<&Transform, With<crate::player::MainCamera>>,
+    (settings, player): (Res<crate::settings::Settings>, Res<crate::player::Player>),
+    own: Query<(), With<crate::viewmodel::OwnBody>>,
+    time: Res<Time>,
+) {
+    let Ok(cam) = cam.single() else { return };
+    // Whoever left takes theirs along.
+    for (e, of, ..) in &strips {
+        if !q.contains(of.0) {
+            commands.entity(e).despawn();
+        }
+    }
+    for (root, rig, dress, seen, trail) in &mut q {
+        let l = &dress.loadout;
+        let Some(mut t) = trail else {
+            if l.glove.trails() {
+                let ribbon = commands
+                    .spawn((RibbonOf(root), Mesh3d(meshes.add(crate::session::empty_ribbon())), MeshMaterial3d(assets.ribbon_material()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, bevy::camera::visibility::NoCpuCulling))
+                    .id();
+                commands.entity(root).insert(Trail { ribbon, points: default(), age: 0.0 });
+            }
+            continue;
+        };
+        if !l.glove.trails() {
+            commands.entity(t.ribbon).despawn();
+            commands.entity(root).remove::<Trail>();
+            continue;
+        }
+        t.age += time.delta_secs();
+        let Ok(hand) = joints.get(rig.joints[Joint::ForeR as usize]) else { continue };
+        let at = hand.transform_point(Vec3::new(0.0, -0.29, 0.0));
+        // Not in front of one's own eyes, and not across a teleport.
+        let shown = seen.get() && (player.seen_from_outside(&settings) || !own.contains(root));
+        if !shown || t.points.front().is_some_and(|p| p.distance(at) > 6.0) {
+            t.points.clear();
+        }
+        if shown && t.age > 1.0 / 90.0 {
+            t.age = 0.0;
+            t.points.push_front(at);
+            t.points.truncate(34);
+        }
+        let Ok((_, _, mesh, mut vis)) = strips.get_mut(t.ribbon) else { continue };
+        let long = t.points.len() > 3 && t.points.front().zip(t.points.back()).is_some_and(|(a, b)| a.distance(*b) > 0.35);
+        vis.set_if_neq(if long { Visibility::Inherited } else { Visibility::Hidden });
+        if long && let Some(mut m) = meshes.get_mut(&mesh.0) {
+            let look = models::finish(l);
+            let c = if l.cycle > 0 { Color::hsl((time.elapsed_secs() * [0.0, 24.0, 70.0, 180.0][l.cycle as usize % 4]).rem_euclid(360.0), 0.95, 0.55).to_linear() } else { LinearRgba::rgb(look.glow[0], look.glow[1], look.glow[2]) };
+            crate::session::fill_ribbon(&mut m, t.points.make_contiguous(), cam.translation, c, 0.035);
+        }
+    }
+}
+
 /// What a rig is wearing; changing it rebuilds the attached gear.
 #[derive(Component, Default)]
 pub struct Dress {

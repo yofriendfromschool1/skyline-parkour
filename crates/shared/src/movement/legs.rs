@@ -28,7 +28,7 @@ impl PlayerSim {
         (self.hip_cd, self.hip_cd_from) = (secs, secs);
     }
 
-    pub(super) fn step_hip(&mut self, input: &MoveInput, tune: &Tuning, dt: f32) {
+    pub(super) fn step_hip(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         self.hip_cd = (self.hip_cd - dt).max(0.0);
         let press = input.hip && !self.hip_was;
         self.hip_was = input.hip;
@@ -40,7 +40,7 @@ impl PlayerSim {
                 self.can = None;
             }
         }
-        self.can_hop(tune);
+        self.can_hop(world, tune);
         match self.loadout.hip {
             HipGear::None => self.hip_hold = None,
             HipGear::Can => {
@@ -62,7 +62,7 @@ impl PlayerSim {
                     self.hip_hold = Some(t + dt);
                 }
             }
-            HipGear::CyberLeg if press => self.kick_up(tune),
+            HipGear::CyberLeg if press => self.kick_up(world, tune),
             HipGear::CyberLeg => {}
         }
     }
@@ -91,7 +91,7 @@ impl PlayerSim {
     }
 
     /// Up with the can under the feet: one more jump out of nothing.
-    fn can_hop(&mut self, tune: &Tuning) {
+    fn can_hop(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         let Some(can) = self.can else { return };
         if self.grounded || self.ago(T::JumpPress) > 0.1 || self.path.is_some() || !(self.state.is_air() || self.flying()) {
             return;
@@ -101,7 +101,7 @@ impl PlayerSim {
             return;
         }
         self.can = None;
-        self.uncoil_now();
+        self.legs_down(world);
         let level = flat(self.vel);
         self.vel = level + level.normalize_or_zero() * 1.5 + Vec3::Y * tune.can_hop;
         self.fall_peak = 0.0;
@@ -114,7 +114,7 @@ impl PlayerSim {
     // --- cyber leg -----------------------------------------------------------------
 
     /// Straight up, with whatever speed there was turned to the keys.
-    fn kick_up(&mut self, tune: &Tuning) {
+    fn kick_up(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         if self.path.is_some() || self.state == MoveState::Dead {
             return;
         }
@@ -128,7 +128,7 @@ impl PlayerSim {
         } else {
             self.upshift_ready = false;
         }
-        self.uncoil_now();
+        self.legs_down(world);
         self.let_loose();
         self.deck = None;
         let speed = self.speed();

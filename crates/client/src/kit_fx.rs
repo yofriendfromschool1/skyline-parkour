@@ -73,6 +73,10 @@ pub struct Pad;
 #[derive(Component)]
 pub struct Hologram;
 
+/// Where the next punch of air goes.
+#[derive(Component)]
+pub struct PulseAim;
+
 #[derive(Resource)]
 pub struct KitAssets {
     ring: Handle<Mesh>,
@@ -107,6 +111,16 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
                 p.spawn((Mesh3d(ring.clone()), MeshMaterial3d(holo.clone()), Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::new(s, 0.6, s)), NotShadowCaster, NotShadowReceiver));
             }
         });
+    let faint = mats.add(StandardMaterial { base_color: Color::linear_rgba(AIR[0], AIR[1], AIR[2], 0.20), unlit: true, alpha_mode: AlphaMode::Add, fog_enabled: false, cull_mode: None, ..default() });
+    commands.spawn((PulseAim, Transform::default(), Visibility::Hidden)).with_children(|p| {
+        // Three chevrons pointing the way.
+        for k in 0..3 {
+            for side in [-1.0f32, 1.0] {
+                let t = Transform::from_xyz(side * 0.085, k as f32 * 0.42, 0.0).with_rotation(Quat::from_rotation_z(side * 0.85)).with_scale(Vec3::new(0.018, 0.25 - k as f32 * 0.05, 0.018));
+                p.spawn((Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))), MeshMaterial3d(faint.clone()), t, NotShadowCaster, NotShadowReceiver));
+            }
+        }
+    });
     commands.insert_resource(KitAssets {
         cone: meshes.add(ConicalFrustum { radius_top: 0.5, radius_bottom: 0.12, height: 1.0 }.mesh().resolution(28)),
         disc: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(32)),
@@ -355,4 +369,20 @@ pub fn hologram(player: Res<Player>, mut q: Query<(&mut Transform, &mut Visibili
     // The same size to the eye near and far, within reason.
     let far = cam.single().map_or(10.0, |c| c.translation.xz().distance(at.xz()));
     t.scale = Vec3::splat(1.0 + 0.04 * (1.0 + (time.elapsed_secs() * 9.0).sin()) * (far / 10.0).min(1.5));
+}
+
+/// Chevrons ahead of the fist, along the way a punch would throw the runner.
+pub fn pulse_aim(player: Res<Player>, mut q: Query<(&mut Transform, &mut Visibility), With<PulseAim>>, cam: Query<&Transform, (With<MainCamera>, Without<PulseAim>)>, time: Res<Time>) {
+    let (Ok((mut t, mut v)), Ok(cam)) = (q.single_mut(), cam.single()) else { return };
+    let Some(dir) = player.sim.pulse_aim() else {
+        v.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    v.set_if_neq(Visibility::Inherited);
+    // A little under the line of sight, sliding along it.
+    let slide = (time.elapsed_secs() * 1.4).fract() * 0.42;
+    t.translation = player.sim.anchor() + Vec3::Y * 0.95 + dir * (1.5 + slide);
+    // Flat side toward the camera.
+    let side = dir.cross(cam.translation - t.translation).normalize_or(Vec3::X);
+    t.rotation = Quat::from_mat3(&Mat3::from_cols(side, dir, side.cross(dir)));
 }

@@ -44,6 +44,11 @@ impl PlayerSim {
         }
         let under = || world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 4.0).filter(|h| h.normal.y > 0.9).map(|h| h.point);
         match self.pole_spot(world, tune.line_throw).or_else(under) {
+            // On the pole that is already waiting: take that one back.
+            Some(at) if self.line_start.is_some_and(|s| s.distance(at) < 1.3) => {
+                self.line_start = None;
+                self.events.push(MoveEvent::LineBack(at));
+            }
             Some(at) => {
                 self.line_start = Some(at);
                 self.events.push(MoveEvent::LinePole(at));

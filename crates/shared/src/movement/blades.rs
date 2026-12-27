@@ -22,8 +22,19 @@ impl PlayerSim {
     /// Last thing in a tick: what cannot go on together is ended, and nobody is
     /// faster than the rules allow.
     pub(super) fn settle_gear(&mut self, tune: &Tuning) {
+        // A pad, a spring or a blow can end these without asking them.
         if !matches!(self.state, MoveState::Tether | MoveState::AxeHang) {
             self.rope = None;
+        }
+        if self.state != MoveState::Swing && self.hook.take().is_some() {
+            self.wait_left(0.7);
+            self.events.push(MoveEvent::HookReleased);
+        }
+        if self.state != MoveState::Zipline {
+            self.zip = None;
+        }
+        if !matches!(self.state, MoveState::MagHang | MoveState::WallSlide) {
+            self.grip = None;
         }
         if self.deck.is_some() && !(self.state == MoveState::Skate || (!self.grounded && self.state.is_air())) {
             self.deck = None;
@@ -109,7 +120,7 @@ impl PlayerSim {
         let pace = self.speed().max(tune.phase_pace);
         let exit = way * self.speed().max(6.0) + Vec3::Y * self.vel.y.max(-2.0);
         self.let_loose();
-        self.uncoil_now();
+        self.legs_down(world);
         self.events.push(MoveEvent::Through { from: self.pos, to });
         self.path = Some(Path { points: [to; 3], next: 0, speed: [pace; 3], exit, kind: PathKind::Phase });
         self.cap = STAND;

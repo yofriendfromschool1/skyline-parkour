@@ -6,8 +6,7 @@ use super::r#gen::Gen;
 use super::{Building, District};
 use crate::rng::Rng;
 use crate::world::{Door, Pad, Role, Solid, Surface};
-use glam::{Quat, Vec2, Vec3};
-use std::f32::consts::TAU;
+use glam::{Vec2, Vec3};
 
 /// Radius of the orb at an anchor spot, for whoever draws it.
 pub const ORB: f32 = 0.42;
@@ -138,15 +137,6 @@ impl Gen {
                             self.solids.push(Solid::cylinder(at(edge + inward, s, (roof + y + 1.0) * 0.5), 0.05, (y + 1.0 - roof) * 0.5, Surface::Metal, Role::Decor));
                         }
                         self.cable(end, spot + Vec3::Y * ORB, 0.022, Surface::Metal);
-                    }
-                    // A hoop round the orb, facing along the street.
-                    for k in 0..12 {
-                        let a = k as f32 / 12.0 * TAU;
-                        let (sin, cos) = a.sin_cos();
-                        let out = if axis == 0 { Vec3::new(cos, sin, 0.0) } else { Vec3::new(0.0, sin, cos) };
-                        let along = if axis == 0 { Vec3::new(-sin, cos, 0.0) } else { Vec3::new(0.0, cos, -sin) };
-                        let rot = Quat::from_rotation_arc(Vec3::Y, along);
-                        self.solids.push(Solid::cylinder(spot + out * 0.78, 0.028, 0.215, Surface::Metal, Role::Decor).rotated(rot));
                     }
                 }
             }

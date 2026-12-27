@@ -114,8 +114,7 @@ impl PlayerSim {
             self.jet_used = false;
         }
         self.step_kit(input, world, tune, dt);
-        self.stow_kit();
-        self.step_hip(input, tune, dt);
+        self.step_hip(input, world, tune, dt);
         // What is close at hand comes first: a rope to let go of, a pole to set, an
         // anchor spot, a cable. Only then the tool on the arm.
         if left_press && !self.interact(world, features, tune) {
@@ -126,7 +125,7 @@ impl PlayerSim {
                 LeftGear::Redirector => self.pierce(tune),
                 LeftGear::MagRail => self.use_mag(input, world, tune),
                 LeftGear::Grappler => self.fire_hook(world, features, tune),
-                LeftGear::Pulse => self.pulse(tune),
+                LeftGear::Pulse => self.pulse(world, tune),
                 // On a wallrun it switches how the hold works; elsewhere it holds.
                 LeftGear::Clamp if self.state.is_wallrun() => {
                     self.powergrip = !self.powergrip;
@@ -146,7 +145,7 @@ impl PlayerSim {
             BackGear::Glider if back_press => self.toggle_glider(tune),
             BackGear::Overdrive => self.step_stim(back_press, tune, dt),
             BackGear::Wingsuit if back_press => self.toggle_wingsuit(world, tune),
-            BackGear::Resetter if back_press => self.reset_charges(),
+            BackGear::Resetter if back_press => self.reset_charges(tune),
             BackGear::Springs if back_press => self.drop_spring(world),
             BackGear::ZipPack if back_press => self.set_pole(world, tune),
             BackGear::Sword => self.step_sword(input, back_press, world, tune, dt),

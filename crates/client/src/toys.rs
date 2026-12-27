@@ -78,10 +78,10 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     let (tip, good) = (lit(LinearRgba::rgb(1.0, 0.55, 0.10), 5.0), lit(LinearRgba::rgb(0.10, 1.0, 0.35), 6.0));
     let mut plain = |c: Color, rough: f32, metal: f32| mats.add(StandardMaterial { base_color: c, perceptual_roughness: rough, metallic: metal, ..default() });
     let assets = ToyAssets {
-        ball: meshes.add(Sphere::new(1.0).mesh().uv(32, 20)),
+        ball: meshes.add(Sphere::new(1.0).mesh().uv(24, 14)),
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         rod: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(14)),
-        ring: meshes.add(Torus { minor_radius: 0.045, major_radius: 1.0 }.mesh().minor_resolution(8).major_resolution(40)),
+        ring: meshes.add(Torus { minor_radius: 0.045, major_radius: 1.0 }.mesh().minor_resolution(6).major_resolution(32)),
         chrome: plain(Color::srgb(0.86, 0.90, 0.95), 0.06, 1.0),
         idle,
         reach,
@@ -129,9 +129,12 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, ol
     opened.0.clear();
     let f = &city.city.features;
     for (i, at) in f.anchors.iter().enumerate() {
-        commands.spawn((Fixture, Transform::from_translation(*at), Visibility::default())).with_children(|p| {
+        let near = Near { at: *at, range: 330.0 };
+        commands.spawn((Fixture, near, Transform::from_translation(*at), Visibility::default())).with_children(|p| {
             // A mirror ball with a band of light round its middle.
-            p.spawn((Mesh3d(a.ball.clone()), MeshMaterial3d(a.chrome.clone()), Transform::from_scale(Vec3::splat(ORB))));
+            p.spawn((Mesh3d(a.ball.clone()), MeshMaterial3d(a.chrome.clone()), Transform::from_scale(Vec3::splat(ORB)), NotShadowCaster));
+            // The hoop it hangs in.
+            p.spawn((Mesh3d(a.ring.clone()), MeshMaterial3d(a.metal.clone()), Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, FRAC_PI_2 * (i % 2) as f32, FRAC_PI_2, 0.0)).with_scale(Vec3::splat(0.78)), NotShadowCaster));
             for turn in [Quat::IDENTITY, Quat::from_rotation_x(FRAC_PI_2)] {
                 p.spawn((Orb(i), Mesh3d(a.ring.clone()), MeshMaterial3d(a.idle.clone()), Transform::from_rotation(turn).with_scale(Vec3::splat(ORB * 1.03)), NotShadowCaster, NotShadowReceiver));
             }
@@ -142,7 +145,8 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, ol
         let shut = Quat::from_rotation_y(f32::atan2(side.x, side.z) - FRAC_PI_2);
         let hinge = d.pos - side * d.half_width;
         let (w, h) = (d.half_width * 2.0 - 0.04, d.height - 0.05);
-        commands.spawn((Fixture, Leaf { index, hinge, shut, way: d.normal }, Transform::from_translation(hinge).with_rotation(shut), Visibility::default())).with_children(|p| {
+        let near = Near { at: d.pos, range: 170.0 };
+        commands.spawn((Fixture, near, Leaf { index, hinge, shut, way: d.normal }, Transform::from_translation(hinge).with_rotation(shut), Visibility::default())).with_children(|p| {
             // In the hinge's own space the door runs along +X.
             let mut put = |m: &Handle<Mesh>, c: &Handle<StandardMaterial>, at: [f32; 3], s: [f32; 3]| {
                 p.spawn((Mesh3d(m.clone()), MeshMaterial3d(c.clone()), Transform::from_translation(at.into()).with_scale(s.into())));
@@ -154,6 +158,21 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, ol
                 put(&a.cube, &a.metal, [w * 0.5, h * 0.44, z * 2.2], [w * 0.80, 0.045, 0.045]);
             }
         });
+    }
+}
+
+/// Something small, not worth drawing from further away than this.
+#[derive(Component)]
+pub struct Near {
+    at: Vec3,
+    range: f32,
+}
+
+pub fn near(cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Query<(&Near, &mut Visibility)>) {
+    let Ok(cam) = cam.single() else { return };
+    for (n, mut v) in &mut q {
+        let on = cam.translation.distance_squared(n.at) < n.range * n.range;
+        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -213,7 +232,9 @@ pub fn doors(player: Res<Player>, mut session: ResMut<Session>, city: Res<CityRe
             let spin = Quat::from_axis_angle(axis.normalize_or(Vec3::X), fall * (FRAC_PI_2 - 0.03)) * Quat::from_rotation_y((1.0 - fall) * age * 1.2 * way);
             t.translation = leaf.hinge + leaf.way * way * (8.5 * (1.0 - (-age * 4.5).exp())) + Vec3::Y * ((age * 3.0).min(1.0) * PI).sin().max(0.0) * 0.35 + Vec3::Y * 0.05;
             t.rotation = spin * leaf.shut;
-            v.set_if_neq(if age < 6.0 { Visibility::Inherited } else { Visibility::Hidden });
+            if age > 6.0 {
+                v.set_if_neq(Visibility::Hidden);
+            }
         } else {
             // A push, and the closer brings it back at the end.
             let open = (1.0 - (-age * 7.0).exp()) * ((SHUT_AFTER - age) / 1.2).clamp(0.0, 1.0);

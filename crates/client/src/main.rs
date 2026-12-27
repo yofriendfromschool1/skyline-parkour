@@ -116,9 +116,9 @@ fn main() {
                     .in_set(Phase::Camera),
                 (
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
-                    (toys::furnish, (toys::orbs, toys::doors, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
-                    (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram).run_if(in_state(Screen::Playing)),
-                    (rig::attire, rig::animate, rig::sometimes, rig::shimmer).chain(),
+                    (toys::furnish, toys::near, (toys::orbs, toys::doors, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
+                    (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
+                    (rig::attire, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
                     (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     audio::react,

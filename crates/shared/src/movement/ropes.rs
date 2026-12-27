@@ -43,10 +43,11 @@ impl PlayerSim {
             return true;
         }
         if let Some(a) = self.anchor_in_reach(world, features, tune) {
-            self.tie_on(a, tune);
+            self.tie_on(a, world, tune);
             return true;
         }
-        !self.grounded && self.state != MoveState::Zipline && self.hook.is_none() && self.try_zip(world, features, tune, ZIP_GRAB)
+        // A cable only for hands that are free: on a wall the key belongs to the wall.
+        !self.grounded && (self.state.is_air() || self.flying()) && self.try_zip(world, features, tune, ZIP_GRAB)
     }
 
     /// How far a rope to an anchor spot reaches: nothing without one, double with both
@@ -77,7 +78,7 @@ impl PlayerSim {
 
     // --- swinging ------------------------------------------------------------------
 
-    fn tie_on(&mut self, anchor: Vec3, tune: &Tuning) {
+    fn tie_on(&mut self, anchor: Vec3, world: &impl CollisionWorld, tune: &Tuning) {
         let fall = -self.vel.y;
         if fall > tune.safe_impact && self.ago(T::DownPress) > CATCH {
             self.events.push(MoveEvent::Denied(Denied::Catch));
@@ -85,7 +86,7 @@ impl PlayerSim {
         }
         self.let_loose();
         self.deck = None;
-        self.uncoil_now();
+        self.legs_down(world);
         if self.grounded {
             self.pos.y += 0.03;
             self.leave_ground();
@@ -118,6 +119,7 @@ impl PlayerSim {
             return;
         };
         self.fall_peak = 0.0;
+        self.legs_down(world);
         if self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.1 {
             self.let_go(true, tune);
             return;
@@ -216,7 +218,7 @@ impl PlayerSim {
         }
         self.let_loose();
         self.deck = None;
-        self.uncoil_now();
+        self.legs_down(world);
         let normal = flat(hit.normal).normalize_or(Vec3::X);
         self.rope = Some(Rope { anchor: hit.point, length: hit.dist, kind: RopeKind::Axe, normal, shift: Vec2::ZERO });
         self.fall_peak = 0.0;
@@ -234,6 +236,7 @@ impl PlayerSim {
             return;
         };
         self.fall_peak = 0.0;
+        self.legs_down(world);
         if self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.05 {
             // Off it: up, and wherever the keys say.
             let level = match self.wish.try_normalize() {

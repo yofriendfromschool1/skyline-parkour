@@ -25,6 +25,17 @@ impl PlayerSim {
         (self.pulse_ready, (self.pulse_t / tune.pulse_cd).clamp(0.0, 1.0))
     }
 
+    /// Which way a punch would throw the body now, while there is one ready.
+    pub fn pulse_aim(&self) -> Option<Vec3> {
+        (self.loadout.left == LeftGear::Pulse && self.pulse_ready > 0).then(|| self.punch_dir())
+    }
+
+    fn punch_dir(&self) -> Vec3 {
+        let dir = look_dir(self.yaw, self.pitch);
+        // From the ground it cannot go down.
+        if self.grounded { Vec3::new(dir.x, dir.y.max(0.10), dir.z).normalize() } else { dir }
+    }
+
     /// Whether the resetter can still be used this airtime.
     pub fn reset_ready(&self) -> bool {
         !self.reset_used
@@ -52,7 +63,9 @@ impl PlayerSim {
 
     pub(super) fn step_kit(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         self.leg_cd = (self.leg_cd - dt).max(0.0);
-        self.air_best = if self.grounded { 0.0 } else { self.air_best.max(self.speed()) };
+        // Going down on purpose lets go of the speed there was.
+        let dropped = self.grounded || (input.down && self.ago(T::DownPress) < dt * 1.5);
+        self.air_best = if dropped { self.speed() } else { self.air_best.max(self.speed()) };
         self.step_pulse(tune, dt);
         let leg_press = input.leg && !self.leg_was;
         let leg_release = !input.leg && self.leg_was;
@@ -113,24 +126,20 @@ impl PlayerSim {
     }
 
     /// A punch into the air: the same push every time, exactly where the view points.
-    pub(super) fn pulse(&mut self, tune: &Tuning) {
+    pub(super) fn pulse(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         if self.pulse_ready == 0 || self.path.is_some() || self.state == MoveState::Dead {
             self.events.push(MoveEvent::GearDenied);
             return;
         }
         self.pulse_ready -= 1;
         self.counts.left = self.counts.left.wrapping_add(1);
-        let mut dir = look_dir(self.yaw, self.pitch);
-        if self.grounded {
-            // From the ground it cannot go down.
-            dir = Vec3::new(dir.x, dir.y.max(0.10), dir.z).normalize();
-        }
+        let dir = self.punch_dir();
         // Whatever went the other way is stopped first, then the push is added.
         let along = self.vel.dot(dir);
-        self.vel += dir * ((along + tune.pulse_push).min(tune.speed_limit.max(along)).max(tune.pulse_push) - along);
+        self.vel += dir * ((along + tune.pulse_push).min(self.top_speed(tune).max(along)).max(tune.pulse_push) - along);
         self.fall_peak = 0.0;
         self.let_loose();
-        self.uncoil_now();
+        self.legs_down(world);
         self.leave_ground();
         self.mark(T::Kick);
         self.mark(T::Pulse);
@@ -156,7 +165,7 @@ impl PlayerSim {
         let dashed = self.ago(T::Kick) < 1.0 && self.speed() > 17.0;
         if dashed {
             let v = self.vel.length();
-            self.vel = self.vel.normalize_or_zero() * (v + 6.0).min(tune.speed_limit);
+            self.vel = self.vel.normalize_or_zero() * (v + 6.0).min(self.top_speed(tune));
         }
         self.trick(if dashed { Trick::WingDash } else { Trick::Wingsuit });
         self.fall_peak = 0.0;
@@ -198,7 +207,7 @@ impl PlayerSim {
             dir = (dir - Vec3::Y * (tune.wing_stall - speed) * 1.3 * dt).normalize_or(Vec3::NEG_Y);
         }
         let v = speed + (-dir.y * tune.gravity_down - tune.wing_drag * speed * speed) * dt;
-        self.vel = dir * v.clamp(0.5, tune.speed_limit + 10.0);
+        self.vel = dir * v.clamp(0.5, self.top_speed(tune).max(tune.speed_limit + 10.0));
         let before = self.vel;
         let hit = self.slide_move(world, dt);
         if self.vel.y <= 0.5
@@ -219,7 +228,7 @@ impl PlayerSim {
 
     // --- resetter --------------------------------------------------------------------
 
-    pub(super) fn reset_charges(&mut self) {
+    pub(super) fn reset_charges(&mut self, tune: &Tuning) {
         if self.reset_used || self.grounded {
             self.events.push(MoveEvent::GearDenied);
             return;
@@ -232,6 +241,7 @@ impl PlayerSim {
         self.slj_ready = true;
         self.coil_spent = false;
         self.reload();
+        (self.pulse_ready, self.pulse_air, self.jet_used) = (tune.pulse_charges, 0, false);
         self.reset_used = true;
         self.counts.back = self.counts.back.wrapping_add(1);
         self.events.push(MoveEvent::Reset);
@@ -350,18 +360,24 @@ impl PlayerSim {
         self.trick(Trick::Blink);
     }
 
-    /// Legs back down without asking for room: only where the body has just been
-    /// standing tall.
-    pub(super) fn uncoil_now(&mut self) {
-        if self.cap == COILED {
-            self.pos.y -= TUCK;
-            self.cap = STAND;
-        }
-    }
-
     /// Keep only what belongs to the gear being worn.
     pub(super) fn stow_kit(&mut self) {
         let l = self.loadout;
+        // Whatever was holding the body up goes with the gear it belonged to.
+        let held = match self.state {
+            MoveState::Glide => l.back == BackGear::Glider,
+            MoveState::Wingsuit => l.back == BackGear::Wingsuit,
+            MoveState::Swing => l.left == LeftGear::Grappler,
+            MoveState::MagHang | MoveState::WallSlide => matches!(l.left, LeftGear::MagRail | LeftGear::Clamp),
+            MoveState::AxeHang => l.left == LeftGear::IceAxe,
+            MoveState::Tether => l.left == LeftGear::Tether || self.perks.anchor,
+            MoveState::Skate => l.back == BackGear::Deck,
+            _ => true,
+        };
+        if !held {
+            (self.hook, self.rope, self.grip) = (None, None, None);
+            self.enter(if self.grounded { MoveState::Run } else { MoveState::Air });
+        }
         if l.back != BackGear::Springs {
             self.springs.clear();
         }
@@ -381,7 +397,7 @@ impl PlayerSim {
             self.radio = 0;
         }
         if l.hip != HipGear::Can {
-            self.can = None;
+            (self.can, self.hip_hold) = (None, None);
         }
     }
 }

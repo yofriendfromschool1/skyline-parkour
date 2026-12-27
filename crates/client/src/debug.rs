@@ -222,9 +222,8 @@ pub fn automate(
     city: Res<CityRes>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
-    mut clock: Local<f32>,
-    mut stage: Local<u32>,
-    mut frames: Local<Vec<f32>>,
+    (mut clock, mut stage, mut frames, mut unseen): (Local<f32>, Local<u32>, Local<Vec<f32>>, Local<u32>),
+    windows: Query<&Window>,
     mut shot: ResMut<ShotIndex>,
     mut laps: ResMut<crate::laps::Laps>,
     (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
@@ -320,6 +319,7 @@ pub fn automate(
                 laps.reset();
             }
             frames.push(time.delta_secs());
+            *unseen += windows.iter().any(|w| !w.focused) as u32;
         }
         if *clock > 5.5 + secs && !frames.is_empty() {
             let mut f = std::mem::take(&mut *frames);
@@ -327,12 +327,14 @@ pub fn automate(
             let mean = f.iter().sum::<f32>() / f.len() as f32;
             let at = |q: f32| f[((f.len() - 1) as f32 * q) as usize];
             println!(
-                "bench: {} frames, avg {:.0} fps, median {:.0}, 1% low {:.0}, worst {:.1} ms",
+                "bench: {} frames, avg {:.0} fps, median {:.0}, 1% low {:.0}, worst {:.1} ms{}",
                 f.len(),
                 1.0 / mean,
                 1.0 / at(0.5),
                 1.0 / at(0.99),
-                at(1.0) * 1000.0
+                at(1.0) * 1000.0,
+                // Drivers hold windows in the background back, which measures nothing.
+                if *unseen > 0 { format!("  NOT VALID: in the background for {} frames", *unseen) } else { String::new() }
             );
             println!("ms per frame, mean/worst: {}", laps.report());
             exit.write(AppExit::Success);

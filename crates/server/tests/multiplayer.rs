@@ -83,7 +83,7 @@ impl Peer {
             state: self.sim.state,
             tier: self.sim.flow.tier,
             warp: self.warp,
-            hook: self.sim.hook.map(|h| h.anchor),
+            hook: self.sim.cable(),
             outfit: self.sim.outfit(self.level).pack(),
         }
     }
@@ -113,6 +113,8 @@ impl Peer {
                 match e {
                     MoveEvent::Blink { .. } => self.warp = self.warp.wrapping_add(1),
                     MoveEvent::SpringSet(_) => self.net.springs(&self.sim.springs),
+                    MoveEvent::LineSet(..) | MoveEvent::LineBack(_) => self.net.lines(&self.sim.lines),
+                    MoveEvent::Door { index, .. } => self.net.door(index),
                     _ => {}
                 }
             }
@@ -515,5 +517,87 @@ fn new_gear_works_across_the_network() {
     c.warp += 1;
     wait(3.0, "Cy to be thrown", &mut [&mut a, &mut b, &mut c], false, |p| p[2].sim.vel.y > 10.0);
     assert!(!w.overlaps(STAND, a.sim.pos + Vec3::Y * 0.1));
+    assert!(host.shutdown(), "server thread panicked");
+}
+
+/// The gear of the second generation, each piece used by one player and seen by
+/// another, over real sockets.
+#[test]
+fn every_new_slot_and_tool_is_seen_by_others() {
+    let host = host();
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, Weather::default());
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let ada = a.net.id;
+    let east = -std::f32::consts::FRAC_PI_2;
+    let (deck, sky) = (Vec3::new(112.0, 66.06, -300.0), Vec3::new(118.0, 120.0, -300.0));
+    let live = |p: &Peer| p.last.get(&ada).map_or(Active::default(), |s| Outfit::unpack(s.outfit).active);
+
+    type Act = (&'static str, Loadout, Vec3, fn(&PlayerSim, f32, &mut MoveInput), fn(Active, Active, &PlayerState) -> bool);
+    let wear = |glove, left, back, leg, hip| Loadout { glove, left, back, leg, hip, glove_skin: 3, left_skin: 6, accent: 11, glowing: true, cycle: 2 };
+    use shared::loadout::{BackGear as B, Glove as G, HipGear as H, LeftGear as L, LegGear as R};
+    let acts: [Act; 10] = [
+        ("a swing", wear(G::Celestial, L::Tether, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.left) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && s.hook.is_some() && now.left != was.left),
+        ("the hook's swing", wear(G::AnchorHook, L::None, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.left) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && now.right != was.right),
+        ("an axe in a wall", wear(G::Adaptive, L::IceAxe, B::None, R::None, H::None), Vec3::new(125.0, 68.0, -299.6), |_, t, i| (i.yaw, i.pitch, i.left) = (-std::f32::consts::FRAC_PI_2 - 0.55, 0.4, (0.05..0.15).contains(&t)), |_, _, s| s.state == MoveState::AxeHang && s.hook.is_some()),
+        ("a turn in midair", wear(G::Custom, L::Redirector, B::None, R::None, H::None), sky, |_, t, i| i.left = (0.3..0.4).contains(&t), |now, was, _| now.left != was.left),
+        ("the sword", wear(G::Prime, L::None, B::Sword, R::None, H::None), Vec3::new(111.5, 45.05, -271.2), |_, t, i| (i.wish.y, i.back) = (1.0, (0.45..0.55).contains(&t)), |_, _, s| s.state == MoveState::Phase),
+        ("the deck", wear(G::Aegis, L::None, B::Deck, R::None, H::None), deck, |_, t, i| (i.wish.y, i.back) = (1.0, (0.3..0.4).contains(&t)), |now, _, s| s.state == MoveState::Skate && now.gliding),
+        ("the scope", wear(G::Bare, L::None, B::None, R::Scope, H::None), deck, |_, t, i| i.leg = (0.3..0.4).contains(&t), |now, _, _| now.scoped),
+        ("the leg", wear(G::CyberArm, L::None, B::None, R::Radio, H::CyberLeg), deck, |_, t, i| i.hip = (0.3..0.4).contains(&t), |now, was, s| now.hip != was.hip && s.vel.y > 5.0),
+        ("the can", wear(G::VaultHook, L::None, B::None, R::None, H::Can), deck, |_, t, i| i.hip = (0.3..0.4).contains(&t), |now, was, _| now.hip != was.hip),
+        ("no limit", wear(G::Gilded, L::None, B::Uncapper, R::None, H::None), sky, |_, t, i| i.back = (0.2..0.3).contains(&t), |now, _, _| now.uncapped),
+    ];
+    for (name, worn, at, keys, seen) in acts {
+        a.sim.loadout = worn;
+        a.sim.teleport(at, east);
+        a.warp += 1;
+        (a.keys, a.script_t) = (None, 0.0);
+        wait(3.0, "the new clothes", &mut [&mut a, &mut b], false, |p| p[1].last.get(&ada).is_some_and(|s| Outfit::unpack(s.outfit).loadout == worn && s.pos.distance(at) < 14.0));
+        // Straight into it, from the same place every time.
+        a.sim.teleport(at, east);
+        a.sim.vel = if at == deck { Vec3::ZERO } else { Vec3::X * 6.0 };
+        a.warp += 1;
+        let was = live(&b);
+        a.keys = Some(keys);
+        wait(3.0, name, &mut [&mut a, &mut b], false, |p| p[1].last.get(&ada).is_some_and(|s| seen(live(p[1]), was, s)));
+    }
+    // Faster than anyone else may be, and still followed without a jump cut.
+    let warp = b.last[&ada].warp;
+    a.keys = None;
+    a.sim.vel = Vec3::new(0.0, 60.0, -160.0);
+    wait(2.0, "a very fast one", &mut [&mut a, &mut b], false, |p| p[1].last.get(&ada).is_some_and(|s| s.vel.length() > 140.0 && s.pos.z < -400.0));
+    assert_eq!(b.last[&ada].warp, warp, "taken for a teleport");
+
+    // A cable of one's own: there for others, and for whoever comes later.
+    a.sim.loadout = wear(G::Runner, L::None, B::ZipPack, R::None, H::None);
+    a.sim.teleport(deck, east);
+    a.warp += 1;
+    a.script_t = 0.0;
+    a.keys = Some(|_, t, i| {
+        i.pitch = if t < 0.6 { -0.36 } else { -0.10 };
+        (i.back, i.left) = ((0.3..0.4).contains(&t), (0.9..1.0).contains(&t));
+    });
+    let lines = |p: &Peer| p.log.iter().rev().find_map(|e| if let NetEvent::Lines { owner, at } = e { (*owner == ada).then(|| at.clone()) } else { None }).unwrap_or_default();
+    wait(4.0, "a cable", &mut [&mut a, &mut b], false, |p| lines(p[1]).len() == 1);
+    assert_eq!(lines(&b)[0], (a.sim.lines[0].a, a.sim.lines[0].b));
+    let mut c = Peer::join(&host, "Cy", 0, Weather::default());
+    wait(4.0, "the cable that is already there", &mut [&mut a, &mut b, &mut c], false, |p| lines(p[2]).len() == 1);
+    // And it carries other people too.
+    c.sim.other_lines = lines(&c).into_iter().map(|(a, b)| shared::world::Zipline { a, b }).collect();
+    let z = c.sim.other_lines[0];
+    c.sim.teleport(z.a.lerp(z.b, 0.2) - Vec3::Y * 2.3, east);
+    c.warp += 1;
+    wait(3.0, "Cy on the cable", &mut [&mut a, &mut b, &mut c], false, |p| p[2].sim.state == MoveState::Zipline);
+
+    // A door one of them runs through is open for all.
+    let doors = &city().0.features.doors;
+    let (index, d) = doors.iter().enumerate().find(|(_, d)| d.normal.x > 0.5).unwrap();
+    a.sim.teleport(d.pos - Vec3::X * 2.5 + Vec3::Y * 0.05, east);
+    a.sim.vel = Vec3::X * 9.0;
+    a.warp += 1;
+    a.keys = Some(|_, _, i| i.wish.y = 1.0);
+    wait(3.0, "the door", &mut [&mut a, &mut b, &mut c], false, |p| p[1..].iter().all(|p| p.log.contains(&NetEvent::Door(index))));
+    assert!(!a.log.iter().any(|e| matches!(e, NetEvent::Door(_))), "one's own door is no news");
     assert!(host.shutdown(), "server thread panicked");
 }

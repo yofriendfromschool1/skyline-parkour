@@ -1278,6 +1278,10 @@ impl PlayerSim {
         self.clock.iter_mut().for_each(|t| *t += dt);
         self.perks = if self.even { Loadout::default().perks(1) } else { self.loadout.perks(self.level) };
         self.flow.best = self.loadout.flow(self.level) as f32;
+        // Gloves changed on the way down take their extras with them.
+        self.wcb_charges = self.wcb_charges.min(self.perks.boosts);
+        self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs - 1));
+        self.stow_kit();
         for t in [&mut self.slide_cd, &mut self.long_cd] {
             *t = (*t - dt).max(0.0);
         }
@@ -1508,6 +1512,13 @@ impl PlayerSim {
         self.pos = feet;
         self.cap = STAND;
         true
+    }
+
+    /// Out of a coil as soon as there is room; until then the body stays tucked.
+    fn legs_down(&mut self, world: &impl CollisionWorld) {
+        if self.cap == COILED {
+            self.uncoil(world);
+        }
     }
 
     /// Look for something to climb onto or over in direction `dir`.

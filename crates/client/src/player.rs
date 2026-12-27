@@ -78,6 +78,11 @@ impl Player {
         self.bot = None;
     }
 
+    /// Whether the camera is behind the runner right now. Through a scope it never is.
+    pub fn seen_from_outside(&self, settings: &Settings) -> bool {
+        settings.visuals.third_person && !self.sim.scoped
+    }
+
     /// Feet position blended between ticks.
     pub fn smooth_pos(&self, alpha: f32) -> Vec3 {
         self.prev.lerp(self.sim.anchor(), alpha)
@@ -331,6 +336,7 @@ pub fn camera(
     }
     let dt = time.delta_secs().min(0.05);
     let p = &mut *player;
+    let outside = p.seen_from_outside(&settings);
     let feet = p.smooth_pos(fixed.overstep_fraction());
     let (shake, lean_k, bob_k) = (settings.view.shake, settings.view.roll, settings.view.bob);
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
@@ -431,7 +437,7 @@ pub fn camera(
     let look = Quat::from_euler(EulerRot::YXZ, p.yaw, p.pitch + tuck + c.dip * 0.10 * shake + c.kick * shake, c.roll);
     let eye = feet + Vec3::Y * (c.eye + c.lag + c.dip * 0.62 + bob.y) + right * bob.x;
     *tf = Transform::from_translation(eye).with_rotation(look);
-    if settings.visuals.third_person {
+    if outside {
         // Over the right shoulder, as far back as there is room for.
         let look = Quat::from_euler(EulerRot::YXZ, p.yaw + args.orbit, p.pitch, c.roll * 0.4);
         let pivot = feet + Vec3::Y * (1.15 + c.eye * 0.28 + c.lag);
@@ -589,7 +595,14 @@ mod tests {
         g.scroll(3.0);
         g.frames(40);
         assert!(g.fov() < near * 0.75, "the wheel does nothing: {near} -> {}", g.fov());
+        // From behind the runner it still looks out of the runner's own eyes.
+        g.tap(KeyCode::F5);
+        g.frames(2);
+        let head = |g: &Game| g.player().sim.pos + Vec3::Y * EYE_STAND;
+        assert!(g.camera().translation.distance(head(&g)) < 0.4);
         g.tap(KeyCode::KeyV);
+        g.frames(60);
+        assert!(g.camera().translation.distance(head(&g)) > 2.0);
         g.tap(KeyCode::KeyX);
         assert!(g.player().sim.vel.y > 18.0, "no kick: {}", g.player().sim.vel);
     }

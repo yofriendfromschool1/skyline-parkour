@@ -152,6 +152,11 @@ pub struct RemoteAssets {
 }
 
 impl RemoteAssets {
+    /// For strips made by [`fill_ribbon`].
+    pub fn ribbon_material(&self) -> Handle<StandardMaterial> {
+        self.ribbon.clone()
+    }
+
     /// A taut line: a thin bright core in a soft sheath of light, one metre long.
     pub fn spawn_rope(&self, commands: &mut Commands) -> Entity {
         commands
