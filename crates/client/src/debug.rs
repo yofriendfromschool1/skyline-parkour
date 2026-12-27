@@ -9,7 +9,7 @@ use crate::menu::{Menu, Page};
 use crate::player::{Focus, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::Settings;
+use crate::settings::{Latency, Settings, Sync};
 use crate::trials::{self, Trials};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -230,8 +230,9 @@ pub fn automate(
     mut shot: ResMut<ShotIndex>,
     mut laps: ResMut<crate::laps::Laps>,
     (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
-    (mut keys, mut mouse, settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, Res<Settings>),
+    (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
     mut profile: ResMut<Profile>,
+    mut pace: Option<ResMut<crate::pace::Pace>>,
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
@@ -315,11 +316,23 @@ pub fn automate(
             shot.0 = due.min(n - 1);
         }
     }
+    if args.bench.is_some() && args.ui.as_deref() == Some("modes") && *clock > 5.5 {
+        // Every way of queueing and showing frames, one after the other.
+        let k = ((*clock - 5.5) / 0.7) as usize;
+        let want = (Sync::ALL[k / 3 % 3], Latency::ALL[k % 3]);
+        if (settings.graphics.sync, settings.graphics.low_latency) != want {
+            (settings.graphics.sync, settings.graphics.low_latency) = want;
+            println!("now {} / {}", want.0.label(), want.1.label());
+        }
+    }
     if let Some(secs) = args.bench {
         // Skip start-up hitches: pipelines compile during the first seconds.
         if *clock > 5.5 {
             if frames.is_empty() {
                 laps.reset();
+                if let Some(p) = &mut pace {
+                    p.take();
+                }
             }
             frames.push(time.delta_secs());
             *unseen += windows.iter().any(|w| !w.focused) as u32;
@@ -340,6 +353,12 @@ pub fn automate(
                 if *unseen > 0 { format!("  NOT VALID: in the background for {} frames", *unseen) } else { String::new() }
             );
             println!("ms per frame, mean/worst: {}", laps.report());
+            let hold = pace.as_ref().map_or(0.0, |p| p.hold_ms());
+            if let Some(mut d) = pace.map(|mut p| p.take()).filter(|d| !d.is_empty()) {
+                d.sort_by(f32::total_cmp);
+                let at = |q: f32| d[((d.len() - 1) as f32 * q) as usize] * 1000.0;
+                println!("input to finished picture: mean {:.1} ms, median {:.1}, 99% {:.1}, from {} frames, held {hold:.1} ms before it", d.iter().sum::<f32>() / d.len() as f32 * 1000.0, at(0.5), at(0.99), d.len());
+            }
             exit.write(AppExit::Success);
         }
     }

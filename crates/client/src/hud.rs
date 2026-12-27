@@ -5,6 +5,7 @@ use crate::args::Args;
 use crate::binds::{Action, Bind, Binds};
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
+use crate::pace::Pace;
 use crate::player::{Focus, MainCamera, Player};
 use crate::menu::{Menu, Page};
 use crate::profile::Profile;
@@ -14,6 +15,7 @@ use crate::settings::Settings;
 use crate::trials::Trials;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::text::{FontWeight, LineBreak};
 use shared::loadout::{BackGear, FLOW, Glove, HipGear, Item as _, LeftGear, LegGear};
@@ -159,10 +161,12 @@ pub enum Tele {
     State,
     Fall,
     Downshift,
+    Frame,
+    Delay,
 }
 
 impl Tele {
-    const ROWS: [(Tele, &'static str); 9] = [
+    const ROWS: [(Tele, &'static str); 11] = [
         (Tele::Speed, "Vel (H / V)"),
         (Tele::Arms, "Wallruns"),
         (Tele::Boosts, "WCB"),
@@ -172,6 +176,8 @@ impl Tele {
         (Tele::State, "State"),
         (Tele::Fall, "Fall risk"),
         (Tele::Downshift, "Downshift"),
+        (Tele::Frame, "Frame time"),
+        (Tele::Delay, "Input to present"),
     ];
 }
 
@@ -569,6 +575,7 @@ pub fn update(
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
     (settings, profile, stash): (Res<Settings>, Res<Profile>, Res<crate::stash::Nearest>),
+    (pace, diag): (Option<Res<Pace>>, Res<DiagnosticsStore>),
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
@@ -758,6 +765,16 @@ pub fn update(
                     Tele::State => (format!("{}  {:.2} s", p.state.label(), p.state_t), PALE),
                     Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
                     Tele::Downshift => (format!("{}{}", p.downshift_mode.label().to_uppercase(), if p.downshift_boots { " + BOOTS" } else { "" }), PALE),
+                    Tele::Frame => {
+                        let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
+                        (format!("{ms:.1} ms  {:.0} FPS", 1000.0 / ms.max(0.1)), PALE)
+                    }
+                    Tele::Delay => {
+                        // Measured until the card is done; the wait for the screen is an average.
+                        let r = pace.as_ref().map_or(default(), |p| p.shown);
+                        let held = if r.hold > 0.1 { format!("  held {:.1}", r.hold) } else { String::new() };
+                        (if r.finished > 0.0 { format!("~{:.1} ms{held}", r.on_screen) } else { "-".into() }, if r.on_screen < 16.0 { GREEN } else { AMBER })
+                    }
                     Tele::Arms => continue,
                 };
                 set(text, s);

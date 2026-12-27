@@ -31,6 +31,56 @@ pub enum WindowKind {
     Windowed,
 }
 
+/// How hard to work at getting input on screen quickly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Latency {
+    /// The usual queue of finished frames.
+    Off,
+    /// One frame in the queue at most.
+    On,
+    /// The same, and frames wait before they read input instead of after.
+    #[default]
+    Pacing,
+}
+
+impl Latency {
+    pub const ALL: [Self; 3] = [Self::Off, Self::On, Self::Pacing];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::On => "On (1-Frame)",
+            Self::Pacing => "On + Input Pacing",
+        }
+    }
+}
+
+/// How finished frames reach the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sync {
+    /// At once, tearing if it has to.
+    #[default]
+    Immediate,
+    /// The newest one at each refresh.
+    Mailbox,
+    /// Every one of them, one at each refresh.
+    Fifo,
+}
+
+impl Sync {
+    pub const ALL: [Self; 3] = [Self::Immediate, Self::Mailbox, Self::Fifo];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Immediate => "Off (Immediate)",
+            Self::Mailbox => "Fast (Mailbox)",
+            Self::Fifo => "VSync (Fifo)",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -122,7 +172,11 @@ pub struct Graphics {
     pub preset: Preset,
     pub window: WindowKind,
     pub resolution: [u32; 2],
-    pub vsync: bool,
+    pub sync: Sync,
+    pub low_latency: Latency,
+    /// Older files said only yes or no.
+    #[serde(skip_serializing)]
+    vsync: Option<bool>,
     /// 0 means no limit.
     pub fps_cap: u32,
 }
@@ -173,7 +227,7 @@ impl Default for Audio {
 }
 impl Default for Graphics {
     fn default() -> Self {
-        Self { preset: Preset::Ultra, window: WindowKind::Borderless, resolution: [1920, 1080], vsync: false, fps_cap: 0 }
+        Self { preset: Preset::Ultra, window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
     }
 }
 impl Default for Settings {
@@ -261,6 +315,9 @@ impl Settings {
             fit(v, 0.0, 1.5, 1.0);
         }
         let g = &mut self.graphics;
+        if g.vsync.take() == Some(true) {
+            g.sync = Sync::Fifo;
+        }
         g.resolution = [g.resolution[0].clamp(640, 7680), g.resolution[1].clamp(360, 4320)];
         if g.fps_cap != 0 {
             g.fps_cap = g.fps_cap.clamp(30, 1000);
@@ -284,7 +341,7 @@ impl Settings {
                 "volume" => s.audio.master = num(0.7),
                 // One slider became three.
                 "shake" => (s.view.roll, s.view.bob, s.view.shake) = (num(1.0), num(1.0), num(1.0)),
-                "vsync" => s.graphics.vsync = v == "true",
+                "vsync" => s.graphics.vsync = Some(v == "true"),
                 "time" => s.player.time_of_day = v.parse().unwrap_or(0),
                 _ => {}
             }
@@ -332,7 +389,7 @@ mod tests {
         s.player.name = "Nova \"K\" = 1".into();
         s.controls.sensitivity = 11.5;
         s.view.fov_max = 125.0;
-        s.graphics = Graphics { preset: Preset::Medium, window: WindowKind::Windowed, resolution: [2560, 1440], vsync: true, fps_cap: 165 };
+        s.graphics = Graphics { preset: Preset::Medium, window: WindowKind::Windowed, resolution: [2560, 1440], sync: Sync::Mailbox, low_latency: Latency::On, fps_cap: 165, ..default() };
         s.binds.set(Action::Quickturn180, 1, Bind::Mouse(MouseButton::Forward));
         s.repair();
         let text = s.to_toml();
@@ -450,7 +507,11 @@ mod tests {
         assert_eq!((s.player.name.as_str(), s.player.server.as_str(), s.player.time_of_day), ("Kes", "10.0.0.9", 1));
         assert_eq!((s.controls.sensitivity, s.view.fov, s.audio.master), (9.0, 100.0, 0.4));
         assert_eq!((s.view.roll, s.view.bob, s.view.shake), (0.5, 0.5, 0.5));
-        assert!(s.graphics.vsync);
+        assert_eq!(s.graphics.sync, Sync::Fifo);
+        // So did the third version.
+        let old = |v: &str| Settings::parse(&format!("version = 3\n[graphics]\nvsync = {v}\nfps_cap = 120\n")).unwrap().graphics;
+        assert_eq!((old("true").sync, old("false").sync, old("true").fps_cap), (Sync::Fifo, Sync::Immediate, 120));
+        assert!(!s.to_toml().contains("vsync"));
         assert_eq!(s.binds, Binds::default());
     }
 }

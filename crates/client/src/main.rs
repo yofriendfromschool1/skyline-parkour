@@ -19,6 +19,7 @@ mod life;
 mod loadout_ui;
 mod menu;
 mod models;
+mod pace;
 mod player;
 mod profile;
 mod rig;
@@ -39,7 +40,7 @@ use avian3d::prelude::*;
 use bevy::camera::visibility::RenderLayers;
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
-use bevy::window::{MonitorSelection, PresentMode, WindowMode, WindowResolution};
+use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
 use city_view::{CityMaterials, CityRes};
 use session::{Screen, Session};
 use shared::city::{City, District};
@@ -61,6 +62,8 @@ fn main() {
     if args.automated() {
         // Pictures and measurements should not depend on somebody's own keys.
         settings.binds = default();
+        let g = &mut settings.graphics;
+        (g.sync, g.low_latency, g.fps_cap) = (args.sync.unwrap_or_default(), args.latency.unwrap_or_default(), args.cap.unwrap_or(0));
         settings.visuals = settings::Visuals { third_person: args.third, body_transparency: args.fade.first().copied().unwrap_or(0.0), arms_transparency: args.fade.get(1).copied().unwrap_or(0.0), ..default() };
     }
     let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
@@ -72,7 +75,8 @@ fn main() {
         title: "Skyline".into(),
         mode: if windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
         resolution: windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
-        present_mode: if settings.graphics.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
+        present_mode: pace::present_mode(settings.graphics.sync),
+        desired_maximum_frame_latency: pace::queue_length(settings.graphics.low_latency),
         ..default()
     };
 
@@ -81,7 +85,7 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins(PhysicsPlugins::default())
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -108,7 +112,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply).chain(), sky::settle, sky::drift, menu::window).chain().in_set(Phase::World),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply).chain(), sky::settle, sky::drift, (menu::window, pace::window)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
@@ -128,7 +132,6 @@ fn main() {
                     .in_set(Phase::Show),
             ),
         )
-        .add_systems(Last, menu::limit)
         .run();
 }
 

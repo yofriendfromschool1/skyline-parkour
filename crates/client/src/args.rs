@@ -1,6 +1,6 @@
 //! Command line.
 
-use crate::settings::Preset;
+use crate::settings::{Latency, Preset, Sync};
 use bevy::prelude::*;
 use shared::DEFAULT_PORT;
 use std::path::PathBuf;
@@ -31,6 +31,8 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --after <seconds>       When to take the screenshot
   --quality <low|medium|high|ultra>
   --bench <seconds>       Measure frame rate, print it and quit
+  --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
+                          For --bench and --shot, in place of the settings
   --help";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -64,6 +66,9 @@ pub struct Args {
     pub quality: Option<Preset>,
     pub after: f32,
     pub bench: Option<f32>,
+    pub latency: Option<Latency>,
+    pub sync: Option<Sync>,
+    pub cap: Option<u32>,
 }
 
 pub fn parse() -> Args {
@@ -116,6 +121,15 @@ pub fn parse() -> Args {
                 let v = value();
                 a.quality = Some(Preset::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--quality wants low, medium, high or ultra")));
             }
+            "--latency" => {
+                let v = value();
+                a.latency = Some(Latency::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--latency wants off, on or pacing")));
+            }
+            "--sync" => {
+                let v = value();
+                a.sync = Some(Sync::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--sync wants immediate, mailbox or fifo")));
+            }
+            "--cap" => a.cap = Some(num(&flag, &value())),
             "--after" => a.after = num(&flag, &value()),
             "--bench" => a.bench = Some(num(&flag, &value())),
             "--help" | "-h" => {

@@ -8,7 +8,7 @@ use crate::hud::{CYAN, ChatBox, ORANGE, text};
 use crate::player::{Focus, MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::{FPS_CAPS, Preset, RESOLUTIONS, Settings, WindowKind};
+use crate::settings::{FPS_CAPS, Latency, Preset, RESOLUTIONS, Settings, Sync, WindowKind};
 use crate::sky::{NAMES, Skies};
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
@@ -16,10 +16,9 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
+use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode};
 use shared::movement::{DownshiftMode, VaultControl};
 use shared::protocol::{MAX_NAME, format_ms};
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
@@ -79,7 +78,8 @@ enum Knob {
     Preset,
     Window,
     Resolution,
-    Vsync,
+    Sync,
+    LowLatency,
     FpsCap,
     Master,
     Wind,
@@ -169,7 +169,8 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::Preset => format!("{:?}", s.graphics.preset),
         Knob::Window => format!("{:?}", s.graphics.window),
         Knob::Resolution => if s.graphics.window == WindowKind::Windowed { format!("{w} x {h}") } else { "Native".into() },
-        Knob::Vsync => onoff(s.graphics.vsync),
+        Knob::Sync => s.graphics.sync.label().into(),
+        Knob::LowLatency => s.graphics.low_latency.label().into(),
         Knob::FpsCap => if s.graphics.fps_cap == 0 { "None".into() } else { s.graphics.fps_cap.to_string() },
         Knob::Master => pct(s.audio.master),
         Knob::Wind => pct(s.audio.wind),
@@ -212,7 +213,8 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Preset => s.graphics.preset = cycle(&Preset::ALL, s.graphics.preset, d),
         Knob::Window => s.graphics.window = cycle(&[WindowKind::Borderless, WindowKind::Windowed], s.graphics.window, d),
         Knob::Resolution => s.graphics.resolution = cycle(&RESOLUTIONS, s.graphics.resolution, d),
-        Knob::Vsync => s.graphics.vsync = !s.graphics.vsync,
+        Knob::Sync => s.graphics.sync = cycle(&Sync::ALL, s.graphics.sync, d),
+        Knob::LowLatency => s.graphics.low_latency = cycle(&Latency::ALL, s.graphics.low_latency, d),
         Knob::FpsCap => s.graphics.fps_cap = cycle(&FPS_CAPS, s.graphics.fps_cap, d),
         Knob::Master => step(&mut s.audio.master, 0.1),
         Knob::Wind => step(&mut s.audio.wind, 0.1),
@@ -287,7 +289,8 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Preset, "Quality"),
             k(Knob::Window, "Window"),
             k(Knob::Resolution, "Resolution"),
-            k(Knob::Vsync, "Vertical sync"),
+            k(Knob::Sync, "Display sync"),
+            k(Knob::LowLatency, "Low latency mode"),
             k(Knob::FpsCap, "Frame rate limit"),
             back,
         ],
@@ -467,6 +470,16 @@ pub fn build(
                     VaultControl::Auto => "At an obstacle: hold jump for Monkey, tap it at speed for Speed",
                 }),
                 Some(Act::Adjust(Knob::BodyFade | Knob::ArmsFade)) => Some("0% is solid, 100% is gone. Others always see all of you"),
+                Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
+                    Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
+                    Latency::On => "One frame in flight. Pairs with Ultra Low Latency in the NVIDIA App",
+                    Latency::Pacing => "One in flight, and any wait comes before the mouse is read. Pairs with Ultra Low Latency in the NVIDIA App",
+                }),
+                Some(Act::Adjust(Knob::Sync)) => Some(match settings.graphics.sync {
+                    Sync::Immediate => "Shown at once, with tearing. The quickest",
+                    Sync::Mailbox => "The newest frame at each refresh: no tearing, a little later",
+                    Sync::Fifo => "Every frame waits its turn: no tearing, the latest",
+                }),
                 Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
                 Some(Act::Adjust(Knob::OwnBody)) => Some("Your own chest and legs when you look down"),
                 Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
@@ -728,10 +741,6 @@ pub fn window(settings: Res<Settings>, args: Res<Args>, mut w: Query<&mut Window
     }
     let Ok(mut w) = w.single_mut() else { return };
     let g = &settings.graphics;
-    let mode = if g.vsync && args.bench.is_none() { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
-    if w.present_mode != mode {
-        w.present_mode = mode;
-    }
     let want = (g.window, g.resolution);
     // A size given on the command line wins; the first pass only takes note.
     if args.windowed.is_some() || last.replace(want).is_none_or(|l| l == want) {
@@ -744,27 +753,6 @@ pub fn window(settings: Res<Settings>, args: Res<Args>, mut w: Query<&mut Window
             w.resolution.set(g.resolution[0] as f32, g.resolution[1] as f32);
         }
     }
-}
-
-/// Hold the frame until it is due: sleep for most of it, spin for the rest,
-/// because the system timer alone is too coarse at high rates.
-pub fn limit(settings: Res<Settings>, args: Res<Args>, mut due: Local<Option<Instant>>) {
-    let cap = settings.graphics.fps_cap;
-    if cap == 0 || args.bench.is_some() {
-        *due = None;
-        return;
-    }
-    let step = Duration::from_secs_f64(1.0 / cap as f64);
-    let now = Instant::now();
-    let at = due.unwrap_or(now);
-    if at > now + Duration::from_micros(1500) {
-        std::thread::sleep(at - now - Duration::from_micros(1200));
-    }
-    while Instant::now() < at {
-        std::hint::spin_loop();
-    }
-    // After a hitch start afresh instead of rushing to catch up.
-    *due = Some(at.max(now) + step);
 }
 
 /// Slow flight round the Spire behind the main menu.

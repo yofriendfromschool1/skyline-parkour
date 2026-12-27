@@ -1,0 +1,460 @@
+//! When a frame starts, and how long what the hands did takes to reach the screen.
+//!
+//! The renderer runs a frame behind on its own thread, and the graphics card may be
+//! another behind that. Everything here is about not letting a frame that has already
+//! read the mouse sit in a queue: the queue is kept one deep, and any waiting that has
+//! to be done is done *before* the next frame reads its input, never after.
+
+use crate::args::Args;
+use crate::settings::{Latency, Settings, Sync};
+use bevy::prelude::*;
+use bevy::render::pipelined_rendering::RenderExtractApp;
+use bevy::render::render_resource::PollType;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::view::{ExtractedWindow, SurfaceData};
+use bevy::render::{Extract, ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
+use bevy::window::{Monitor, PresentMode, PrimaryWindow};
+use std::num::NonZero;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long before the graphics card runs dry a frame aims to be ready for it, in
+/// nanoseconds.
+const SPARE: f64 = 0.9e6;
+
+const RING: usize = 16;
+
+/// What both threads need to see.
+struct Shared {
+    epoch: Instant,
+    /// Somebody wants to know when frames come out.
+    measure: AtomicBool,
+    /// Frames handed to the graphics card, and heard back from.
+    sent: AtomicU64,
+    done: AtomicU64,
+    /// When the last few of each were, in nanoseconds since `epoch`.
+    sent_at: [AtomicU64; RING],
+    done_at: [AtomicU64; RING],
+    /// How long the newest frame took the render thread, and the newest finished one
+    /// the card, in nanoseconds.
+    draw: AtomicU64,
+    paint: AtomicU64,
+    /// Seconds from reading input to the picture being finished, newest last.
+    delays: Mutex<Vec<f32>>,
+}
+
+impl Shared {
+    fn now(&self) -> u64 {
+        self.epoch.elapsed().as_nanos() as u64
+    }
+
+    /// Frame `n`, handed over at `handed`, is on its way to the card.
+    fn mark_sent(&self, n: u64, handed: u64) {
+        let now = self.now();
+        self.sent_at[n as usize % RING].store(now, Relaxed);
+        self.draw.store(now.saturating_sub(handed), Relaxed);
+        self.sent.store(n, Relaxed);
+    }
+
+    /// The card has finished frame `n`: it worked on it since it had it, or since the
+    /// one before was done.
+    fn mark_done(&self, n: u64) {
+        let now = self.now();
+        let from = self.sent_at[n as usize % RING].load(Relaxed).max(self.done_at[n.wrapping_sub(1) as usize % RING].load(Relaxed));
+        self.paint.store(now.saturating_sub(from), Relaxed);
+        self.done_at[n as usize % RING].store(now, Relaxed);
+        self.done.store(n, Relaxed);
+    }
+}
+
+/// What a frame costs, in nanoseconds: the game, the render thread, the card.
+#[derive(Clone, Copy, Default, Debug)]
+struct Costs {
+    work: f64,
+    draw: f64,
+    paint: f64,
+}
+
+impl Costs {
+    /// Follow the measurements, quickly up and slowly down, so that one cheap frame
+    /// does not make the next ones late.
+    fn follow(&mut self, now: Costs) {
+        for (v, n) in [(&mut self.work, now.work), (&mut self.draw, now.draw), (&mut self.paint, now.paint)] {
+            *v += (n - *v) * if n > *v { 0.12 } else { 0.08 };
+        }
+    }
+
+    /// When the next frame should read its input: so late that it reaches the card just
+    /// before that runs out of work. `free` is when the card finished the last frame it
+    /// reported, `sent` when each one after that reached it or will.
+    fn start(&self, free: f64, sent: impl Iterator<Item = f64>) -> f64 {
+        sent.fold(free, |free, at| free.max(at) + self.paint) - SPARE - self.work - self.draw
+    }
+}
+
+/// Keeps the time between frames, on the main thread./// Keeps the time between frames, on the main thread.
+#[derive(Resource)]
+pub struct Pace {
+    shared: Arc<Shared>,
+    /// When the frame being worked on read its input, and its number.
+    began: Instant,
+    frame: u64,
+    costs: Costs,
+    /// When a frame rate limit lets the next one start.
+    due: Option<Instant>,
+    /// Extra wait that lines a frame up with the card coming free, in milliseconds,
+    /// evened out for showing.
+    hold: f32,
+    /// The last half second: mean wait, input to picture.
+    pub shown: Readout,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Readout {
+    /// Milliseconds from reading input until the picture is done.
+    pub finished: f32,
+    /// The same with the average wait for the screen to come round, if it is
+    /// waited for.
+    pub on_screen: f32,
+    /// How long frames wait before reading input so as not to wait after it.
+    pub hold: f32,
+}
+
+/// The renderer's copy of when its frame read the input.
+#[derive(Resource)]
+struct Began {
+    at: Instant,
+    frame: u64,
+    /// When it was handed over, in nanoseconds since the start.
+    handed: u64,
+}
+
+#[derive(Resource, Clone)]
+struct Link(Arc<Shared>);
+
+impl Default for Pace {
+    fn default() -> Self {
+        let shared = Shared {
+            epoch: Instant::now(),
+            measure: AtomicBool::new(false),
+            sent: AtomicU64::new(0),
+            done: AtomicU64::new(0),
+            sent_at: default(),
+            done_at: default(),
+            draw: AtomicU64::new(0),
+            paint: AtomicU64::new(0),
+            delays: Mutex::default(),
+        };
+        Self { shared: Arc::new(shared), began: Instant::now(), frame: 0, costs: Costs::default(), due: None, hold: 0.0, shown: Readout::default() }
+    }
+}
+
+impl Pace {
+    /// Delays measured since the last call, in seconds.
+    pub fn take(&mut self) -> Vec<f32> {
+        std::mem::take(&mut *self.shared.delays.lock().unwrap())
+    }
+
+    /// How long frames wait before reading input so as not to wait after it.
+    pub fn hold_ms(&self) -> f32 {
+        self.hold
+    }
+
+    /// Where the next frame's start would leave no queue behind it.
+    fn ideal(&mut self, simulated: Instant, now: Instant) -> Instant {
+        let s = &self.shared;
+        let load = |a: &AtomicU64| a.load(Relaxed) as f64;
+        self.costs.follow(Costs { work: simulated.saturating_duration_since(self.began).as_nanos() as f64, draw: load(&s.draw), paint: load(&s.paint) });
+        let (done, sent) = (s.done.load(Relaxed), s.sent.load(Relaxed));
+        // Nothing heard for a while: do not guess.
+        if done == 0 || self.frame.saturating_sub(done) as usize >= RING / 2 {
+            return now;
+        }
+        let here = (now - s.epoch).as_nanos() as f64;
+        let coming = (done + 1..=self.frame).map(|n| if n <= sent { load(&s.sent_at[n as usize % RING]) } else { here + self.costs.draw });
+        let at = self.costs.start(load(&s.done_at[done as usize % RING]), coming);
+        s.epoch + Duration::from_nanos(at.max(here) as u64)
+    }
+
+    /// After a frame has been handed over: when the next one may read its input.
+    fn next(&mut self, simulated: Instant, now: Instant, mode: Latency, cap: u32) -> Instant {
+        let mut at = now;
+        if mode == Latency::Pacing {
+            at = at.max(self.ideal(simulated, now)).min(now + Duration::from_millis(30));
+        }
+        self.hold += ((at - now).as_secs_f32() * 1000.0 - self.hold) * 0.05;
+        if cap == 0 {
+            self.due = None;
+            return at;
+        }
+        // After a hitch start afresh instead of rushing to catch up.
+        let due = self.due.unwrap_or(now).max(now);
+        self.due = Some(due + Duration::from_secs_f64(1.0 / cap as f64));
+        at.max(due)
+    }
+}
+
+/// Sleep for most of it, spin for the rest: the system timer alone is too coarse.
+fn wait_until(at: Instant) {
+    let left = at.saturating_duration_since(Instant::now());
+    if left > Duration::from_micros(1500) {
+        std::thread::sleep(left - Duration::from_micros(1200));
+    }
+    while Instant::now() < at {
+        std::hint::spin_loop();
+    }
+}
+
+pub struct PacePlugin;
+
+impl Plugin for PacePlugin {
+    fn build(&self, app: &mut App) {
+        let pace = Pace::default();
+        let link = Link(pace.shared.clone());
+        app.insert_resource(pace).add_systems(First, begin.before(bevy::ecs::message::MessageUpdateSystems)).add_systems(Update, readout);
+        // Bevy hands a frame to the renderer in here. Waiting right after it is the
+        // last thing before the event loop collects fresh input.
+        if let Some(sub) = app.get_sub_app_mut(RenderExtractApp) {
+            let mut hand_over = sub.take_extract();
+            sub.set_extract(move |main, sub| {
+                let simulated = Instant::now();
+                if let Some(f) = hand_over.as_mut() {
+                    f(main, sub);
+                }
+                let (cap, mode) = main.get_resource::<Settings>().map_or((0, Latency::Off), |s| (s.graphics.fps_cap, s.graphics.low_latency));
+                let bench = main.get_resource::<Args>().is_some_and(|a| a.bench.is_some() && a.cap.is_none());
+                let Some(mut pace) = main.get_resource_mut::<Pace>() else { return };
+                let at = pace.next(simulated, Instant::now(), mode, if bench { 0 } else { cap });
+                wait_until(at);
+            });
+        }
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render
+                .insert_resource(link)
+                .insert_resource(Began { at: Instant::now(), frame: 0, handed: 0 })
+                .add_systems(ExtractSchedule, (note, requeue))
+                .add_systems(Render, sent.in_set(RenderSystems::Cleanup));
+        }
+    }
+
+    fn finish(&self, app: &mut App) {
+        let shared = app.world().resource::<Pace>().shared.clone();
+        let Some(device) = app.get_sub_app(RenderApp).and_then(|r| r.world().get_resource::<RenderDevice>().cloned()) else { return };
+        // The graphics card only reports back when asked. While somebody is looking at
+        // the numbers this asks often enough for them to mean something.
+        std::thread::spawn(move || {
+            loop {
+                if !shared.measure.load(Relaxed) {
+                    std::thread::sleep(Duration::from_millis(60));
+                    continue;
+                }
+                if shared.sent.load(Relaxed) > shared.done.load(Relaxed) {
+                    let _ = device.poll(PollType::Poll);
+                }
+                std::thread::sleep(Duration::from_micros(150));
+            }
+        });
+    }
+}
+
+/// The event loop has just delivered everything the hands did so far.
+fn begin(mut pace: ResMut<Pace>) {
+    pace.began = Instant::now();
+    pace.frame += 1;
+}
+
+fn note(main: Res<MainWorld>, mut began: ResMut<Began>) {
+    if let Some(p) = main.get_resource::<Pace>() {
+        *began = Began { at: p.began, frame: p.frame, handed: p.shared.now() };
+    }
+}
+
+/// The length of the queue is fixed when a window's surface is made, so a change
+/// makes a new one.
+fn requeue(mut commands: Commands, windows: Extract<Query<(bevy::render::sync_world::RenderEntity, &Window)>>, known: Query<&ExtractedWindow>) {
+    for (e, w) in &windows {
+        if known.get(e).is_ok_and(|k| k.desired_maximum_frame_latency != w.desired_maximum_frame_latency) {
+            commands.entity(e).remove::<(ExtractedWindow, SurfaceData)>();
+        }
+    }
+}
+
+fn sent(link: Res<Link>, began: Res<Began>, queue: Res<RenderQueue>) {
+    let s = &link.0;
+    if !s.measure.load(Relaxed) {
+        return;
+    }
+    let (shared, at, n) = (s.clone(), began.at, began.frame);
+    s.mark_sent(n, began.handed);
+    queue.on_submitted_work_done(move || {
+        shared.mark_done(n);
+        let mut d = shared.delays.lock().unwrap();
+        if d.len() < 4096 {
+            d.push(at.elapsed().as_secs_f32());
+        }
+    });
+}
+
+/// Numbers for the telemetry panel, and what the window should be doing.
+fn readout(mut pace: ResMut<Pace>, settings: Res<Settings>, args: Res<Args>, time: Res<Time<Real>>, monitors: Query<&Monitor>, mut since: Local<f32>) {
+    let shown = settings.gameplay.telemetry;
+    pace.shared.measure.store(shown || args.bench.is_some() || settings.graphics.low_latency == Latency::Pacing, Relaxed);
+    *since += time.delta_secs();
+    if !shown && args.bench.is_none() {
+        pace.take();
+    }
+    if !shown || args.bench.is_some() || *since < 0.5 {
+        return;
+    }
+    *since = 0.0;
+    let d = pace.take();
+    if !d.is_empty() {
+        let finished = d.iter().sum::<f32>() / d.len() as f32 * 1000.0;
+        pace.shown = Readout { finished, on_screen: finished + refresh_wait(settings.graphics.sync, &monitors), hold: pace.hold };
+    }
+}
+
+/// Average milliseconds a finished picture waits for the screen to come round.
+pub fn refresh_wait(sync: Sync, monitors: &Query<&Monitor>) -> f32 {
+    let hz = monitors.iter().filter_map(|m| m.refresh_rate_millihertz).max().unwrap_or(60_000) as f32 / 1000.0;
+    if sync == Sync::Immediate { 0.0 } else { 500.0 / hz }
+}
+
+pub fn present_mode(sync: Sync) -> PresentMode {
+    match sync {
+        // Whatever comes closest where the display cannot do it.
+        Sync::Immediate => PresentMode::AutoNoVsync,
+        Sync::Mailbox => PresentMode::Mailbox,
+        Sync::Fifo => PresentMode::AutoVsync,
+    }
+}
+
+pub fn queue_length(mode: Latency) -> Option<NonZero<u32>> {
+    if mode == Latency::Off { None } else { NonZero::new(1) }
+}
+
+/// Keep the window on what the settings ask for.
+pub fn window(settings: Res<Settings>, mut w: Query<&mut Window, With<PrimaryWindow>>) {
+    if !settings.is_changed() {
+        return;
+    }
+    let Ok(mut w) = w.single_mut() else { return };
+    let (mode, queue) = (present_mode(settings.graphics.sync), queue_length(settings.graphics.low_latency));
+    if w.present_mode != mode {
+        w.present_mode = mode;
+    }
+    if w.desired_maximum_frame_latency != queue {
+        w.desired_maximum_frame_latency = queue;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The game takes `work` milliseconds a frame, the render thread `draw` and the card
+    /// `paint`, each a little different every time. Mean time from input to picture,
+    /// how much of it was queueing, and the share of time the card stood still.
+    fn run(paced: bool, work: f64, draw: f64, paint: f64) -> (f64, f64, f64) {
+        let mut r = shared::rng::Rng::new(7);
+        let mut vary = |v: f64| v * 1e6 * r.range(0.93, 1.09) as f64;
+        let mut costs = Costs { work: 4e6, draw: 4e6, paint: 4e6 };
+        let (mut thread, mut now, mut hold) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut sent, mut done) = (vec![0.0f64], vec![1.0f64]);
+        let (mut total, mut idle, mut n) = (0.0, 0.0, 0.0);
+        for k in 0..900 {
+            let began = now + hold;
+            let (w, d, p) = (vary(work), vary(draw), vary(paint));
+            now = (began + w).max(thread);
+            // The swap chain lets nobody get more than two frames ahead.
+            thread = (now + d).max(if k > 2 { done[k - 2] } else { 0.0 });
+            let free = done[k];
+            sent.push(thread);
+            done.push(free.max(thread) + p);
+            if k > 200 {
+                total += done[k + 1] - began;
+                idle += (thread - free).max(0.0);
+                n += 1.0;
+            }
+            // Only what has happened by now is known.
+            let last = (0..done.len()).rev().find(|&i| done[i] <= now).unwrap_or(0);
+            costs.follow(Costs { work: w, draw: d, paint: p });
+            let coming: Vec<f64> = (last + 1..done.len()).map(|i| if sent[i] <= now { sent[i] } else { now + costs.draw }).collect();
+            hold = if paced { (costs.start(done[last], coming.into_iter()) - now).max(0.0) } else { 0.0 };
+        }
+        let mean = total / n;
+        (mean / 1e6, mean / 1e6 - (work + draw + paint), idle / (done[900] - done[200]))
+    }
+
+    #[test]
+    fn waiting_moves_to_before_the_input() {
+        // Held up by the card: most of the queue goes, and the card stays busy.
+        for (work, draw, paint) in [(2.0, 3.0, 6.3), (2.0, 2.0, 12.0), (1.5, 2.0, 5.0), (4.0, 4.0, 20.0)] {
+            let (before, queued, _) = run(false, work, draw, paint);
+            let (after, left, idle) = run(true, work, draw, paint);
+            println!("{work}+{draw}+{paint} ms: {before:.1} ms, paced {after:.1} ms, the card idle {:.1}%", idle * 100.0);
+            assert!(left < queued * 0.35 && left < 2.3, "{queued} -> {left}");
+            assert!(idle < 0.015, "the card stood still {idle}");
+        }
+        // Held up by the game or the render thread there is nothing to win, or to lose.
+        for (work, draw, paint) in [(6.0, 2.0, 2.0), (2.0, 6.0, 2.0)] {
+            let ((before, ..), (after, ..)) = (run(false, work, draw, paint), run(true, work, draw, paint));
+            assert!(after < before + 0.1, "{before} -> {after}");
+        }
+    }
+
+    #[test]
+    fn the_card_is_timed_from_when_it_could_start() {
+        let p = Pace::default();
+        let s = &p.shared;
+        let ms = |k| std::thread::sleep(Duration::from_millis(k));
+        s.mark_sent(1, 0);
+        s.mark_sent(2, 0);
+        ms(4);
+        s.mark_done(1);
+        ms(2);
+        s.mark_done(2);
+        // Two for the second one, not the six since it was sent.
+        assert!((1_900_000..4_000_000).contains(&s.paint.load(Relaxed)), "{:?}", s.paint);
+    }
+
+    #[test]
+    fn a_limit_keeps_time_and_forgives_hitches() {
+        let mut p = Pace::default();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let first = p.next(t, t, Latency::On, 100);
+        assert_eq!(first, t);
+        // On time, whatever the frame itself took.
+        assert_eq!(p.next(t, t + ms(3), Latency::On, 100), t + ms(10));
+        assert_eq!(p.next(t, t + ms(17), Latency::On, 100), t + ms(20));
+        // A long one does not make the next ones hurry.
+        assert_eq!(p.next(t, t + ms(90), Latency::On, 100), t + ms(90));
+        assert_eq!(p.next(t, t + ms(92), Latency::On, 100), t + ms(100));
+        // No limit, no wait.
+        assert_eq!(p.next(t, t + ms(95), Latency::On, 0), t + ms(95));
+        assert_eq!(p.due, None);
+    }
+
+    #[test]
+    fn waits_are_exact() {
+        let mut late: Vec<Duration> = (1..60)
+            .map(|k| {
+                let at = Instant::now() + Duration::from_micros(k * 130);
+                wait_until(at);
+                at.elapsed()
+            })
+            .collect();
+        late.sort();
+        // Other programs take the processor away now and then: the usual one counts.
+        assert!(late[30] < Duration::from_micros(200), "{:?} late", late[30]);
+    }
+
+    #[test]
+    fn modes_ask_for_what_they_say() {
+        assert_eq!(queue_length(Latency::Off), None);
+        assert_eq!([Latency::On, Latency::Pacing].map(|l| queue_length(l).unwrap().get()), [1, 1]);
+        assert_eq!(present_mode(Sync::Mailbox), PresentMode::Mailbox);
+    }
+}
