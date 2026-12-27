@@ -192,7 +192,7 @@ fn wallruns_last_1_35_seconds_scaled_by_gloves_and_gear() {
     let clamp = time(Glove::Wraps, LeftGear::Clamp);
     println!("wallrun {base:.2} s, Vanguard {glove:.2}, rail {rail:.2}, clamp {clamp:.2}");
     assert!((base - 1.35).abs() < 0.03);
-    assert!((glove / base - 1.4).abs() < 0.03);
+    assert!((glove / base - 1.7).abs() < 0.03);
     assert!((rail / base - 1.5).abs() < 0.03 && (clamp / base - 1.5).abs() < 0.03);
 }
 
@@ -340,7 +340,7 @@ fn boost_height_depends_on_timing() {
     }
     for (ms, g) in &gains {
         if *ms <= 140.0 {
-            assert!((5.5..=6.3).contains(g), "crisp boost at {ms} ms gave {g:.2} m");
+            assert!((4.9..=5.5).contains(g), "crisp boost at {ms} ms gave {g:.2} m");
         }
     }
     assert!(gains[..6].windows(2).all(|w| w[1].1 < w[0].1), "faster has to be higher: {gains:.2?}");
@@ -355,14 +355,6 @@ fn boost_height_depends_on_looking_up() {
     println!("pitch -23, 0, 20, 34, 52, 74 degrees: {gains:.2?} m");
     assert!(gains.windows(2).all(|w| w[1] >= w[0] - 0.02), "{gains:.2?}");
     assert!(gains[4] > gains[1] * 1.7, "looking up is what makes it high: {gains:.2?}");
-}
-
-#[test]
-fn boost_height_depends_on_gloves() {
-    let gains: Vec<f32> = Glove::ALL.iter().map(|g| wcb(0.066, LOOK_UP, *g).1).collect();
-    println!("crisp boost by glove tier: {gains:.2?} m");
-    assert!(gains.windows(2).all(|w| w[1] > w[0] + 0.5), "{gains:.2?}");
-    assert!((5.5..=6.3).contains(&gains[0]) && (9.5..=11.5).contains(&gains[4]), "{gains:.2?}");
 }
 
 #[test]
@@ -396,7 +388,7 @@ fn a_press_before_the_flick_finishes_still_boosts() {
 
 /// Shaft of two tall walls with a floor at the bottom.
 fn shaft() -> Lab {
-    let walls = [runway(60.0), slab([-10.0, 0.0, -14.0], [10.0, 90.0, -10.0]), slab([-10.0, 0.0, -5.6], [10.0, 90.0, -1.6])];
+    let walls = [runway(60.0), slab([-10.0, 0.0, -14.0], [10.0, 90.0, -10.0]), slab([-10.0, 0.0, -6.6], [10.0, 90.0, -1.6])];
     let mut l = Lab::new(&walls, Vec3::new(0.0, 0.05, -9.5));
     l.input.wish = Vec2::Y;
     l

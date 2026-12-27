@@ -198,11 +198,11 @@ fn facing_the_wall_gives_no_boost() {
 
 #[test]
 fn double_climb_boost_scales_a_shaft() {
-    // Two parallel walls, 4.4 m apart, and nothing to stand on between them.
+    // Two parallel walls, 3.4 m apart, and nothing to stand on between them.
     let walls = [
         runway(100.0),
         slab([-10.0, 0.0, -14.0], [10.0, 60.0, -10.0]),
-        slab([-10.0, 0.0, -5.6], [10.0, 60.0, -1.6]),
+        slab([-10.0, 0.0, -6.6], [10.0, 60.0, -1.6]),
     ];
     let mut l = Lab::new(&walls, Vec3::new(0.0, 0.05, -9.5));
     l.input.wish = Vec2::Y;

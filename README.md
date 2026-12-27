@@ -112,8 +112,8 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Speed vault** | `G` first, then the same | Stays low, adds 2.4 m/s, and turns all your momentum to where you look |
 | **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
-| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | 5.8 m straight up bare-handed, 10.4 m with the best gloves |
-| **Double WCB** | Turn back to the wall, `Space`, and do it again | 11 m up a bare wall, 20 m with the best gloves |
+| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with taped hands, 11.1 m with the best gloves |
+| **Double WCB** | Turn back to the wall, `Space`, and do it again | 10 m up one flat wall, 21 m with the best gloves |
 | **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
 | **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 18 m up a bare wall, 28 m with the best gloves |
 | **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. Your speed comes along and fades slowly |
@@ -139,8 +139,10 @@ for Monkey, tap it at speed for Speed.
 **Boost timing** is counted from the moment you grab the wall and shown as
 `WCB 64ms`. Up to 140 ms is crisp (green), up to 220 ms still good (amber). After
 that it is a failboost (red): a small kick that uses a boost but leaves the next
-climb open. Looking up at least 50 degrees gives full height. A boost only pushes you 3 m/s off
-the wall, whichever way you turned, so the wall stays in reach; `A` and `D` steer along it.
+climb open. Looking up at least 50 degrees gives full height. A boost only peels you 1.5 m/s off
+the wall, whichever way you turned, and without keys held you stay within half a metre
+of it. `A` and `D` steer along it. Nothing but the Clamp Gauntlet grabs or boosts off a
+wall while you are falling.
 
 **Downshifts** come in two kinds as well, under *Settings, Gameplay*, and neither needs
 gear. *Legacy (Straight Down)* changes nothing but your fall. *New (Forward Boost)* drops
@@ -183,13 +185,14 @@ your hands change below the panel as you do. *Sandbox: Unlock All Gear* across t
 opens everything for trying out and does not touch your real progress. Left-arm and
 back gear have to come off for time trials, and the server checks; gloves may stay on.
 
-| Right arm | Level | |
-|---|---|---|
-| Street Wraps | 1 | The baseline |
-| Carbon Grips | 3 | +10% climb and wallrun |
-| Kinetic Gloves | 7 | +20% climb, wallrun and slide |
-| Apex Tech Gloves | 12 | +30% climb, wallrun and slide |
-| Vanguard Master Gloves | 20 | +40% climb, wallrun and slide |
+| Right arm | Level | Wallclimb | Wallrun | Slide | Crisp climb boost |
+|---|---|---|---|---|---|
+| Bare Hands | 1 | 76% | 80% | 100% | 4.0 m |
+| Street Wraps | 1 | 100% | 100% | 100% | 5.2 m |
+| Carbon Grips | 3 | 124% | 115% | 100% | 6.4 m |
+| Kinetic Gloves | 7 | 152% | 130% | 120% | 7.8 m |
+| Apex Tech Gloves | 12 | 181% | 150% | 130% | 9.2 m |
+| Vanguard Master Gloves | 20 | 221% | 170% | 140% | 11.1 m |
 
 | Left arm (`E`) | Level | |
 |---|---|---|

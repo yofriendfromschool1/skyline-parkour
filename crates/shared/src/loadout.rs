@@ -4,10 +4,14 @@
 use serde::{Deserialize, Serialize};
 
 macro_rules! slot {
-    ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $v:ident, $label:literal, $level:literal, $text:literal;)* }) => {
+    ($(#[$doc:meta])* $name:ident = $def:ident { $($(#[$vdoc:meta])* $v:ident, $label:literal, $level:literal, $text:literal;)* }) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-        pub enum $name { #[default] $($(#[$vdoc])* $v),* }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        pub enum $name { $($(#[$vdoc])* $v),* }
+
+        impl Default for $name {
+            fn default() -> Self { Self::$def }
+        }
 
         impl $name {
             pub const ALL: &'static [Self] = &[$(Self::$v),*];
@@ -23,18 +27,19 @@ macro_rules! slot {
 
 slot! {
     /// Right arm: steady stat upgrades.
-    Glove {
+    Glove = Wraps {
+        Bare, "Bare Hands", 1, "Nothing on. Every climb is shorter: for purists.";
         Wraps, "Street Wraps", 1, "Tape and stubbornness. The baseline.";
-        Carbon, "Carbon Grips", 3, "+10% climb and wallrun.";
-        Kinetic, "Kinetic Gloves", 7, "+20% climb, wallrun and slide.";
-        Apex, "Apex Tech Gloves", 12, "+30% climb, wallrun and slide.";
-        Vanguard, "Vanguard Master Gloves", 20, "+40% climb, wallrun and slide.";
+        Carbon, "Carbon Grips", 3, "A firmer hold on everything.";
+        Kinetic, "Kinetic Gloves", 7, "Springs in the palms, and slides that keep going.";
+        Apex, "Apex Tech Gloves", 12, "Walls start to feel like stairs.";
+        Vanguard, "Vanguard Master Gloves", 20, "More than twice the climb of taped hands.";
     }
 }
 
 slot! {
     /// Left arm: active tools.
-    LeftGear {
+    LeftGear = None {
         None, "Gearless", 1, "Nothing but skill. +20% flow and XP.";
         MagRail, "Mag Rail", 5, "Bounce and dash off any wall. Longer wallruns, hang on left walls, ride cables both ways.";
         Grappler, "Winch Grappler", 4, "Reel yourself to anything in range. Jump early to dash, late to go high.";
@@ -44,7 +49,7 @@ slot! {
 
 slot! {
     /// Back or legs.
-    BackGear {
+    BackGear = None {
         None, "Nothing", 1, "Travel light.";
         Glider, "Aero Glider", 6, "Glide between districts. Opens after a mag bounce even at deadly speed.";
         Overdrive, "Overdrive Belt", 9, "Four seconds of extra sprint and jump, and speed for hopping without a pause.";
@@ -103,14 +108,17 @@ pub struct Perks {
 }
 
 impl Glove {
-    /// Climb, wallrun, slide.
-    fn boost(self) -> [f32; 3] {
+    /// Wallclimb power, wallrun power, slide, with taped hands as 1. Wallclimb power
+    /// is the height of a climb boost and, by its square root, the speed of a climb;
+    /// wallrun power is how long a run lasts and how little it sinks.
+    fn power(self) -> [f32; 3] {
         match self {
-            Self::Wraps => [1.0; 3],
-            Self::Carbon => [1.1, 1.1, 1.0],
-            Self::Kinetic => [1.2; 3],
-            Self::Apex => [1.3; 3],
-            Self::Vanguard => [1.4; 3],
+            Self::Bare => [0.76, 0.80, 1.0],
+            Self::Wraps => [1.0, 1.0, 1.0],
+            Self::Carbon => [1.24, 1.15, 1.0],
+            Self::Kinetic => [1.52, 1.30, 1.2],
+            Self::Apex => [1.81, 1.50, 1.3],
+            Self::Vanguard => [2.21, 1.70, 1.4],
         }
     }
 }
@@ -126,7 +134,7 @@ impl Loadout {
     }
 
     pub fn perks(&self) -> Perks {
-        let [climb, wallrun, slide] = self.glove.boost();
+        let [climb, wallrun, slide] = self.glove.power();
         let long = matches!(self.left, LeftGear::MagRail | LeftGear::Clamp);
         Perks {
             climb,
@@ -225,11 +233,11 @@ mod tests {
     #[test]
     fn gloves_only_ever_get_better() {
         let perks: Vec<Perks> = Glove::ALL.iter().map(|g| Loadout { glove: *g, ..Default::default() }.perks()).collect();
-        assert_eq!((perks[0].climb, perks[0].wallrun, perks[0].slide), (1.0, 1.0, 1.0));
-        assert_eq!((perks[1].climb, perks[1].slide), (1.1, 1.0));
-        assert_eq!((perks[4].climb, perks[4].wallrun, perks[4].slide), (1.4, 1.4, 1.4));
-        assert!(perks.windows(2).all(|w| w[1].climb > w[0].climb && w[1].wallrun > w[0].wallrun && w[1].slide >= w[0].slide));
-        assert!(Glove::ALL.windows(2).all(|w| w[1].level() > w[0].level()));
+        let wraps = Loadout::default().perks();
+        assert_eq!((wraps.climb, wraps.wallrun, wraps.slide), (1.0, 1.0, 1.0), "taped hands are what everything is measured by");
+        // No two tiers can be mistaken for each other.
+        assert!(perks.windows(2).all(|w| w[1].climb > w[0].climb + 0.2 && w[1].wallrun > w[0].wallrun + 0.14 && w[1].slide >= w[0].slide));
+        assert!(Glove::ALL[1..].windows(2).all(|w| w[1].level() > w[0].level()));
     }
 
     #[test]

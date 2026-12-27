@@ -178,9 +178,12 @@ pub fn dress(
             }
 
             // Hand.
-            let bare = l.glove == Glove::Wraps;
-            let palm = if bare { &tape } else { &fabric };
-            let digits = if bare { &skin_tone } else { &fabric };
+            let palm = match l.glove {
+                Glove::Bare => &skin_tone,
+                Glove::Wraps => &tape,
+                _ => &fabric,
+            };
+            let digits = if l.glove <= Glove::Wraps { &skin_tone } else { &fabric };
             put(&parts.ball, palm, at(0.0, 0.200, 0.0, 0.092, 0.104, 0.046));
             put(&parts.cube, palm, at(0.0, 0.212, 0.002, 0.074, 0.050, 0.030));
             for f in 0..4 {
@@ -208,6 +211,9 @@ pub fn dress(
 
             // Wrist.
             match l.glove {
+                Glove::Bare => {
+                    put(&parts.rod, &skin_tone, at(0.0, 0.135, 0.0, 0.070, 0.060, 0.058));
+                }
                 Glove::Wraps => {
                     for (i, y) in [0.115, 0.135, 0.155].into_iter().enumerate() {
                         let tilt = [0.12, -0.10, 0.08][i];

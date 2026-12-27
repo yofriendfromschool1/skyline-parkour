@@ -113,18 +113,20 @@ pub enum Tele {
     Boosts,
     LastBoost,
     LastDash,
+    Power,
     State,
     Fall,
     Downshift,
 }
 
 impl Tele {
-    const ROWS: [(Tele, &'static str); 8] = [
+    const ROWS: [(Tele, &'static str); 9] = [
         (Tele::Speed, "Vel (H / V)"),
         (Tele::Arms, "Wallruns"),
         (Tele::Boosts, "WCB"),
         (Tele::LastBoost, "Last WCB"),
         (Tele::LastDash, "Last dash"),
+        (Tele::Power, "WC / WR power"),
         (Tele::State, "State"),
         (Tele::Fall, "Fall risk"),
         (Tele::Downshift, "Downshift"),
@@ -309,7 +311,7 @@ pub fn setup(mut commands: Commands) {
                 Item::Telemetry,
                 Node {
                     right: px(54),
-                    bottom: px(256),
+                    bottom: px(250),
                     width: px(330),
                     padding: UiRect::axes(px(14), px(10)),
                     flex_direction: FlexDirection::Column,
@@ -628,6 +630,10 @@ pub fn update(
                     Tele::Boosts => (format!("{}/{MAX_WCB}", p.wcb_charges), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
                     Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
                     Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  x{:.2}  {:.1} m/s", d.ms, d.to / d.from, d.to), ORANGE)),
+                    Tele::Power => {
+                        let k = p.powers();
+                        (format!("{:.0}% / {:.0}%", k.climb * 100.0, k.wallrun * 100.0), CYAN)
+                    }
                     Tele::State => (format!("{}  {:.2} s", p.state.label(), p.state_t), PALE),
                     Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
                     Tele::Downshift => (format!("{}{}", p.downshift_mode.label().to_uppercase(), if p.downshift_boots { " + BOOTS" } else { "" }), PALE),

@@ -253,10 +253,10 @@ impl Gen {
         gates.push(f.at(146.5, 0.0, y));
         // 6: chimney.
         let top = y + 12.0;
-        self.solids.push(f.block([149.0, 149.6], [-W, W], [y + 2.4, top + 1.6], Surface::Concrete, Role::Route));
+        self.solids.push(f.block([150.0, 150.6], [-W, W], [y + 2.4, top + 1.6], Surface::Concrete, Role::Route));
         self.solids.push(f.block([153.9, 162.0], [-W, W], [y - 0.5, top], Surface::Concrete, Role::Route));
         for d in [-1.0, 1.0] {
-            self.solids.push(f.block([149.59, 149.63], [d - 0.12, d + 0.12], [y + 2.6, top + 1.4], Surface::RunnerRed, Role::Decor));
+            self.solids.push(f.block([150.59, 150.63], [d - 0.12, d + 0.12], [y + 2.6, top + 1.4], Surface::RunnerRed, Role::Decor));
             self.solids.push(f.block([153.87, 153.91], [d - 0.12, d + 0.12], [y + 0.4, top - 0.1], Surface::RunnerRed, Role::Decor));
         }
         path.push(wp(147.0, 0.0, y, Leg::Run));

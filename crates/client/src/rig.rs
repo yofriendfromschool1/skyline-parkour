@@ -552,6 +552,7 @@ pub fn attire(
         let (glove, glove_trim, glove_glow) = (mat(gs.base, 0.55, 0.0, 0.05), mat(gs.trim, 0.4, 0.4, 0.0), mat(gs.glow, 0.4, 0.0, 4.0));
         let (base, trim, glow) = (mat(ls.base, 0.4, 0.5, 0.03), mat(ls.trim, 0.35, 0.7, 0.0), mat(ls.glow, 0.4, 0.0, 5.0));
         let tape = mat([0.70, 0.66, 0.56], 0.9, 0.0, 0.0);
+        let bare = mat([0.30, 0.15, 0.09], 0.6, 0.0, 0.0);
         let mut worn = Worn::default();
         let mut put = |joint: Joint, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, at: [f32; 3], size: [f32; 3]| {
             let e = commands
@@ -561,7 +562,11 @@ pub fn attire(
             worn.parts.push(e);
         };
         for j in [Joint::ForeL, Joint::ForeR] {
-            let cloth = if l.glove == Glove::Wraps { &tape } else { &glove };
+            let cloth = match l.glove {
+                Glove::Bare => &bare,
+                Glove::Wraps => &tape,
+                _ => &glove,
+            };
             put(j, &m.ball, cloth, [0.0, -0.285, 0.0], [0.125, 0.145, 0.125]);
             put(j, &m.rod, cloth, [0.0, -0.215, 0.0], [0.108, 0.07, 0.108]);
             if l.glove >= Glove::Kinetic {

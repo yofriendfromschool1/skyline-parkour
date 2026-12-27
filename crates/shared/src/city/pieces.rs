@@ -78,7 +78,11 @@ pub const BALCONY: f32 = 4.0;
 /// Highest shaft two climb boosts and a climb out are asked to do.
 const SHAFT: f32 = 13.4;
 /// Depth of the step halfway up a tall shaft.
-const STEP_BACK: f32 = 1.4;
+const STEP_BACK: f32 = 1.1;
+/// Where a shaft's hanging fin begins, and its thickness. What is left to the
+/// pillar is as far as a boost can be steered across before it tops out.
+const FIN: f32 = 2.0;
+const FIN_THICK: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Piece {
@@ -155,7 +159,7 @@ impl Gen {
         let stages = if rise > SHAFT { 2 } else { 1 };
         let h = rise / stages as f32;
         let head = y + rise + 1.6;
-        self.solids.push(f.block([s + 1.0, s + 1.6], [0.0, 3.5], [y + 2.4, head], Surface::Concrete, Role::Route));
+        self.solids.push(f.block([s + FIN, s + FIN + FIN_THICK], [0.0, 3.5], [y + 2.4, head], Surface::Concrete, Role::Route));
         for k in 0..stages {
             let (y0, y1) = (y + h * k as f32, y + h * (k + 1) as f32);
             let last = k + 1 == stages;
@@ -169,7 +173,8 @@ impl Gen {
         }
         // Climb stripes on both working faces.
         for d in [1.0, 2.5] {
-            self.solids.push(f.block([s + 1.59, s + 1.63], [d - 0.12, d + 0.12], [y + 2.6, head - 0.2], red, Role::Decor));
+            let face = s + FIN + FIN_THICK;
+            self.solids.push(f.block([face - 0.01, face + 0.03], [d - 0.12, d + 0.12], [y + 2.6, head - 0.2], red, Role::Decor));
         }
         (s + 7.4, path)
     }

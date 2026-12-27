@@ -209,7 +209,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                                 Hovered(false),
                                 Node {
                                     width: percent(100),
-                                    height: px(66),
+                                    height: px(58),
                                     padding: UiRect::horizontal(px(18)),
                                     align_items: AlignItems::Center,
                                     justify_content: JustifyContent::SpaceBetween,
@@ -436,7 +436,7 @@ mod tests {
         for t in ["RIGHT ARM: GLOVES", "LEFT ARM: TOOL", "BACK & LEGS", "GLOVE COLOURWAY", "LEFT-ARM COLOURWAY"] {
             assert!(g.sees(t), "{t}");
         }
-        for t in ["Wallclimb 100%   Wallrun 100%   Slide 100%", "Wallclimb 110%   Wallrun 110%   Slide 100%", "Wallclimb 120%   Wallrun 120%   Slide 120%", "Wallclimb 130%", "Wallclimb 140%   Wallrun 140%   Slide 140%"] {
+        for t in ["Wallclimb 76%   Wallrun 80%   Slide 100%", "Wallclimb 100%   Wallrun 100%   Slide 100%", "Wallclimb 124%   Wallrun 115%   Slide 100%", "Wallclimb 152%   Wallrun 130%   Slide 120%", "Wallclimb 181%", "Wallclimb 221%   Wallrun 170%   Slide 140%"] {
             assert!(g.sees(t), "{t}");
         }
         // A beginner's click on something locked says why, and what to do.
@@ -482,7 +482,7 @@ mod tests {
         }
         // Without the sandbox, only what has been earned stays on.
         g.click("Sandbox: Unlock All Gear");
-        assert_eq!(worn(&g), Loadout::default());
+        assert_eq!(worn(&g), Loadout { glove: Glove::Bare, ..default() });
     }
 
     #[test]

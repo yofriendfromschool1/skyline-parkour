@@ -86,8 +86,8 @@ const REGRAB: f32 = 1.7;
 /// How long a wall jump waits for the view to finish turning.
 const TURN_GRACE: f32 = 0.08;
 
-/// Height a boost gives, in metres above the kick.
-pub fn boost_height(tune: &Tuning, held: f32, pitch: f32, climb_perk: f32) -> f32 {
+/// Height a boost gives, in metres above the kick, for a glove's wallclimb power.
+pub fn boost_height(tune: &Tuning, held: f32, pitch: f32, power: f32) -> f32 {
     let time = if held <= tune.wcb_crisp {
         let k = ((held - tune.wcb_min) / (tune.wcb_crisp - tune.wcb_min)).clamp(0.0, 1.0);
         // Steep enough that hanging on costs more than the climb meanwhile gains.
@@ -96,7 +96,7 @@ pub fn boost_height(tune: &Tuning, held: f32, pitch: f32, climb_perk: f32) -> f3
         let k = ((held - tune.wcb_crisp) / (tune.wcb_fail - tune.wcb_crisp)).clamp(0.0, 1.0);
         0.80 - 0.30 * k
     };
-    tune.wcb_height * time * (0.45 + 0.55 * look_up(pitch)) * climb_perk.powf(1.8)
+    tune.wcb_height * time * (0.45 + 0.55 * look_up(pitch)) * power
 }
 
 /// 0 for a level view, 1 from fifty degrees up.
@@ -157,7 +157,7 @@ impl PlayerSim {
 
     /// Seconds since the hands went on, while a boost is still possible.
     pub fn boost_clock(&self) -> Option<f32> {
-        (self.ago(T::Climb) < CLIMB_GRACE && self.wcb_charges > 0).then(|| self.ago(T::Grab))
+        (self.ago(T::Climb) < CLIMB_GRACE && self.wcb_charges > 0 && self.hands_hold()).then(|| self.ago(T::Grab))
     }
 
     /// In a wallrun: progress through the dash window, 0 to 1.
@@ -174,14 +174,18 @@ impl PlayerSim {
 
     // --- climbing ----------------------------------------------------------------
 
+    /// Hands take a wall from the ground or on the way up, never while falling. Only
+    /// a clamp holds anyway.
+    pub(super) fn hands_hold(&self) -> bool {
+        self.grounded || self.vel.y >= -APEX || self.loadout.left == LeftGear::Clamp
+    }
+
     pub(super) fn try_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let facing = look_flat(self.yaw);
         if input.down || input.crouch || !self.climb_ready || !self.onward() {
             return false;
         }
-        // Only from the ground or on the way up. Hands with a clamp hold anyway.
-        let rising = self.grounded || self.ago(T::Ground) < tune.coyote || self.vel.y >= -APEX;
-        if !rising && self.loadout.left != LeftGear::Clamp {
+        if !self.hands_hold() {
             return false;
         }
         // Just boosted off this very wall: turning back to it is enough, a stretch
@@ -226,9 +230,10 @@ impl PlayerSim {
         self.enter(MoveState::WallClimb);
     }
 
-    /// Better gloves climb faster and for longer.
+    /// Better gloves climb faster: height goes with wallclimb power, so speed goes
+    /// with its root.
     fn climb_power(&self) -> f32 {
-        1.0 + (self.perks.climb - 1.0) * 0.5
+        self.perks.climb.sqrt()
     }
 
     pub(super) fn step_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
@@ -241,7 +246,7 @@ impl PlayerSim {
         if self.ago(T::JumpPress) < tune.buffer && self.climb_jump(wall, tune) {
             return;
         }
-        let time = tune.climb_time * self.climb_power();
+        let time = tune.climb_time;
         let facing = look_flat(self.yaw);
         let toward = -wall.normal;
         if self.state_t > 0.04
@@ -551,7 +556,7 @@ impl PlayerSim {
         };
         // The rail carries part of the weight on its own side.
         let rail = self.loadout.left == LeftGear::MagRail && self.state == MoveState::WallrunL;
-        let vy = self.vel.y - tune.wallrun_gravity * if rail { 0.45 } else { 1.0 } * dt;
+        let vy = self.vel.y - tune.wallrun_gravity / self.perks.wallrun.max(0.5) * if rail { 0.6 } else { 1.0 } * dt;
         let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
         self.vel = along * speed - wall.normal * press + Vec3::Y * vy;
         self.fall_peak = 0.0;

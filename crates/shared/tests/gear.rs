@@ -175,7 +175,8 @@ fn rail_holds_height_on_left_walls_only() {
         l.p.pos.y - y
     };
     assert!(drop(false, LeftGear::MagRail) > drop(false, LeftGear::None) + 1.5);
-    assert!((drop(true, LeftGear::MagRail) - drop(true, LeftGear::None)).abs() < 0.2);
+    // On the right it is only the longer run that sinks less.
+    assert!(drop(false, LeftGear::MagRail) > drop(true, LeftGear::MagRail) + 0.5);
 }
 
 #[test]
@@ -546,9 +547,9 @@ fn every_glove_tier_climbs_runs_and_slides_further() {
         let (a, b) = (w[0].1, w[1].1);
         assert!(b.0 > a.0 && b.1 > a.1 && b.2 >= a.2 - 0.1, "{} is no better than {}", w[1].0, w[0].0);
     }
-    let (bare, top) = (all[0].1, all[4].1);
-    assert!((top.1 / bare.1 - 1.4).abs() < 0.05);
-    assert!((1.3..1.7).contains(&(top.0 / bare.0)), "climb x{}", top.0 / bare.0);
+    let (wraps, top) = (all[1].1, all[5].1);
+    assert!((top.1 / wraps.1 - 1.7).abs() < 0.05);
+    assert!((1.4..1.7).contains(&(top.0 / wraps.0)), "climb x{}", top.0 / wraps.0);
 }
 
 #[test]

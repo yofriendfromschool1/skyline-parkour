@@ -56,7 +56,7 @@ fn rise(l: &mut Lab, from: Vec3) -> (f32, f32, f32) {
 #[test]
 fn a_boost_needs_no_movement_keys_and_goes_straight_up() {
     println!("gloves                  turned   up      along   off the wall");
-    for (glove, least) in [(Glove::Wraps, 5.5), (Glove::Vanguard, 9.5)] {
+    for (glove, least) in [(Glove::Wraps, 5.1), (Glove::Vanguard, 11.0)] {
         // Left, right, half round and all the way.
         for yaw in [FRAC_PI_2, -FRAC_PI_2, 1.2, -2.4, PI] {
             let mut l = at_wall(glove);
@@ -67,13 +67,15 @@ fn a_boost_needs_no_movement_keys_and_goes_straight_up() {
             assert_eq!(l.input.wish, Vec2::ZERO);
             assert!(l.did(Trick::Wcb), "no boost turned {yaw}: {:?}", l.tricks());
             let flat = Vec2::new(l.p.vel.x, l.p.vel.z);
-            assert!((2.5..=3.5).contains(&flat.length()), "pushed off at {flat}");
-            assert!(l.p.vel.y > flat.length() * 4.5, "most of it has to go up: {}", l.p.vel);
+            // A tiny peel-off, straight away from the wall and never along the view.
+            assert_eq!(flat.x, 0.0, "launched along the wall: {flat}");
+            assert!((1.2..=1.8).contains(&flat.y), "peeled off at {flat}");
+            assert!(l.p.vel.y > flat.length() * 9.0, "it has to go up: {}", l.p.vel);
             let (up, side, out) = rise(&mut l, from);
             println!("{:<22} {:>5.0} deg  {up:.2} m  {side:.2} m  {out:.2} m", glove.name(), yaw.to_degrees());
             assert!(up >= least, "{} gave {up:.2} m", glove.name());
-            assert!(side < 2.0, "flung {side:.2} m along the wall");
-            assert!(out < 3.6, "{out}");
+            assert_eq!(side, 0.0, "drifted {side:.2} m along the wall");
+            assert!(out < 0.7, "drifted {out:.2} m off the wall");
         }
     }
 }
@@ -89,7 +91,7 @@ fn forward_held_through_the_flick_does_not_fling_either() {
         flick(&mut l, yaw, 0.066);
         let (up, side, out) = rise(&mut l, from);
         println!("W held, turned {:.0}: {up:.2} m up, {side:.2} m along, {out:.2} m out {:?}", yaw.to_degrees(), l.tricks());
-        assert!(up >= 5.5 && side < 2.0 && out < 3.2);
+        assert!(up >= 5.1 && side < 2.0 && out < 2.6);
     }
 }
 
@@ -106,7 +108,7 @@ fn strafing_steers_along_the_wall_on_purpose() {
         let (up, ..) = rise(&mut l, from);
         let moved = (l.p.pos.x - from.x) * dir;
         println!("strafing {key}: {moved:.1} m that way, {up:.1} m up");
-        assert!(moved > 2.5 && up >= 5.5);
+        assert!(moved > 2.5 && up >= 5.1);
     }
 }
 
@@ -126,7 +128,7 @@ fn double(glove: Glove, wait: f32) -> (Lab, f32, f32) {
 
 #[test]
 fn two_boosts_off_one_wall_hands_free() {
-    for (glove, least) in [(Glove::Wraps, 11.0), (Glove::Vanguard, 20.0)] {
+    for (glove, least) in [(Glove::Wraps, 9.8), (Glove::Vanguard, 21.0)] {
         for wait in [0.08, 0.2, 0.35] {
             let (l, up, side) = double(glove, wait);
             println!("{}: double boost, {wait} s apart: {up:.1} m up, {side:.2} m along", glove.name());
@@ -154,6 +156,64 @@ fn a_wall_jump_is_still_in_reach_after_a_boost() {
         assert!(l.did(Trick::Slj), "turned {yaw}: {:?} at {}", l.tricks(), l.p.pos);
         assert!(l.p.vel.y > before + 2.0 && l.p.speed() < 0.01);
     }
+}
+
+#[test]
+fn every_glove_tier_is_unmistakably_better() {
+    // Metres from the grab to the top of one crisp boost, standing start, no keys;
+    // and how fast the climb itself sets off.
+    let mut last = (0.0, 0.0);
+    for (glove, want) in Glove::ALL.iter().zip([4.0, 5.2, 6.4, 7.8, 9.2, 11.0]) {
+        let mut l = at_wall(*glove);
+        grab(&mut l);
+        let (from, start) = (l.p.pos, l.p.vel.y);
+        flick(&mut l, PI, 0.066);
+        let (up, ..) = rise(&mut l, from);
+        println!("{:<24} WC power {:>4.0}%  climbs off at {start:.1} m/s, boosts {up:.2} m", glove.name(), l.p.powers().climb * 100.0);
+        assert!((up - want).abs() < 0.25, "{} gave {up:.2} m, not {want}", glove.name());
+        assert!(up > last.0 + 1.0 && start > last.1 + 0.6, "no real step up at {}", glove.name());
+        last = (up, start);
+    }
+}
+
+#[test]
+fn nothing_grabs_or_boosts_off_a_wall_while_falling() {
+    let wall = [slab([-60.0, -60.0, -14.0], [60.0, 60.0, -10.0])];
+    // Every way of asking, at every pace of falling.
+    for vy in [-0.6f32, -1.5, -4.0, -12.0, -30.0] {
+        for wish in [Vec2::ZERO, Vec2::Y] {
+            for left in [LeftGear::None, LeftGear::MagRail, LeftGear::Grappler, LeftGear::Clamp] {
+                let mut l = midair(&wall, Vec3::new(0.0, 0.0, -9.5), Vec3::Y * vy);
+                (l.p.loadout.left, l.input.wish) = (left, wish);
+                for k in 0..24 {
+                    l.input.jump = k % 4 < 2;
+                    // The second half of the presses with the view flicked away.
+                    (l.input.yaw, l.input.pitch) = if k % 8 < 4 { (0.0, 0.0) } else { (PI, UP) };
+                    l.tick();
+                }
+                let caught = l.did(Trick::WallClimb) || l.did(Trick::Wcb) || l.did(Trick::Failboost);
+                assert_eq!(caught, left == LeftGear::Clamp, "falling at {vy} with {left:?}, keys {wish}: {:?}", l.tricks());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_boost_pressed_after_the_climb_has_turned_into_a_fall_is_refused() {
+    // Let go near the end of a climb, wait until it drops, then ask for the boost.
+    let late = |left: LeftGear| {
+        let mut l = at_wall(Glove::Wraps);
+        l.p.loadout.left = left;
+        l.input.jump = true;
+        l.until(0.3, |p| p.state == MoveState::WallClimb);
+        l.run(0.6);
+        l.input.jump = false;
+        l.until(0.5, |p| p.vel.y < -1.0);
+        (l.input.yaw, l.input.pitch) = (PI, UP);
+        l.tap_jump();
+        l.did(Trick::Wcb) || l.did(Trick::Failboost)
+    };
+    assert!(!late(LeftGear::None));
 }
 
 #[test]

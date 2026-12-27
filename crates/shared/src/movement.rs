@@ -289,14 +289,14 @@ impl Default for Tuning {
             long_vy: 6.7,
             climb_vy: 7.4,
             climb_time: 0.70,
-            wcb_height: 5.8,
+            wcb_height: 5.1,
             wcb_min: 0.030,
             wcb_crisp: 0.140,
             wcb_fail: 0.220,
-            wcb_out: 3.0,
+            wcb_out: 1.5,
             wcb_steer: 5.0,
             fail_height: 1.0,
-            fail_out: 3.0,
+            fail_out: 1.5,
             wallrun_time: 1.35,
             wallrun_gravity: 4.2,
             wallrun_min: 9.6,
@@ -734,6 +734,11 @@ impl PlayerSim {
             back_was: false,
             swap_was: false,
         }
+    }
+
+    /// What the gear being worn is worth right now, as the rules apply it.
+    pub fn powers(&self) -> Perks {
+        self.perks
     }
 
     pub fn speed(&self) -> f32 {
@@ -1470,6 +1475,11 @@ impl PlayerSim {
         if self.ago(T::Pushed) < 0.6 {
             wish = self.settle(wish);
         }
+        if self.ago(T::Pushed) < 1.2 && wish.length() < 0.05 {
+            // Hands off the keys after a boost: up along the wall and nowhere else.
+            let keep = (-2.6 * dt).exp();
+            (self.vel.x, self.vel.z) = (self.vel.x * keep, self.vel.z * keep);
+        }
         // A dive goes where it was going; a forward one can be led a little.
         if let Some(d) = self.dive {
             let speed = self.speed();
@@ -1557,6 +1567,7 @@ impl PlayerSim {
     /// ended, or off whatever wall is behind.
     fn late_wall_jump(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         if self.ago(T::Climb) < CLIMB_GRACE
+            && self.hands_hold()
             && let Some(w) = self.last_climb
         {
             return self.climb_jump(w, tune);
