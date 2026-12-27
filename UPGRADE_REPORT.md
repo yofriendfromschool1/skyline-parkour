@@ -1,7 +1,8 @@
 # Upgrade report
 
 What changed in the overhaul, how it was checked, and what was not.
-`backup/pre_legacy_overhaul` points at the last commit before it.
+`backup/pre_legacy_overhaul` points at the last commit before it. The movement
+rules and numbers have changed since: see [LEGACY_1TO1_REPORT.md](LEGACY_1TO1_REPORT.md).
 
 ## Frame rates at 2560x1440
 
