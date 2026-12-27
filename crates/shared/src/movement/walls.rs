@@ -42,6 +42,31 @@ pub struct Boost {
     pub height: f32,
 }
 
+/// One wallrun dash: how long the wall was held, and the speed before and after.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dash {
+    pub ms: f32,
+    pub from: f32,
+    pub to: f32,
+}
+
+/// What a dash this many seconds into a wallrun multiplies speed by.
+pub fn dash_factor(tune: &Tuning, held: f32) -> f32 {
+    let mix = |a: f32, b: f32, from: f32, to: f32| a + (b - a) * ((held - from) / (to - from)).clamp(0.0, 1.0);
+    if held <= tune.dash_crisp_time {
+        mix(tune.dash_peak, tune.dash_crisp, tune.wallrun_hold, tune.dash_crisp_time)
+    } else {
+        mix(tune.dash_crisp, tune.dash_late, tune.dash_crisp_time, tune.dash_close)
+    }
+}
+
+/// Speed after a dash. All of the factor up to a brisk pace; above that every dash
+/// still adds, only less and less, so a chain never runs into a wall.
+pub fn dash_speed(tune: &Tuning, speed: f32, factor: f32) -> f32 {
+    let gain = speed * (factor - 1.0).max(0.0) / (1.0 + (speed - tune.dash_knee).max(0.0) / tune.dash_ease);
+    (speed + gain).min(tune.dash_cap.max(speed))
+}
+
 /// Something asked for that the rules do not allow right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Denied {
@@ -368,6 +393,10 @@ impl PlayerSim {
         self.carry = 0.0;
         self.mark(T::Slj);
         self.trick(Trick::Slj);
+        // Straight out of a coil it sets up a coil dash.
+        if self.ago(T::Coiled) < 0.8 {
+            self.mark(T::CoilJump);
+        }
         self.mark(T::Kick);
         self.forget(T::Wallrun);
         self.wall = None;
@@ -436,6 +465,7 @@ impl PlayerSim {
             }
             let pace = if double { speed.max(self.run_entry * 0.95) } else { speed };
             self.begin_run(side, wall, ahead, pace, gap.max(0.0), tune);
+            self.run_double = double;
             self.trick(if double { Trick::DoubleWallrun } else { Trick::Wallrun });
             return true;
         }
@@ -449,6 +479,8 @@ impl PlayerSim {
         self.run_side = side;
         self.run_gap = gap;
         self.run_fall = (-self.vel.y).max(0.0);
+        self.run_held = 0.0;
+        self.run_double = false;
         self.run_entry = speed.max(tune.wallrun_min);
         self.carry = 0.0;
         // Fresh off an edge there is no wall above to rise along.
@@ -469,6 +501,7 @@ impl PlayerSim {
         }
         self.begin_run(other, wall, -along, speed.max(self.run_entry * 0.95), 0.0, tune);
         self.run_fall = 0.0;
+        self.run_double = true;
         self.trick(Trick::DoubleWallrun);
         true
     }
@@ -480,6 +513,7 @@ impl PlayerSim {
         };
         self.mark(T::Wallrun);
         self.mark(T::LastRun);
+        self.run_held = self.state_t;
         // Only motion along the wall counts; the inward press must not add up.
         let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
         let speed = along.length();
@@ -556,7 +590,8 @@ impl PlayerSim {
         let forward = self.wish.dot(along);
         if self.state_t > time
             || attached.is_none()
-            || forward < -0.1
+            // Keys that point elsewhere first get the chance to aim a dash.
+            || (forward < -0.1 && self.state_t > 0.25)
             || (forward < 0.2 && self.state_t > 0.25 && self.wish.length() > 0.1)
             || flat(self.vel).dot(along) < 3.5
             || input.down
@@ -570,15 +605,16 @@ impl PlayerSim {
         }
     }
 
-    /// Kick off a wallrun, or a moment after it: a dash early on with the view
-    /// turned out from the wall, an ordinary kick otherwise.
+    /// Kick off a wallrun, or a moment after it: a dash early on, an ordinary kick
+    /// later.
     pub(super) fn run_exit(&mut self, wall: Wall, tune: &Tuning) {
         let facing = look_flat(self.yaw);
         let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
         let speed = along.length().max(tune.wallrun_min * 0.8);
         let away = facing.dot(wall.normal);
-        if self.dash_cue(tune).is_some() && (0.17..0.93).contains(&away) {
-            self.wallrun_dash(facing, wall.normal, speed, away, tune);
+        let held = self.run_held + if self.state.is_wallrun() { 0.0 } else { self.ago(T::Wallrun) };
+        if (tune.wallrun_hold..=tune.dash_close).contains(&held) {
+            self.wallrun_dash(wall.normal, speed, held, tune);
         } else {
             let dir = if away > 0.15 {
                 // Go where the player looks, and carry the speed.
@@ -595,24 +631,26 @@ impl PlayerSim {
         self.leave_ground();
     }
 
-    /// Turning out of a wallrun while it is fresh: height is traded for speed.
-    /// What came before the run decides how much, and what it is called.
-    fn wallrun_dash(&mut self, facing: Vec3, normal: Vec3, speed: f32, away: f32, tune: &Tuning) {
+    /// Out of a wallrun while it is fresh: all the speed, multiplied, goes where
+    /// the keys say, or where the view points if none is held. What came before the
+    /// run decides how much, and what it is called.
+    fn wallrun_dash(&mut self, normal: Vec3, speed: f32, held: f32, tune: &Tuning) {
         let coiled = self.ago(T::CoilJump) < 3.0;
         let dropped = self.run_fall >= 8.0;
         let hooked = self.ago(T::Hook) < 2.2;
-        let mut gain = tune.dash_gain + if hooked { 2.0 } else { 0.0 };
-        if coiled {
-            gain += tune.coil_gain;
+        let mut factor = dash_factor(tune, held);
+        for (did, extra) in [(self.run_double, tune.dash_double), (coiled, tune.dash_coil), (hooked, tune.dash_hooked)] {
+            factor += if did { extra } else { 0.0 };
         }
+        let mut to = dash_speed(tune, speed, factor);
         if dropped {
-            gain += (self.run_fall * tune.drop_convert).min(4.5);
+            to += (self.run_fall * tune.drop_convert).min(4.5);
         }
-        // Worth everything at first, then less the longer the wall is held.
-        let stale = ((self.state_t - tune.dash_fresh) / (tune.dash_close - tune.dash_fresh)).clamp(0.0, 1.0);
-        gain *= 1.0 - 0.6 * stale;
-        let dir = (facing + normal * (0.28 - away).max(0.0)).normalize();
-        self.vel = dir * (speed + soft_gain(speed, gain)) + Vec3::Y * tune.dash_vy;
+        let want = self.wish.try_normalize().unwrap_or(look_flat(self.yaw));
+        // Never into the wall: always a little off it.
+        let dir = (want + normal * (0.25 - want.dot(normal)).max(0.0)).normalize_or(normal);
+        self.vel = dir * to + Vec3::Y * tune.dash_vy;
+        self.last_dash = Some(Dash { ms: held * 1000.0, from: speed, to });
         self.forget(T::CoilJump);
         let name = if hooked {
             Trick::GrappleWallDash
@@ -621,6 +659,8 @@ impl PlayerSim {
         } else if coiled {
             self.mark(T::CoilDash);
             Trick::CoilDash
+        } else if self.run_double {
+            Trick::DoubleWallrunDash
         } else {
             Trick::WallrunDash
         };

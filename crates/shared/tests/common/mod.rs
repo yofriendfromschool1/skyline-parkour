@@ -123,3 +123,34 @@ pub fn wallrun_lab(right: bool) -> Lab {
     l.input.jump = true;
     l
 }
+
+/// Floating at `pos` with nothing below. Everything is lifted well clear of the
+/// depth at which the game gives a fall up as lost.
+pub fn midair(solids: &[Solid], pos: Vec3, vel: Vec3) -> Lab {
+    const LIFT: f32 = 200.0;
+    let all: Vec<Solid> = solids.iter().map(|s| Solid { center: s.center + Vec3::Y * LIFT, ..*s }).collect();
+    let pos = pos + Vec3::Y * LIFT;
+    let mut l = Lab::new(&all, pos);
+    l.p = PlayerSim::new(pos, 0.0);
+    l.p.vel = vel;
+    l.log.clear();
+    l
+}
+
+/// Lean toward a side with jump held until something happens or time is up.
+pub fn reach_for(l: &mut Lab, side: f32, base: f32, secs: f32) -> bool {
+    l.input.wish = Vec2::Y;
+    l.input.yaw = base - side * 0.2;
+    l.input.jump = false;
+    l.tick();
+    l.input.jump = true;
+    for _ in 0..(secs / SIM_DT) as usize {
+        l.tick();
+        if l.p.state.is_wallrun() {
+            l.input.yaw = base;
+            l.input.jump = false;
+            return true;
+        }
+    }
+    false
+}

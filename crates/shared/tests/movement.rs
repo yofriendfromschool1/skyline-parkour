@@ -558,19 +558,20 @@ fn dash_after(hold: f32, away: f32, prepare: impl Fn(&mut Lab)) -> (Lab, f32, f3
 }
 
 #[test]
-fn wallrun_dash_needs_the_window_and_the_turn() {
-    let (l, before, after) = dash_after(0.35, 0.45, |_| ());
-    println!("wallrun dash {before:.1} -> {after:.1} m/s");
-    assert!(l.did(Trick::WallrunDash) && !l.did(Trick::WallKick));
-    assert!(after - before > 3.8, "{before} -> {after}");
-    assert!(l.p.vel.y < 4.5, "a dash is flat, not a jump");
-    assert!(l.p.vel.x < -4.0, "must leave the wall");
-    // Too late, or without turning out: an ordinary kick.
-    for (hold, away) in [(0.95, 0.45), (0.35, 0.0)] {
-        let (l, before, after) = dash_after(hold, away, |_| ());
-        assert!(l.did(Trick::WallKick) && !l.did(Trick::WallrunDash), "hold {hold}, away {away}");
-        assert!(after - before < 2.6, "kick gained {}", after - before);
+fn a_wallrun_dash_needs_the_window_and_nothing_else() {
+    // Turned out a little, or looking straight along the wall.
+    for away in [0.45, 0.0] {
+        let (l, before, after) = dash_after(0.06, away, |_| ());
+        println!("wallrun dash {before:.1} -> {after:.1} m/s, x{:.2}", after / before);
+        assert!(l.did(Trick::WallrunDash) && !l.did(Trick::WallKick));
+        assert!((1.6..=2.0).contains(&(after / before)), "{before} -> {after}");
+        assert!(l.p.vel.y < 4.5, "a dash is flat, not a jump");
+        assert!(l.p.vel.x < -4.0, "must leave the wall");
     }
+    // Too late: an ordinary kick, up and off.
+    let (l, before, after) = dash_after(0.95, 0.45, |_| ());
+    assert!(l.did(Trick::WallKick) && !l.did(Trick::WallrunDash));
+    assert!(after - before < 2.6 && l.p.vel.y > 7.0, "kick gained {}", after - before);
 }
 
 #[test]
@@ -590,13 +591,13 @@ fn drop_dash_turns_the_fall_into_speed() {
     l.input.jump = true;
     l.until(1.0, |p| p.state.is_wallrun());
     l.input.yaw = 0.0;
-    l.run(0.35);
+    l.run(0.06);
     let before = l.p.speed();
     l.kick(0.45);
     let after = l.p.speed();
     println!("drop dash {before:.1} -> {after:.1} m/s");
     assert!(l.did(Trick::DropDash), "{:?}", l.tricks());
-    let (_, b, a) = dash_after(0.35, 0.45, |_| ());
+    let (_, b, a) = dash_after(0.06, 0.45, |_| ());
     assert!(after - before > (a - b) + 1.0, "no better than a plain dash: {} vs {}", after - before, a - b);
 }
 
@@ -639,12 +640,12 @@ fn coil_dash_beats_a_plain_dash() {
     l.input.jump = true;
     l.until(2.0, |p| p.state.is_wallrun());
     l.input.yaw = 0.0;
-    l.run(0.3);
+    l.run(0.06);
     let before = l.p.speed();
     l.kick(0.45);
     println!("coil dash {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::CoilDash), "{:?}", l.tricks());
-    assert!(l.p.speed() > 18.5);
+    assert!(l.p.speed() > 26.0);
 }
 
 #[test]

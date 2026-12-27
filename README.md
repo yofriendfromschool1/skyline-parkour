@@ -100,7 +100,7 @@ rest move to this table.
 
 ## Moves
 
-Speeds are measured by the test suite. A plain run is 9.8 m/s.
+Speeds are measured by the test suite. A plain run is 10.7 m/s.
 
 | Move | How | Worth |
 |---|---|---|
@@ -116,9 +116,9 @@ Speeds are measured by the test suite. A plain run is 9.8 m/s.
 | **Double WCB** | Turn back to the wall, `Space`, and do it again | 11 m up a bare wall, 20 m with the best gloves |
 | **Static long jump (SLJ)** | `Shift` then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
 | **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 18 m up a bare wall, 28 m with the best gloves |
-| **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 12 m, once per arm |
+| **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. Your speed comes along and fades slowly |
 | **Double wallrun** | Turn round on the wall, or kick off and turn: `Space` again | Back along the same wall with the other arm |
-| **Wall kick** | `Space` late in a wallrun | Launches you where you look |
+| **Wall kick** | `Space` more than 0.45 s into a wallrun | Launches you where you look |
 | **Dropdown** | `Ctrl` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven |
 | **Downshift** | `Shift` then `Ctrl` in the air | 23 m/s straight down, no forward speed lost |
 | **Downslam** | Coil, then downshift | 31 m/s down and nearly on the spot |
@@ -146,20 +146,24 @@ the wall, whichever way you turned, so the wall stays in reach; `A` and `D` stee
 gear. *New* needs Shock Boots, has no downslam, can be steered a little, and
 multiplies your speed off a cable by 1.35.
 
-**Dashes** happen early in a wallrun (from 15 ms to 0.62 s in, worth most in the
-first 0.3 s; the crosshair shows a closing ring): turn a little away from the wall and press `Space`. What you did
-before decides how good it is.
+**Dashes.** Press `Space` again right after catching a wall and all your speed is
+multiplied: by 1.85 at once (15 ms), 1.65 after 180 ms, and less until 0.45 s, when it
+becomes an ordinary kick. It goes where `W A S D` point, or where you look if you hold
+none, and the HUD shows `DASH 64ms x1.79`. What came before decides the rest.
 
 | Dash | Set-up | Speed |
 |---|---|---|
-| **Wallrun dash** | Just the wallrun | 12.0 to 16.6 m/s |
-| **Coil dash** | Coil into a long jump first | 16.0 to 21.1 m/s |
-| **Drop dash** | Fall onto the wall | 14.9 to 21.8 m/s |
-| **Springboard dash** | Run into a launch pad with `Shift` held | 9.8 to 18.3 m/s |
-| **Dropdown chain** | Dropdown, static jump, wallrun, dash, vault, slide | up to 21.2 m/s |
+| **Wallrun dash** | Just the wallrun | 10.7 to 19.4 m/s |
+| **Double wallrun dash** | Wallrun, quickturn, dash with the other arm | 12.0 to 22.7 m/s |
+| **Coil dash** | Coil, wall jump or long jump, wallrun | 12.2 to 24.2 m/s |
+| **Drop dash** | Wall jump, fall, then the wall just before it is too late | 12.2 to 25.6 m/s |
+| **Mag dash** | Mag bounce, then `Space` at once | 11.0 to 19.2 m/s |
+| **Grapple dash** | Hook, then `Space` at once | 10.7 to 24.0 m/s |
+| **Springboard dash** | Run into a launch pad with Charge held | 10.7 to 18.3 m/s |
 
-There is no speed cap on a dash chain; each step just adds less the faster you
-already are.
+Any of them into a **speed vault** (`G`) and a **slide** (`Shift`) keeps every bit of
+that and adds 2 to 4 m/s more, whichever way you turn. Dashes stack: two in a row take
+10.7 m/s to 29. Above 14 m/s each adds a little less, and nothing dashes past 45.
 
 **Falling.** Up to about 4.5 m is free. Past that you need a roll, or you
 stagger and get hurt; past about 18 m without one you are out and restart from
@@ -188,8 +192,8 @@ back gear have to come off for time trials, and the server checks; gloves may st
 | Left arm (`E`) | Level | |
 |---|---|---|
 | Gearless | 1 | +20% flow and XP |
-| Winch Grappler | 4 | Pulls you to anything within 42 m. Gives no charges back. `Space` early to dash (9.8 to 22.2 m/s), late to go high |
-| Mag Rail | 5 | Tap at a wall to bounce off it, then `Space` at once to **mag dash** (11.0 to 19.0 m/s), which takes that arm's wallrun. Out of a climb boost it goes high, out of a static jump it goes far. Hold on a left wall to hang. Rides cables uphill |
+| Winch Grappler | 4 | Pulls you to anything within 42 m. Gives no charges back. `Space` early to dash, late to go high |
+| Mag Rail | 5 | Tap at a wall to bounce off it, then `Space` at once to **mag dash**, which takes that arm's wallrun. Out of a climb boost it goes high, out of a static jump it goes far. Hold on a left wall to hang. Rides cables uphill |
 | Clamp Gauntlet | 8 | Climb while falling, cling to walls, slide down slowly |
 
 | Back and legs (`R`) | Level | |

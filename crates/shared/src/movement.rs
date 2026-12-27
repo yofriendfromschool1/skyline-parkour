@@ -11,7 +11,7 @@ mod walls;
 pub use drops::{DownshiftMode, FallRisk};
 pub use gear::Senses;
 pub use vaults::{VaultControl, VaultMode};
-pub use walls::{Boost, BoostGrade, Denied, boost_height};
+pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_factor, dash_speed};
 
 use crate::loadout::{LeftGear, Loadout, Perks};
 pub use crate::tricks::{Flow, Grade, MAX_TIER, Trick};
@@ -192,15 +192,25 @@ pub struct Tuning {
     pub slj_fall: f32,
     /// Take-off speed of a high jump.
     pub high_vy: f32,
-    /// Speed a wallrun dash adds, how long it is worth all of that, and when it
-    /// stops working.
-    pub dash_gain: f32,
-    pub dash_fresh: f32,
+    /// What a wallrun dash multiplies speed by: the instant it is allowed, at the
+    /// end of the crisp window, and when it stops being one. Times in seconds.
+    pub dash_peak: f32,
+    pub dash_crisp: f32,
+    pub dash_crisp_time: f32,
+    pub dash_late: f32,
     pub dash_close: f32,
+    /// Added to that for a second arm, a coil or a hook just before.
+    pub dash_double: f32,
+    pub dash_coil: f32,
+    pub dash_hooked: f32,
+    /// Above this speed dashes gain ever less, halved every so much further, and
+    /// nothing beyond the cap.
+    pub dash_knee: f32,
+    pub dash_ease: f32,
+    pub dash_cap: f32,
     pub dash_vy: f32,
     /// How much of the fall into a wallrun a dash turns into speed.
     pub drop_convert: f32,
-    pub coil_gain: f32,
     /// Vaults: speed a monkey vault nudges, take-off speed of a hop off the top,
     /// speed a speed vault adds, and how fast and how long it turns momentum
     /// toward the view.
@@ -295,12 +305,19 @@ impl Default for Tuning {
             slj_height: 2.75,
             slj_fall: 20.0,
             high_vy: 9.9,
-            dash_gain: 4.6,
-            dash_fresh: 0.30,
-            dash_close: 0.62,
+            dash_peak: 1.85,
+            dash_crisp: 1.65,
+            dash_crisp_time: 0.18,
+            dash_late: 1.15,
+            dash_close: 0.45,
+            dash_double: 0.10,
+            dash_coil: 0.20,
+            dash_hooked: 0.15,
+            dash_knee: 14.0,
+            dash_ease: 10.0,
+            dash_cap: 45.0,
             dash_vy: 3.8,
             drop_convert: 0.30,
-            coil_gain: 1.8,
             monkey_bump: 0.9,
             monkey_vy: 9.6,
             speed_vault: 2.4,
@@ -321,10 +338,10 @@ impl Default for Tuning {
             hook_range: 42.0,
             hook_speed: 23.0,
             hook_pull: 46.0,
-            hook_dash: 8.0,
+            hook_dash: 1.7,
             hook_high: 13.0,
             mag_vy: 9.4,
-            mag_dash: 8.0,
+            mag_dash: 1.75,
             mag_cd: 0.5,
             mag_link: 0.32,
             glide_time: 9.0,
@@ -478,8 +495,9 @@ pub struct PlayerSim {
     pub right_wallrun_used: bool,
     /// Climb boosts left this airtime.
     pub wcb_charges: u8,
-    /// The most recent boost, for the HUD.
+    /// The most recent boost and wallrun dash, for the HUD.
     pub last_boost: Option<Boost>,
+    pub last_dash: Option<Dash>,
     /// One climb and one wall jump each time the ground, an arm or a boost is used.
     climb_ready: bool,
     slj_ready: bool,
@@ -511,6 +529,9 @@ pub struct PlayerSim {
     run_fall: f32,
     run_entry: f32,
     run_gap: f32,
+    /// How long it lasted so far, and whether it was the second arm's.
+    run_held: f32,
+    run_double: bool,
     coil_spent: bool,
     charging: bool,
     /// A speed vault flows into a slide on touchdown.
@@ -660,6 +681,7 @@ impl PlayerSim {
             right_wallrun_used: false,
             wcb_charges: MAX_WCB,
             last_boost: None,
+            last_dash: None,
             climb_ready: true,
             slj_ready: true,
             climb_extra: 0.0,
@@ -681,6 +703,8 @@ impl PlayerSim {
             run_fall: 0.0,
             run_entry: 0.0,
             run_gap: 0.0,
+            run_held: 0.0,
+            run_double: false,
             coil_spent: false,
             charging: false,
             vault_slide: false,

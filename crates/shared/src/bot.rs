@@ -42,6 +42,10 @@ impl Waypoint {
     }
 }
 
+/// The runner wants the height of a kick, not the speed of a dash: it waits until
+/// a wallrun is past that.
+const DASH_OVER: f32 = 0.47;
+
 pub struct Bot {
     pub path: Vec<Waypoint>,
     pub next: usize,
@@ -218,7 +222,7 @@ impl Bot {
                     // Kick only when the run alone will not make it; kicks throw wide.
                     let time = (left - 1.5).max(0.0) / p.speed().max(5.0);
                     let low = p.pos.y + p.vel.y * time - 2.1 * time * time < wp.pos.y - 0.25;
-                    if p.state_t > 0.3 && ((left < 6.0 && low) || (p.state_t > 1.1 && left > 3.0)) {
+                    if p.state_t > DASH_OVER && ((left < 6.0 && low) || (p.state_t > 1.1 && left > 3.0)) {
                         jump = self.tap;
                         self.tap = !self.tap;
                     }
@@ -239,7 +243,7 @@ impl Bot {
                 if p.state.is_wallrun() {
                     self.yaw = yaw_of(line);
                     jump = p.state_t < 0.1;
-                    if p.state_t > 0.3 && (p.state_t > 0.95 || left < 7.0) {
+                    if p.state_t > DASH_OVER && (p.state_t > 0.95 || left < 7.0) {
                         jump = self.tap;
                         self.tap = !self.tap;
                     }

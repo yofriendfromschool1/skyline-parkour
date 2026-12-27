@@ -343,7 +343,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                     out(Sfx::Vault, 0.7, vary);
                     out(Sfx::Jump, 0.6, 1.25);
                 }
-                Trick::WallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash | Trick::CoilVaultDash => {
+                Trick::WallrunDash | Trick::DoubleWallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash | Trick::CoilVaultDash => {
                     out(Sfx::Kick, 0.6, 1.1);
                     out(Sfx::Dash, 0.8, 0.95 + player.sim.flow.tier as f32 * 0.04);
                 }

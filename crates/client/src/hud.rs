@@ -112,17 +112,19 @@ pub enum Tele {
     Arms,
     Boosts,
     LastBoost,
+    LastDash,
     State,
     Fall,
     Downshift,
 }
 
 impl Tele {
-    const ROWS: [(Tele, &'static str); 7] = [
+    const ROWS: [(Tele, &'static str); 8] = [
         (Tele::Speed, "Vel (H / V)"),
         (Tele::Arms, "Wallruns"),
         (Tele::Boosts, "WCB"),
         (Tele::LastBoost, "Last WCB"),
+        (Tele::LastDash, "Last dash"),
         (Tele::State, "State"),
         (Tele::Fall, "Fall risk"),
         (Tele::Downshift, "Downshift"),
@@ -157,8 +159,9 @@ pub struct Feed {
     /// The last climb boost and the last refusal, with their age.
     boost: Option<(Boost, f32)>,
     denied: Option<(Denied, f32)>,
-    /// The vault mode just switched to, with its age.
+    /// The vault mode just switched to, and the last wallrun dash, with their age.
     vault: Option<(VaultMode, f32)>,
+    dash: Option<(Dash, f32)>,
 }
 
 fn vault_color(m: VaultMode) -> Color {
@@ -179,7 +182,7 @@ const TIPS: [(&str, &[Trick]); 14] = [
     ("Tap {DownMovement} just before a hard landing to roll", &[Trick::Roll]),
     ("In midair with a wall behind you, {Charge} + {UpMovement} kicks off it. No WASD goes straight up", &[Trick::Slj]),
     ("Tap {DownMovement} in midair to coil your legs over an edge", &[Trick::Coil]),
-    ("Early in a wallrun, turn a little away and press {UpMovement}: wallrun dash", &[Trick::WallrunDash, Trick::CoilDash, Trick::DropDash]),
+    ("Press {UpMovement} again right after catching a wall: wallrun dash. The sooner the faster, WASD steers it", &[Trick::WallrunDash, Trick::DoubleWallrunDash, Trick::CoilDash, Trick::DropDash]),
     ("Near a roof edge, press {DownMovement} to drop down the wall and land softer", &[Trick::Dropdown]),
     ("In midair, {Charge} then {Crouch} slams you down at full speed. Hold {DownMovement} to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
 ];
@@ -306,7 +309,7 @@ pub fn setup(mut commands: Commands) {
                 Item::Telemetry,
                 Node {
                     right: px(54),
-                    bottom: px(262),
+                    bottom: px(256),
                     width: px(330),
                     padding: UiRect::axes(px(14), px(10)),
                     flex_direction: FlexDirection::Column,
@@ -505,6 +508,12 @@ pub fn update(
     if let Some(v) = &mut feed.vault {
         v.1 += dt;
     }
+    if let Some(d) = &mut feed.dash {
+        d.1 += dt;
+    }
+    if let Some(d) = p.last_dash.filter(|d| feed.dash.is_none_or(|f| f.0 != *d)) {
+        feed.dash = Some((d, 0.0));
+    }
     for e in &player.events {
         match e {
             MoveEvent::Trick(t) => feed.moves.push((*t, 0.0)),
@@ -618,6 +627,7 @@ pub fn update(
                     Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
                     Tele::Boosts => (format!("{}/{MAX_WCB}", p.wcb_charges), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
                     Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
+                    Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  x{:.2}  {:.1} m/s", d.ms, d.to / d.from, d.to), ORANGE)),
                     Tele::State => (format!("{}  {:.2} s", p.state.label(), p.state_t), PALE),
                     Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
                     Tele::Downshift => (p.downshift_mode.label().to_uppercase(), PALE),
@@ -654,6 +664,10 @@ pub fn update(
                             Denied::Downshift => "New downshift needs Shock Boots",
                         };
                         (s.to_string(), PALE.with_alpha(0.85 * fade(age, 0.9)))
+                    }
+                    (_, b) if feed.dash.is_some_and(|d| d.1 < 1.6 && b.is_none_or(|b| b.1 >= d.1)) => {
+                        let (d, age) = feed.dash.expect("just checked");
+                        (format!("DASH {:.0}ms  x{:.2}", d.ms, d.to / d.from), ORANGE.with_alpha(fade(age, 0.8)))
                     }
                     (_, Some((b, age))) if age < 1.9 => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),

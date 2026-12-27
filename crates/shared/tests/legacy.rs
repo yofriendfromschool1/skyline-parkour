@@ -23,19 +23,6 @@ fn denied(l: &Lab, d: Denied) -> bool {
     l.log.contains(&MoveEvent::Denied(d))
 }
 
-/// Floating at `pos` with nothing below. Everything is lifted well clear of the
-/// depth at which the game gives a fall up as lost.
-fn midair(solids: &[Solid], pos: Vec3, vel: Vec3) -> Lab {
-    const LIFT: f32 = 200.0;
-    let all: Vec<Solid> = solids.iter().map(|s| Solid { center: s.center + Vec3::Y * LIFT, ..*s }).collect();
-    let pos = pos + Vec3::Y * LIFT;
-    let mut l = Lab::new(&all, pos);
-    l.p = PlayerSim::new(pos, 0.0);
-    l.p.vel = vel;
-    l.log.clear();
-    l
-}
-
 // --- wallrun arms ------------------------------------------------------------
 
 /// Two walls 5 m apart and one more on each side further on, over nothing.
@@ -48,39 +35,24 @@ fn canyon() -> [Solid; 4] {
     ]
 }
 
-/// Lean toward a side with jump held until something happens or time is up.
-fn reach_for(l: &mut Lab, side: f32, base: f32, secs: f32) -> bool {
-    l.input.wish = Vec2::Y;
-    l.input.yaw = base - side * 0.2;
-    l.input.jump = false;
-    l.tick();
-    l.input.jump = true;
-    for _ in 0..(secs / SIM_DT) as usize {
-        l.tick();
-        if l.p.state.is_wallrun() {
-            l.input.yaw = base;
-            l.input.jump = false;
-            return true;
-        }
-    }
-    false
-}
-
 #[test]
 fn a_third_wallrun_is_refused_on_any_wall_until_grounded() {
     let mut l = midair(&canyon(), Vec3::new(1.8, 0.0, 10.0), Vec3::new(0.0, 3.0, -11.0));
     assert!(reach_for(&mut l, 1.0, 0.0, 0.4) && l.p.right_wallrun_used && !l.p.left_wallrun_used);
-    l.run(0.3);
-    l.tap_jump(); // kick across
+    l.run(0.5);
+    l.tap_jump(); // a late kick, across
     assert!(reach_for(&mut l, -1.0, 0.0, 1.0), "the other arm has its own run: {:?}", l.tricks());
     assert!(l.p.left_wallrun_used);
-    l.run(0.3);
+    l.run(0.5);
     l.tap_jump();
     // Both arms are spent. Neither these walls nor the ones after them count.
     for k in 0..9 {
         let side = if k % 2 == 0 { 1.0 } else { -1.0 };
         assert!(!reach_for(&mut l, side, 0.0, 0.5), "run {} on {:?}", runs(&l), l.p.pos);
         // Put the body right against each wall in turn, moving along it.
+        if (-63.0..-57.0).contains(&l.p.pos.z) {
+            l.p.pos.z = -64.0; // past the gap between the two pairs
+        }
         l.p.pos.x = side * if l.p.pos.z > -58.0 { 2.0 } else { 3.5 };
         l.p.vel = Vec3::new(0.0, 2.0, -11.0);
         assert!(!reach_for(&mut l, side, 0.0, 0.3), "{:?} at {}", l.tricks(), l.p.pos);
@@ -168,6 +140,7 @@ fn double_wallrun_by_quickturn() {
 fn double_wallrun_by_kicking_off_and_turning_round() {
     for (turn, how) in [(0.0, "instantly"), (0.16, "with a fast flick"), (0.30, "with a slower one")] {
         let mut l = right_run();
+        l.run(0.2);
         l.tap_jump();
         assert!(l.did(Trick::WallKick));
         let speed = l.p.speed();
@@ -263,21 +236,6 @@ fn a_dash_registers_after_fifteen_milliseconds() {
     println!("dash after {:.1} ms, {before:.1} -> {:.1} m/s", held * 1000.0, l.p.speed());
     assert!((0.015..0.026).contains(&held), "{held}");
     assert!(l.p.speed() > before + 4.0);
-}
-
-#[test]
-fn holding_a_wallrun_makes_its_dash_weaker() {
-    let gain = |hold: f32| {
-        let mut l = right_run();
-        l.run((hold - 0.3).max(0.0));
-        let before = l.p.speed();
-        l.kick(0.45);
-        assert!(l.did(Trick::WallrunDash), "{hold}: {:?}", l.tricks());
-        l.p.speed() - before
-    };
-    let (early, late) = (gain(0.3), gain(0.55));
-    println!("dash gains {early:.1} m/s at 0.3 s, {late:.1} at 0.55 s");
-    assert!(late < early * 0.7 && late > 0.5);
 }
 
 #[test]
@@ -890,7 +848,7 @@ fn dropdown_slj_double_wallrun_speed_vault_slide() {
     l.run(0.2);
     l.kick(PI + 0.45);
     let dash = l.p.speed();
-    assert!(l.did(Trick::WallrunDash), "{:?}", l.tricks());
+    assert!(l.did(Trick::DoubleWallrunDash), "{:?}", l.tricks());
     l.input.yaw = PI;
     l.until(3.0, |p| p.vel.y < -19.0);
     l.input.down = true;

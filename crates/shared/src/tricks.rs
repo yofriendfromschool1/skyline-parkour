@@ -67,6 +67,7 @@ tricks! {
     DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
     SpeedVault, "SPEED VAULT", 30.0, Dash;
     WallrunDash, "WALLRUN DASH", 40.0, Dash;
+    DoubleWallrunDash, "DOUBLE WALLRUN DASH", 46.0, Dash;
     CoilDash, "COIL DASH", 50.0, Dash;
     DropDash, "DROP DASH", 52.0, Dash;
     SpringboardDash, "SPRINGBOARD DASH", 42.0, Dash;
