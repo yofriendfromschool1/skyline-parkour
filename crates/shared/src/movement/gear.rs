@@ -2,7 +2,7 @@
 //! overdrive belt and shock boots.
 
 use super::*;
-use crate::loadout::{Active, BackGear, Outfit};
+use crate::loadout::{Active, Outfit};
 
 /// Holding on to a wall with a rail or clamp.
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +23,8 @@ pub struct Senses {
     pub target: Option<f32>,
     /// The rail or clamp would find a wall.
     pub grip: bool,
+    /// An anchor spot a rope would reach.
+    pub anchor: Option<Vec3>,
 }
 
 /// How far round the body is, `since` seconds after a discharge threw it off a
@@ -53,13 +55,16 @@ impl PlayerSim {
             loadout: self.loadout,
             level: level.min(255) as u8,
             active: Active {
-                gliding: matches!(self.state, MoveState::Glide | MoveState::Wingsuit),
+                gliding: self.flying() || self.deck.is_some(),
                 overdrive: self.overdrive > 0.0,
-                zaps: self.zaps % 4,
-                pulses: self.counts.pulses % 4,
-                blinks: self.counts.blinks % 4,
-                resets: self.counts.resets % 4,
-                jets: self.counts.jets % 4,
+                scoped: self.scoped,
+                phasing: self.auto_phase,
+                uncapped: self.uncapped,
+                left: self.counts.left % 4,
+                back: self.counts.back % 4,
+                leg: self.counts.leg % 4,
+                hip: self.counts.hip % 4,
+                right: self.counts.right % 4,
             },
         }
     }
@@ -73,9 +78,12 @@ impl PlayerSim {
     /// a pad or a cable, or by a reset.
     pub(super) fn reload(&mut self) {
         self.grapple_air_ammo = HOOK_AIR;
+        self.axe_ammo = AXE_AIR;
+        self.pierce_ready = true;
+        self.upshift_ready = true;
     }
 
-    fn wait_left(&mut self, secs: f32) {
+    pub(super) fn wait_left(&mut self, secs: f32) {
         (self.left_cd, self.left_cd_from) = (secs, secs);
     }
     pub(super) fn wait_back(&mut self, secs: f32) {
@@ -88,7 +96,7 @@ impl PlayerSim {
             BackGear::Glider | BackGear::Wingsuit => self.glide_fuel,
             BackGear::Resetter if self.reset_used => 0.0,
             BackGear::Overdrive if self.overdrive > 0.0 => self.overdrive / tune.overdrive_time,
-            BackGear::Overdrive => 1.0 - self.back_cd / self.back_cd_from,
+            BackGear::Overdrive | BackGear::Sword => 1.0 - self.back_cd / self.back_cd_from,
             _ => 1.0,
         }
     }
@@ -107,10 +115,15 @@ impl PlayerSim {
         }
         self.step_kit(input, world, tune, dt);
         self.stow_kit();
-        if left_press {
+        self.step_hip(input, tune, dt);
+        // What is close at hand comes first: a rope to let go of, a pole to set, an
+        // anchor spot, a cable. Only then the tool on the arm.
+        if left_press && !self.interact(world, features, tune) {
             self.mark(T::LeftPress);
             match self.loadout.left {
-                LeftGear::None => {}
+                LeftGear::None | LeftGear::Tether => {}
+                LeftGear::IceAxe => self.throw_axe(world, tune),
+                LeftGear::Redirector => self.pierce(tune),
                 LeftGear::MagRail => self.use_mag(input, world, tune),
                 LeftGear::Grappler => self.fire_hook(world, features, tune),
                 LeftGear::Pulse => self.pulse(tune),
@@ -135,12 +148,16 @@ impl PlayerSim {
             BackGear::Wingsuit if back_press => self.toggle_wingsuit(world, tune),
             BackGear::Resetter if back_press => self.reset_charges(),
             BackGear::Springs if back_press => self.drop_spring(world),
+            BackGear::ZipPack if back_press => self.set_pole(world, tune),
+            BackGear::Sword => self.step_sword(input, back_press, world, tune, dt),
+            BackGear::Deck if back_press => self.toggle_deck(),
+            BackGear::Uncapper if back_press => self.toggle_cap(),
             _ => {}
         }
     }
 
     /// Nearest wall within arm's reach, and whether it is right (+1) or left (-1).
-    fn grip_wall(&self, world: &impl CollisionWorld, reach: f32) -> Option<(Wall, f32)> {
+    pub(super) fn grip_wall(&self, world: &impl CollisionWorld, reach: f32) -> Option<(Wall, f32)> {
         let f = look_flat(self.yaw);
         let r = right_of(f);
         let hit = [f, r, -r, (f + r).normalize(), (f - r).normalize(), (r - f).normalize(), (-r - f).normalize(), -f]
@@ -211,7 +228,7 @@ impl PlayerSim {
         self.wait_left(tune.mag_cd);
         self.dash_ready = true;
         self.mark(T::Mag);
-        self.zaps = self.zaps.wrapping_add(1);
+        self.counts.left = self.counts.left.wrapping_add(1);
         self.events.push(MoveEvent::Spark(self.pos + Vec3::Y - n * self.cap.radius));
         self.trick(trick);
     }
@@ -234,8 +251,11 @@ impl PlayerSim {
             LeftGear::MagRail => s.grip = !self.grounded && self.left_cd <= 0.0 && self.grip_wall(world, 1.25).is_some(),
             LeftGear::Clamp => s.grip = !self.grounded && self.grip_wall(world, 0.95).is_some(),
             LeftGear::Pulse => s.grip = self.pulse_ready > 0,
-            LeftGear::Grappler | LeftGear::None => {}
+            LeftGear::IceAxe if self.grounded || self.axe_ammo > 0 => s.target = self.aim_axe(world, tune).map(|h| h.dist),
+            LeftGear::Redirector => s.grip = !self.grounded && self.pierce_ready,
+            _ => {}
         }
+        s.anchor = if self.rope.is_none() { self.anchor_in_reach(world, features, tune) } else { None };
         s
     }
 
@@ -269,10 +289,10 @@ impl PlayerSim {
         let away = facing.dot(wall.normal);
         let dir = (facing + wall.normal * (0.22 - away).max(0.0)).normalize_or(wall.normal);
         let speed = before.max(8.5);
-        self.vel = dir * kick(tune, speed, tune.mag_dash) + Vec3::Y * 3.4;
+        self.vel = dir * self.kicked(tune, speed, tune.mag_dash) + Vec3::Y * 3.4;
         self.forget(T::JumpPress);
         self.mark(T::MagDash);
-        self.zaps = self.zaps.wrapping_add(1);
+        self.counts.left = self.counts.left.wrapping_add(1);
         self.wait_left(tune.mag_cd);
         self.events.push(MoveEvent::Spark(self.pos + Vec3::Y - wall.normal * self.cap.radius));
         self.trick(Trick::MagDash);
@@ -445,10 +465,10 @@ impl PlayerSim {
         }
         // A slide keeps its kick for afterwards.
         self.slide_cd = 0.0;
+        self.let_loose();
+        self.deck = None;
         self.hook = Some(Hook { anchor });
-        self.zip = None;
-        self.wall = None;
-        self.dive = None;
+        self.counts.left = self.counts.left.wrapping_add(1);
         self.climb_ready = true;
         self.grounded = false;
         self.pos.y += 0.03;
@@ -485,7 +505,7 @@ impl PlayerSim {
         }
         if jump && self.state_t < tune.hook_window {
             let ahead = flat(line).normalize_or(look_flat(self.yaw));
-            self.vel = ahead * kick(tune, self.mag_from.0.max(8.5), tune.hook_dash) + Vec3::Y * (line.y * 7.0).clamp(2.6, 6.5);
+            self.vel = ahead * self.kicked(tune, self.mag_from.0.max(8.5), tune.hook_dash) + Vec3::Y * (line.y * 7.0).clamp(2.6, 6.5);
             self.unhook(Trick::GrappleDash);
             return;
         }
@@ -497,7 +517,7 @@ impl PlayerSim {
         let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(if crawl { 3.0 } else { 8.0 }) * dt * 0.3;
         // Creeping up to the anchor, it stays on the wall until the key is let go.
         let time = if crawl { tune.hook_crawl_time } else { tune.hook_time };
-        if self.try_zip(features) {
+        if self.try_zip(world, features, tune, ZIP_REACH) {
             self.hook = None;
             self.wait_left(0.7);
             self.events.push(MoveEvent::HookReleased);
@@ -600,7 +620,7 @@ impl PlayerSim {
         if self.dive_pressed() && self.try_dive(world, tune, false) {
             return;
         }
-        if self.try_zip(features) {
+        if self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
         // Wings fold for a jump: straight into climbing or running a wall.
@@ -614,7 +634,7 @@ impl PlayerSim {
         let heading = if speed > 1.0 { flat(self.vel) / speed } else { facing };
         // Charge by itself throws the glider on. It stays primed for a downshift.
         if self.ago(T::Primed) == 0.0 {
-            speed = kick(tune, speed.max(8.0), tune.glide_burst);
+            speed = self.kicked(tune, speed.max(8.0), tune.glide_burst);
             self.mark(T::GlideKick);
             self.trick(Trick::GlideBoost);
         }

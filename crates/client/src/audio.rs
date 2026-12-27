@@ -88,14 +88,22 @@ pub enum Sfx {
     Heart,
     /// Needle in, needle out.
     Stim,
+    /// A door off its hinges.
+    Smash,
+    /// A tab pulled and a swallow.
+    Can,
+    /// Cut out of the world for a moment.
+    Phase,
+    /// Wheels on a roof.
+    Wheels,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 28] = {
+    const ALL: [Sfx; 32] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels,
         ]
     };
 }
@@ -271,6 +279,24 @@ fn synth(s: Sfx) -> Pcm {
             (beat(t, 58.0) + beat(t - 0.17, 50.0) * 0.75) * 1.1
         }),
         Sfx::Stim => render(0.34, move |t| h.next(6500.0) * env(t, 0.004, 0.07) * 0.9 + tone(t, 900.0 - 1500.0 * t) * env(t, 0.003, 0.03) * 0.25),
+        Sfx::Smash => render(0.9, move |t| {
+            // The blow, then planks coming down.
+            let planks: f32 = [0.09f32, 0.17, 0.24, 0.36, 0.47].iter().map(|at| if t < *at { 0.0 } else { tone(t - at, 190.0 + at * 420.0) * env(t - at, 0.002, 0.03) }).sum();
+            h.next(1500.0) * env(t, 0.002, 0.07) * 1.3 + tone(t, 105.0 - 60.0 * t) * env(t, 0.002, 0.09) * 1.0 + planks * 0.42
+        }),
+        Sfx::Can => render(0.8, move |t| {
+            let gulp = |u: f32| if u < 0.0 { 0.0 } else { tone(u, 170.0 + 260.0 * u) * env(u, 0.012, 0.035) };
+            h.next(7500.0) * (env(t, 0.001, 0.012) + env((t - 0.02).max(0.0), 0.02, 0.09) * 0.45) * 0.9 + (gulp(t - 0.30) + gulp(t - 0.46) + gulp(t - 0.62)) * 0.55
+        }),
+        Sfx::Phase => {
+            let mut p = 0.0;
+            render(0.6, move |t| {
+                p += (900.0 - 760.0 * (t * 2.2).min(1.0)) / RATE as f32;
+                let shimmer = (p * TAU).sin() * 0.3 + (p * TAU * 1.502).sin() * 0.2;
+                shimmer * env(t, 0.02, 0.16) * (0.7 + 0.3 * tone(t, 38.0)) + h.next(5200.0 - 5000.0 * t) * env(t, 0.03, 0.14) * 0.7
+            })
+        }
+        Sfx::Wheels => render(0.35, move |t| h.next(2600.0) * env(t, 0.004, 0.09) * (0.6 + 0.4 * (t * 95.0 * TAU).sin()) + tone(t, 145.0) * env(t, 0.002, 0.03) * 0.7),
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }
 }
@@ -348,7 +374,38 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             }
             MoveEvent::SpringSet(_) => out(Sfx::Grab, 0.6, 1.5),
             MoveEvent::Powergrip(on) => out(Sfx::Grab, 0.6, if *on { 1.3 } else { 0.8 }),
-            MoveEvent::HookFired(_) => out(Sfx::Hook, 0.7, vary),
+            MoveEvent::HookFired(_) | MoveEvent::Roped(_) => out(Sfx::Hook, 0.7, vary),
+            MoveEvent::AxeStuck(_) => {
+                out(Sfx::Hook, 0.45, 1.3);
+                out(Sfx::Kick, 0.7, 1.35);
+            }
+            MoveEvent::Pierce(_) => {
+                out(Sfx::Dash, 0.75, 1.25);
+                out(Sfx::Phase, 0.35, 1.6);
+            }
+            MoveEvent::LinePole(_) | MoveEvent::LineBack(_) => out(Sfx::Grab, 0.6, 1.2),
+            MoveEvent::LineSet(..) => {
+                out(Sfx::Hook, 0.7, 0.8);
+                out(Sfx::Zip, 0.7, 1.2);
+            }
+            MoveEvent::Parry(_) => {
+                out(Sfx::Clean, 0.8, 0.8);
+                out(Sfx::Dash, 0.9, 1.05);
+            }
+            MoveEvent::Through { .. } => out(Sfx::Phase, 0.9, vary),
+            MoveEvent::AutoPhase(on) => out(Sfx::Phase, 0.35, if *on { 1.5 } else { 1.1 }),
+            MoveEvent::Deck(on) => out(Sfx::Wheels, 0.7, if *on { 1.0 } else { 0.8 }),
+            MoveEvent::DeckArmed(on) => out(Sfx::Click, 0.5, if *on { 1.4 } else { 0.9 }),
+            MoveEvent::Uncapped(on) => out(Sfx::Mag, 0.8, if *on { 0.7 } else { 0.5 }),
+            MoveEvent::Scope(on) => out(Sfx::Click, 0.5, if *on { 1.2 } else { 0.9 }),
+            MoveEvent::Radio(_) => out(Sfx::Click, 0.6, 0.8),
+            MoveEvent::Drink => out(Sfx::Can, 0.8, 1.0),
+            MoveEvent::CanThrown { .. } => out(Sfx::Jump, 0.6, 1.4),
+            MoveEvent::Upshift => {
+                out(Sfx::Boost, 0.95, 0.75);
+                out(Sfx::Slam, 0.5, 1.5);
+            }
+            MoveEvent::Door { hard, .. } => out(if *hard { Sfx::Smash } else { Sfx::Grab }, if *hard { 0.9 } else { 0.5 }, vary),
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
             // The better the timing, the brighter the ring.
@@ -369,7 +426,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::HighJump | Trick::SlideJump => out(Sfx::Jump, 0.7, vary * 1.12),
                 Trick::Failboost => out(Sfx::Kick, 0.4, 0.8),
                 // Boosts climb in pitch as the combo grows.
-                Trick::Wcb | Trick::DoubleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
+                Trick::Wcb | Trick::DoubleWcb | Trick::TripleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
                 Trick::Vault => out(Sfx::Vault, 0.6, vary),
                 Trick::SpeedVault => out(Sfx::Vault, 0.7, vary * 1.12),
                 Trick::MonkeyHop => {
@@ -394,7 +451,18 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                     out(Sfx::Dash, 0.7, 1.0);
                 }
                 // These make their own noise.
-                Trick::Pulse | Trick::Reset | Trick::JetJump | Trick::Blink => {}
+                Trick::Pulse | Trick::Reset | Trick::JetJump | Trick::Blink | Trick::Tether | Trick::Axe | Trick::Pierce | Trick::Parry | Trick::PhaseThrough | Trick::PropPhase | Trick::Upshift | Trick::DoorSmash => {}
+                Trick::TetherLaunch | Trick::AxeLeap | Trick::StimLeap | Trick::CanHop => out(Sfx::Boost, 0.75, vary),
+                Trick::TetherCancel | Trick::ZipCancel => {
+                    out(Sfx::Zip, 0.8, 0.8);
+                    out(Sfx::Boost, 0.7, 1.0);
+                }
+                Trick::SpringVault => {
+                    out(Sfx::Vault, 0.7, 1.1);
+                    out(Sfx::Pad, 0.6, 1.3);
+                }
+                Trick::DeckLanding => out(Sfx::Dash, 0.6, 1.1),
+                Trick::Ollie => out(Sfx::Wheels, 0.6, 1.3),
                 Trick::Zipline => out(Sfx::Zip, 0.7, 1.0),
                 Trick::MagBounce | Trick::MagBoost | Trick::MagJump => out(Sfx::Mag, 0.8, vary),
                 Trick::MagDash | Trick::MagVaultDash | Trick::MagFallCancel => {
@@ -452,7 +520,7 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, mut q: Query<(&Loop, 
         let (want, speed) = match kind {
             Loop::Wind => (((v - 5.0) / 26.0).clamp(0.0, 1.0).powf(1.35) * 0.95 + 0.025, 0.75 + (v / 34.0).min(1.2) * 0.8),
             Loop::Scrape => {
-                let on = p.state == MoveState::Slide || p.state.is_wallrun();
+                let on = matches!(p.state, MoveState::Slide | MoveState::Skate) || p.state.is_wallrun();
                 (if on { 0.10 + v * 0.008 } else { 0.0 }, 0.7 + v * 0.025)
             }
             Loop::Cable => (if p.state == MoveState::Zipline { 0.32 } else { 0.0 }, 0.6 + v * 0.032),
@@ -462,6 +530,137 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, mut q: Query<(&Loop, 
         let gain = if *kind == Loop::Wind { settings.audio.wind } else { settings.audio.sfx };
         sink.set_volume(Volume::Linear(*l * settings.audio.master * gain));
         sink.set_speed(speed.clamp(0.4, 2.2));
+    }
+}
+
+/// The stations of the pocket radio. Everything on them is composed right here.
+pub const STATION: [&str; STATIONS as usize] = ["NIGHT DRIVE", "RAIN TAPE", "ROOFTOP PULSE", "BLUE HOUR"];
+
+/// One bar-by-bar loop: tempo, chords as semitones from A1, and which voices play.
+fn compose(station: u8) -> Pcm {
+    // Beats a minute, chord roots, major or minor thirds, drums, swing, brightness.
+    let (bpm, chords, drums, swing, bright): (f32, &[(i32, i32)], f32, f32, f32) = match station {
+        1 => (104.0, &[(0, 3), (-4, 4), (3, 4), (-2, 4)], 1.0, 0.0, 1.0),
+        2 => (78.0, &[(5, 3), (10, 4), (3, 4), (8, 3)], 0.7, 0.16, 0.45),
+        3 => (124.0, &[(0, 3), (0, 3), (-4, 4), (-2, 4)], 1.1, 0.0, 0.85),
+        _ => (62.0, &[(0, 4), (7, 3), (-3, 3), (5, 4)], 0.0, 0.0, 0.35),
+    };
+    let beat = 60.0 / bpm;
+    let bars = 8;
+    let secs = beat * 4.0 * bars as f32;
+    let hz = |semi: i32| 55.0 * 2f32.powf(semi as f32 / 12.0);
+    let mut h = Hiss::new(900 + station as u64);
+    let mut low = [0.0f32; 2];
+    let n = (secs * RATE as f32) as usize;
+    let mut out = Vec::with_capacity(n);
+    let saw = |t: f32, f: f32| 2.0 * (t * f).fract() - 1.0;
+    for i in 0..n {
+        let t = i as f32 / RATE as f32;
+        let at = t / beat;
+        let bar = (at / 4.0) as usize;
+        let (root, third) = chords[bar % chords.len()];
+        // Swung eighths and straight sixteenths.
+        let eighth = { let e = at * 2.0; let k = e.fract(); let late = if e as i32 % 2 == 1 { swing } else { 0.0 }; ((e as i32), (k - late).max(0.0) * beat * 0.5, k >= late) };
+        let sixteenth = (at * 4.0) as i32;
+        let since16 = (at * 4.0).fract() * beat * 0.25;
+        // Pad: root, third, fifth and seventh, two voices each, breathing with the kick.
+        let duck = 1.0 - 0.45 * drums.min(1.0) * (-at.fract() * 5.0).exp();
+        let mut pad = 0.0;
+        for (k, s) in [0, third, 7, third + 7].into_iter().enumerate() {
+            let f = hz(root + 24 + s);
+            pad += saw(t, f * 1.003) + saw(t + 0.37, f * 0.997) + (t * f * 0.5 * TAU).sin() * 0.4 * (k == 0) as u8 as f32;
+        }
+        let cut = (500.0 + 1500.0 * bright + 500.0 * (t * TAU / secs * 2.0).sin()) * TAU / RATE as f32;
+        low[0] += (pad - low[0]) * cut.min(0.9);
+        low[1] += (low[0] - low[1]) * cut.min(0.9);
+        let mut v = low[1] * 0.045 * duck;
+        // Bass on the eighths, an octave up now and then.
+        if drums > 0.0 && eighth.2 {
+            let up = if eighth.0 % 8 == 6 { 12 } else { 0 };
+            let f = hz(root + up);
+            v += ((t * f * TAU).sin() * 0.7 + saw(t, f) * 0.18 * bright) * env(eighth.1, 0.006, 0.16) * 0.40 * duck;
+        }
+        // An arpeggio over it, or slow bells when there are no drums.
+        let steps = [0, 7, 12, third + 12, 19, 12, 7, third + 12];
+        if drums > 0.0 {
+            let f = hz(root + 36 + steps[(sixteenth % 8) as usize]);
+            v += ((t * f * TAU).sin() + 0.35 * saw(t, f) * bright) * env(since16, 0.003, 0.07) * 0.085;
+        } else {
+            let f = hz(root + 36 + steps[(at as usize) % 8]);
+            v += ((t * f * TAU).sin() + 0.3 * (t * f * 2.01 * TAU).sin()) * env(at.fract() * beat, 0.02, 0.5) * 0.16;
+        }
+        // Kick on every beat or on one and three, snare or clap on two and four, hats.
+        if drums > 0.0 {
+            let four = station != 2;
+            let b = at as i32 % 4;
+            let since = at.fract() * beat;
+            if four || b % 2 == 0 {
+                v += tone(since, 48.0 + 90.0 * (-since * 32.0).exp()) * env(since, 0.002, 0.10) * 0.62 * drums;
+            }
+            if b % 2 == 1 {
+                v += (h.next(2600.0) * 0.75 + tone(since, 185.0) * 0.3) * env(since, 0.002, 0.07) * 0.42 * drums;
+            }
+            if eighth.2 {
+                v += h.next(9000.0) * env(eighth.1, 0.001, if eighth.0 % 2 == 1 { 0.045 } else { 0.018 }) * 0.13 * drums;
+            }
+        }
+        if station == 2 {
+            // Rain on tape.
+            v += h.next(3200.0) * 0.012;
+        }
+        out.push(v.tanh() * 0.9);
+    }
+    Pcm(out.into())
+}
+
+#[derive(Component)]
+pub struct RadioSet;
+
+/// What is on, and stations still being made, each on a thread of its own.
+#[derive(Default)]
+pub struct Tuner {
+    on: u8,
+    made: HashMap<u8, Handle<Pcm>>,
+    making: Option<(u8, std::thread::JoinHandle<Pcm>)>,
+}
+
+/// Plays whatever the pocket radio is set to.
+pub fn radio(
+    mut commands: Commands,
+    player: Res<Player>,
+    settings: Res<Settings>,
+    screen: Res<State<crate::session::Screen>>,
+    mut pcm: ResMut<Assets<Pcm>>,
+    mut tuner: Local<Tuner>,
+    old: Query<Entity, With<RadioSet>>,
+    mut sinks: Query<&mut AudioSink, With<RadioSet>>,
+) {
+    let want = if *screen.get() == crate::session::Screen::Playing { player.sim.radio } else { 0 };
+    let volume = Volume::Linear(settings.audio.master * settings.audio.radio);
+    for mut s in &mut sinks {
+        s.set_volume(volume);
+    }
+    if tuner.on == want {
+        return;
+    }
+    if tuner.making.as_ref().is_some_and(|m| m.1.is_finished())
+        && let Some((n, job)) = tuner.making.take()
+        && let Ok(track) = job.join()
+    {
+        tuner.made.insert(n, pcm.add(track));
+    }
+    if want > 0 && !tuner.made.contains_key(&want) {
+        if tuner.making.is_none() {
+            tuner.making = Some((want, std::thread::spawn(move || compose(want))));
+        }
+        return;
+    }
+    tuner.on = want;
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    if let Some(h) = tuner.made.get(&want) {
+        commands.spawn((RadioSet, AudioPlayer(h.clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume, ..default() }));
     }
 }
 
@@ -476,6 +675,21 @@ mod tests {
             let peak = d.iter().fold(0f32, |m, v| m.max(v.abs()));
             assert!(d.iter().all(|v| v.is_finite()) && (0.05..=1.0).contains(&peak), "{s:?} peak {peak}");
             assert!(d.last().unwrap().abs() < 0.01, "{s:?} ends with a click");
+        }
+    }
+
+    #[test]
+    fn four_stations_that_differ_and_never_clip() {
+        let made: Vec<Pcm> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (1..=STATIONS).map(|n| s.spawn(move || compose(n))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        for (i, a) in made.iter().enumerate() {
+            let peak = a.0.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let loud = (a.0.iter().map(|v| v * v).sum::<f32>() / a.0.len() as f32).sqrt();
+            println!("{:<14} {:.1} s, peak {peak:.2}, level {loud:.3}", STATION[i], a.0.len() as f32 / RATE as f32);
+            assert!(a.0.iter().all(|v| v.is_finite()) && peak < 0.95 && (0.03..0.4).contains(&loud), "{} peak {peak} level {loud}", STATION[i]);
+            assert!(made[i + 1..].iter().all(|b| b.0.len() != a.0.len()));
         }
     }
 

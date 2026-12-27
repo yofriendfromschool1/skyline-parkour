@@ -41,7 +41,7 @@ pub struct Profile {
 }
 
 /// Rules and readouts.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gameplay {
     /// `"legacy"` (straight down) or `"new"` (down and forward).
@@ -54,6 +54,8 @@ pub struct Gameplay {
     pub vault_control: VaultControl,
     /// The compact movement readout in the corner.
     pub telemetry: bool,
+    /// One tap throws the ice axe and holds on; off, the key has to be held.
+    pub tap_to_ice_axe: bool,
 }
 
 /// One misspelt word must not cost someone the rest of their settings.
@@ -109,6 +111,8 @@ pub struct Audio {
     pub master: f32,
     pub wind: f32,
     pub sfx: f32,
+    /// The pocket radio.
+    pub radio: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -141,6 +145,11 @@ impl Default for Profile {
         Self { name: "Runner".into(), server: "127.0.0.1".into(), time_of_day: 0 }
     }
 }
+impl Default for Gameplay {
+    fn default() -> Self {
+        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true }
+    }
+}
 impl Default for Controls {
     fn default() -> Self {
         Self { sensitivity: 6.0, invert_y: false, smooth_quickturn: false }
@@ -158,7 +167,7 @@ impl Default for Visuals {
 }
 impl Default for Audio {
     fn default() -> Self {
-        Self { master: 0.7, wind: 1.0, sfx: 1.0 }
+        Self { master: 0.7, wind: 1.0, sfx: 1.0, radio: 0.6 }
     }
 }
 impl Default for Graphics {
@@ -247,7 +256,7 @@ impl Settings {
             fit(v, 0.0, 1.0, 0.0);
         }
         fit(&mut self.audio.master, 0.0, 1.0, d.audio.master);
-        for v in [&mut self.audio.wind, &mut self.audio.sfx] {
+        for v in [&mut self.audio.wind, &mut self.audio.sfx, &mut self.audio.radio] {
             fit(v, 0.0, 1.5, 1.0);
         }
         let g = &mut self.graphics;

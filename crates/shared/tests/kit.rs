@@ -404,7 +404,7 @@ fn back_and_leg_gear_are_worn_together() {
     ] {
         assert!(!l.trial_legal());
     }
-    assert!(Loadout { glove: Glove::Vanguard, ..Default::default() }.trial_legal());
+    assert!(Loadout { glove: Glove::Radiant, ..Default::default() }.trial_legal());
 }
 
 #[test]
@@ -419,9 +419,10 @@ fn holding_every_key_with_every_gear_never_breaks_anything() {
     }
     for left in LeftGear::ALL {
         for back in BackGear::ALL {
-            for leg in LegGear::ALL {
+            for (k, leg) in LegGear::ALL.iter().enumerate() {
                 let mut l = Lab::new(&solids, Vec3::new(0.0, 0.05, 2.0));
-                l.p.loadout = Loadout { glove: Glove::Vanguard, left: *left, back: *back, leg: *leg, ..Default::default() };
+                l.p.loadout = Loadout { glove: Glove::Radiant, left: *left, back: *back, leg: *leg, hip: HipGear::ALL[k % 3], ..Default::default() };
+                l.features = Features::default().with_anchors(vec![Vec3::new(4.0, 9.0, -20.0), Vec3::new(-9.0, 7.0, -40.0)]);
                 for _ in 0..30 {
                     l.input = MoveInput {
                         wish: Vec2::new(rng.range(-1.0, 1.0), rng.range(-0.3, 1.0)),
@@ -434,12 +435,14 @@ fn holding_every_key_with_every_gear_never_breaks_anything() {
                         left: rng.chance(0.4),
                         back: rng.chance(0.4),
                         leg: rng.chance(0.4),
+                        hip: rng.chance(0.4),
                         ..Default::default()
                     };
                     l.run(rng.range(1.0, 14.0) * SIM_DT);
                 }
                 let p = l.p.pos;
-                assert!(p.x.abs() < 31.0 && (-61.0..11.0).contains(&p.z) && p.y > -1.0, "{left:?} {back:?} {leg:?} got out to {p}");
+                // Walls are no obstacle to a phase sword.
+                assert!(*back == BackGear::Sword || (p.x.abs() < 31.0 && (-61.0..11.0).contains(&p.z) && p.y > -1.0), "{left:?} {back:?} {leg:?} got out to {p}");
             }
         }
     }

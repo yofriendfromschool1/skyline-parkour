@@ -256,11 +256,18 @@ pub fn own_body(
     let feet = player.smooth_pos(fixed.overstep_fraction());
     if let Ok((mut t, mut d)) = shadow.single_mut() {
         t.translation = feet;
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t, spin: p.spin() };
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t, spin: p.spin(), riding: p.deck.is_some() };
     }
     if let (Ok((mut t, mut v)), Ok(cam)) = (rope.single_mut(), cam.single()) {
-        let hand = cam.transform_point(Vec3::new(-0.16, -0.12, -0.55));
-        *v = place_rope(&mut t, hand, p.hook.map(|h| h.anchor));
+        // From wherever the hand is: ahead on the winch, overhead on a rope.
+        let hand = match p.state {
+            MoveState::Tether => Vec3::new(-0.02, 0.42, -0.40),
+            MoveState::AxeHang => Vec3::new(-0.10, 0.30, -0.46),
+            _ => Vec3::new(-0.16, -0.12, -0.55),
+        };
+        // An axe that has been reeled in needs no line any more.
+        let near = p.rope.is_some_and(|r| r.kind == RopeKind::Axe && r.length < 2.4);
+        *v = place_rope(&mut t, cam.transform_point(hand), p.cable().filter(|_| !near));
     }
 }
 

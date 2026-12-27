@@ -22,7 +22,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run>  Open something for --shot
+  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door>  Open something for --shot
   --telemetry             Start with the movement readout on
   --third                 Start with the camera behind the runner
   --orbit <degrees>       With --third: look at the runner from another side

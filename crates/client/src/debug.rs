@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use shared::bot::Bot;
 use shared::city::District;
-use shared::loadout::{BackGear, Glove, LeftGear, LegGear, Loadout};
+use shared::loadout::{BackGear, Glove, HipGear, Item, LeftGear, LegGear, Loadout};
 use shared::movement::{Tuning, VaultMode};
 
 #[derive(Resource, Default)]
@@ -252,8 +252,12 @@ pub fn automate(
                 left: LeftGear::from_index(g(1)),
                 back: BackGear::from_index(g(2)),
                 leg: LegGear::from_index(g(3)),
-                glove_skin: g(4) as u8,
-                left_skin: g(5) as u8,
+                hip: HipGear::from_index(g(4)),
+                glove_skin: g(5) as u8,
+                left_skin: g(6) as u8,
+                accent: g(7) as u8,
+                glowing: g(8) > 0,
+                cycle: g(9) as u8,
             };
         }
         if let Some(b) = args.bot {
@@ -357,13 +361,32 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "reset" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, 4.0, 0.0), 0.0, 0.0, &[(UseBackGear, 0.3, 0.4)]),
         "springs" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.35, &[(UseBackGear, 0.2, 0.3)]),
         "jets" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, -2.0, 0.0), 0.0, -0.5, &[(MoveForward, 0.0, 9.0), (Crouch, 0.25, 0.5), (UpMovement, 0.3, 0.4)]),
-        "phase" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseLegGear, 0.2, 9.0)]),
+        "phase" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseRightLeg, 0.2, 9.0)]),
         // The same, let go of: the jump itself.
-        "blink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseLegGear, 0.2, 0.7)]),
+        "blink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseRightLeg, 0.2, 0.7)]),
         // The runner on the move, for looking at from outside.
         "run" => (Vec3::new(203.0, 66.06, -300.0), Vec3::new(10.7, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
+        // On a rope over a street of the default city, looking along it.
+        "tether" => (Vec3::new(-299.6, 25.0, 265.5), Vec3::new(0.0, 1.0, -10.0), FRAC_PI_2, 0.10, &[(MoveForward, 0.0, 9.0), (UseLeftArmGear, 0.10, 0.2)]),
+        "anchor" => (Vec3::new(-299.6, 24.0, 268.0), Vec3::new(0.0, 6.0, -6.0), FRAC_PI_2, 0.16, &[(MoveForward, 0.0, 9.0)]),
+        // Thrown into the wall of the alley, and hanging there.
+        "axe" => (Vec3::new(125.0, 68.0, -299.6), Vec3::new(3.0, 3.0, 0.0), -0.55, 0.45, &[(UseLeftArmGear, 0.10, 0.2)]),
+        "redirect" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, -14.0, 0.0), 0.0, 0.0, &[(MoveForward, 0.0, 9.0), (UseLeftArmGear, 0.3, 0.4)]),
+        // The deck, from outside best.
+        "deck" => (Vec3::new(203.0, 66.06, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.12, &[(MoveForward, 0.0, 9.0), (UseBackGear, 0.4, 0.5)]),
+        "parry" => (Vec3::new(203.0, 73.0, -300.0), Vec3::new(6.0, -12.0, 0.0), 0.0, -0.45, &[(MoveForward, 0.0, 9.0), (UseBackGear, 0.33, 0.40)]),
+        "cut" => (Vec3::new(111.5, 45.05, -271.2), Vec3::new(8.0, 0.0, 0.0), 0.0, 0.0, &[(MoveForward, 0.0, 9.0), (UseBackGear, 0.42, 0.5)]),
+        "door" => (Vec3::new(-570.5, 37.45, -21.7), Vec3::new(10.0, 0.0, 0.0), 0.0, -0.05, &[(MoveForward, 0.0, 9.0)]),
+        "upshift" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, -4.0, 0.0), 0.0, -0.5, &[(MoveForward, 0.0, 9.0), (UseLeftLeg, 0.3, 0.4)]),
+        "canthrow" => (Vec3::new(120.0, 84.0, -300.0), Vec3::new(9.0, 0.0, 0.0), 0.0, -1.0, &[(MoveForward, 0.0, 9.0), (UseLeftLeg, 0.1, 0.32)]),
+        "drink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.08, &[(UseLeftLeg, 2.0, 2.06)]),
+        "scope" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, 0.02, &[(UseRightLeg, 0.3, 0.4)]),
+        "skydive" => (Vec3::new(20.0, 420.0, -300.0), Vec3::new(8.0, -40.0, 0.0), 0.0, -0.45, &[(MoveForward, 0.0, 99.0)]),
+        // A pole, then the other end.
+        "cable" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.36, &[(UseBackGear, 0.3, 0.4)]),
+        "cableset" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.12, if t < 0.6 { -0.36 } else { -0.10 }, &[(UseBackGear, 0.3, 0.4), (UseLeftArmGear, 1.0, 1.1)]),
         // Turning hard under the canopy, one way or the other.
         "glideleft" | "glideright" => (Vec3::new(120.0, 185.0, -300.0), Vec3::new(17.0, 0.0, 0.0), if scene == "glideleft" { 1.3 * t.min(1.5) } else { -1.3 * t.min(1.5) }, -0.10, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), -0.16, 0.26, &[(UseLeftArmGear, 0.1, 1.2)]),
@@ -388,7 +411,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         _ => return vec![],
     };
     focus.game = true;
-    let looping = !matches!(scene, "hang" | "glide" | "glideleft" | "glideright" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs");
+    let looping = !matches!(scene, "hang" | "glide" | "glideleft" | "glideright" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs" | "axe" | "drink" | "scope" | "skydive" | "cable" | "cableset" | "tether");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
     if (looping && last > k) || (!looping && last < 0.0) {

@@ -403,7 +403,7 @@ fn gear_and_abilities_are_seen_by_others() {
     let mut a = Peer::join(&host, "Ada", 0, Weather::default());
     let mut b = Peer::join(&host, "Bo", 0, Weather::default());
     a.level = 23;
-    a.sim.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::MagRail, back: BackGear::Glider, leg: LegGear::Impact, glove_skin: 5, left_skin: 7 };
+    a.sim.loadout = Loadout { glove: Glove::Radiant, left: LeftGear::MagRail, back: BackGear::Glider, leg: LegGear::Impact, glove_skin: 5, left_skin: 7, ..Default::default() };
     let worn = a.sim.loadout;
     let id = |p: &Peer| p.net.id;
     wait(5.0, "Bo to see Ada's gear", &mut [&mut a, &mut b], false, |p| {
@@ -425,8 +425,8 @@ fn gear_and_abilities_are_seen_by_others() {
         i.back = (0.5..0.6).contains(&t);
     });
     let ada = a.net.id;
-    let before = Outfit::unpack(b.last[&ada].outfit).active.zaps;
-    wait(4.0, "the discharge", &mut [&mut a, &mut b], false, |p| Outfit::unpack(p[1].last[&ada].outfit).active.zaps != before);
+    let before = Outfit::unpack(b.last[&ada].outfit).active.left;
+    wait(4.0, "the discharge", &mut [&mut a, &mut b], false, |p| Outfit::unpack(p[1].last[&ada].outfit).active.left != before);
     wait(4.0, "the glider", &mut [&mut a, &mut b], false, |p| {
         let s = &p[1].last[&ada];
         s.state == MoveState::Glide && Outfit::unpack(s.outfit).active.gliding
@@ -457,11 +457,11 @@ fn new_gear_works_across_the_network() {
 
     // Both slots travel, together with everything else that is worn.
     type Act = (&'static str, Loadout, Vec3, fn(&PlayerSim, f32, &mut MoveInput), fn(Active, Active, &PlayerState) -> bool);
-    let wear = |left, back, leg| Loadout { glove: Glove::Apex, left, back, leg, glove_skin: 1, left_skin: 2 };
+    let wear = |left, back, leg| Loadout { glove: Glove::Twin, left, back, leg, glove_skin: 1, left_skin: 2, ..Default::default() };
     let acts: [Act; 5] = [
-        ("pulse", wear(LeftGear::Pulse, BackGear::None, LegGear::None), sky, |_, t, i| i.left = (0.1..0.2).contains(&t), |now, was, _| now.pulses != was.pulses),
+        ("pulse", wear(LeftGear::Pulse, BackGear::None, LegGear::None), sky, |_, t, i| i.left = (0.1..0.2).contains(&t), |now, was, _| now.left != was.left),
         ("wingsuit", wear(LeftGear::MagRail, BackGear::Wingsuit, LegGear::Thrusters), sky, |_, t, i| i.back = (0.1..0.2).contains(&t), |now, _, s| now.gliding && s.state == MoveState::Wingsuit),
-        ("reset", wear(LeftGear::None, BackGear::Resetter, LegGear::Phase), sky, |_, t, i| i.back = (0.1..0.2).contains(&t), |now, was, _| now.resets != was.resets),
+        ("reset", wear(LeftGear::None, BackGear::Resetter, LegGear::Phase), sky, |_, t, i| i.back = (0.1..0.2).contains(&t), |now, was, _| now.back != was.back),
         (
             "jump jets",
             wear(LeftGear::Clamp, BackGear::Overdrive, LegGear::Thrusters),
@@ -471,9 +471,9 @@ fn new_gear_works_across_the_network() {
                 i.crouch = t > 0.15;
                 i.jump = (0.2..0.3).contains(&t);
             },
-            |now, was, _| now.jets != was.jets && now.overdrive,
+            |now, was, _| now.leg != was.leg && now.overdrive,
         ),
-        ("blink", wear(LeftGear::Grappler, BackGear::Springs, LegGear::Phase), deck, |_, t, i| i.leg = (0.1..0.3).contains(&t), |now, was, _| now.blinks != was.blinks),
+        ("blink", wear(LeftGear::Grappler, BackGear::Springs, LegGear::Phase), deck, |_, t, i| i.leg = (0.1..0.3).contains(&t), |now, was, _| now.leg != was.leg),
     ];
     for (name, worn, at, keys, seen) in acts {
         a.sim.loadout = worn;

@@ -1,7 +1,7 @@
 //! XP, levels and what they unlock. Pure data; the client saves it.
 
 use crate::city::Rarity;
-use crate::loadout::{BackGear, Glove, LeftGear, LegGear, Loadout, SKINS};
+use crate::loadout::{BackGear, Glove, HipGear, Item, LeftGear, LegGear, Loadout, SKINS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -25,17 +25,14 @@ pub fn level_of(xp: u64) -> (u32, f32) {
     (MAX_LEVEL, 1.0)
 }
 
-/// Skill runs without left-arm gear are worth more.
-pub const GEARLESS_BONUS: f32 = 1.2;
-
 /// XP for a finished combo. Short scraps are worth nothing, long ones more than
-/// their sum.
-pub fn combo_xp(score: f32, chain: u32, gearless: bool) -> u32 {
+/// their sum. What the gear costs is already in the score, by way of its flow.
+pub fn combo_xp(score: f32, chain: u32) -> u32 {
     if chain < 3 {
         return 0;
     }
     let long = 1.0 + (chain.min(60) as f32 - 3.0) * 0.015;
-    (score * 0.12 * long * if gearless { GEARLESS_BONUS } else { 1.0 }).round() as u32
+    (score * 0.11 * long).round() as u32
 }
 
 /// XP for finishing a course of `gates` rings; a personal best doubles it.
@@ -77,17 +74,15 @@ impl Progress {
         level_of(self.xp).0
     }
 
-    pub fn has_glove(&self, g: Glove) -> bool {
-        self.sandbox || self.level() >= g.level()
+    /// Whether something can be worn: earned, or opened by the sandbox.
+    pub fn has(&self, item: impl Item) -> bool {
+        self.sandbox || self.level() >= item.level()
     }
-    pub fn has_left(&self, g: LeftGear) -> bool {
-        self.sandbox || self.level() >= g.level()
-    }
-    pub fn has_back(&self, g: BackGear) -> bool {
-        self.sandbox || self.level() >= g.level()
-    }
-    pub fn has_leg(&self, g: LegGear) -> bool {
-        self.sandbox || self.level() >= g.level()
+
+    /// The level gear that grows with the player goes by. The sandbox tries out the
+    /// best of everything.
+    pub fn gear_level(&self) -> u32 {
+        if self.sandbox { MAX_LEVEL } else { self.level() }
     }
 
     fn found(&self, r: Rarity) -> u32 {
@@ -105,18 +100,16 @@ impl Progress {
     /// Take off anything that is not (or no longer) unlocked.
     pub fn repair(&mut self) {
         let mut l = self.loadout;
-        if !self.has_glove(l.glove) {
-            l.glove = Glove::default();
+        fn keep<T: Item>(p: &Progress, worn: &mut T) {
+            if !p.has(*worn) {
+                *worn = T::default();
+            }
         }
-        if !self.has_left(l.left) {
-            l.left = LeftGear::default();
-        }
-        if !self.has_back(l.back) {
-            l.back = BackGear::default();
-        }
-        if !self.has_leg(l.leg) {
-            l.leg = LegGear::default();
-        }
+        keep(self, &mut l.glove);
+        keep(self, &mut l.left);
+        keep(self, &mut l.back);
+        keep(self, &mut l.leg);
+        keep(self, &mut l.hip);
         for s in [&mut l.glove_skin, &mut l.left_skin] {
             if !self.has_skin(*s as usize) {
                 *s = 0;
@@ -133,10 +126,14 @@ impl Progress {
         let mut out = Vec::new();
         for l in before + 1..=now {
             out.push(Unlock(format!("Level {l}")));
-            out.extend(Glove::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
-            out.extend(LeftGear::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
-            out.extend(BackGear::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
-            out.extend(LegGear::ALL.iter().filter(|g| g.level() == l).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
+            fn opened<T: Item>(level: u32, out: &mut Vec<Unlock>) {
+                out.extend(T::ALL.iter().filter(|g| g.level() == level).map(|g| Unlock(format!("Unlocked: {}", g.name()))));
+            }
+            opened::<Glove>(l, &mut out);
+            opened::<LeftGear>(l, &mut out);
+            opened::<BackGear>(l, &mut out);
+            opened::<LegGear>(l, &mut out);
+            opened::<HipGear>(l, &mut out);
         }
         out
     }
@@ -182,36 +179,33 @@ mod tests {
     }
 
     #[test]
-    fn combos_pay_for_length_and_for_going_gearless() {
-        assert_eq!(combo_xp(500.0, 2, true), 0);
-        let (short, long) = (combo_xp(300.0, 5, false), combo_xp(300.0, 25, false));
-        assert!(long > short);
-        let bare = combo_xp(1000.0, 10, true) as f32 / combo_xp(1000.0, 10, false) as f32;
-        assert!((bare - 1.2).abs() < 0.02, "{bare}");
+    fn combos_pay_for_length() {
+        assert_eq!(combo_xp(500.0, 2), 0);
+        assert!(combo_xp(300.0, 25) > combo_xp(300.0, 5));
         assert!(trial_xp(6, true) == 2 * trial_xp(6, false));
     }
 
     #[test]
     fn earning_unlocks_in_order_and_reports_it() {
         let mut p = Progress::default();
-        assert!(!p.has_left(LeftGear::MagRail) && p.has_glove(Glove::Wraps));
+        assert!(!p.has(LeftGear::MagRail) && p.has(Glove::Runner));
         let need: u32 = (1..5).map(step).sum();
         let news = p.earn(need);
         assert_eq!(p.level(), 5);
-        assert!(news.contains(&Unlock("Unlocked: Mag Rail".into())) && news.contains(&Unlock("Unlocked: Carbon Grips".into())), "{news:?}");
-        assert!(p.has_left(LeftGear::MagRail) && !p.has_glove(Glove::Vanguard));
+        assert!(news.contains(&Unlock("Unlocked: Mag Rail".into())) && news.contains(&Unlock("Unlocked: Obsidian Glove".into())), "{news:?}");
+        assert!(p.has(LeftGear::MagRail) && !p.has(Glove::Radiant));
     }
 
     #[test]
     fn sandbox_opens_everything_without_touching_progress() {
         let mut p = Progress { sandbox: true, ..Default::default() };
-        p.loadout = Loadout { glove: Glove::Vanguard, left: LeftGear::Clamp, back: BackGear::Glider, leg: LegGear::Phase, glove_skin: 9, left_skin: 9 };
+        p.loadout = Loadout { glove: Glove::Radiant, left: LeftGear::Clamp, back: BackGear::Glider, leg: LegGear::Phase, hip: HipGear::Can, glove_skin: 9, left_skin: 9, ..Default::default() };
         p.repair();
-        assert_eq!(p.loadout.glove, Glove::Vanguard);
+        assert_eq!((p.loadout.glove, p.gear_level()), (Glove::Radiant, MAX_LEVEL));
         p.sandbox = false;
         p.repair();
         assert_eq!(p.loadout, Loadout::default());
-        assert_eq!((p.xp, p.level()), (0, 1));
+        assert_eq!((p.xp, p.level(), p.gear_level()), (0, 1, 1));
     }
 
     #[test]

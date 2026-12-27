@@ -12,7 +12,8 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use shared::bot::Bot;
-use shared::loadout::{LeftGear, Loadout};
+use bevy::input::mouse::AccumulatedMouseScroll;
+use shared::loadout::{Item, LeftGear, Loadout};
 use shared::movement::*;
 use shared::world::CollisionWorld;
 use shared::protocol::PlayerState;
@@ -91,7 +92,7 @@ impl Player {
             state: self.sim.state,
             tier: self.sim.flow.tier,
             warp: self.warp,
-            hook: self.sim.hook.map(|h| h.anchor),
+            hook: self.sim.cable(),
             outfit: self.sim.outfit(self.level).pack(),
         }
     }
@@ -108,6 +109,7 @@ struct Taps {
     left: bool,
     back: bool,
     leg: bool,
+    hip: bool,
     quickturn: bool,
 }
 
@@ -128,6 +130,9 @@ pub struct CameraFeel {
     sway: Vec2,
     /// How far behind the runner the camera is right now, in third person.
     back: f32,
+    /// How much closer the scope brings things, and how far that has got.
+    pub scope: f32,
+    zoom: f32,
 }
 
 pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
@@ -149,7 +154,7 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
 /// Mouse look and tap latching: once per rendered frame.
 pub fn look(
     mut player: ResMut<Player>,
-    motion: Res<AccumulatedMouseMotion>,
+    (motion, wheel): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
     mut settings: ResMut<Settings>,
     focus: Res<Focus>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -174,7 +179,11 @@ pub fn look(
     let settings = &*settings;
     let hit = |a: Action| settings.binds.just_pressed(a, &keys, &mouse);
     if player.bot.is_none() {
-        let k = settings.controls.sensitivity * 0.01f32.to_radians();
+        if player.sim.scoped {
+            // The wheel zooms, by the same factor with every notch.
+            player.cam.scope = (player.cam.scope.max(2.0) * 1.2f32.powf(wheel.delta.y.clamp(-4.0, 4.0))).clamp(2.0, 14.0);
+        }
+        let k = settings.controls.sensitivity * 0.01f32.to_radians() / player.cam.zoom.max(1.0);
         let flip = if settings.controls.invert_y { -1.0 } else { 1.0 };
         player.yaw = (player.yaw - motion.delta.x * k).rem_euclid(TAU);
         player.pitch = (player.pitch - motion.delta.y * k * flip).clamp(-1.54, 1.54);
@@ -187,8 +196,8 @@ pub fn look(
                 player.yaw = (player.yaw + PI).rem_euclid(TAU);
             }
         }
-        // The smooth version still finishes in about a tenth of a second.
-        let sweep = player.turning.min((player.turning * 22.0 + 3.0) * time.delta_secs());
+        // The smooth version is over in twenty milliseconds.
+        let sweep = player.turning.min(PI / QUICKTURN * time.delta_secs());
         player.turning -= sweep;
         player.yaw = (player.yaw + sweep).rem_euclid(TAU);
     }
@@ -200,10 +209,11 @@ pub fn look(
     taps.swap |= hit(Action::VaultSwap);
     taps.left |= hit(Action::UseLeftArmGear);
     taps.back |= hit(Action::UseBackGear);
-    taps.leg |= hit(Action::UseLegGear);
+    taps.leg |= hit(Action::UseRightLeg);
+    taps.hip |= hit(Action::UseLeftLeg);
     // Number keys swap the left arm without opening the loadout.
-    for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5].into_iter().zip(LeftGear::ALL) {
-        if keys.just_pressed(k) && profile.data.has_left(*g) && profile.data.loadout.left != *g {
+    for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8].into_iter().zip(LeftGear::ALL) {
+        if keys.just_pressed(k) && profile.data.has(*g) && profile.data.loadout.left != *g {
             profile.data.loadout.left = *g;
             profile.touch();
         }
@@ -247,11 +257,14 @@ pub fn simulate(
         walk: held(Action::Walk),
         left: held(Action::UseLeftArmGear) || taps.left,
         back: held(Action::UseBackGear) || taps.back,
-        leg: held(Action::UseLegGear) || taps.leg,
+        leg: held(Action::UseRightLeg) || taps.leg,
+        hip: held(Action::UseLeftLeg) || taps.hip,
         quickturn: taps.quickturn,
     };
     p.loadout = profile.data.loadout;
     p.sim.loadout = p.loadout;
+    p.sim.level = profile.data.gear_level();
+    p.sim.axe_tap = settings.gameplay.tap_to_ice_axe;
     p.sim.downshift_mode = settings.gameplay.downshift_mode;
     p.sim.downshift_boots = settings.gameplay.downshift_requires_boots;
     p.sim.vault_control = settings.gameplay.vault_control;
@@ -337,7 +350,25 @@ pub fn camera(
                 p.cam.dip_v += 1.4;
                 p.cam.punch = 0.8;
             }
-            MoveEvent::HookFired(_) => p.cam.punch = 0.5,
+            MoveEvent::HookFired(_) | MoveEvent::Roped(_) | MoveEvent::AxeStuck(_) => p.cam.punch = 0.5,
+            MoveEvent::Pierce(_) => {
+                p.cam.dip_v += 1.0;
+                p.cam.punch = 1.0;
+            }
+            MoveEvent::Parry(_) => {
+                p.cam.dip_v -= 2.6;
+                p.cam.punch = 1.2;
+            }
+            MoveEvent::Through { .. } => p.cam.punch = 1.4,
+            MoveEvent::Upshift => {
+                p.cam.dip_v += 2.4;
+                p.cam.punch = 0.9;
+            }
+            MoveEvent::Door { hard: true, .. } => p.cam.dip_v -= 0.9,
+            MoveEvent::Trick(Trick::SpringVault | Trick::DeckLanding | Trick::StimLeap | Trick::CanHop | Trick::AxeLeap | Trick::TetherLaunch) => {
+                p.cam.dip_v += 1.3;
+                p.cam.punch = 0.8;
+            }
             MoveEvent::Pulse(_) => {
                 p.cam.dip_v += 1.6;
                 p.cam.punch = 0.9;
@@ -425,10 +456,16 @@ pub fn camera(
         c.fov = want;
     }
     c.fov += (want - c.fov) * ease(if want > c.fov { 11.0 } else { 4.0 });
+    let zoom = if p.sim.scoped { c.scope.max(2.0) } else { 1.0 };
+    c.zoom = c.zoom.max(1.0);
+    c.zoom += (zoom - c.zoom) * ease(16.0);
     if let Projection::Perspective(pp) = &mut *proj {
-        pp.fov = vertical_fov(c.fov, pp.aspect_ratio);
+        pp.fov = 2.0 * ((vertical_fov(c.fov, pp.aspect_ratio) * 0.5).tan() / c.zoom).atan();
     }
 }
+
+/// Seconds a smooth quickturn takes.
+const QUICKTURN: f32 = 0.020;
 
 /// Settings use horizontal FOV at 16:9, as players expect.
 fn vertical_fov(horizontal: f32, _aspect: f32) -> f32 {
@@ -513,6 +550,48 @@ mod tests {
         let yaw = g.player().yaw;
         g.tap(KeyCode::KeyQ);
         assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);
+    }
+
+    /// Instant, or a sweep that is over in twenty milliseconds: right round either way.
+    #[test]
+    fn a_quickturn_is_a_snap() {
+        for smooth in [false, true] {
+            let mut g = Game::playing();
+            g.app.world_mut().resource_mut::<Settings>().controls.smooth_quickturn = smooth;
+            let yaw = g.player().yaw;
+            g.press(KeyCode::KeyQ);
+            // The harness runs at sixty frames a second: two are more than twenty
+            // milliseconds, one is not quite.
+            g.frames(2);
+            let turned = (g.player().yaw - yaw).rem_euclid(TAU);
+            assert!((turned - PI).abs() < 0.01, "smooth {smooth}: turned {turned}");
+        }
+        assert_eq!(QUICKTURN, 0.020);
+    }
+
+    /// The two leg keys, the scope and its wheel, through the real input.
+    #[test]
+    fn both_legs_have_a_key_and_the_wheel_zooms_the_scope() {
+        use shared::loadout::{HipGear, LegGear};
+        let mut g = Game::playing();
+        {
+            let mut p = g.app.world_mut().resource_mut::<Profile>();
+            p.data.sandbox = true;
+            (p.data.loadout.leg, p.data.loadout.hip) = (LegGear::Scope, HipGear::CyberLeg);
+        }
+        g.frames(2);
+        let wide = g.fov();
+        g.tap(KeyCode::KeyV);
+        assert!(g.player().sim.scoped);
+        g.frames(40);
+        let near = g.fov();
+        assert!(near < wide * 0.65, "{wide} -> {near}");
+        g.scroll(3.0);
+        g.frames(40);
+        assert!(g.fov() < near * 0.75, "the wheel does nothing: {near} -> {}", g.fov());
+        g.tap(KeyCode::KeyV);
+        g.tap(KeyCode::KeyX);
+        assert!(g.player().sim.vel.y > 18.0, "no kick: {}", g.player().sim.vel);
     }
 
     /// Through the real camera, in both views: a hard turn under the glider must not

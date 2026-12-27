@@ -161,6 +161,19 @@ impl Game {
         self.button(b, ButtonState::Released);
         self.frames(1);
     }
+    /// Turn the wheel by this many notches.
+    pub fn scroll(&mut self, y: f32) {
+        let window = self.window;
+        self.app.world_mut().write_message(bevy::input::mouse::MouseWheel { unit: bevy::input::mouse::MouseScrollUnit::Line, x: 0.0, y, window, phase: bevy::input::touch::TouchPhase::Moved });
+        self.frames(1);
+    }
+    /// Vertical field of view of the camera.
+    pub fn fov(&mut self) -> f32 {
+        match self.app.world_mut().query_filtered::<&Projection, With<MainCamera>>().single(self.app.world()).unwrap() {
+            Projection::Perspective(p) => p.fov,
+            _ => panic!("no perspective"),
+        }
+    }
     pub fn look(&mut self, delta: Vec2) {
         self.app.world_mut().write_message(MouseMotion { delta });
         self.frames(1);

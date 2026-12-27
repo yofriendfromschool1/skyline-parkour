@@ -222,7 +222,7 @@ impl Gen {
         self.solids.push(Solid::block(
             at + Vec3::Y * h * 0.5,
             Vec3::new(half.x, h * 0.5, half.y),
-            Surface::MatBlue,
+            Surface::MatRed,
             Role::Route,
         ));
         for sx in [-1.0, 1.0] {

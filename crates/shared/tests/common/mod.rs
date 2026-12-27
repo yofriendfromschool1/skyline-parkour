@@ -50,8 +50,10 @@ impl Lab {
         self.t += SIM_DT;
         self.log.append(&mut self.p.events);
         assert!(self.p.pos.is_finite() && self.p.vel.is_finite(), "NaN in {:?}", self.p.state);
-        // The invariant behind every test: the body never ends a tick inside a wall.
+        // The invariant behind every test: the body never ends a tick inside a wall,
+        // unless it is on its way through one.
         assert!(
+            self.p.state == MoveState::Phase ||
             self.world.depenetrate(self.p.capsule(), self.p.pos).length() < 0.03,
             "clipped by {} in {:?} at {}",
             self.world.depenetrate(self.p.capsule(), self.p.pos).length(),

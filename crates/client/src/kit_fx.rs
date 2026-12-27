@@ -24,6 +24,14 @@ pub enum Kind {
     Reset,
     Jets,
     Spring,
+    /// Speed turned on the spot: a dart of light and rings the way it went.
+    Pierce,
+    /// A fall cut off at the ground.
+    Parry,
+    /// A leg kicking straight up.
+    Upshift,
+    /// Something let loose.
+    Burst,
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -130,6 +138,13 @@ fn own(player: &Player) -> Vec<Show> {
             MoveEvent::Reset => (Kind::Reset, at, Vec3::Y, RESET),
             MoveEvent::Jets => (Kind::Jets, player.sim.pos, Vec3::NEG_Y, [1.0, 0.55, 0.15]),
             MoveEvent::Trick(Trick::SpringPad) => (Kind::Spring, player.sim.pos, Vec3::Y, [0.1, 1.0, 0.45]),
+            MoveEvent::Trick(Trick::SpringVault) => (Kind::Spring, player.sim.pos, player.sim.vel.normalize_or(Vec3::Y), [0.85, 0.90, 1.0]),
+            MoveEvent::Trick(Trick::CanHop) => (Kind::Spring, player.sim.pos, Vec3::Y, [0.15, 1.0, 0.4]),
+            MoveEvent::Pierce(d) => (Kind::Pierce, at + *d * 1.2, *d, glow),
+            MoveEvent::Parry(p) => (Kind::Parry, *p, Vec3::Y, PHASE),
+            MoveEvent::Through { from, to } => (Kind::Blink, *from, (*to - *from).clamp_length_max(6.0), PHASE),
+            MoveEvent::Upshift => (Kind::Upshift, player.sim.pos, Vec3::Y, [1.0, 0.45, 0.10]),
+            MoveEvent::Uncapped(_) => (Kind::Burst, at, Vec3::Y, [1.0, 0.45, 0.10]),
             _ => continue,
         };
         out.push(Show { kind, at, dir, color });
@@ -180,7 +195,7 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
             Kind::Blink => {
                 // Afterimages along the way, the last ones the strongest, and a ring
                 // at each end.
-                let run = RigInput { state: MoveState::Run, vel: s.dir.normalize_or_zero() * 9.0, yaw: f32::atan2(-s.dir.x, -s.dir.z), pitch: 0.0, since: 0.0, spin: 0.0 };
+                let run = RigInput { state: MoveState::Run, vel: s.dir.normalize_or_zero() * 9.0, yaw: f32::atan2(-s.dir.x, -s.dir.z), pitch: 0.0, since: 0.0, spin: 0.0, riding: false };
                 for k in 0..ECHOES {
                     let k = k as f32 / (ECHOES - 1) as f32;
                     echoes.push((s.at + s.dir * k * 0.94, run, k));
@@ -202,7 +217,32 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
                 }
                 wave(&assets.ring, s.at, Quat::IDENTITY, flat(0.3, 1.0), flat(2.4, 0.4), Vec3::NEG_Y * 2.0, (0.02, 0.30, 0.8));
             }
-            Kind::Spring => wave(&assets.ring, s.at + Vec3::Y * 0.1, Quat::IDENTITY, flat(1.2, 1.2), flat(3.4, 0.4), Vec3::Y * 4.0, (0.0, 0.34, 0.9)),
+            Kind::Pierce => {
+                wave(&assets.cone, s.at + dir * 0.6, face * Quat::from_rotation_x(PI), Vec3::new(0.7, 0.4, 0.7), Vec3::new(0.15, 4.5, 0.15), dir * 9.0, (0.0, 0.26, 0.45));
+                for k in 0..3 {
+                    let k = k as f32;
+                    wave(&assets.hoop, s.at + dir * (k * 1.1), face, flat(1.6 - k * 0.3, 1.0), flat(0.3, 1.0), dir * 7.0, (k * 0.035, 0.24, 1.0));
+                }
+            }
+            Kind::Parry => {
+                for k in 0..3 {
+                    let k = k as f32;
+                    wave(&assets.ring, s.at + Vec3::Y * 0.06, Quat::IDENTITY, flat(0.4, 0.6), flat(4.4 - k, 0.25), Vec3::ZERO, (k * 0.05, 0.36, 0.95));
+                }
+            }
+            Kind::Upshift => {
+                wave(&assets.cone, s.at, Quat::from_rotation_x(PI), Vec3::new(0.4, 0.5, 0.4), Vec3::new(1.1, 3.4, 1.1), Vec3::NEG_Y * 3.0, (0.0, 0.30, 0.55));
+                for k in 0..3 {
+                    let k = k as f32;
+                    wave(&assets.hoop, s.at + Vec3::Y * (k * 0.9), Quat::IDENTITY, flat(0.4, 1.0), flat(2.6 - k * 0.5, 1.0), Vec3::Y * 5.0, (k * 0.04, 0.32, 1.0));
+                }
+            }
+            Kind::Burst => {
+                for (k, turn) in [Quat::IDENTITY, Quat::from_rotation_x(FRAC_PI_2), Quat::from_rotation_z(FRAC_PI_2)].into_iter().enumerate() {
+                    wave(&assets.hoop, s.at, turn, flat(0.3, 1.0), flat(4.2, 1.0), Vec3::ZERO, (k as f32 * 0.04, 0.40, 1.0));
+                }
+            }
+            Kind::Spring => wave(&assets.ring, s.at + Vec3::Y * 0.1, if s.dir.y > 0.9 { Quat::IDENTITY } else { face }, flat(1.2, 1.2), flat(3.4, 0.4), Vec3::Y * 4.0, (0.0, 0.34, 0.9)),
         }
     }
     for (at, run, k) in echoes {

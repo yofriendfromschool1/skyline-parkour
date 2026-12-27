@@ -41,18 +41,19 @@ pub enum Surface {
     RunnerOrange,
     RunnerCyan,
     RunnerYellow,
-    MatBlue,
+    MatRed,
     Skylight,
     /// Billboard art; the solid's tint picks which.
     Sign,
     NeonPink,
     NeonCyan,
     NeonAmber,
+    NeonGreen,
     Beacon,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 24] = [
+    pub const ALL: [Surface; 25] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -70,12 +71,13 @@ impl Surface {
         Surface::RunnerOrange,
         Surface::RunnerCyan,
         Surface::RunnerYellow,
-        Surface::MatBlue,
+        Surface::MatRed,
         Surface::Skylight,
         Surface::Sign,
         Surface::NeonPink,
         Surface::NeonCyan,
         Surface::NeonAmber,
+        Surface::NeonGreen,
         Surface::Beacon,
     ];
 
@@ -181,7 +183,7 @@ pub struct LandingMat {
     pub half: Vec2,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zipline {
     pub a: Vec3,
     pub b: Vec3,
@@ -196,6 +198,18 @@ impl Zipline {
     }
 }
 
+/// A rooftop door that gives way to anyone in a hurry. It never stands in the way:
+/// walking opens it, running smashes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Door {
+    /// Middle of the threshold, on the floor.
+    pub pos: Vec3,
+    /// The way through it, level.
+    pub normal: Vec3,
+    pub half_width: f32,
+    pub height: f32,
+}
+
 const CELL: f32 = 25.0;
 fn cell(v: f32) -> i32 {
     (v / CELL).floor() as i32
@@ -207,6 +221,9 @@ pub struct Features {
     pub pads: Vec<Pad>,
     pub mats: Vec<LandingMat>,
     pub zips: Vec<Zipline>,
+    /// Glowing spots in the air to swing from.
+    pub anchors: Vec<Vec3>,
+    pub doors: Vec<Door>,
     pad_grid: HashMap<(i32, i32), Vec<u32>>,
     mat_grid: HashMap<(i32, i32), Vec<u32>>,
     zip_grid: HashMap<(i32, i32), Vec<u32>>,
@@ -235,6 +252,16 @@ impl Features {
             put(&mut f.zip_grid, a.min(b) - 2.0, a.max(b) + 2.0, i);
         }
         f
+    }
+
+    pub fn with_anchors(mut self, anchors: Vec<Vec3>) -> Self {
+        self.anchors = anchors;
+        self
+    }
+
+    pub fn with_doors(mut self, doors: Vec<Door>) -> Self {
+        self.doors = doors;
+        self
     }
 
     pub fn pad_at(&self, feet: Vec3) -> Option<&Pad> {

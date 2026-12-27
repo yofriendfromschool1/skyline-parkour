@@ -90,7 +90,11 @@ impl PlayerSim {
         if self.cap == COILED {
             self.uncoil(world);
         }
-        let entry = self.speed();
+        // Sprung hands: the fall into it comes out forward, and the drop after it is
+        // forgiven.
+        let fall = (-self.vel.y).max(0.0);
+        let sprung = self.perks.vault_hook && fall > 3.0;
+        let entry = if sprung { (self.speed() + fall * tune.hook_convert).min(self.top_speed(tune)) } else { self.speed() };
         // Along the player's own heading, so vaults never yank the aim.
         let heading = flat(self.vel).try_normalize().filter(|h| h.dot(-l.normal) > 0.5).unwrap_or(-l.normal);
         let Some([up, over]) = self.way_over(world, &l, heading, true) else {
@@ -98,6 +102,14 @@ impl PlayerSim {
         };
         let pace = entry.max(7.0);
         let mut path = Path { points: [up, over, over], next: 0, speed: [entry.max(9.0), pace, pace], exit: heading * pace, kind: PathKind::Vault(Vaulting { entry, heading, chosen: None }) };
+        if self.perks.vault_hook {
+            self.cushion = self.cushion.max(tune.hook_cushion);
+        }
+        if sprung {
+            self.counts.right = self.counts.right.wrapping_add(1);
+            self.trick(Trick::SpringVault);
+        }
+        self.sliding_vault = self.state == MoveState::Slide;
         self.grounded = false;
         self.dive = None;
         self.cap = LOW;
@@ -121,7 +133,7 @@ impl PlayerSim {
         let speed = match mode {
             VaultMode::Monkey => {
                 self.trick(Trick::Vault);
-                (entry + soft_gain(entry, tune.monkey_bump)).max(5.5)
+                (entry + self.gain(entry, tune.monkey_bump)).max(5.5)
             }
             VaultMode::Speed => {
                 // Straight out of a dash it is worth more, and has its own name.
@@ -140,7 +152,10 @@ impl PlayerSim {
                 self.trick(trick);
                 self.mark(T::SpeedVault);
                 self.vault_slide = true;
-                (entry + soft_gain(entry, tune.speed_vault + extra)).max(7.0)
+                // Out of a slide it kicks harder, and there is longer to land back in one.
+                let (extra, window) = if self.sliding_vault { (extra + 1.6, 2.2) } else { (extra, 1.2) };
+                self.vault_slide_for = window;
+                (entry + self.gain(entry, tune.speed_vault + extra)).max(7.0)
             }
         };
         path.exit = heading * speed;
@@ -204,7 +219,8 @@ impl PlayerSim {
         if dir.dot(wish) < 0.4 {
             return false;
         }
-        let Some(l) = self.probe_ledge(world, dir, 0.12 + speed * 0.045, 1.4) else {
+        let (reach, height) = if self.perks.vault_hook { (tune.hook_reach, tune.hook_height) } else { (0.0, 0.0) };
+        let Some(l) = self.probe_ledge(world, dir, 0.12 + speed * 0.045 + reach, 1.4 + height) else {
             return false;
         };
         if l.top - self.pos.y <= if self.grounded { STEP } else { 0.08 } {
@@ -235,7 +251,7 @@ impl PlayerSim {
         if dash {
             self.spend_charge(tune);
         }
-        let out = if dash { speed + soft_gain(speed, 5.5) } else { speed * 0.95 };
+        let out = if dash { speed + self.gain(speed, 5.5) } else { speed * 0.95 };
         let pace = speed.max(4.0);
         self.path = Some(Path {
             points: [up, on, on],

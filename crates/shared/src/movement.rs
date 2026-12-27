@@ -4,20 +4,28 @@
 //! and advances exactly one [`crate::SIM_DT`]. No engine types, no randomness,
 //! no wall-clock time, so the same inputs always give the same run.
 
+mod blades;
 mod drops;
 mod gear;
 mod kit;
+mod legs;
+mod lines;
+mod ropes;
 mod vaults;
 mod walls;
+pub use blades::Deck;
 pub use drops::{DownshiftMode, FallRisk};
 pub use gear::{Senses, mag_spin};
 pub use kit::SPRING_RADIUS;
+pub use legs::{Can, STATIONS};
+pub use lines::POLE;
+pub use ropes::{Rope, RopeKind};
 pub use vaults::{VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
-use crate::loadout::{LeftGear, Loadout, Perks};
+use crate::loadout::{BackGear, HipGear, LeftGear, LegGear, Loadout, Perks};
 pub use crate::tricks::{Flow, Grade, MAX_TIER, Trick};
-use crate::world::{Capsule, CollisionWorld, Features, Hit};
+use crate::world::{Capsule, CollisionWorld, Features, Hit, Zipline};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +63,16 @@ pub enum MoveState {
     Downshift,
     /// Flying flat out in the suit.
     Wingsuit,
+    /// Falling for so long that the body lies on the air.
+    Skydive,
+    /// Swinging on a rope from an anchor spot.
+    Tether,
+    /// Hanging from an axe in a wall, or on the way up to it.
+    AxeHang,
+    /// On the board.
+    Skate,
+    /// Inside something solid, on the way through.
+    Phase,
 }
 
 impl MoveState {
@@ -83,12 +101,17 @@ impl MoveState {
             Self::Boost => "BOOST",
             Self::Downshift => "DOWNSHIFT",
             Self::Wingsuit => "WINGSUIT",
+            Self::Skydive => "SKYDIVE",
+            Self::Tether => "SWING",
+            Self::AxeHang => "ICE AXE",
+            Self::Skate => "DECK",
+            Self::Phase => "PHASE",
         }
     }
 
     /// In the air with nothing but momentum: free to start any technique.
     pub fn is_air(self) -> bool {
-        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown)
+        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown | Self::Skydive)
     }
 
     pub fn is_wallrun(self) -> bool {
@@ -137,6 +160,32 @@ pub enum MoveEvent {
     HookFired(Vec3),
     HookMissed,
     HookReleased,
+    /// A rope caught an anchor spot, or an axe a wall.
+    Roped(Vec3),
+    AxeStuck(Vec3),
+    /// All speed turned this way.
+    Pierce(Vec3),
+    /// A pole of the zipline pack: the first one, the finished cable, one taken back.
+    LinePole(Vec3),
+    LineSet(Vec3, Vec3),
+    LineBack(Vec3),
+    /// The sword: a fall turned into speed, a way through something, and the switch
+    /// for doing that alone.
+    Parry(Vec3),
+    Through { from: Vec3, to: Vec3 },
+    AutoPhase(bool),
+    /// Onto the board or off it, and ready to land on it.
+    Deck(bool),
+    DeckArmed(bool),
+    Uncapped(bool),
+    Scope(bool),
+    /// Station, or 0 for silence.
+    Radio(u8),
+    Drink,
+    CanThrown { at: Vec3, vel: Vec3 },
+    Upshift,
+    /// Through a rooftop door: which, and whether it was fast enough to smash it.
+    Door { index: usize, hard: bool },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -160,8 +209,10 @@ pub struct MoveInput {
     pub left: bool,
     /// Back gear.
     pub back: bool,
-    /// Leg gear.
+    /// Right-leg gear.
     pub leg: bool,
+    /// Left-leg gear.
+    pub hip: bool,
     /// Pulse: the view just flipped 180 degrees.
     pub quickturn: bool,
 }
@@ -214,6 +265,60 @@ pub struct Tuning {
     pub slj_fall: f32,
     /// Take-off speed of a high jump.
     pub high_vy: f32,
+    /// Falling this fast becomes skydiving; what then can be steered, and the fastest
+    /// fall lying flat and diving head first.
+    pub skydive: f32,
+    pub skydive_drift: f32,
+    pub skydive_flat: f32,
+    pub skydive_dive: f32,
+    /// Anchor spots: reach of one rope, how hard the legs pump, and what letting go
+    /// adds.
+    pub tether_range: f32,
+    pub tether_pump: f32,
+    pub tether_launch: f32,
+    /// The axe: reach, how fast it reels in, and the leap off it.
+    pub axe_range: f32,
+    pub axe_reel: f32,
+    pub axe_leap: f32,
+    pub pierce_cd: f32,
+    /// Vaults with the hook: falling speed that comes out forward, metres forgiven
+    /// afterwards, extra reach and height, and how early Up may come.
+    pub hook_convert: f32,
+    pub hook_cushion: f32,
+    pub hook_reach: f32,
+    pub hook_height: f32,
+    pub hook_buffer: f32,
+    /// Cables of the zipline pack: longest, and how far off a pole can be set.
+    pub line_max: f32,
+    pub line_throw: f32,
+    /// The sword: thickest thing it goes through, pace on the way, wait after, how
+    /// early a parry may come and the thickest prop it slips through by itself, from
+    /// this speed.
+    pub phase_depth: f32,
+    pub phase_pace: f32,
+    pub phase_cd: f32,
+    pub parry_window: f32,
+    pub prop_depth: f32,
+    pub prop_speed: f32,
+    /// The board: how fast it can be pushed, how hard, how it turns, and its ollie.
+    pub deck_speed: f32,
+    pub deck_accel: f32,
+    pub deck_steer: f32,
+    pub deck_ollie: f32,
+    /// Nobody goes faster than this without the uncapper.
+    pub speed_cap: f32,
+    /// The can: health it gives back, the wait, how hard it is thrown, how far it may
+    /// be from the feet, and the hop off it.
+    pub can_heal: f32,
+    pub can_cd: f32,
+    pub can_throw: f32,
+    pub can_reach: f32,
+    pub can_hop: f32,
+    /// The leg: height of its kick, the wait on the ground, and what a long jump off
+    /// it is worth.
+    pub upshift: f32,
+    pub upshift_cd: f32,
+    pub kinetic: f32,
     /// Charge: how long a press is good for, and how long until the next.
     pub charge_window: f32,
     pub charge_cooldown: f32,
@@ -388,6 +493,43 @@ impl Default for Tuning {
             slj_height: 2.75,
             slj_fall: 20.0,
             high_vy: 9.9,
+            skydive: 32.0,
+            skydive_drift: 16.0,
+            skydive_flat: 50.0,
+            skydive_dive: 74.0,
+            tether_range: 14.0,
+            tether_pump: 9.0,
+            tether_launch: 1.06,
+            axe_range: 9.0,
+            axe_reel: 17.0,
+            axe_leap: 9.0,
+            pierce_cd: 0.8,
+            hook_convert: 1.7,
+            hook_cushion: 6.0,
+            hook_reach: 0.8,
+            hook_height: 0.5,
+            hook_buffer: 0.5,
+            line_max: 60.0,
+            line_throw: 14.0,
+            phase_depth: 45.0,
+            phase_pace: 20.0,
+            phase_cd: 5.0,
+            parry_window: 0.30,
+            prop_depth: 6.0,
+            prop_speed: 14.0,
+            deck_speed: 17.0,
+            deck_accel: 9.0,
+            deck_steer: 2.6,
+            deck_ollie: 8.2,
+            speed_cap: 75.0,
+            can_heal: 55.0,
+            can_cd: 8.0,
+            can_throw: 8.0,
+            can_reach: 2.0,
+            can_hop: 11.0,
+            upshift: 15.0,
+            upshift_cd: 1.5,
+            kinetic: 0.25,
             charge_window: 0.5,
             charge_cooldown: 1.35,
             dash_bare: 3.6,
@@ -411,7 +553,7 @@ impl Default for Tuning {
             vault_turn_time: 0.45,
             slide_boost: 2.6,
             slide_friction: 3.4,
-            slide_steer: 2.6,
+            slide_steer: 4.2,
             slide_jump: 0.32,
             slide_jump_max: 4.2,
             spring_vy: 10.8,
@@ -494,6 +636,11 @@ pub const EYE_STAND: f32 = 1.64;
 pub const EYE_LOW: f32 = 0.78;
 /// Hands sit this far above the feet when hanging from a cable.
 pub const ZIP_HANG: f32 = 2.15;
+/// How far the hands reach for a cable by themselves, and with the arm key.
+const ZIP_REACH: f32 = 1.35;
+const ZIP_GRAB: f32 = 2.6;
+/// Down this long before catching hold of something stops any fall.
+const CATCH: f32 = 0.35;
 const STEP: f32 = 0.46;
 /// Lowest walkable normal, about 48 degrees.
 const WALKABLE: f32 = 0.66;
@@ -501,6 +648,8 @@ const WALKABLE: f32 = 0.66;
 pub const MAX_WCB: u8 = 2;
 /// Shots of the winch per airtime; one fired from the ground is free.
 pub const HOOK_AIR: u8 = 1;
+/// Throws of the axe per airtime.
+pub const AXE_AIR: u8 = 3;
 /// Downward speed that still counts as "not falling": about a fortieth of a
 /// second past the top of a jump.
 const APEX: f32 = 0.5;
@@ -551,11 +700,15 @@ enum PathKind {
     /// One foot on an obstacle.
     Spring,
     Vault(vaults::Vaulting),
+    /// Straight through something solid.
+    Phase,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct ZipRide {
-    pub zip: usize,
+    pub line: Zipline,
+    /// Set by a player: goes either way.
+    pub placed: bool,
     pub t: f32,
     pub sign: f32,
     pub speed: f32,
@@ -590,6 +743,8 @@ pub struct PlayerSim {
     pub health: f32,
     pub flow: Flow,
     pub loadout: Loadout,
+    /// For gear that grows with the player.
+    pub level: u32,
     /// Time trials: ignore stat bonuses so every runner has the same body.
     pub even: bool,
     perks: Perks,
@@ -615,6 +770,38 @@ pub struct PlayerSim {
     jet_used: bool,
     /// Midair shots left in the winch.
     pub grapple_air_ammo: u8,
+    /// Throws left of the axe, and whether the redirector and the leg's kick are.
+    pub axe_ammo: u8,
+    pub pierce_ready: bool,
+    pub upshift_ready: bool,
+    /// Runs left for each arm on top of its first.
+    spare_runs: [u8; 2],
+    /// Rope to an anchor spot, or axe in a wall.
+    pub rope: Option<Rope>,
+    /// One tap throws the axe and holds on, instead of holding the key. A setting.
+    pub axe_tap: bool,
+    /// Cables of the zipline pack: this player's, everyone else's, and a pole that is
+    /// still waiting for its other end.
+    pub lines: Vec<Zipline>,
+    pub other_lines: Vec<Zipline>,
+    pub line_start: Option<Vec3>,
+    /// The sword goes through props by itself.
+    pub auto_phase: bool,
+    /// How long the back key has been down with nothing to show for it.
+    back_hold: Option<f32>,
+    pub deck: Option<Deck>,
+    pub deck_armed: bool,
+    /// No limit on speed.
+    pub uncapped: bool,
+    pub scoped: bool,
+    /// Station playing, or 0.
+    pub radio: u8,
+    pub can: Option<Can>,
+    hip_hold: Option<f32>,
+    hip_cd: f32,
+    hip_cd_from: f32,
+    /// Doors standing open, and for how much longer.
+    pub doors_open: Vec<(usize, f32)>,
     /// Fastest this airtime.
     air_best: f32,
     blink_aim: Option<Vec3>,
@@ -626,7 +813,6 @@ pub struct PlayerSim {
     /// Speed, wall and side at the last discharge, for the dash that may follow.
     mag_from: (f32, Wall, f32),
     dash_ready: bool,
-    zaps: u8,
     /// Which rules downshifts follow. A setting, not something that wears off.
     pub downshift_mode: DownshiftMode,
     /// Downshifts only with Shock Boots on.
@@ -685,8 +871,11 @@ pub struct PlayerSim {
     /// Left of the charge under way, and of the wait for the next one.
     charge_left: f32,
     charge_wait: f32,
-    /// A speed vault flows into a slide on touchdown.
+    /// A speed vault flows into a slide on touchdown, within this many seconds.
     vault_slide: bool,
+    vault_slide_for: f32,
+    /// The vault under way began in a slide.
+    sliding_vault: bool,
     path: Option<Path>,
     clock: [f32; T::Count as usize],
     last_climb: Option<Wall>,
@@ -703,6 +892,7 @@ pub struct PlayerSim {
     left_was: bool,
     back_was: bool,
     leg_was: bool,
+    hip_was: bool,
     swap_was: bool,
 }
 
@@ -760,6 +950,10 @@ enum T {
     HookFall,
     MagDash,
     Hook,
+    /// The sword was swung at the ground.
+    Parry,
+    /// A line was too fast to catch.
+    ZipSlip,
     Count,
 }
 
@@ -840,8 +1034,9 @@ impl PlayerSim {
             health: 100.0,
             flow: Flow::default(),
             loadout: Loadout::default(),
+            level: 1,
             even: false,
-            perks: Loadout::default().perks(),
+            perks: Loadout::default().perks(1),
             hook: None,
             left_cd: 0.0,
             left_cd_from: 1.0,
@@ -858,6 +1053,27 @@ impl PlayerSim {
             reset_used: false,
             jet_used: false,
             grapple_air_ammo: HOOK_AIR,
+            axe_ammo: AXE_AIR,
+            pierce_ready: true,
+            upshift_ready: true,
+            spare_runs: [0; 2],
+            rope: None,
+            axe_tap: true,
+            lines: Vec::new(),
+            other_lines: Vec::new(),
+            line_start: None,
+            auto_phase: false,
+            back_hold: None,
+            deck: None,
+            deck_armed: false,
+            uncapped: false,
+            scoped: false,
+            radio: 0,
+            can: None,
+            hip_hold: None,
+            hip_cd: 0.0,
+            hip_cd_from: 1.0,
+            doors_open: Vec::new(),
             air_best: 0.0,
             blink_aim: None,
             counts: kit::Counts::default(),
@@ -866,7 +1082,6 @@ impl PlayerSim {
             grip: None,
             mag_from: (0.0, Wall { normal: Vec3::X, offset: 0.0 }, 0.0),
             dash_ready: false,
-            zaps: 0,
             downshift_mode: DownshiftMode::default(),
             downshift_boots: false,
             dive: None,
@@ -906,6 +1121,8 @@ impl PlayerSim {
             charge_left: 0.0,
             charge_wait: 0.0,
             vault_slide: false,
+            vault_slide_for: 1.2,
+            sliding_vault: false,
             path: None,
             clock: [LONG_AGO; T::Count as usize],
             last_climb: None,
@@ -922,6 +1139,7 @@ impl PlayerSim {
             left_was: false,
             back_was: false,
             leg_was: false,
+            hip_was: false,
             swap_was: false,
         }
     }
@@ -955,9 +1173,29 @@ impl PlayerSim {
         let (loadout, events, lock) = (self.loadout, std::mem::take(&mut self.events), self.lock_safe);
         let (downshift_mode, downshift_boots, vault_mode, vault_control) = (self.downshift_mode, self.downshift_boots, self.vault_mode, self.vault_control);
         let (springs, other_springs, counts) = (std::mem::take(&mut self.springs), std::mem::take(&mut self.other_springs), self.counts);
-        *self = Self { downshift_mode, downshift_boots, vault_mode, vault_control, springs, other_springs, counts, ..Self::new(pos, yaw) };
+        let (lines, other_lines) = (std::mem::take(&mut self.lines), std::mem::take(&mut self.other_lines));
+        let (level, axe_tap, auto_phase, uncapped, radio) = (self.level, self.axe_tap, self.auto_phase, self.uncapped, self.radio);
+        *self = Self {
+            downshift_mode,
+            downshift_boots,
+            vault_mode,
+            vault_control,
+            springs,
+            other_springs,
+            counts,
+            lines,
+            other_lines,
+            level,
+            axe_tap,
+            auto_phase,
+            uncapped,
+            radio,
+            ..Self::new(pos, yaw)
+        };
         self.loadout = loadout;
-        self.perks = loadout.perks();
+        self.perks = loadout.perks(self.level);
+        self.wcb_charges = self.perks.boosts;
+        self.spare_runs = [self.perks.runs - 1; 2];
         self.events = events;
         self.lock_safe = lock;
         self.events.push(MoveEvent::Respawned);
@@ -965,6 +1203,31 @@ impl PlayerSim {
 
     pub fn respawn(&mut self) {
         self.teleport(self.safe_pos, self.safe_yaw);
+    }
+
+    /// What a gain is worth at this speed: ever less, unless the cap is off.
+    fn gain(&self, speed: f32, gain: f32) -> f32 {
+        if self.uncapped { gain } else { soft_gain(speed, gain) }
+    }
+
+    /// The same for dashes.
+    fn kicked(&self, tune: &Tuning, speed: f32, gain: f32) -> f32 {
+        if self.uncapped { speed + gain } else { walls::kick(tune, speed, gain) }
+    }
+
+    /// Where the rope or cable in use is fixed, for drawing it.
+    pub fn cable(&self) -> Option<Vec3> {
+        self.hook.map(|h| h.anchor).or(self.rope.map(|r| r.anchor))
+    }
+
+    /// Off everything that could be holding on.
+    fn let_loose(&mut self) {
+        self.hook = None;
+        self.zip = None;
+        self.wall = None;
+        self.grip = None;
+        self.dive = None;
+        self.rope = None;
     }
 
     /// Seconds since something last happened.
@@ -987,7 +1250,7 @@ impl PlayerSim {
     }
 
     fn trick(&mut self, t: Trick) {
-        self.flow.add(t, if self.loadout.gearless() { 1.2 } else { 1.0 });
+        self.flow.add(t);
         self.events.push(MoveEvent::Trick(t));
     }
 
@@ -1013,7 +1276,8 @@ impl PlayerSim {
         self.pitch = input.pitch;
         self.state_t += dt;
         self.clock.iter_mut().for_each(|t| *t += dt);
-        self.perks = if self.even { Loadout::default().perks() } else { self.loadout.perks() };
+        self.perks = if self.even { Loadout::default().perks(1) } else { self.loadout.perks(self.level) };
+        self.flow.best = self.loadout.flow(self.level) as f32;
         for t in [&mut self.slide_cd, &mut self.long_cd] {
             *t = (*t - dt).max(0.0);
         }
@@ -1050,7 +1314,8 @@ impl PlayerSim {
         }
 
         // Never start a tick inside geometry (teleports, stance changes).
-        let fix = world.depenetrate(self.cap, self.pos);
+        let through = self.path.is_some_and(|p| matches!(p.kind, PathKind::Phase));
+        let fix = if through { Vec3::ZERO } else { world.depenetrate(self.cap, self.pos) };
         if fix != Vec3::ZERO {
             self.pos += fix.clamp_length_max(0.6);
         }
@@ -1075,13 +1340,16 @@ impl PlayerSim {
 
         match self.state {
             _ if self.path.is_some() => self.step_path(input, world, tune, dt),
-            MoveState::Zipline => self.step_zip(world, features, tune, dt),
+            MoveState::Zipline => self.step_zip(world, tune, dt),
             MoveState::Swing => self.step_yank(input, world, features, tune, dt),
             MoveState::WallClimb => self.step_climb(input, world, tune, dt),
             MoveState::WallrunL | MoveState::WallrunR => self.step_wallrun(input, world, tune, dt),
             MoveState::MagHang | MoveState::WallSlide => self.step_grip(input, world, tune, dt),
             MoveState::Glide => self.step_glide(input, wish, world, features, tune, dt),
             MoveState::Wingsuit => self.step_wingsuit(input, wish, world, features, tune, dt),
+            MoveState::Tether => self.step_tether(input, world, tune, dt),
+            MoveState::AxeHang => self.step_axe(input, world, tune, dt),
+            MoveState::Skate if self.grounded => self.step_skate(input, world, tune, dt),
             _ if self.grounded => self.step_ground(input, wish, world, tune, dt),
             _ => self.step_air(input, wish, world, features, tune, dt),
         }
@@ -1089,6 +1357,8 @@ impl PlayerSim {
         self.late_landing(tune);
         self.check_pads(features, tune);
         self.check_springs(tune);
+        self.check_doors(features, dt);
+        self.settle_gear(tune);
         self.heal(dt);
         if matches!(self.state, MoveState::Glide | MoveState::Wingsuit) {
             // Flying is part of the run, not a pause in it.
@@ -1349,6 +1619,7 @@ impl PlayerSim {
                 self.refill();
                 self.leave_ground();
             }
+            PathKind::Phase => self.come_out(input),
             PathKind::Pull | PathKind::Vault(_) => {
                 if self.state == MoveState::Vault && self.ago(T::SpeedVault) < 1.0 {
                     self.redirecting = tune.vault_turn_time;
@@ -1410,6 +1681,9 @@ impl PlayerSim {
         }
         self.ground_velocity(input, wish, tune, dt);
 
+        if self.slip_through(world, tune) {
+            return;
+        }
         // Automatic vault when running into something waist high.
         if !matches!(self.state, MoveState::Stagger | MoveState::Crouch) && self.auto_vault(wish, world, tune, input) {
             return;
@@ -1437,7 +1711,7 @@ impl PlayerSim {
         if self.slide_cd <= 0.0 || self.vault_slide || boots {
             let dir = flat(self.vel).normalize_or_zero();
             let slam = if boots { 3.2 } else { 0.0 };
-            self.vel += dir * soft_gain(speed, tune.slide_boost * self.perks.slide + slam);
+            self.vel += dir * self.gain(speed, tune.slide_boost + slam);
             self.trick(Trick::Slide);
         }
         self.vault_slide = false;
@@ -1457,7 +1731,7 @@ impl PlayerSim {
                 v += downhill * 26.0 * dt;
                 speed = v.length();
                 let steep = downhill.length();
-                let friction = if steep > 0.08 && v.dot(downhill) > 0.0 { 0.5 } else { tune.slide_friction / self.perks.slide };
+                let friction = if steep > 0.08 && v.dot(downhill) > 0.0 { 0.5 } else { tune.slide_friction };
                 let slowed = (speed - friction * dt).max(0.0);
                 v = v.normalize_or_zero() * slowed;
                 if wish.length() > 0.1 && slowed > 1.0 {
@@ -1476,7 +1750,7 @@ impl PlayerSim {
             _ => {
                 let cap = match self.state {
                     MoveState::Crouch => tune.walk_speed,
-                    _ if input.walk => tune.walk_speed,
+                    _ if input.walk || self.scoped => tune.walk_speed,
                     _ => self.run_cap(tune),
                 } * wish.length();
                 if wish.length() < 0.05 {
@@ -1513,7 +1787,7 @@ impl PlayerSim {
                         // Above the cap, bleed slowly: momentum is the reward.
                         let bleed = match self.state {
                             MoveState::Crouch => 24.0,
-                            _ if input.walk => 24.0,
+                            _ if input.walk || self.scoped => 24.0,
                             _ if self.redirecting > 0.0 => 0.0,
                             _ => 2.2,
                         };
@@ -1605,9 +1879,12 @@ impl PlayerSim {
         let primed = self.primed();
         if primed && self.near_edge(world, heading, 0.9 + speed * 0.1) {
             // Charge then jump at an edge: all the speed at once, and more.
-            let target = (speed + soft_gain(speed, tune.long_add + coil_add)).max(tune.long_min + coil_add);
-            self.vel = heading * target + Vec3::Y * (tune.long_vy + ramp);
-            self.trick(Trick::LongJump);
+            let target = (speed + self.gain(speed, tune.long_add + coil_add)).max(tune.long_min + coil_add);
+            // With the stim in and Crouch held it goes twice as high.
+            let leap = self.overdrive > 0.0 && input.crouch;
+            self.vel = heading * target + Vec3::Y * (tune.long_vy + ramp) * if leap { std::f32::consts::SQRT_2 } else { 1.0 };
+            self.trick(if leap { Trick::StimLeap } else { Trick::LongJump });
+            self.kinetic(tune);
             self.spend_charge(tune);
             self.mark(T::Charged);
             if coiled {
@@ -1643,7 +1920,7 @@ impl PlayerSim {
         let speed = self.speed();
         if self.ago(T::StimOut) < 0.25 && speed > 5.0 {
             self.forget(T::StimOut);
-            self.vel = flat(self.vel) / speed * kick(tune, speed, 5.0) + Vec3::Y * (self.vel.y + 2.0);
+            self.vel = flat(self.vel) / speed * self.kicked(tune, speed, 5.0) + Vec3::Y * (self.vel.y + 2.0);
             self.trick(Trick::StimHop);
         }
     }
@@ -1702,10 +1979,12 @@ impl PlayerSim {
             MoveState::Dropdown
         } else if self.ago(T::Wcb) < 0.4 && self.vel.y > 0.0 {
             MoveState::Boost
+        } else if self.vel.y < -tune.skydive {
+            MoveState::Skydive
         } else {
             MoveState::Air
         });
-        if self.try_zip(features) {
+        if self.slip_through(world, tune) || self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
         // Down a wall: stay by it and come down gently.
@@ -1747,7 +2026,7 @@ impl PlayerSim {
             let add = (cap - self.vel.dot(dir)).clamp(0.0, tune.air_accel * stim * dt);
             let mut v = flat(self.vel) + dir * add;
             let limit = speed.max(tune.air_soft_cap * stim);
-            if v.length() > limit {
+            if v.length() > limit && !self.uncapped {
                 v = v.normalize() * limit;
             }
             // Gentle steering toward where the player points.
@@ -1760,11 +2039,27 @@ impl PlayerSim {
             self.vel.z = v.z;
         }
 
+        if self.state == MoveState::Skydive && wish.length() > 0.1 {
+            // Lying on the air there is something to push against.
+            let want = wish.normalize() * self.speed().max(tune.skydive_drift);
+            let v = flat(self.vel) + (want - flat(self.vel)).clamp_length_max(20.0 * dt);
+            (self.vel.x, self.vel.z) = (v.x, v.z);
+        }
+
         let facing = look_flat(self.yaw);
         let forward = self.wish.dot(facing) > 0.3;
+        // Up pressed a little early still finds the edge, with a hook to catch it.
+        if self.perks.vault_hook && self.ago(T::JumpPress) < tune.hook_buffer && self.deck.is_none() {
+            let way = flat(self.vel).normalize_or(facing);
+            if self.auto_vault(way, world, tune, input) {
+                return;
+            }
+        }
         // Nothing grabs an edge by itself while it is being dropped from.
         let fresh = self.ago(T::JumpPress) < 0.2;
-        if self.dive.is_some() && self.onward() {
+        if self.deck.is_some() {
+            // On the board, nothing is grabbed on the way.
+        } else if self.dive.is_some() && self.onward() {
             // A dive runs into walls and over rails without losing its push.
             if forward && self.auto_vault(self.wish, world, tune, input) {
                 return;
@@ -1805,7 +2100,12 @@ impl PlayerSim {
             None if self.ago(T::Mag) < tune.mag_hold && self.vel.y < 6.0 => 0.35,
             None => 1.0,
         };
-        let vy = (self.vel.y - g * dt).max(-tune.terminal);
+        let top = match self.state {
+            MoveState::Skydive => tune.skydive_flat + (tune.skydive_dive - tune.skydive_flat) * (-self.pitch / 1.2).clamp(0.0, 1.0),
+            _ => tune.terminal,
+        };
+        // Spreading out again slows a dive, but not at once.
+        let vy = if self.uncapped { self.vel.y - g * dt } else { (self.vel.y - g * dt).max(-top).min((self.vel.y + 30.0 * dt).max(-top)) };
         self.vel.y = (self.vel.y + vy) * 0.5;
         let fall_before = -vy;
         let applied = self.vel;
@@ -1864,7 +2164,7 @@ impl PlayerSim {
         self.mark(T::Ground);
         self.mark(T::Land);
         self.vel.y = 0.0;
-        if self.ago(T::SpeedVault) > 1.2 {
+        if self.ago(T::SpeedVault) > self.vault_slide_for {
             self.vault_slide = false;
         }
         if features.pad_at(self.pos).is_some() {
@@ -1882,6 +2182,9 @@ impl PlayerSim {
         // Speed held back over an edge comes out where the player runs next.
         if self.carry > self.speed() && self.ago(T::Dropdown) < 1.5 && self.wish.length() > 0.3 {
             self.vel = self.wish.normalize() * self.carry;
+        }
+        if self.parried(raw, tune) || self.ride_on(raw, tune) {
+            return;
         }
         if let Some(d) = self.dive {
             if d.boots {
@@ -1959,11 +2262,9 @@ impl PlayerSim {
         self.vel = Vec3::ZERO;
         self.pending = None;
         self.path = None;
-        self.hook = None;
-        self.zip = None;
-        self.grip = None;
-        self.dive = None;
+        self.let_loose();
         self.overdrive = 0.0;
+        (self.deck, self.deck_armed, self.can, self.line_start, self.scoped) = (None, false, None, None, false);
         self.flow.reset();
         self.enter(MoveState::Dead);
         self.events.push(MoveEvent::Died);
@@ -1983,7 +2284,7 @@ impl PlayerSim {
             // Charging into a pad bends the launch forward.
             self.spend_charge(tune);
             let v = self.speed().max(push.length());
-            self.vel = look_flat(self.yaw) * (v + soft_gain(v, pad.launch.y * 0.42)) + Vec3::Y * pad.launch.y * 0.55;
+            self.vel = look_flat(self.yaw) * (v + self.gain(v, pad.launch.y * 0.42)) + Vec3::Y * pad.launch.y * 0.55;
         } else if push.length() > 0.5 {
             // Directional pads aim: line the run up with the pad and guarantee
             // its designed speed, so the landing spot is dependable.
@@ -2001,41 +2302,66 @@ impl PlayerSim {
         self.trick(if dash { Trick::SpringboardDash } else { Trick::Springboard });
     }
 
-    fn try_zip(&mut self, features: &Features) -> bool {
+    /// Hands on a cable within `reach`: one of the city's, or one somebody set.
+    fn try_zip(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning, reach: f32) -> bool {
         if self.ago(T::Zip) < 0.7 {
             return false;
         }
         let hands = self.pos + Vec3::Y * ZIP_HANG;
-        let Some((zip, t, _)) = features.zip_near(hands, 1.35) else {
+        let city = features.zip_near(hands, reach).map(|(i, t, d)| (features.zips[i], false, t, d));
+        let placed = self.lines.iter().chain(&self.other_lines).map(|z| {
+            let t = (hands - z.a).dot(z.dir()).clamp(0.0, z.length());
+            (*z, true, t, hands.distance(z.a + z.dir() * t))
+        });
+        let Some((line, placed, t, _)) = placed.filter(|l| l.3 < reach).chain(city).min_by(|a, b| a.3.total_cmp(&b.3)) else {
             return false;
         };
-        let z = features.zips[zip];
-        // A mag rail rides either way, wherever the player looks.
-        let up = self.loadout.left == LeftGear::MagRail && look_dir(self.yaw, self.pitch).dot(z.dir()) < -0.1;
+        // The city's go downhill, unless a mag rail pulls the other way; one that was
+        // set goes wherever the player looks.
+        let back = look_dir(self.yaw, self.pitch).dot(line.dir()) < if placed { 0.0 } else { -0.1 };
+        let up = back && (placed || self.loadout.left == LeftGear::MagRail);
         let sign = if up { -1.0 } else { 1.0 };
-        if (if up { t } else { z.length() - t }) < 3.0 {
+        if (if up { t } else { line.length() - t }) < 3.0 {
             return false;
         }
-        let dir = z.dir() * sign;
-        self.zip = Some(ZipRide { zip, t, sign, speed: self.vel.dot(dir).clamp(8.0, 24.0) });
+        // A deadly fall only stops for hands that were ready for it.
+        let fall = -self.vel.y;
+        let deadly = fall > tune.lethal_impact;
+        if deadly && self.ago(T::DownPress) > CATCH {
+            if self.ago(T::ZipSlip) > 1.0 {
+                self.events.push(MoveEvent::Denied(Denied::Catch));
+            }
+            self.mark(T::ZipSlip);
+            return false;
+        }
+        if self.cap == COILED {
+            self.uncoil(world);
+        }
+        let dir = line.dir() * sign;
+        self.zip = Some(ZipRide { line, placed, t, sign, speed: self.vel.dot(dir).clamp(8.0, 24.0) });
         self.fall_peak = 0.0;
         self.dive = None;
+        self.deck = None;
         self.climb_ready = true;
         self.reload();
         self.enter(MoveState::Zipline);
-        self.trick(Trick::Zipline);
+        self.trick(if deadly { Trick::ZipCancel } else { Trick::Zipline });
         true
     }
 
-    fn step_zip(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
+    fn step_zip(&mut self, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         let Some(mut ride) = self.zip else {
             self.enter(MoveState::Air);
             return;
         };
-        let z = features.zips[ride.zip];
+        let z = ride.line;
         let dir = z.dir() * ride.sign;
         let powered = self.loadout.left == LeftGear::MagRail;
         ride.speed += if powered { 16.0 } else { 7.0 - dir.y * 14.0 } * dt;
+        if ride.placed {
+            // Level ones still get there.
+            ride.speed = ride.speed.max(7.0);
+        }
         ride.speed = ride.speed.min(tune.zip_speed.max(ride.speed - 6.0 * dt));
         // Brake into the end post so the landing stays on the roof.
         let left = |t: f32| if ride.sign > 0.0 { z.length() - t } else { t };
@@ -2053,9 +2379,26 @@ impl PlayerSim {
         if len > 1e-5 {
             let d = delta / len;
             match sweep(world, self.cap, &mut self.pos, d, len) {
+                // Feet on a floor under the cable: skim along it.
+                Some(h) if h.normal.y > WALKABLE => {
+                    self.pos += d * h.dist + h.normal * GAP;
+                    let rest = delta - d * h.dist;
+                    let rest = rest - h.normal * rest.dot(h.normal);
+                    let (way, len) = (rest.normalize_or_zero(), rest.length());
+                    if len > 1e-5 {
+                        let free = sweep(world, self.cap, &mut self.pos, way, len).map_or(len, |h| h.dist);
+                        self.pos += way * free;
+                        done |= free < len * 0.3;
+                    }
+                }
                 Some(h) => {
                     self.pos += d * h.dist;
-                    done |= h.normal.dot(dir) < -0.5;
+                    // The edge of a roof at shin height: legs up and over it.
+                    let over = [0.3, 0.6, 0.9].into_iter().map(|up| self.pos + Vec3::Y * up).find(|p| !world.overlaps(self.cap, *p) && world.cast_capsule(self.cap, *p, flat(dir).normalize_or(dir), 0.6).is_none());
+                    match over {
+                        Some(p) if ride.placed => self.pos = p,
+                        _ => done |= h.normal.dot(dir) < -0.5,
+                    }
                 }
                 None => self.pos += delta,
             }

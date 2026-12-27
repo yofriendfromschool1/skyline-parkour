@@ -67,9 +67,9 @@ fn a_mag_bounce_goes_where_the_view_points() {
 fn a_mag_bounce_spins_the_body_once_round_and_away_from_the_wall() {
     let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -3.0, -10.0));
     assert_eq!(l.p.spin(), 0.0);
-    let before = l.p.outfit(1).active.zaps;
+    let before = l.p.outfit(1).active.left;
     tap_left(&mut l);
-    assert_ne!(l.p.outfit(1).active.zaps, before, "others are told");
+    assert_ne!(l.p.outfit(1).active.left, before, "others are told");
     // The wall is on the right, so to the left, and never back.
     l.tick();
     let mut last = 0.0;
@@ -774,7 +774,7 @@ fn fall_cancel_takes_a_bounce_and_keeps_the_combo() {
     let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -36.0, -5.0));
     l.p.loadout.back = BackGear::Glider;
     for _ in 0..3 {
-        l.p.flow.add(Trick::LongJump, 1.0);
+        l.p.flow.add(Trick::LongJump);
     }
     tap_left(&mut l);
     tap_back(&mut l);
@@ -784,7 +784,7 @@ fn fall_cancel_takes_a_bounce_and_keeps_the_combo() {
     // So it does through an ordinary opening, and the flight itself.
     let mut l = high_up(BackGear::Glider, Vec3::new(0.0, -5.0, -11.0));
     for _ in 0..3 {
-        l.p.flow.add(Trick::LongJump, 1.0);
+        l.p.flow.add(Trick::LongJump);
     }
     let before = l.p.flow.chain;
     tap_back(&mut l);
@@ -938,7 +938,7 @@ fn downshift_slams_down_and_slides_on() {
 // --- gloves ------------------------------------------------------------------------------
 
 #[test]
-fn every_glove_tier_climbs_runs_and_slides_further() {
+fn every_glove_tier_climbs_and_runs_further() {
     let measure = |g: Glove| {
         let mut c = wall_lab();
         c.p.loadout.glove = g;
@@ -954,31 +954,26 @@ fn every_glove_tier_climbs_runs_and_slides_further() {
         w.until(1.0, |p| p.state.is_wallrun());
         w.input.yaw = 0.0;
         let run = w.until(6.0, |p| !p.state.is_wallrun());
-        let mut s = Lab::full_speed(&[runway(400.0)]);
-        s.p.loadout.glove = g;
-        s.input.down = true;
-        s.tick();
-        let z = s.p.pos.z;
-        s.until(12.0, |p| p.state != MoveState::Slide);
-        (climb, run, z - s.p.pos.z)
+        (climb, run)
     };
-    let all: Vec<_> = Glove::ALL.iter().map(|g| (g.name(), measure(*g))).collect();
-    for (n, (c, r, s)) in &all {
-        println!("{n:<24} climb {c:.2} m   wallrun {r:.2} s   slide {s:.1} m");
+    let all: Vec<_> = Glove::ALL[..14].iter().map(|g| (*g, measure(*g))).collect();
+    for (g, (c, r)) in &all {
+        println!("{:<18} climb {c:.2} m   wallrun {r:.2} s", g.name());
     }
     for w in all.windows(2) {
         let (a, b) = (w[0].1, w[1].1);
-        assert!(b.0 > a.0 && b.1 > a.1 && b.2 >= a.2 - 0.1, "{} is no better than {}", w[1].0, w[0].0);
+        let same = w[0].0.power(1) == w[1].0.power(1);
+        assert!(if same { a == b } else { b.0 > a.0 && b.1 > a.1 }, "{} against {}", w[1].0.name(), w[0].0.name());
     }
-    let (wraps, top) = (all[1].1, all[5].1);
-    assert!((top.1 / wraps.1 - 1.7).abs() < 0.05);
-    assert!((1.4..1.7).contains(&(top.0 / wraps.0)), "climb x{}", top.0 / wraps.0);
+    let (base, top) = (all[1].1, all[13].1);
+    assert!((top.1 / base.1 - 1.78).abs() < 0.05, "wallrun x{}", top.1 / base.1);
+    assert!((1.4..1.7).contains(&(top.0 / base.0)), "climb x{}", top.0 / base.0);
 }
 
 #[test]
 fn respawning_keeps_the_loadout() {
     let mut l = Lab::new(&[runway(50.0)], Vec3::new(0.0, 0.05, 0.0));
-    l.p.loadout = Loadout { glove: Glove::Apex, left: LeftGear::Grappler, back: BackGear::Glider, leg: LegGear::Phase, ..Default::default() };
+    l.p.loadout = Loadout { glove: Glove::Twin, left: LeftGear::Grappler, back: BackGear::Glider, leg: LegGear::Phase, ..Default::default() };
     let worn = l.p.loadout;
     l.p.respawn();
     assert_eq!(l.p.loadout, worn);

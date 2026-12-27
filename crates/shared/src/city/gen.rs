@@ -5,7 +5,7 @@ use super::*;
 use crate::bot::{Leg, Waypoint};
 use crate::movement::{STAND, Tuning};
 use crate::rng::Rng;
-use crate::world::{CollisionWorld, Features, LandingMat, Pad, Role, Solid, Surface, Zipline};
+use crate::world::{Door, CollisionWorld, Features, LandingMat, Pad, Role, Solid, Surface, Zipline};
 use glam::Quat;
 use std::collections::{HashMap, VecDeque};
 
@@ -57,6 +57,9 @@ pub struct Gen {
     pub tower_stages: Vec<(usize, Vec<(f32, f32)>)>,
     pub fans: Vec<Fan>,
     pub stashes: Vec<Stash>,
+    /// Orbs to swing from, and doors to run through.
+    pub anchors: Vec<Vec3>,
+    pub way_doors: Vec<Door>,
 }
 
 /// One straight crossing between two facing buildings.
@@ -1030,6 +1033,8 @@ pub fn generate(seed: u64) -> City {
         tower_stages: Vec::new(),
         fans: Vec::new(),
         stashes: Vec::new(),
+        anchors: Vec::new(),
+        way_doors: Vec::new(),
     };
     g.blocks();
     g.alley();
@@ -1045,6 +1050,7 @@ pub fn generate(seed: u64) -> City {
     g.hide_stashes();
     g.backdrop();
     g.silhouettes();
+    g.extras();
     g.courses.sort_by_key(|c| District::ALL.iter().position(|d| *d == c.district));
     let order = [District::Starter, District::Downtown, District::Industrial, District::Spire];
     g.spawns.sort_by_key(|s| order.iter().position(|d| *d == s.district));
@@ -1052,7 +1058,7 @@ pub fn generate(seed: u64) -> City {
         seed,
         fans: g.fans,
         stashes: g.stashes,
-        features: Features::new(g.pads, g.mats, g.zips),
+        features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors),
         solids: g.solids,
         buildings: g.buildings,
         links: g.links,

@@ -1,7 +1,6 @@
 //! Going down on purpose: dropdowns, downshifts, and what a landing costs.
 
 use super::*;
-use crate::loadout::LegGear;
 use std::f32::consts::TAU;
 
 /// Which way a downshift goes. Neither needs gear unless a setting says so.
@@ -214,14 +213,18 @@ impl PlayerSim {
             return false;
         }
         self.dive = Some(Dive { mode, from: (self.pos.y, self.vel.y), boots });
-        let level = flat(self.vel);
+        // A cyber leg turns all of the speed with the keys.
+        let level = match self.wish.try_normalize() {
+            Some(dir) if self.loadout.hip == HipGear::CyberLeg => dir * self.speed(),
+            _ => flat(self.vel),
+        };
         self.vel = match mode {
             DownshiftMode::Legacy if slam => level * tune.downslam_keep + Vec3::Y * self.vel.y.min(-tune.downslam),
             DownshiftMode::Legacy => level + Vec3::Y * self.vel.y.min(-tune.downshift),
             DownshiftMode::New => {
                 let level = level * if off_cable { tune.cable_dive } else { 1.0 };
                 let dir = self.wish.try_normalize().unwrap_or(look_flat(self.yaw));
-                level + dir * soft_gain(level.length(), tune.downshift_burst) + Vec3::Y * self.vel.y.min(-tune.downshift_new)
+                level + dir * self.gain(level.length(), tune.downshift_burst) + Vec3::Y * self.vel.y.min(-tune.downshift_new)
             }
         };
         self.coil_spent = true;

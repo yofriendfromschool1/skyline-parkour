@@ -88,7 +88,7 @@ pub fn bank(mut profile: ResMut<Profile>, player: Res<Player>, mut trials: ResMu
     if fair {
         for e in &player.events {
             if let MoveEvent::Banked { score, chain } = e {
-                let xp = combo_xp(*score, *chain, player.loadout.gearless());
+                let xp = combo_xp(*score, *chain);
                 if xp > 0 {
                     profile.data.best_combo = profile.data.best_combo.max(*chain);
                     profile.earn(xp, &format!("{chain}-move combo"), &mut session);
@@ -136,7 +136,7 @@ mod tests {
         let mut p = Progress { sandbox: true, best_combo: 41, ..Default::default() };
         p.earn(12_345);
         p.collect(2026, 3, Rarity::Epic);
-        p.loadout = Loadout { glove: Glove::Apex, left: LeftGear::MagRail, back: BackGear::Overdrive, leg: LegGear::Thrusters, glove_skin: 4, left_skin: 8 };
+        p.loadout = Loadout { glove: Glove::Twin, left: LeftGear::MagRail, back: BackGear::Overdrive, leg: LegGear::Thrusters, hip: HipGear::CyberLeg, glove_skin: 4, left_skin: 8, accent: 7, glowing: true, cycle: 2 };
         let text = toml::to_string_pretty(&p).unwrap();
         assert_eq!(toml::from_str::<Progress>(&text).unwrap(), p, "{text}");
         assert_eq!(toml::from_str::<Progress>("").unwrap(), Progress::default());
@@ -147,7 +147,7 @@ mod tests {
     fn older_loadouts_move_over() {
         let read = |back: &str| toml::from_str::<Progress>(&format!("xp = 1985\nsandbox = true\nbags = []\n[loadout]\nglove = \"Vanguard\"\nleft = \"Clamp\"\nback = \"{back}\"\nglove_skin = 0\nleft_skin = 0\n")).unwrap();
         let p = read("Overdrive");
-        assert_eq!((p.xp, p.loadout.glove, p.loadout.left, p.loadout.back, p.loadout.leg), (1985, Glove::Vanguard, LeftGear::Clamp, BackGear::Overdrive, LegGear::None));
+        assert_eq!((p.xp, p.loadout.glove, p.loadout.left, p.loadout.back, p.loadout.leg), (1985, Glove::Radiant, LeftGear::Clamp, BackGear::Overdrive, LegGear::None));
         assert_eq!((read("ShockBoots").loadout.back, read("ShockBoots").loadout.leg), (BackGear::None, LegGear::Impact));
         let odd = read("Trampoline");
         assert_eq!((odd.xp, odd.loadout.left, odd.loadout.back), (1985, LeftGear::Clamp, BackGear::None));

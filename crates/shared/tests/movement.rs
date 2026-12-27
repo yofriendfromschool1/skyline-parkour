@@ -855,5 +855,5 @@ fn combos_bank_their_score_when_they_end() {
     l.until(12.0, |p| p.flow.chain == 0);
     let banked = l.log.iter().find_map(|e| if let MoveEvent::Banked { score, chain } = e { Some((*score, *chain)) } else { None });
     let (score, chain) = banked.expect("nothing banked");
-    assert!((score - 14.4).abs() < 0.01 && chain == 1, "12 points plus the gearless bonus, got {score}");
+    assert!((score - 12.0).abs() < 0.01 && chain == 1, "the first move is worth just itself, got {score}");
 }

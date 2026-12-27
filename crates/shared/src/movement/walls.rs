@@ -81,6 +81,17 @@ pub enum Denied {
     Charge,
     /// The winch has had its midair shot.
     Grapple,
+    /// Falling too fast to catch hold without Down.
+    Catch,
+    /// Out of throws, turns or kicks until landing.
+    Axe,
+    Pierce,
+    Upshift,
+    /// All three cables are out, or there is no room for this one.
+    Lines,
+    LineBlocked,
+    /// Nothing for the sword to do here.
+    Sword,
 }
 
 /// The view has to have turned this far off the wall for a boost: about sixty
@@ -117,7 +128,8 @@ impl PlayerSim {
     pub(super) fn refill(&mut self) {
         self.left_wallrun_used = false;
         self.right_wallrun_used = false;
-        self.wcb_charges = MAX_WCB;
+        self.spare_runs = [self.perks.runs - 1; 2];
+        self.wcb_charges = self.perks.boosts;
         self.climb_ready = true;
         self.slj_ready = true;
         self.coil_spent = false;
@@ -137,7 +149,9 @@ impl PlayerSim {
 
     /// Spend an arm. The other techniques that need a fresh wall come back.
     pub(super) fn use_arm(&mut self, side: usize) {
-        if side == 0 {
+        if self.spare_runs[side] > 0 {
+            self.spare_runs[side] -= 1;
+        } else if side == 0 {
             self.left_wallrun_used = true;
         } else {
             self.right_wallrun_used = true;
@@ -326,7 +340,12 @@ impl PlayerSim {
             self.trick(Trick::Failboost);
         } else {
             let second = self.wcb_charges == 0 && self.ago(T::Wcb) < 6.0;
-            self.trick(if second { Trick::DoubleWcb } else { Trick::Wcb });
+            self.trick(match (second, self.perks.boosts) {
+                (true, 3) => Trick::TripleWcb,
+                (true, _) => Trick::DoubleWcb,
+                _ if self.perks.boosts == 3 && self.wcb_charges == 1 => Trick::DoubleWcb,
+                _ => Trick::Wcb,
+            });
             self.mark(T::Wcb);
         }
         self.kicked_off();
@@ -395,13 +414,14 @@ impl PlayerSim {
             let speed = self.speed().max(self.carry);
             // From a dropdown it stays flat, or the wall would end above it.
             let vy = if self.ago(T::Dropdown) < 1.5 { tune.slj_vy * 0.55 } else { tune.slj_vy };
-            self.vel = dir * (speed + soft_gain(speed, 1.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
+            self.vel = dir * (speed + self.gain(speed, 1.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
         }
         self.carry = 0.0;
         self.spend_charge(tune);
         self.mark(T::Charged);
         self.mark(T::Slj);
         self.trick(Trick::Slj);
+        self.kinetic(tune);
         // Straight out of a coil it sets up a coil dash.
         if self.ago(T::Coiled) < 0.8 {
             self.mark(T::CoilJump);
@@ -434,7 +454,15 @@ impl PlayerSim {
         for (side, dir) in [(1, right), (0, -right)] {
             // Kicked off this wall a moment ago with the other arm: turning round
             // is enough to catch it again, from further out and with speed intact.
-            let second = self.ago(T::LastRun) < 0.9 && self.run_side != side;
+            let other = self.ago(T::LastRun) < 0.9 && self.run_side != side;
+            // An arm with another run in it does not even need that: leaning back to
+            // the wall is enough, or one more press.
+            let same = self.perks.runs > 1
+                && self.ago(T::LastRun) < 0.9
+                && self.run_side == side
+                && self.ago(T::Kick) > 0.18
+                && (self.wish.dot(dir) > 0.3 || self.ago(T::JumpPress) + 0.05 < self.ago(T::Kick));
+            let second = other || same;
             let hit = self
                 .wall_ahead(world, dir, 0.42)
                 .or_else(|| self.wall_ahead(world, (dir + facing * 0.7).normalize(), 0.62))
@@ -576,7 +604,7 @@ impl PlayerSim {
         let speed = if speed < self.run_entry && self.state_t < 0.3 {
             (speed + 8.0 * dt).min(self.run_entry)
         } else {
-            speed - self.run_entry * tune.wallrun_bleed * 2.0 * (self.state_t / time) / time * dt
+            speed - self.run_entry * self.bleed(tune) * 2.0 * (self.state_t / time) / time * dt
         };
         if self.loadout.left == LeftGear::Clamp && self.powergrip {
             if self.climb_the_run(wall, along, world, tune, dt) {
@@ -648,7 +676,7 @@ impl PlayerSim {
         let want = lean * if lean > 0.0 { tune.grip_up } else { tune.grip_down };
         let vy = self.vel.y + (want - self.vel.y) * (1.0 - (-9.0 * dt).exp());
         let time = tune.wallrun_time * self.perks.wallrun;
-        self.run_pace -= self.run_entry * tune.wallrun_bleed * 2.0 * (self.state_t / time) / time * dt;
+        self.run_pace -= self.run_entry * self.bleed(tune) * 2.0 * (self.state_t / time) / time * dt;
         let pace = self.run_pace * (1.0 - 0.55 * lean.abs());
         let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
         self.vel = along * pace - wall.normal * press + Vec3::Y * vy;
@@ -711,7 +739,7 @@ impl PlayerSim {
         if dropped {
             gain += (self.run_fall * tune.drop_convert).min(3.0);
         }
-        let to = kick(tune, speed, gain * dash_fade(tune, held));
+        let to = self.kicked(tune, speed, gain * dash_fade(tune, held));
         let want = self.wish.try_normalize().unwrap_or(look_flat(self.yaw));
         // Never into the wall: always a little off it.
         let dir = (want + normal * (0.25 - want.dot(normal)).max(0.0)).normalize_or(normal);

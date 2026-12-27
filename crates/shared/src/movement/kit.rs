@@ -2,16 +2,16 @@
 //! and phase boots.
 
 use super::*;
-use crate::loadout::{BackGear, LegGear};
 use crate::protocol::MAX_SPRINGS;
 
-/// Counts of short-lived things, so that others can see each one happen.
+/// Uses of the gear in each slot, so that others can see each one happen.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Counts {
-    pub pulses: u8,
-    pub blinks: u8,
-    pub resets: u8,
-    pub jets: u8,
+    pub left: u8,
+    pub back: u8,
+    pub leg: u8,
+    pub hip: u8,
+    pub right: u8,
 }
 
 /// Radius of a deployed spring pad.
@@ -74,7 +74,18 @@ impl PlayerSim {
                     self.blink(to, tune);
                 }
             }
-            _ => self.blink_aim = None,
+            LegGear::Scope if leg_press => {
+                self.scoped = !self.scoped;
+                self.events.push(MoveEvent::Scope(self.scoped));
+            }
+            LegGear::Radio if leg_press => {
+                self.radio = (self.radio + 1) % (STATIONS + 1);
+                self.events.push(MoveEvent::Radio(self.radio));
+            }
+            _ => {}
+        }
+        if self.loadout.leg != LegGear::Phase {
+            self.blink_aim = None;
         }
     }
 
@@ -89,7 +100,8 @@ impl PlayerSim {
             self.pulse_t = 0.0;
             return;
         }
-        if !self.grounded && self.pulse_air >= 1 {
+        // In midair one comes back, and only once both are gone.
+        if !self.grounded && (self.pulse_air >= 1 || self.pulse_ready > 0) {
             return;
         }
         self.pulse_t += dt;
@@ -107,7 +119,7 @@ impl PlayerSim {
             return;
         }
         self.pulse_ready -= 1;
-        self.counts.pulses = self.counts.pulses.wrapping_add(1);
+        self.counts.left = self.counts.left.wrapping_add(1);
         let mut dir = look_dir(self.yaw, self.pitch);
         if self.grounded {
             // From the ground it cannot go down.
@@ -117,10 +129,7 @@ impl PlayerSim {
         let along = self.vel.dot(dir);
         self.vel += dir * ((along + tune.pulse_push).min(tune.speed_limit.max(along)).max(tune.pulse_push) - along);
         self.fall_peak = 0.0;
-        self.hook = None;
-        self.zip = None;
-        self.wall = None;
-        self.dive = None;
+        self.let_loose();
         self.uncoil_now();
         self.leave_ground();
         self.mark(T::Kick);
@@ -168,7 +177,7 @@ impl PlayerSim {
             self.enter(MoveState::Air);
             return;
         }
-        if self.try_zip(features) {
+        if self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
         // Skimming an obstacle with the hands gives the suit its lift back.
@@ -217,13 +226,14 @@ impl PlayerSim {
         }
         self.left_wallrun_used = false;
         self.right_wallrun_used = false;
-        self.wcb_charges = MAX_WCB;
+        self.spare_runs = [self.perks.runs - 1; 2];
+        self.wcb_charges = self.perks.boosts;
         self.climb_ready = true;
         self.slj_ready = true;
         self.coil_spent = false;
         self.reload();
         self.reset_used = true;
-        self.counts.resets = self.counts.resets.wrapping_add(1);
+        self.counts.back = self.counts.back.wrapping_add(1);
         self.events.push(MoveEvent::Reset);
         self.trick(Trick::Reset);
     }
@@ -265,7 +275,7 @@ impl PlayerSim {
         if dash {
             self.spend_charge(tune);
             let v = self.speed();
-            self.vel = look_flat(self.yaw) * kick(tune, v, tune.dash_charged + 2.0) + Vec3::Y * tune.spring_pad * 0.6;
+            self.vel = look_flat(self.yaw) * self.kicked(tune, v, tune.dash_charged + 2.0) + Vec3::Y * tune.spring_pad * 0.6;
         } else {
             self.vel.y = tune.spring_pad;
         }
@@ -299,7 +309,7 @@ impl PlayerSim {
         self.forget(T::CrouchPress);
         self.mark(T::Kick);
         self.enter(MoveState::Air);
-        self.counts.jets = self.counts.jets.wrapping_add(1);
+        self.counts.leg = self.counts.leg.wrapping_add(1);
         self.events.push(MoveEvent::Jets);
         self.trick(Trick::JetJump);
     }
@@ -331,22 +341,18 @@ impl PlayerSim {
         self.cap = STAND;
         self.vel.y = self.vel.y.max(0.0);
         self.fall_peak = 0.0;
-        self.hook = None;
-        self.zip = None;
-        self.wall = None;
-        self.grip = None;
-        self.dive = None;
+        self.let_loose();
         self.leave_ground();
         self.enter(MoveState::Air);
         (self.leg_cd, self.leg_cd_from) = (tune.blink_cd, tune.blink_cd);
-        self.counts.blinks = self.counts.blinks.wrapping_add(1);
+        self.counts.leg = self.counts.leg.wrapping_add(1);
         self.events.push(MoveEvent::Blink { from, to });
         self.trick(Trick::Blink);
     }
 
     /// Legs back down without asking for room: only where the body has just been
     /// standing tall.
-    fn uncoil_now(&mut self) {
+    pub(super) fn uncoil_now(&mut self) {
         if self.cap == COILED {
             self.pos.y -= TUCK;
             self.cap = STAND;
@@ -355,8 +361,27 @@ impl PlayerSim {
 
     /// Keep only what belongs to the gear being worn.
     pub(super) fn stow_kit(&mut self) {
-        if self.loadout.back != BackGear::Springs {
+        let l = self.loadout;
+        if l.back != BackGear::Springs {
             self.springs.clear();
+        }
+        if l.back != BackGear::ZipPack {
+            self.lines.clear();
+            self.line_start = None;
+        }
+        if l.back != BackGear::Sword {
+            self.auto_phase = false;
+        }
+        if l.back != BackGear::Deck {
+            (self.deck, self.deck_armed) = (None, false);
+        }
+        self.uncapped &= l.back == BackGear::Uncapper;
+        self.scoped &= l.leg == LegGear::Scope;
+        if l.leg != LegGear::Radio {
+            self.radio = 0;
+        }
+        if l.hip != HipGear::Can {
+            self.can = None;
         }
     }
 }

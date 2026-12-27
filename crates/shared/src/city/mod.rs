@@ -1,11 +1,14 @@
 //! Deterministic city: the same seed gives the same skyline on every machine,
 //! so the server only ever has to send eight bytes of map.
 
+mod extras;
 mod r#gen;
 mod pieces;
 mod props;
 mod silhouette;
 mod spire;
+
+pub use extras::ORB;
 
 use crate::bot::Waypoint;
 use crate::world::{BoxWorld, Features, Role, Solid};

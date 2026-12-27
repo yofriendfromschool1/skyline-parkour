@@ -63,6 +63,10 @@ tricks! {
     Downslam, "DOWNSLAM", 26.0, Link;
     Wcb, "WCB", 36.0, Link;
     DoubleWcb, "DOUBLE WCB", 48.0, Link;
+    /// Only with a glove that has a third one in it.
+    TripleWcb, "TRIPLE WCB", 60.0, Link;
+    /// Straight through a rooftop door.
+    DoorSmash, "DOOR SMASH", 18.0, Link;
     /// Turned round on one wall: the other arm runs back along it.
     DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
     SpeedVault, "SPEED VAULT", 30.0, Dash;
@@ -111,14 +115,38 @@ tricks! {
     JetJump, "THRUST JUMP", 26.0, Gear;
     Blink, "PHASE BLINK", 24.0, Gear;
     StimHop, "STIM HOP", 24.0, Gear;
+    /// Crouch held into a long jump with the stim in.
+    StimLeap, "STIM LEAP", 44.0, Gear;
+    /// A deadly fall caught on a cable.
+    ZipCancel, "ZIPLINE CANCEL", 46.0, Gear;
+    Tether, "ANCHOR SWING", 20.0, Gear;
+    TetherLaunch, "SWING LAUNCH", 34.0, Gear;
+    /// A deadly fall caught on an anchor spot.
+    TetherCancel, "SWING CANCEL", 46.0, Gear;
+    Axe, "ICE AXE", 16.0, Gear;
+    AxeLeap, "AXE LEAP", 28.0, Gear;
+    Pierce, "REDIRECT", 26.0, Gear;
+    /// A fall sprung forward by a vault.
+    SpringVault, "SPRING VAULT", 40.0, Gear;
+    Parry, "GROUND PARRY", 44.0, Gear;
+    PhaseThrough, "PHASE", 34.0, Gear;
+    PropPhase, "PROP PHASE", 16.0, Gear;
+    Ollie, "OLLIE", 12.0, Gear;
+    DeckLanding, "DECK LANDING", 32.0, Gear;
+    CanHop, "CAN HOP", 36.0, Gear;
+    Upshift, "UPSHIFT", 30.0, Gear;
     /// Pulled at the last moment.
     StimReset, "STIM RESET", 30.0, Gear;
 }
 
 pub const MAX_TIER: u8 = 5;
+/// Seconds of unbroken combo until the flow is as good as the loadout allows.
+pub const RAMP: f32 = 50.0;
 
-/// Combo meter. `meter` fills 0..100, overflow raises `tier`.
-#[derive(Clone, Copy, Debug, Default)]
+/// Combo meter. `meter` fills 0..100, overflow raises `tier`. The meter makes the
+/// runner faster and is the same for everyone; flow makes the score better, builds up
+/// over the length of a combo and is what gear gets in the way of.
+#[derive(Clone, Copy, Debug)]
 pub struct Flow {
     pub meter: f32,
     pub tier: u8,
@@ -126,17 +154,31 @@ pub struct Flow {
     pub idle: f32,
     /// Points gathered since the combo began, for banking.
     pub score: f32,
+    /// The most flow there can be, in percent, and how far it has built up, 0 to 1.
+    pub best: f32,
+    pub ramp: f32,
     recent: [Option<Trick>; 4],
 }
 
+impl Default for Flow {
+    fn default() -> Self {
+        Self { meter: 0.0, tier: 0, chain: 0, idle: 0.0, score: 0.0, best: crate::loadout::FLOW as f32, ramp: 0.0, recent: [None; 4] }
+    }
+}
+
 impl Flow {
-    pub fn add(&mut self, t: Trick, bonus: f32) {
+    /// What a move is worth on top of itself right now, in percent.
+    pub fn percent(&self) -> f32 {
+        self.best * self.ramp
+    }
+
+    pub fn add(&mut self, t: Trick) {
         let repeats = self.recent.iter().filter(|r| **r == Some(t)).count();
         self.recent.rotate_right(1);
         self.recent[0] = Some(t);
-        let gain = t.points() * bonus * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
-        self.meter += gain;
-        self.score += gain * (1.0 + self.tier as f32 * 0.25);
+        let fresh = t.points() * [1.0, 0.45, 0.2, 0.1, 0.05][repeats];
+        self.meter += fresh * 1.2;
+        self.score += fresh * (1.0 + self.percent() / 100.0);
         self.chain += 1;
         self.idle = 0.0;
         if self.meter >= 100.0 {
@@ -157,6 +199,9 @@ impl Flow {
     /// Decay when idle. Returns the finished combo's `(score, chain)` as it ends.
     pub fn tick(&mut self, dt: f32, speed: f32) -> Option<(f32, u32)> {
         self.idle += dt;
+        if self.chain > 0 {
+            self.ramp = (self.ramp + dt / RAMP).min(1.0);
+        }
         let moving = speed > 7.0;
         if self.idle > if moving { 2.6 } else { 1.0 } {
             self.meter -= if moving { 16.0 } else { 55.0 } * dt;
@@ -166,7 +211,7 @@ impl Flow {
                     self.meter = 70.0;
                 } else {
                     let done = (self.score, self.chain);
-                    *self = Self::default();
+                    self.reset();
                     return (done.1 > 0).then_some(done);
                 }
             }
@@ -175,6 +220,6 @@ impl Flow {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { best: self.best, ..Self::default() };
     }
 }

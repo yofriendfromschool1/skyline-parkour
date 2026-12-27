@@ -16,8 +16,9 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::text::{FontWeight, LineBreak};
-use shared::loadout::{BackGear, LeftGear, LegGear};
+use shared::loadout::{BackGear, FLOW, Glove, HipGear, Item as _, LeftGear, LegGear};
 use shared::movement::*;
+use shared::world::CollisionWorld;
 use shared::progress::level_of;
 use shared::protocol::{MAX_CHAT, format_ms};
 use shared::trials::GATE_LIFT;
@@ -79,6 +80,12 @@ pub fn vignette(player: Res<Player>, pulse: Res<crate::audio::Pulse>, mut q: Que
     }
 }
 
+/// Clear in the middle, black outside a circle as high as the view.
+fn scope_edge() -> BackgroundGradient {
+    let dark = |a: f32| Color::srgba(0.0, 0.01, 0.02, a);
+    RadialGradient::new(UiPosition::CENTER, RadialGradientShape::ClosestSide, vec![ColorStop::percent(dark(0.0), 84.0), ColorStop::percent(dark(0.75), 92.0), ColorStop::percent(dark(1.0), 97.0), ColorStop::percent(dark(1.0), 100.0)]).into()
+}
+
 fn edge_glow(c: Color, a: f32) -> BackgroundGradient {
     RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::percent(c.with_alpha(0.0), 60.0), ColorStop::percent(c.with_alpha(a * 0.30), 82.0), ColorStop::percent(c.with_alpha(a), 100.0)]).into()
 }
@@ -129,8 +136,13 @@ pub enum Item {
     Boost,
     /// Why something did not happen, or what was just switched.
     Notice,
+    /// Something within reach and the key for it, under the crosshair.
+    Prompt,
     /// Which vaults are in effect, and the key that changes it.
     Vault,
+    /// Round frame and readout of the scope.
+    Scope,
+    ScopeText,
     Hurt,
     Hint,
 }
@@ -196,6 +208,12 @@ pub struct Feed {
     dash: Option<(Dash, f32)>,
     /// Something the gear just did, in words.
     note: Option<(String, Color, f32)>,
+}
+
+/// From a warm start through white heat to cold blue at the very top.
+fn flow_color(percent: f32) -> Color {
+    let k = (percent / FLOW as f32).clamp(0.0, 1.0);
+    if k < 0.5 { ORANGE.mix(&AMBER, k * 2.0) } else { AMBER.mix(&CYAN, (k - 0.5) * 2.0) }
 }
 
 fn vault_color(m: VaultMode) -> Color {
@@ -334,6 +352,21 @@ pub fn setup(mut commands: Commands) {
                     }
                 }
             });
+            // The scope: dark round the edge, a fine cross, and how far things are.
+            p.spawn((Item::Scope, Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..abs() }, scope_edge(), Visibility::Hidden, Pickable::IGNORE)).with_children(|p| {
+                for (w, h) in [(px(150), px(1)), (px(1), px(150))] {
+                    p.spawn((Node { width: w, height: h, ..abs() }, BackgroundColor(CYAN.with_alpha(0.55))));
+                }
+                p.spawn((Item::ScopeText, Text::default(), text(24.0, 700, CYAN), Node { margin: UiRect::top(px(560)), padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..abs() }, BackgroundColor(TRACK)));
+            });
+            // What is within reach right now.
+            p.spawn(Node { width: percent(100), top: percent(53.5), justify_content: JustifyContent::Center, ..abs() }).with_child((
+                Item::Prompt,
+                Text::default(),
+                text(22.0, 700, CYAN),
+                Node { padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..default() },
+                BackgroundColor(Color::NONE),
+            ));
             // Timing of the last climb boost, where the eyes already are.
             p.spawn(Node { width: percent(100), top: percent(57), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(2), ..abs() }).with_children(|p| {
                 let chip = |x: f32| Node { padding: UiRect::axes(px(x), px(3)), border_radius: BorderRadius::all(px(5)), ..default() };
@@ -414,13 +447,13 @@ pub fn setup(mut commands: Commands) {
                 p.spawn((Node { width: px(270), height: px(9), margin: UiRect::top(px(6)), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
                     .with_child((Item::FlowBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
             });
-            // Loadout: three slots with their keys and charge.
+            // Loadout: five slots with their keys and charge.
             p.spawn(Node { right: px(54), top: px(36), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(10), ..abs() }).with_children(|p| {
                 p.spawn(Node { column_gap: px(9), ..default() }).with_children(|p| {
-                    for i in 0..4 {
+                    for i in 0..5 {
                         p.spawn((
                             Item::Slot(i),
-                            Node { padding: UiRect::new(px(13), px(13), px(7), px(7)), flex_direction: FlexDirection::Column, row_gap: px(5), border_radius: BorderRadius::all(px(5)), ..default() },
+                            Node { padding: UiRect::new(px(11), px(11), px(7), px(7)), flex_direction: FlexDirection::Column, row_gap: px(5), border_radius: BorderRadius::all(px(5)), ..default() },
                             BackgroundColor(TRACK),
                         ))
                         .with_children(|p| {
@@ -573,6 +606,12 @@ pub fn update(
             MoveEvent::StimIn => feed.note = Some(("STIM IN: pull it before it runs out".into(), GREEN, 0.0)),
             MoveEvent::StimOut(w) => feed.note = Some((format!("STIM OUT: ready again in {w:.0} s"), if *w < 10.0 { GREEN } else { AMBER }, 0.0)),
             MoveEvent::Overdose => feed.note = Some(("OVERDOSE".into(), RED, 0.0)),
+            MoveEvent::AutoPhase(on) => feed.note = Some((format!("PROP PHASING {}", if *on { "ON" } else { "OFF" }), if *on { GREEN } else { AMBER }, 0.0)),
+            MoveEvent::DeckArmed(on) => feed.note = Some((if *on { "DECK READY: the next landing rolls on" } else { "DECK PUT AWAY" }.into(), if *on { GREEN } else { AMBER }, 0.0)),
+            MoveEvent::Uncapped(on) => feed.note = Some((if *on { "SPEED UNCAPPED" } else { "SPEED CAP 75 m/s" }.into(), if *on { ORANGE } else { CYAN }, 0.0)),
+            MoveEvent::LinePole(_) => feed.note = Some((format!("POLE SET: aim at the far end and press {}", settings.binds.short(Action::UseLeftArmGear)), GREEN, 0.0)),
+            MoveEvent::LineBack(_) => feed.note = Some(("CABLE TAKEN BACK".into(), CYAN, 0.0)),
+            MoveEvent::Radio(n) => feed.note = Some((if *n > 0 { format!("NOW PLAYING: {}", crate::audio::STATION[*n as usize - 1]) } else { "RADIO OFF".into() }, CYAN, 0.0)),
             _ => {}
         }
     }
@@ -625,12 +664,14 @@ pub fn update(
             }
             Item::Tier => {
                 let f = &p.flow;
-                set(text, if f.tier > 0 { format!("FLOW x{}   {} moves", f.tier + 1, f.chain) } else if f.chain > 0 { format!("{} move{}", f.chain, if f.chain == 1 { "" } else { "s" }) } else { String::new() });
+                set(text, if f.chain > 0 { format!("FLOW +{:.0}%   {} move{}", f.percent(), f.chain, if f.chain == 1 { "" } else { "s" }) } else { String::new() });
+                paint(color, flow_color(f.percent()));
             }
             Item::FlowBar => {
-                width(node, p.flow.meter / 100.0);
+                // Of all there could be with nothing on: gear leaves part of it empty.
+                width(node, p.flow.percent() / FLOW as f32);
                 if let Some(mut b) = bg {
-                    b.0 = ORANGE.mix(&CYAN, p.flow.tier as f32 / MAX_TIER as f32);
+                    b.0 = flow_color(p.flow.percent());
                 }
             }
             Item::HealthBar => width(node, p.health / 100.0),
@@ -707,7 +748,7 @@ pub fn update(
             Item::Tele(row) => {
                 let (s, c) = match row {
                     Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
-                    Tele::Boosts => (format!("{}/{MAX_WCB}", p.wcb_charges), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
+                    Tele::Boosts => (format!("{}/{}", p.wcb_charges, p.powers().boosts), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
                     Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
                     Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), if d.charged { GREEN } else { ORANGE })),
                     Tele::Power => {
@@ -726,6 +767,7 @@ pub fn update(
                 // Counting while the hands are on, then what it came to.
                 let live = p.boost_clock().filter(|_| p.state == MoveState::WallClimb && player.bot.is_none());
                 let (s, c) = match (live, feed.boost) {
+                    _ if player.loadout.glove == Glove::Mastery => (String::new(), Color::NONE),
                     (Some(t), _) => (format!("WCB {:.0}ms", t * 1000.0), boost_color(BoostGrade::of(t, &player.tune)).with_alpha(0.55)),
                     (None, Some((b, age))) if age < 1.9 => (format!("WCB {:.0}ms", b.ms), boost_color(b.grade).with_alpha(fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),
@@ -752,6 +794,13 @@ pub fn update(
                             Denied::Arm(_) => "Right arm used until you land",
                             Denied::Boost => "Both climb boosts used until you land",
                             Denied::Grapple => "The winch has had its midair shot: touch down, a pad or a cable first",
+                            Denied::Catch => "Too fast to hold on: press Down just before you catch it",
+                            Denied::Axe => "All three axes thrown until you land",
+                            Denied::Pierce => "The redirector works once in midair",
+                            Denied::Upshift => "The leg has had its midair kick",
+                            Denied::Lines => "All three cables are out: face one and press again to take it back",
+                            Denied::LineBlocked => "No room for a cable there",
+                            Denied::Sword => "Nothing to cut through here",
                             Denied::Charge => "",
                             Denied::Downshift => "Downshift is set to need Impact Boots",
                         };
@@ -761,12 +810,42 @@ pub fn update(
                         let (d, age) = feed.dash.expect("just checked");
                         (format!("{} {:.0}ms  +{:.1}", if d.charged { "CHARGED DASH" } else { "DASH" }, d.ms, d.to - d.from), if d.charged { GREEN } else { ORANGE }.with_alpha(fade(age, 0.8)))
                     }
+                    // One glove expects its owner to know.
+                    _ if player.loadout.glove == Glove::Mastery => (String::new(), Color::NONE),
                     (_, Some((b, age))) if age < 1.9 => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),
                 };
                 back(bg, c.alpha());
                 set(text, s);
                 paint(color, c);
+            }
+            Item::Prompt => {
+                let key = settings.binds.short(Action::UseLeftArmGear);
+                let (s, c) = if p.state == MoveState::Dead || p.scoped {
+                    (String::new(), Color::NONE)
+                } else if p.line_start.is_some() {
+                    match p.line_end(&world, &player.tune) {
+                        Some((a, b)) => (format!("[{key}] CABLE  {:.0} m", a.distance(b)), GREEN),
+                        None => ("AIM AT A ROOF OR WALL".into(), AMBER),
+                    }
+                } else if near.anchor.is_some() {
+                    (format!("[ATTACH] [{key}]"), CYAN)
+                } else if p.can.is_some() && !p.grounded {
+                    (format!("[{}] HOP", settings.binds.short(Action::UpMovement)), GREEN)
+                } else {
+                    (String::new(), Color::NONE)
+                };
+                back(bg, if s.is_empty() { 0.0 } else { 0.8 });
+                set(text, s);
+                paint(color, c);
+            }
+            Item::Scope => show(vis, p.scoped),
+            Item::ScopeText => {
+                if p.scoped {
+                    let eye = p.anchor() + Vec3::Y * p.eye_height();
+                    let far = world.cast_ray(eye, look_dir(player.yaw, player.pitch), 900.0).map_or("---".into(), |h| format!("{:.0} m", h.dist));
+                    set(text, format!("x{:.1}   {far}", player.cam.scope.max(2.0)));
+                }
             }
             Item::Vault => {
                 let key = settings.binds.short(Action::VaultSwap);
@@ -816,9 +895,10 @@ pub fn update(
             Item::Slot(i) => {
                 if let Some(mut b) = bg {
                     let live = match i {
-                        1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing) || (p.state.is_wallrun() && p.powergrip && p.loadout.left == LeftGear::Clamp),
-                        2 => matches!(p.state, MoveState::Glide | MoveState::Wingsuit) || p.overdrive > 0.0,
-                        3 => p.blink_target().is_some(),
+                        1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing | MoveState::AxeHang | MoveState::Tether) || (p.state.is_wallrun() && p.powergrip && p.loadout.left == LeftGear::Clamp),
+                        2 => p.flying() || p.overdrive > 0.0 || p.deck.is_some() || p.deck_armed || p.auto_phase || p.uncapped || p.line_start.is_some(),
+                        3 => p.blink_target().is_some() || p.scoped || p.radio > 0,
+                        4 => p.can.is_some(),
                         _ => false,
                     };
                     b.0 = if live { Color::srgba(0.62, 0.20, 0.03, 0.92) } else { TRACK };
@@ -832,7 +912,9 @@ pub fn update(
                 let name = match i {
                     0 => l.glove.name().to_string(),
                     1 => match l.left {
-                        LeftGear::None => "Gearless +20%".to_string(),
+                        LeftGear::None => "Gearless".to_string(),
+                        LeftGear::IceAxe => format!("{}  Axe {}", key(Action::UseLeftArmGear), pips(p.axe_ammo as usize, AXE_AIR as usize)),
+                        LeftGear::Redirector => format!("{}  Redirect {}", key(Action::UseLeftArmGear), pips(p.pierce_ready as usize, 1)),
                         LeftGear::Pulse => format!("{}  Pulse {}", key(Action::UseLeftArmGear), pips(p.pulse_charges(&player.tune).0 as usize, player.tune.pulse_charges as usize)),
                         LeftGear::Grappler => format!("{}  Winch {}", key(Action::UseLeftArmGear), pips(p.grapple_air_ammo as usize, HOOK_AIR as usize)),
                         g => format!("{}  {}", key(Action::UseLeftArmGear), g.name()),
@@ -840,13 +922,24 @@ pub fn update(
                     2 => match l.back {
                         BackGear::None => "No back gear".to_string(),
                         _ if p.overdrive > 0.0 => format!("{}  PULL OUT  {:.0} s", key(Action::UseBackGear), p.overdrive.ceil()),
+                        BackGear::ZipPack => format!("{}  Cables {}", key(Action::UseBackGear), pips(p.lines.len(), shared::protocol::MAX_LINES)),
+                        BackGear::Sword if p.auto_phase => format!("{}  Sword  AUTO", key(Action::UseBackGear)),
+                        BackGear::Deck if p.deck_armed => format!("{}  Deck  READY", key(Action::UseBackGear)),
+                        BackGear::Uncapper => format!("{}  {}", key(Action::UseBackGear), if p.uncapped { "UNCAPPED" } else { "Cap 75 m/s" }),
                         BackGear::Springs => format!("{}  Springs {}", key(Action::UseBackGear), pips(p.springs.len(), shared::protocol::MAX_SPRINGS)),
                         g => format!("{}  {}", key(Action::UseBackGear), g.name()),
                     },
-                    _ => match l.leg {
-                        LegGear::None => "No leg gear".to_string(),
-                        LegGear::Thrusters => format!("{}+{}  {}", key(Action::Crouch), key(Action::UpMovement), l.leg.name()),
-                        g => format!("{}  {}", key(Action::UseLegGear), g.name()),
+                    3 => match l.leg {
+                        LegGear::None => "Right leg".to_string(),
+                        LegGear::Thrusters => format!("{}+{}  Thrust {}", key(Action::Crouch), key(Action::UpMovement), pips(p.jet_ready() as usize, 1)),
+                        LegGear::Scope if p.scoped => format!("{}  Scope x{:.1}", key(Action::UseRightLeg), player.cam.scope.max(2.0)),
+                        LegGear::Radio if p.radio > 0 => format!("{}  {}", key(Action::UseRightLeg), crate::audio::STATION[p.radio as usize - 1]),
+                        g => format!("{}  {}", key(Action::UseRightLeg), g.name()),
+                    },
+                    _ => match l.hip {
+                        HipGear::None => "Left leg".to_string(),
+                        HipGear::CyberLeg => format!("{}  Upshift {}", key(Action::UseLeftLeg), pips(p.upshift_ready as usize, 1)),
+                        g => format!("{}  {}", key(Action::UseLeftLeg), g.name()),
                     },
                 };
                 set(text, name);
@@ -863,6 +956,7 @@ pub fn update(
                     1 => 1.0 - p.left_cooldown(),
                     2 if player.loadout.back == BackGear::None => 0.0,
                     2 => p.back_charge(&player.tune),
+                    4 => if player.loadout.hip == HipGear::None { 0.0 } else { 1.0 - p.hip_cooldown() },
                     _ => match player.loadout.leg {
                         LegGear::None => 0.0,
                         LegGear::Thrusters => p.jet_ready() as u8 as f32,

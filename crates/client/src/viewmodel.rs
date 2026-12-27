@@ -8,6 +8,7 @@ use crate::rig::{self, Dress, Drive, Rig, RigInput, RigMeshes, Skin};
 use crate::settings::Settings;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use crate::models::{self, Form, Paint, Piece};
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, skin};
 use shared::movement::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -36,6 +37,14 @@ pub enum Moving {
     Drum,
     /// Hook head, gone while the cable is out.
     HookTip,
+    /// The axe on its straps, gone while it is in a wall.
+    Strapped,
+    /// Control bar of the glider, only there in flight.
+    Bar,
+    /// The sword, drawn for a cut or a parry.
+    Blade,
+    /// A can on its way to the mouth.
+    Can,
 }
 
 /// The player's own runner: without head and arms from inside, whole from outside.
@@ -56,6 +65,19 @@ pub struct Parts {
     wing: Handle<Mesh>,
     /// Glow of the left gear, flashed on discharge.
     pub glow: Handle<StandardMaterial>,
+}
+
+impl Parts {
+    fn form(&self, f: Form) -> &Handle<Mesh> {
+        match f {
+            Form::Cube => &self.cube,
+            Form::Rod => &self.rod,
+            Form::Ring => &self.ring,
+            Form::Ball => &self.ball,
+            Form::Pill => &self.pill,
+            Form::Cone => &self.cone,
+        }
+    }
 }
 
 pub fn setup(
@@ -134,6 +156,7 @@ pub fn dress(
     mut worn: Local<Option<Loadout>>,
 ) {
     let l = profile.data.loadout;
+    let level = profile.data.gear_level();
     if *worn == Some(l) || arms.is_empty() {
         return;
     }
@@ -141,7 +164,7 @@ pub fn dress(
     for e in &old {
         commands.entity(e).despawn();
     }
-    let (gs, ls) = (skin(l.glove_skin), skin(l.left_skin));
+    let ls = skin(l.left_skin);
     if let Some(mut g) = mats.get_mut(&parts.glow) {
         *g = StandardMaterial { base_color: paint(ls.glow), emissive: LinearRgba::rgb(ls.glow[0], ls.glow[1], ls.glow[2]) * 3.0, ..default() };
     }
@@ -153,16 +176,23 @@ pub fn dress(
     let tape = mat(Color::srgb(0.86, 0.83, 0.76), 0.92, 0.0);
     let steel = mat(Color::srgb(0.42, 0.44, 0.47), 0.32, 0.9);
     let dark = mat(Color::srgb(0.055, 0.06, 0.07), 0.5, 0.3);
-    let fabric = mat(paint(gs.base), 0.62, 0.0);
-    let trim = mat(paint(gs.trim), 0.38, 0.35);
+    let look = models::finish(&l);
+    let fabric = mat(paint(look.base), look.rough, look.metal);
+    let trim = mat(paint(look.trim), 0.38, 0.35);
     let rail_base = mat(paint(ls.base), 0.34, 0.55);
     let rail_trim = mat(paint(ls.trim), 0.30, 0.8);
-    let lit = mats.add(StandardMaterial {
-        base_color: paint(gs.glow),
-        emissive: LinearRgba::rgb(gs.glow[0], gs.glow[1], gs.glow[2]) * 2.6,
-        ..default()
-    });
+    let shine = LinearRgba::rgb(look.glow[0], look.glow[1], look.glow[2]);
+    let lit = mats.add(StandardMaterial { base_color: paint(look.glow), emissive: shine * look.light, ..default() });
+    if let Some(mut m) = mats.get_mut(&fabric) {
+        m.emissive = shine * look.wash;
+    }
+    for (e, _) in &arms {
+        commands.entity(e).insert(crate::rig::Shimmer { lit: lit.clone(), wash: fabric.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light, washed: look.wash });
+    }
     let glow = &parts.glow;
+    let glowing = |mats: &mut Assets<StandardMaterial>, c: [f32; 3], k: f32| mats.add(StandardMaterial { base_color: paint(c), emissive: LinearRgba::rgb(c[0], c[1], c[2]) * k, ..default() });
+    let violet = glowing(&mut mats, crate::kit_fx::PHASE, 6.0);
+    let can = glowing(&mut mats, [0.10, 0.75, 0.30], 0.25);
 
     for (arm, a) in &arms {
         let s = a.side;
@@ -172,6 +202,8 @@ pub fn dress(
             };
             let at = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
 
+            // Upper arm, for poses that show the elbow.
+            put(&parts.pill, &sleeve, at(0.0, -0.330, -0.004, 0.100, 0.230, 0.094));
             // Forearm: tapered sleeve with a couple of seams.
             put(&parts.pill, &sleeve, at(0.0, -0.01, 0.0, 0.082, 0.165, 0.076));
             put(&parts.pill, &sleeve, at(0.0, -0.10, 0.0, 0.092, 0.11, 0.086));
@@ -182,10 +214,11 @@ pub fn dress(
             // Hand.
             let palm = match l.glove {
                 Glove::Bare => &skin_tone,
-                Glove::Wraps => &tape,
+                Glove::CyberArm => &steel,
+                g if g.is_tool() => &tape,
                 _ => &fabric,
             };
-            let digits = if l.glove <= Glove::Wraps { &skin_tone } else { &fabric };
+            let digits = if l.glove == Glove::CyberArm && s > 0.0 { &steel } else if l.glove == Glove::Bare || l.glove.is_tool() { &skin_tone } else { &fabric };
             put(&parts.ball, palm, at(0.0, 0.200, 0.0, 0.092, 0.104, 0.046));
             put(&parts.cube, palm, at(0.0, 0.212, 0.002, 0.074, 0.050, 0.030));
             for f in 0..4 {
@@ -197,13 +230,6 @@ pub fn dress(
                 put(&parts.pill, digits, bend(0.250, -0.010, -0.60, 1.0, 1.0));
                 put(&parts.pill, digits, bend(0.268, -0.040, -1.50, 0.85, 0.94));
                 put(&parts.pill, digits, bend(0.255, -0.062, -2.45, 0.70, 0.88));
-                if l.glove >= Glove::Carbon {
-                    // Knuckle guard over each finger root.
-                    put(&parts.cube, &trim, Transform::from_xyz(x, 0.236, 0.018).with_rotation(Quat::from_rotation_x(-0.35)).with_scale(Vec3::new(0.0165, 0.022, 0.010)));
-                }
-                if l.glove >= Glove::Apex {
-                    put(&parts.cube, &trim, Transform::from_xyz(x, 0.262, -0.004).with_rotation(Quat::from_rotation_x(-0.75)).with_scale(Vec3::new(0.0145, 0.024, 0.006)));
-                }
             }
             let thumb = |y: f32, z: f32, r: f32, l: f32| {
                 Transform::from_xyz(-s * 0.046, y, z).with_rotation(Quat::from_euler(EulerRot::ZXY, s * 0.65, r, 0.0)).with_scale(Vec3::new(0.0235, 0.030 * l, 0.0235))
@@ -211,41 +237,32 @@ pub fn dress(
             put(&parts.pill, digits, thumb(0.200, -0.016, -0.7, 1.05));
             put(&parts.pill, digits, thumb(0.222, -0.036, -1.1, 0.8));
 
-            // Wrist.
-            match l.glove {
-                Glove::Bare => {
-                    put(&parts.rod, &skin_tone, at(0.0, 0.135, 0.0, 0.070, 0.060, 0.058));
-                }
-                Glove::Wraps => {
-                    for (i, y) in [0.115, 0.135, 0.155].into_iter().enumerate() {
-                        let tilt = [0.12, -0.10, 0.08][i];
-                        put(&parts.rod, &tape, Transform::from_xyz(0.0, y, 0.0).with_rotation(Quat::from_rotation_z(tilt)).with_scale(Vec3::new(0.081, 0.018, 0.070)));
-                    }
-                    put(&parts.rod, &tape, Transform::from_xyz(0.0, 0.232, 0.0).with_rotation(Quat::from_rotation_z(0.05)).with_scale(Vec3::new(0.094, 0.015, 0.050)));
-                }
-                _ => {
-                    put(&parts.rod, &fabric, at(0.0, 0.138, 0.0, 0.086, 0.050, 0.076));
-                    put(&parts.rod, &trim, at(0.0, 0.116, 0.0, 0.090, 0.010, 0.080));
+            // Wrist, and whatever else the glove has on it.
+            let paint_of = |p: Paint| match p {
+                Paint::Base => &fabric,
+                Paint::Trim => &trim,
+                Paint::Glow => &lit,
+                Paint::Dark => &dark,
+                Paint::Steel => &steel,
+            };
+            let plain = l.glove == Glove::Bare || l.glove.is_tool();
+            if plain {
+                put(&parts.rod, &skin_tone, at(0.0, 0.135, 0.0, 0.070, 0.060, 0.058));
+            }
+            if l.glove.is_tool() && l.glove != Glove::CyberArm {
+                for (i, y) in [0.120, 0.140].into_iter().enumerate() {
+                    put(&parts.rod, &tape, Transform::from_xyz(0.0, y, 0.0).with_rotation(Quat::from_rotation_z([0.12, -0.10][i])).with_scale(Vec3::new(0.079, 0.018, 0.068)));
                 }
             }
-            if l.glove >= Glove::Kinetic {
-                // Impact plate on the back of the hand.
-                put(&parts.cube, &trim, at(0.0, 0.200, 0.022, 0.056, 0.044, 0.010));
-                put(&parts.cube, &fabric, at(0.0, 0.200, 0.028, 0.030, 0.026, 0.006));
-            }
-            if l.glove >= Glove::Apex {
-                for x in [-0.022, 0.022] {
-                    put(&parts.rod, &steel, at(x, 0.158, 0.030, 0.006, 0.060, 0.006));
+            if !l.glove.is_tool() {
+                for Piece { form, paint, tf } in models::glove(l.glove, level) {
+                    // Mirrored for the other hand, so the thumb side stays the thumb side.
+                    put(parts.form(form), paint_of(paint), tf);
                 }
             }
-            if l.glove == Glove::Vanguard {
-                put(&parts.ring, &lit, at(0.0, 0.126, 0.0, 0.094, 0.060, 0.084));
-                put(&parts.cube, &lit, Transform::from_xyz(0.0, 0.200, 0.032).with_rotation(Quat::from_rotation_z(FRAC_PI_2 * 0.5)).with_scale(Vec3::new(0.015, 0.015, 0.004)));
-                for x in [-0.030, 0.030] {
-                    put(&parts.cube, &lit, at(x, 0.200, 0.026, 0.0035, 0.046, 0.005));
-                }
-                for f in 0..4 {
-                    put(&parts.cube, &lit, at((f as f32 - 1.5) * 0.0205, 0.240, 0.0245, 0.010, 0.0035, 0.003));
+            if s > 0.0 {
+                for Piece { form, paint, tf } in models::right_tool(l.glove) {
+                    put(parts.form(form), paint_of(paint), tf);
                 }
             }
             if s > 0.0 {
@@ -255,6 +272,23 @@ pub fn dress(
             // Left-arm gear on top of the forearm.
             match l.left {
                 LeftGear::None => {}
+                LeftGear::Tether | LeftGear::IceAxe | LeftGear::Redirector => {
+                    for Piece { form, paint, tf } in models::left_tool(l.left) {
+                        let m = match paint {
+                            Paint::Base => &rail_base,
+                            Paint::Trim => &rail_trim,
+                            Paint::Glow => glow,
+                            Paint::Dark => &dark,
+                            Paint::Steel => &steel,
+                        };
+                        // Everything of the axe but its straps goes with it.
+                        if l.left == LeftGear::IceAxe && paint != Paint::Dark {
+                            p.spawn((Dressing, Moving::Strapped, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
+                        } else {
+                            p.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster));
+                        }
+                    }
+                }
                 LeftGear::MagRail => {
                     for y in [-0.115, 0.070] {
                         put(&parts.rod, &dark, at(0.0, y, 0.0, 0.106, 0.026, 0.100));
@@ -326,7 +360,28 @@ pub fn dress(
                 }
             }
         });
+        let mut hidden = |what: Moving, tf: Transform, bits: &[(&Handle<Mesh>, &Handle<StandardMaterial>, Transform)]| {
+            let e = commands.spawn((Dressing, what, tf, Visibility::Hidden)).id();
+            commands.entity(arm).add_child(e);
+            for (m, c, t) in bits {
+                let bit = commands.spawn((Mesh3d((*m).clone()), MeshMaterial3d((*c).clone()), *t, NotShadowCaster)).id();
+                commands.entity(e).add_child(bit);
+            }
+        };
+        let bit = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
+        if s > 0.0 && l.back == BackGear::Sword {
+            // Out of the fist, along the way it points.
+            let across = Transform::from_xyz(0.0, 0.225, -0.030).with_rotation(Quat::from_euler(EulerRot::XYZ, -0.25, 0.0, 0.55));
+            hidden(Moving::Blade, across, &[(&parts.rod, &dark, bit(0.0, -0.02, 0.0, 0.026, 0.16, 0.026)), (&parts.cube, &trim, bit(0.0, 0.070, 0.0, 0.085, 0.014, 0.024)), (&parts.cube, &violet, bit(0.0, 0.46, 0.0, 0.034, 0.78, 0.008)), (&parts.cube, &steel, bit(0.0, 0.42, 0.0, 0.016, 0.70, 0.013))]);
+        }
+        if s < 0.0 && l.hip == shared::loadout::HipGear::Can {
+            hidden(Moving::Can, Transform::from_xyz(0.0, 0.245, -0.055).with_rotation(Quat::from_rotation_z(FRAC_PI_2)), &[(&parts.rod, &can, bit(0.0, 0.0, 0.0, 0.058, 0.120, 0.058)), (&parts.rod, &steel, bit(0.0, 0.0, 0.0, 0.050, 0.128, 0.050))]);
+        }
         if s > 0.0 {
+            if l.back == BackGear::Glider {
+                // One bar, held by both hands.
+                hidden(Moving::Bar, Transform::from_xyz(0.0, 0.236, -0.030).with_rotation(Quat::from_rotation_z(FRAC_PI_2)), &[(&parts.rod, &steel, bit(0.0, 0.26, 0.0, 0.020, 0.86, 0.020)), (&parts.rod, &dark, bit(0.0, 0.0, 0.0, 0.030, 0.11, 0.030)), (&parts.rod, &dark, bit(0.0, 0.54, 0.0, 0.030, 0.11, 0.030))]);
+            }
             continue;
         }
         // Moving parts are their own entities with pivots.
@@ -421,6 +476,16 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         MoveState::Glide => (v(0.27, 0.24, -0.44), 14.0),
         // Out to the sides, just inside the view.
         MoveState::Wingsuit => (v(0.62, -0.10 + (t * 37.0).sin() * 0.004, -0.62), 14.0),
+        // Both hands on the rope, or one on the axe and one on the wall.
+        MoveState::Tether => (v(0.07, 0.24 + if side < 0.0 { 0.07 } else { 0.0 }, -0.42), 20.0),
+        MoveState::AxeHang => match brace(0.10) {
+            Some(h) if side > 0.0 => (h, 20.0),
+            _ if side < 0.0 => (v(0.10, 0.18, -0.46), 26.0),
+            _ => (v(0.30, -0.14, -0.44), 16.0),
+        },
+        MoveState::Skate => (v(0.46, -0.30 + (t * 2.3).sin() * 0.012, -0.50), 9.0),
+        MoveState::Skydive => (v(0.56, -0.12 + (t * 31.0).sin() * 0.005, -0.60), 10.0),
+        MoveState::Phase => (if side > 0.0 { v(0.10, -0.06, -0.56) } else { v(0.32, -0.34, -0.42) }, 28.0),
         MoveState::Swing => (if side < 0.0 { v(0.13, -0.10, -0.60) } else { v(0.34, -0.36, -0.42) }, 24.0),
         MoveState::Stagger | MoveState::Dead => (v(0.28, -0.42, -0.46), 12.0),
     }
@@ -439,8 +504,11 @@ pub fn animate(
     mut phase: Local<f32>,
     mut flash: Local<f32>,
     mut grab: Local<f32>,
+    (mut drawn, mut sip): (Local<f32>, Local<f32>),
 ) {
     let dt = time.delta_secs().min(0.05);
+    *drawn = (*drawn - dt).max(0.0);
+    *sip = (*sip - dt).max(0.0);
     let p = &player.sim;
     let Ok(cam) = cam.single() else { return };
     *phase = if p.state == MoveState::WallClimb { *phase + dt * 11.0 } else { player.cam.bob };
@@ -451,10 +519,16 @@ pub fn animate(
                 *flash = 1.0;
                 jolt = -2.6;
             }
-            MoveEvent::HookFired(_) => {
+            MoveEvent::HookFired(_) | MoveEvent::Roped(_) | MoveEvent::AxeStuck(_) => {
                 *flash = 0.6;
                 jolt = -2.0;
             }
+            MoveEvent::Pierce(_) => {
+                *flash = 1.0;
+                jolt = 3.5;
+            }
+            MoveEvent::Parry(_) | MoveEvent::Through { .. } => *drawn = 0.45,
+            MoveEvent::Drink => *sip = 0.55,
             // A straight punch: out, and back.
             MoveEvent::Pulse(_) => {
                 *flash = 1.0;
@@ -473,10 +547,16 @@ pub fn animate(
     }
     // The wall in camera space, for bracing hands.
     let wall = p.wall_normal().map(|n| cam.rotation.inverse() * (-n * (p.capsule().radius + 0.02)));
-    let hidden = !args.views.is_empty() || args.follow > 0 || settings.visuals.third_person || settings.visuals.arms_transparency > 0.995;
+    let hidden = !args.views.is_empty() || args.follow > 0 || settings.visuals.third_person || settings.visuals.arms_transparency > 0.995 || p.scoped;
     for (mut a, mut t, mut vis) in &mut q {
         *vis = if hidden { Visibility::Hidden } else { Visibility::Inherited };
-        let (goal, rate) = hand_pose(p, &profile.data.loadout, a.side, *phase, wall);
+        let (mut goal, mut rate) = hand_pose(p, &profile.data.loadout, a.side, *phase, wall);
+        if a.side < 0.0 && *sip > 0.0 {
+            // Up to the mouth and away again.
+            (goal, rate) = (Vec3::new(-0.06, -0.13, -0.30), 18.0);
+        } else if a.side > 0.0 && *drawn > 0.0 && p.state != MoveState::Phase {
+            (goal, rate) = (Vec3::new(0.16, -0.24, -0.50), 26.0);
+        }
         let k = 1.0 - (-rate * dt).exp();
         a.hand = a.hand.lerp(goal, k);
         // The elbow trails low and behind, except when reaching overhead.
@@ -515,6 +595,18 @@ pub fn animate(
             }
             Moving::HookTip => {
                 vis.set_if_neq(if p.hook.is_some() { Visibility::Hidden } else { Visibility::Inherited });
+            }
+            Moving::Strapped => {
+                vis.set_if_neq(if p.state == MoveState::AxeHang { Visibility::Hidden } else { Visibility::Inherited });
+            }
+            Moving::Bar => {
+                vis.set_if_neq(if p.state == MoveState::Glide { Visibility::Inherited } else { Visibility::Hidden });
+            }
+            Moving::Blade => {
+                vis.set_if_neq(if *drawn > 0.0 || p.state == MoveState::Phase { Visibility::Inherited } else { Visibility::Hidden });
+            }
+            Moving::Can => {
+                vis.set_if_neq(if *sip > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
             }
         }
     }
@@ -575,9 +667,10 @@ pub fn body(
             let neck = Quat::from_rotation_y(p.spin()) * rig.neck();
             t.translation = feet + turn * hang(turn.inverse() * (cam.translation - feet), neck, set, ((-player.pitch - 0.5) / 0.8).clamp(0.0, 1.0));
         }
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if v.third_person { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin() };
-        if dress.0 != profile.data.loadout {
-            dress.0 = profile.data.loadout;
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if v.third_person { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin(), riding: p.deck.is_some() };
+        let level = profile.data.gear_level();
+        if dress.loadout != profile.data.loadout || dress.level != level {
+            (dress.loadout, dress.level) = (profile.data.loadout, level);
         }
         let there = v.third_person || (v.first_person_body && v.body_transparency < 0.995);
         ids.0.iter().for_each(|e| show(e, there && !hidden && p.state != MoveState::Dead));

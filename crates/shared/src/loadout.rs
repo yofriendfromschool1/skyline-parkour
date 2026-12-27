@@ -1,10 +1,26 @@
-//! Equipment: four slots, colourways, what each piece does to the numbers, and
+//! Equipment: five slots, colourways, what each piece does to the numbers, and
 //! how a loadout travels over the network.
 
+use crate::progress::MAX_LEVEL;
 use serde::{Deserialize, Serialize};
 
+/// Anything that goes in a slot.
+pub trait Item: Copy + PartialEq + Default + std::fmt::Debug + 'static {
+    const ALL: &'static [Self];
+    fn name(self) -> &'static str;
+    /// Player level at which it unlocks.
+    fn level(self) -> u32;
+    fn text(self) -> &'static str;
+    /// Percentage points it takes off the best combo flow there is.
+    fn hindrance(self) -> u32;
+    /// Out-of-range values (a newer client, a damaged file) fall back.
+    fn from_index(i: u32) -> Self {
+        Self::ALL.get(i as usize).copied().unwrap_or_default()
+    }
+}
+
 macro_rules! slot {
-    ($(#[$doc:meta])* $name:ident = $def:ident { $($(#[$vdoc:meta])* $v:ident, $label:literal, $level:literal, $text:literal;)* }) => {
+    ($(#[$doc:meta])* $name:ident = $def:ident { $($(#[$vdoc:meta])* $v:ident, $label:literal, $level:literal, $hinder:literal, $text:literal;)* }) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub enum $name { $($(#[$vdoc])* $v),* }
@@ -13,60 +29,89 @@ macro_rules! slot {
             fn default() -> Self { Self::$def }
         }
 
-        impl $name {
-            pub const ALL: &'static [Self] = &[$(Self::$v),*];
-            pub fn name(self) -> &'static str { match self { $(Self::$v => $label),* } }
-            /// Player level at which it unlocks.
-            pub fn level(self) -> u32 { match self { $(Self::$v => $level),* } }
-            pub fn text(self) -> &'static str { match self { $(Self::$v => $text),* } }
-            /// Out-of-range values (a newer client, a damaged file) fall back.
-            pub fn from_index(i: u32) -> Self { Self::ALL.get(i as usize).copied().unwrap_or_default() }
+        impl Item for $name {
+            const ALL: &'static [Self] = &[$(Self::$v),*];
+            fn name(self) -> &'static str { match self { $(Self::$v => $label),* } }
+            fn level(self) -> u32 { match self { $(Self::$v => $level),* } }
+            fn text(self) -> &'static str { match self { $(Self::$v => $text),* } }
+            fn hindrance(self) -> u32 { match self { $(Self::$v => $hinder),* } }
         }
     };
 }
 
 slot! {
-    /// Right arm: steady stat upgrades.
-    Glove = Wraps {
-        Bare, "Bare Hands", 1, "Nothing on. Every climb is shorter: for purists.";
-        Wraps, "Street Wraps", 1, "Tape and stubbornness. The baseline.";
-        Carbon, "Carbon Grips", 3, "A firmer hold on everything.";
-        Kinetic, "Kinetic Gloves", 7, "Springs in the palms, and slides that keep going.";
-        Apex, "Apex Tech Gloves", 12, "Walls start to feel like stairs.";
-        Vanguard, "Vanguard Master Gloves", 20, "More than twice the climb of taped hands.";
+    /// Right arm: gloves, each with more grip and less flow than the last, and tools
+    /// worn in their place.
+    Glove = Runner {
+        Bare, "Bare Hands", 1, 0, "Nothing on. The shortest climbs and all of the flow.";
+        Runner, "Runner Glove", 1, 5, "Thin, light and honest. What everything is measured by.";
+        Obsidian, "Obsidian Glove", 3, 10, "Black rubber from palm to fingertip.";
+        Mastery, "Mastery Glove", 7, 15, "Three climb boosts an airtime instead of two. Shows no timing: you should know it by now.";
+        Custom, "Pro Custom Glove", 9, 15, "Mastery's grip, two boosts, and your own accent colour.";
+        Habit, "Habit Glove", 12, 20, "For people who no longer notice the walls.";
+        Prime, "Prime Glove", 16, 25, "Quick hands, long runs.";
+        Twin, "Twin Star Glove", 20, 30, "Leaves a trail wherever the hand goes.";
+        Artisan, "Artisan Glove", 25, 35, "Stitched by someone who climbs.";
+        Luxe, "Luxe Glove", 30, 40, "Far too good for a rooftop.";
+        Aegis, "Aegis Glove", 36, 45, "Plated knuckles, featherweight palm.";
+        Radiant, "Radiant Glove", 42, 50, "As good as grip gets. Takes every finish.";
+        Gilded, "Gilded Glove", 46, 50, "As good as grip gets, in gold thread.";
+        Celestial, "Celestial Glove", 50, 50, "As good as grip gets, with a night sky in it.";
+        Adaptive, "Adaptive Glove", 5, 50, "Grows with you: from bare hands at level 1 to the best there is.";
+        AnchorHook, "Anchor Hook", 6, 20, "Swing from the glowing anchor spots with the left-arm key. Doubles the reach of a Tether Rope.";
+        CyberArm, "Cyber Arm", 18, 40, "Two wallruns on the same side before landing, no turning round.";
+        VaultHook, "Vault Hook", 14, 75, "A spring behind every vault: falling speed comes out forward, the reach is longer, and a press just before an edge still counts.";
     }
 }
 
 slot! {
     /// Left arm: active tools.
     LeftGear = None {
-        None, "Gearless", 1, "Nothing but skill. +20% flow and XP.";
-        MagRail, "Mag Rail", 5, "Bounce off any wall the way you look, then dash. Longer wallruns, hang on left walls, ride cables both ways.";
-        Grappler, "Winch Grappler", 4, "One hard yank toward a wall, ledge, prop or cable nearby. Once per airtime. Jump at once to dash, under something to go high.";
-        Pulse, "Pulse Gauntlet", 10, "Punches the air and throws you where you look, grounded or not. Two charges; only one comes back before you land.";
-        Clamp, "Clamp Gauntlet", 8, "Climb even while falling, and run up or down walls wherever you look. The arm key switches that hold.";
+        None, "Gearless", 1, 0, "Nothing but skill, and all of the flow.";
+        Tether, "Tether Rope", 2, 15, "Swing from the glowing anchor spots. Hold Down as you catch one to survive any fall.";
+        MagRail, "Mag Rail", 5, 60, "Bounce off any wall the way you look, then dash. Longer wallruns, hang on left walls, ride cables both ways.";
+        Grappler, "Winch Grappler", 4, 50, "One hard yank toward a wall, ledge, prop or cable nearby. Once per airtime. Jump at once to dash, under something to go high.";
+        Clamp, "Clamp Gauntlet", 8, 40, "Climb even while falling, and run up or down walls wherever you look. The arm key switches that hold.";
+        Pulse, "Pulse Gauntlet", 10, 50, "Punches the air and throws you where you look, grounded or not. Two charges; one comes back in midair once both are gone.";
+        IceAxe, "Ice Axe", 13, 35, "Thrown into a wall, it reels you in and holds you there. Three throws an airtime.";
+        Redirector, "Aero Redirector", 17, 35, "Turns all of your speed, falls included, to where you steer or look. Once per airtime.";
     }
 }
 
 slot! {
     /// On the back or the belt.
     BackGear = None {
-        None, "Nothing", 1, "Travel light.";
-        Overdrive, "Overdrive Stim", 9, "A third faster at everything while it is in. Pull it late for a short wait; forget it and it kills you.";
-        Glider, "Aero Glider", 6, "Ten seconds of gliding between districts. Opens after a mag bounce or a grapple even at deadly speed. Charge pushes it on, Charge then Crouch slams down out of it.";
-        Wingsuit, "Apex Wingsuit", 14, "Dive for speed, pull up to spend it. Vaults refill it, dashes throw it forward, landings never hurt.";
-        Resetter, "Kinetic Resetter", 11, "Once before you land: both wallruns and both climb boosts back at once.";
-        Springs, "Spring Pack", 7, "Up to three spring pads, dropped where you aim. They throw anyone high and catch any fall.";
+        None, "Nothing", 1, 0, "Travel light.";
+        ZipPack, "Zipline Pack", 9, 25, "Set a pole, then the far end with the left-arm key: up to three cables of your own. Face one and press again to take it back.";
+        Springs, "Spring Pack", 7, 30, "Up to three spring pads, dropped where you aim. They throw anyone high and catch any fall.";
+        Glider, "Aero Glider", 6, 30, "Ten seconds of gliding between districts. Charge pushes it on, Charge then Crouch slams down out of it.";
+        Wingsuit, "Apex Wingsuit", 14, 45, "Dive for speed, pull up to spend it. Vaults refill it, dashes throw it forward, landings never hurt.";
+        Overdrive, "Overdrive Stim", 10, 50, "A third faster at everything while it is in, and long jumps with Crouch held go twice as high. Pull it late for a short wait; forget it and it kills you.";
+        Resetter, "Kinetic Resetter", 11, 40, "Once before you land: wallruns, climb boosts and midair gear all back at once.";
+        Sword, "Phase Sword", 22, 60, "Just before the ground, turns the fall into speed. At a wall, goes straight through the building. Hold it to slip through props by yourself.";
+        Deck, "Street Deck", 15, 30, "Ride the roofs. Pressed in midair, the next landing rolls on instead of hurting.";
+        Uncapper, "Uncapper Module", 26, 100, "Takes the limit off speed, and off what every jump and dash adds. Switching it ends the combo.";
     }
 }
 
 slot! {
-    /// On the legs.
+    /// On the right leg.
     LegGear = None {
-        None, "Nothing", 1, "Just shoes.";
-        Impact, "Impact Boots", 3, "Take nine metres off every fall, and slam down with the leg key.";
-        Thrusters, "Pulse Thrusters", 12, "Crouch and jump in midair for a second jump, with the best speed you had since you left the ground.";
-        Phase, "Phase Boots", 16, "Hold the leg key to aim, let go to be there: up to nineteen metres away.";
+        None, "Nothing", 1, 0, "Just shoes.";
+        Impact, "Impact Boots", 3, 20, "Take nine metres off every fall, and slam down with the leg key.";
+        Thrusters, "Pulse Thrusters", 12, 35, "Crouch and jump in midair for a second jump, with the best speed you had since you left the ground.";
+        Phase, "Phase Boots", 16, 45, "Hold the leg key to aim, let go to be there: up to nineteen metres away.";
+        Scope, "Range Scope", 2, 0, "A closer look at towers, routes and stash bags. The wheel zooms. You walk while it is up.";
+        Radio, "Pocket Radio", 2, 0, "Music for the run. Each press is the next station.";
+    }
+}
+
+slot! {
+    /// On the left leg.
+    HipGear = None {
+        None, "Nothing", 1, 0, "Room for a pocket.";
+        Can, "Energy Can", 4, 10, "Tap to drink: half your health back, and no more limping. Hold to throw it, and jump off it in midair.";
+        CyberLeg, "Cyber Leg", 24, 50, "Kicks you fifteen metres straight up, once in midair. Long jumps and downshifts turn with your keys, and wallruns lose no speed.";
     }
 }
 
@@ -106,10 +151,23 @@ pub struct Loadout {
     pub glove: Glove,
     pub left: LeftGear,
     pub back: BackGear,
+    /// Right leg.
     pub leg: LegGear,
+    /// Left leg.
+    pub hip: HipGear,
     pub glove_skin: u8,
     pub left_skin: u8,
+    /// Hue of the custom glove and of the light in the others, in sixteenths of a
+    /// turn round the colour wheel.
+    pub accent: u8,
+    /// Gloves that light up.
+    pub glowing: bool,
+    /// How fast the light runs through all colours: 0 holds still, 3 is quickest.
+    pub cycle: u8,
 }
+
+pub const ACCENTS: u8 = 16;
+pub const CYCLES: u8 = 4;
 
 /// A loadout as found in a file of any age, by name. One name nobody knows any more
 /// must not cost somebody the rest of their progress.
@@ -120,71 +178,139 @@ struct Written {
     left: String,
     back: String,
     leg: String,
+    hip: String,
     glove_skin: u8,
     left_skin: u8,
+    accent: u8,
+    glowing: bool,
+    cycle: u8,
 }
 
 impl From<Written> for Loadout {
     fn from(w: Written) -> Self {
-        fn named<T: Copy + Default + std::fmt::Debug>(all: &[T], name: &str) -> T {
-            all.iter().copied().find(|v| format!("{v:?}") == name).unwrap_or_default()
+        fn named<T: Item>(name: &str) -> T {
+            T::ALL.iter().copied().find(|v| format!("{v:?}") == name).unwrap_or_default()
         }
+        // The first five tiers of gloves, before there were fourteen.
+        let glove = match w.glove.as_str() {
+            "Wraps" => "Runner",
+            "Carbon" => "Obsidian",
+            "Kinetic" => "Habit",
+            "Apex" => "Twin",
+            "Vanguard" => "Radiant",
+            now => now,
+        };
         Self {
-            glove: named(Glove::ALL, &w.glove),
-            left: named(LeftGear::ALL, &w.left),
-            back: named(BackGear::ALL, &w.back),
+            glove: named(glove),
+            left: named(&w.left),
+            back: named(&w.back),
             // Boots used to share the back slot.
-            leg: if w.back == "ShockBoots" { LegGear::Impact } else { named(LegGear::ALL, &w.leg) },
+            leg: if w.back == "ShockBoots" { LegGear::Impact } else { named(&w.leg) },
+            hip: named(&w.hip),
             glove_skin: w.glove_skin,
             left_skin: w.left_skin,
+            accent: w.accent % ACCENTS,
+            glowing: w.glowing,
+            cycle: w.cycle.min(CYCLES - 1),
         }
     }
 }
+
+/// Wallclimb and wallrun power of the glove everything is measured by.
+const BASE: (f32, f32) = (14.0, 85.0);
 
 /// Multipliers and permissions a loadout gives the controller.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Perks {
+    /// Height of a climb boost and, by its root, speed of a climb.
     pub climb: f32,
+    /// How long a wallrun lasts and how little it sinks.
     pub wallrun: f32,
-    pub slide: f32,
     /// Metres taken off every fall.
     pub landing: f32,
+    /// Climb boosts per airtime.
+    pub boosts: u8,
+    /// Wallruns per arm and airtime.
+    pub runs: u8,
+    /// Tools worn on the right arm.
+    pub anchor: bool,
+    pub vault_hook: bool,
 }
 
 impl Glove {
-    /// Wallclimb power, wallrun power, slide, with taped hands as 1. Wallclimb power
-    /// is the height of a climb boost and, by its square root, the speed of a climb;
-    /// wallrun power is how long a run lasts and how little it sinks.
-    fn power(self) -> [f32; 3] {
+    /// Something other than a glove in the right-arm slot.
+    pub fn is_tool(self) -> bool {
+        self >= Self::AnchorHook
+    }
+
+    /// Wallclimb and wallrun power, on the scale of the menu.
+    pub fn power(self, level: u32) -> (f32, f32) {
         match self {
-            Self::Bare => [0.76, 0.80, 1.0],
-            Self::Wraps => [1.0, 1.0, 1.0],
-            Self::Carbon => [1.24, 1.15, 1.0],
-            Self::Kinetic => [1.52, 1.30, 1.2],
-            Self::Apex => [1.81, 1.50, 1.3],
-            Self::Vanguard => [2.21, 1.70, 1.4],
+            Self::Bare => (12.0, 80.0),
+            Self::Runner => BASE,
+            Self::Obsidian => (16.0, 90.0),
+            Self::Mastery | Self::Custom => (18.0, 94.0),
+            Self::Habit => (20.0, 99.0),
+            Self::Prime => (21.0, 101.0),
+            Self::Twin => (22.0, 103.0),
+            Self::Artisan => (23.0, 104.0),
+            Self::Luxe => (24.0, 105.0),
+            Self::Aegis => (25.0, 106.0),
+            Self::Radiant | Self::Gilded | Self::Celestial => (26.0, 107.0),
+            Self::Adaptive => {
+                let k = (level.clamp(1, MAX_LEVEL) - 1) as f32 / (MAX_LEVEL - 1) as f32;
+                (12.0 + 14.0 * k, 80.0 + 27.0 * k)
+            }
+            Self::AnchorHook => BASE,
+            Self::CyberArm => (16.0, 90.0),
+            Self::VaultHook => (12.0, 81.0),
         }
+    }
+
+    /// Finishes with moving light belong to the best ones.
+    pub fn takes_cycle(self) -> bool {
+        (Self::Twin..=Self::Adaptive).contains(&self)
+    }
+
+    /// Leaves a ribbon behind the hand.
+    pub fn trails(self) -> bool {
+        matches!(self, Self::Twin | Self::Radiant | Self::Gilded | Self::Celestial)
     }
 }
 
+/// The best flow there is, in percent on top of what a move is worth.
+pub const FLOW: u32 = 300;
+
 impl Loadout {
-    pub fn gearless(&self) -> bool {
-        self.left == LeftGear::None
+    /// Flow the whole loadout can still reach. An adaptive glove hinders as much as
+    /// it helps.
+    pub fn flow(&self, level: u32) -> u32 {
+        let glove = match self.glove {
+            Glove::Adaptive => ((self.glove.power(level).0 - 12.0) / 14.0 * self.glove.hindrance() as f32).round() as u32,
+            g => g.hindrance(),
+        };
+        let all = glove + self.left.hindrance() + self.back.hindrance() + self.leg.hindrance() + self.hip.hindrance();
+        FLOW.saturating_sub(all)
     }
 
-    /// Time trials allow no active gear, so everyone runs with the same body.
+    /// Time trials allow no gear beyond gloves, so everyone runs with the same body.
     pub fn trial_legal(&self) -> bool {
-        self.left == LeftGear::None && self.back == BackGear::None && self.leg == LegGear::None
+        !self.glove.is_tool() && self.left == LeftGear::None && self.back == BackGear::None && self.leg == LegGear::None && self.hip == HipGear::None
     }
 
-    pub fn perks(&self) -> Perks {
-        let [climb, wallrun, slide] = self.glove.power();
+    pub fn perks(&self, level: u32) -> Perks {
+        let (climb, wallrun) = self.glove.power(level);
         let long = matches!(self.left, LeftGear::MagRail | LeftGear::Clamp);
         Perks {
-            climb,
-            wallrun: wallrun * if long { 1.5 } else { 1.0 },
-            slide,
+            // The scale is not a straight line: the top of it is worth 2.2 times the
+            // height and 1.8 times the wall of the bottom.
+            climb: (climb / BASE.0).powf(1.28),
+            wallrun: (wallrun / BASE.1).powf(2.5) * if long { 1.5 } else { 1.0 },
             landing: if self.leg == LegGear::Impact { 9.0 } else { 0.0 },
+            boosts: if self.glove == Glove::Mastery { 3 } else { 2 },
+            runs: if self.glove == Glove::CyberArm { 2 } else { 1 },
+            anchor: self.glove == Glove::AnchorHook,
+            vault_hook: self.glove == Glove::VaultHook,
         }
     }
 }
@@ -194,13 +320,17 @@ impl Loadout {
 pub struct Active {
     pub gliding: bool,
     pub overdrive: bool,
-    /// Counts mag discharges, modulo 4: a change means a fresh burst of sparks. The
-    /// same for air punches, blinks, resets and midair jumps.
-    pub zaps: u8,
-    pub pulses: u8,
-    pub blinks: u8,
-    pub resets: u8,
-    pub jets: u8,
+    pub scoped: bool,
+    /// The sword slips through props by itself.
+    pub phasing: bool,
+    pub uncapped: bool,
+    /// Uses of the gear in each slot, counted modulo 4: a change means it has just
+    /// done what it does.
+    pub left: u8,
+    pub back: u8,
+    pub leg: u8,
+    pub hip: u8,
+    pub right: u8,
 }
 
 /// What a player looks like: loadout, level and active gear in one integer.
@@ -220,14 +350,18 @@ impl Outfit {
             out |= ((v & ((1 << bits) - 1)) as u64) << at;
             at += bits;
         };
-        for v in [l.glove as u32, l.left as u32, l.back as u32, l.leg as u32] {
-            put(v, 3);
+        for (v, bits) in [(l.glove as u32, 5), (l.left as u32, 4), (l.back as u32, 4), (l.leg as u32, 3), (l.hip as u32, 2)] {
+            put(v, bits);
         }
-        put(l.glove_skin as u32, 4);
-        put(l.left_skin as u32, 4);
-        put(a.gliding as u32, 1);
-        put(a.overdrive as u32, 1);
-        for v in [a.zaps, a.pulses, a.blinks, a.resets, a.jets] {
+        for v in [l.glove_skin, l.left_skin, l.accent] {
+            put(v as u32, 4);
+        }
+        put(l.glowing as u32, 1);
+        put(l.cycle as u32, 2);
+        for v in [a.gliding, a.overdrive, a.scoped, a.phasing, a.uncapped] {
+            put(v as u32, 1);
+        }
+        for v in [a.left, a.back, a.leg, a.hip, a.right] {
             put(v as u32, 2);
         }
         put(self.level as u32, 8);
@@ -244,21 +378,28 @@ impl Outfit {
         let skin = |i: u32| if (i as usize) < SKINS.len() { i as u8 } else { 0 };
         Self {
             loadout: Loadout {
-                glove: Glove::from_index(get(3)),
-                left: LeftGear::from_index(get(3)),
-                back: BackGear::from_index(get(3)),
+                glove: Glove::from_index(get(5)),
+                left: LeftGear::from_index(get(4)),
+                back: BackGear::from_index(get(4)),
                 leg: LegGear::from_index(get(3)),
+                hip: HipGear::from_index(get(2)),
                 glove_skin: skin(get(4)),
                 left_skin: skin(get(4)),
+                accent: get(4) as u8,
+                glowing: get(1) == 1,
+                cycle: get(2) as u8,
             },
             active: Active {
                 gliding: get(1) == 1,
                 overdrive: get(1) == 1,
-                zaps: get(2) as u8,
-                pulses: get(2) as u8,
-                blinks: get(2) as u8,
-                resets: get(2) as u8,
-                jets: get(2) as u8,
+                scoped: get(1) == 1,
+                phasing: get(1) == 1,
+                uncapped: get(1) == 1,
+                left: get(2) as u8,
+                back: get(2) as u8,
+                leg: get(2) as u8,
+                hip: get(2) as u8,
+                right: get(2) as u8,
             },
             level: get(8) as u8,
         }
@@ -271,18 +412,16 @@ mod tests {
 
     #[test]
     fn outfits_survive_packing() {
-        for glove in Glove::ALL {
-            for left in LeftGear::ALL {
-                for back in BackGear::ALL {
-                    for leg in LegGear::ALL {
-                        let o = Outfit {
-                            loadout: Loadout { glove: *glove, left: *left, back: *back, leg: *leg, glove_skin: 9, left_skin: 4 },
-                            level: 200,
-                            active: Active { gliding: *back == BackGear::Glider, overdrive: true, zaps: 3, pulses: 1, blinks: 2, resets: 3, jets: 1 },
-                        };
-                        assert_eq!(Outfit::unpack(o.pack()), o);
-                    }
-                }
+        let active = Active { gliding: true, overdrive: false, scoped: true, phasing: false, uncapped: true, left: 3, back: 1, leg: 2, hip: 3, right: 1 };
+        let check = |loadout: Loadout| {
+            let o = Outfit { loadout, level: 200, active };
+            assert_eq!(Outfit::unpack(o.pack()), o);
+        };
+        let base = Loadout { glove_skin: 9, left_skin: 4, accent: 15, glowing: true, cycle: 3, ..Default::default() };
+        Glove::ALL.iter().for_each(|&glove| check(Loadout { glove, ..base }));
+        for &left in LeftGear::ALL {
+            for &back in BackGear::ALL {
+                LegGear::ALL.iter().for_each(|&leg| HipGear::ALL.iter().for_each(|&hip| check(Loadout { left, back, leg, hip, ..base })));
             }
         }
         // Anything a hostile client sends still decodes to something drawable.
@@ -293,28 +432,55 @@ mod tests {
     }
 
     #[test]
-    fn gloves_only_ever_get_better() {
-        let perks: Vec<Perks> = Glove::ALL.iter().map(|g| Loadout { glove: *g, ..Default::default() }.perks()).collect();
-        let wraps = Loadout::default().perks();
-        assert_eq!((wraps.climb, wraps.wallrun, wraps.slide), (1.0, 1.0, 1.0), "taped hands are what everything is measured by");
-        // No two tiers can be mistaken for each other.
-        assert!(perks.windows(2).all(|w| w[1].climb > w[0].climb + 0.2 && w[1].wallrun > w[0].wallrun + 0.14 && w[1].slide >= w[0].slide));
-        assert!(Glove::ALL[1..].windows(2).all(|w| w[1].level() > w[0].level()));
+    fn gloves_climb_the_scale_and_give_up_flow() {
+        let gloves = &Glove::ALL[..14];
+        for w in gloves.windows(2) {
+            let ((c0, r0), (c1, r1)) = (w[0].power(1), w[1].power(1));
+            // Two pairs share a grip on purpose; everything else is a step up.
+            let same = matches!(w[1], Glove::Custom | Glove::Gilded | Glove::Celestial);
+            assert!(if same { (c0, r0) == (c1, r1) } else { c1 > c0 && r1 > r0 }, "{:?} to {:?}", w[0], w[1]);
+            assert!(w[1].hindrance() >= w[0].hindrance() && w[1].level() >= w[0].level());
+        }
+        let base = Loadout::default().perks(1);
+        assert_eq!((base.climb, base.wallrun), (1.0, 1.0), "the Runner Glove is what everything is measured by");
+        let mut last = 0.0;
+        for level in 1..=MAX_LEVEL {
+            let (c, _) = Glove::Adaptive.power(level);
+            assert!(c > last);
+            last = c;
+        }
+        assert_eq!((Glove::Adaptive.power(1), Glove::Adaptive.power(MAX_LEVEL)), ((12.0, 80.0), (26.0, 107.0)));
+    }
+
+    #[test]
+    fn every_piece_takes_its_share_of_the_flow() {
+        let bare = Loadout { glove: Glove::Bare, ..Default::default() };
+        assert_eq!(bare.flow(1), 300);
+        assert_eq!(Loadout::default().flow(1), 295);
+        for &left in LeftGear::ALL {
+            assert_eq!(Loadout { left, ..bare }.flow(1), 300 - left.hindrance());
+        }
+        let l = Loadout { glove: Glove::VaultHook, left: LeftGear::MagRail, back: BackGear::Uncapper, leg: LegGear::Phase, hip: HipGear::CyberLeg, ..Default::default() };
+        assert_eq!(l.flow(1), 0, "never below nothing: 75 + 60 + 100 + 45 + 50");
+        assert_eq!((Loadout { glove: Glove::Adaptive, ..bare }.flow(1), Loadout { glove: Glove::Adaptive, ..bare }.flow(MAX_LEVEL)), (300, 250));
     }
 
     #[test]
     fn files_of_any_age_keep_what_they_can() {
         let read = |t: &str| -> Loadout {
             let get = |k: &str| t.split(',').find_map(|p| p.split_once('=').filter(|(a, _)| a.trim() == k).map(|(_, v)| v.trim().to_string())).unwrap_or_default();
-            Written { glove: get("glove"), left: get("left"), back: get("back"), leg: get("leg"), glove_skin: 3, left_skin: 0 }.into()
+            Written { glove: get("glove"), left: get("left"), back: get("back"), leg: get("leg"), hip: get("hip"), glove_skin: 3, ..Default::default() }.into()
         };
-        // From when boots were worn in the back slot.
+        // From when boots were worn in the back slot and gloves had other names.
         let old = read("glove = Vanguard, left = Clamp, back = ShockBoots");
-        assert_eq!((old.glove, old.left, old.back, old.leg, old.glove_skin), (Glove::Vanguard, LeftGear::Clamp, BackGear::None, LegGear::Impact, 3));
-        let new = read("glove = Bare, left = Pulse, back = Wingsuit, leg = Phase");
-        assert_eq!((new.glove, new.left, new.back, new.leg), (Glove::Bare, LeftGear::Pulse, BackGear::Wingsuit, LegGear::Phase));
+        assert_eq!((old.glove, old.left, old.back, old.leg, old.glove_skin), (Glove::Radiant, LeftGear::Clamp, BackGear::None, LegGear::Impact, 3));
+        for (was, now) in [("Wraps", Glove::Runner), ("Carbon", Glove::Obsidian), ("Kinetic", Glove::Habit), ("Apex", Glove::Twin), ("Bare", Glove::Bare)] {
+            assert_eq!(read(&format!("glove = {was}")).glove, now);
+        }
+        let new = read("glove = CyberArm, left = IceAxe, back = Sword, leg = Scope, hip = Can");
+        assert_eq!((new.glove, new.left, new.back, new.leg, new.hip), (Glove::CyberArm, LeftGear::IceAxe, BackGear::Sword, LegGear::Scope, HipGear::Can));
         let odd = read("glove = Mittens, left = Grappler, back = Jetpack");
-        assert_eq!((odd.glove, odd.left, odd.back), (Glove::Wraps, LeftGear::Grappler, BackGear::None));
+        assert_eq!((odd.glove, odd.left, odd.back), (Glove::Runner, LeftGear::Grappler, BackGear::None));
     }
 
     #[test]

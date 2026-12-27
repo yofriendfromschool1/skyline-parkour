@@ -42,8 +42,9 @@ pub struct Remote {
     pub outfit: Outfit,
     /// Time since it was last thrown off a wall by a rail, and which way round.
     pub spin: (f32, f32),
-    /// Their spring pads.
+    /// Their spring pads, and their cables.
     pub springs: Vec<Vec3>,
+    pub lines: Vec<shared::world::Zipline>,
 }
 
 /// Lines for the chat box: text, colour, age in seconds.
@@ -62,6 +63,8 @@ pub struct Session {
     pub color: u8,
     pub feed: Vec<Line>,
     pub boards: HashMap<u8, Vec<BoardEntry>>,
+    /// Doors others have just gone through.
+    pub doors: Vec<usize>,
     /// Shown on the menu after a failed or lost connection.
     pub problem: Option<String>,
     pub label: String,
@@ -298,6 +301,7 @@ pub fn receive(
                     since: 0.0,
                     spin: (10.0, 1.0),
                     springs: Vec::new(),
+                    lines: Vec::new(),
                     outfit: Outfit::default(),
                 };
                 if let Some(old) = s.remotes.insert(id, r) {
@@ -329,6 +333,12 @@ pub fn receive(
                     r.springs = at;
                 }
             }
+            NetEvent::Lines { owner, at } => {
+                if let Some(r) = s.remotes.get_mut(&owner) {
+                    r.lines = at.into_iter().map(|(a, b)| shared::world::Zipline { a, b }).collect();
+                }
+            }
+            NetEvent::Door(i) => s.doors.push(i),
             NetEvent::Board { course, top } => {
                 s.boards.insert(course, top);
             }
@@ -377,31 +387,57 @@ pub fn present(
         let o = Outfit::unpack(st.outfit);
         if o != r.outfit {
             if o.loadout != r.outfit.loadout {
-                commands.entity(r.root).insert(rig::Dress(o.loadout));
-            }
-            if o.active.zaps != r.outfit.active.zaps {
-                let glow = shared::loadout::skin(o.loadout.left_skin).glow;
-                sparks.write(crate::fx::SparkAt { pos: st.pos + Vec3::Y * 1.1, color: glow });
-                // Thrown off a wall: turn away from it, which is the way it flies.
-                let right = Vec3::new(st.yaw.cos(), 0.0, -st.yaw.sin());
-                r.spin = (0.0, if st.vel.dot(right) < 0.0 { 1.0 } else { -1.0 });
+                commands.entity(r.root).insert(rig::Dress { loadout: o.loadout, level: o.level as u32 });
             }
             // Whatever they just did with their gear, seen from outside.
-            let (a, b) = (o.active, r.outfit.active);
+            let (a, b, l) = (o.active, r.outfit.active, o.loadout);
             let mid = st.pos + Vec3::Y;
             let ahead = shared::movement::look_dir(st.yaw, st.pitch);
-            let glow = shared::loadout::skin(o.loadout.left_skin).glow;
+            let glow = shared::loadout::skin(l.left_skin).glow;
+            let along = st.vel.normalize_or(Vec3::Y);
             use crate::kit_fx::{Kind, PHASE};
-            for (did, kind, at, dir, color) in [
-                (a.zaps != b.zaps, Kind::Mag, mid, st.vel.normalize_or(Vec3::Y), glow),
-                (a.pulses != b.pulses, Kind::Pulse, mid + ahead * 0.9, ahead, [0.75, 0.92, 1.0]),
-                (a.blinks != b.blinks, Kind::Blink, last.map_or(st.pos, |l| l.pos), st.pos - last.map_or(st.pos, |l| l.pos), PHASE),
-                (a.resets != b.resets, Kind::Reset, mid, Vec3::Y, [0.05, 0.85, 1.0]),
-                (a.jets != b.jets, Kind::Jets, st.pos, Vec3::NEG_Y, [1.0, 0.55, 0.15]),
-            ] {
-                if did {
-                    shows.write(crate::kit_fx::Show { kind, at, dir, color });
+            use shared::loadout::{BackGear, Glove, HipGear, LeftGear, LegGear};
+            let mut show = |kind, at, dir, color| {
+                shows.write(crate::kit_fx::Show { kind, at, dir, color });
+            };
+            if a.left != b.left {
+                match l.left {
+                    LeftGear::MagRail => {
+                        sparks.write(crate::fx::SparkAt { pos: st.pos + Vec3::Y * 1.1, color: glow });
+                        // Thrown off a wall: turn away from it, which is the way it flies.
+                        let right = Vec3::new(st.yaw.cos(), 0.0, -st.yaw.sin());
+                        r.spin = (0.0, if st.vel.dot(right) < 0.0 { 1.0 } else { -1.0 });
+                        show(Kind::Mag, mid, along, glow);
+                    }
+                    LeftGear::Pulse => show(Kind::Pulse, mid + ahead * 0.9, ahead, [0.75, 0.92, 1.0]),
+                    LeftGear::Redirector => show(Kind::Pierce, mid, along, glow),
+                    _ => {}
                 }
+            }
+            if a.back != b.back {
+                match l.back {
+                    BackGear::Resetter => show(Kind::Reset, mid, Vec3::Y, [0.05, 0.85, 1.0]),
+                    BackGear::Sword if st.state == MoveState::Phase => show(Kind::Blink, st.pos, along * 3.0, PHASE),
+                    BackGear::Sword => show(Kind::Parry, st.pos, Vec3::Y, PHASE),
+                    BackGear::Uncapper => show(Kind::Burst, mid, Vec3::Y, [1.0, 0.45, 0.10]),
+                    _ => {}
+                }
+            }
+            if a.leg != b.leg {
+                match l.leg {
+                    LegGear::Thrusters => show(Kind::Jets, st.pos, Vec3::NEG_Y, [1.0, 0.55, 0.15]),
+                    LegGear::Phase => {
+                        let from = last.map_or(st.pos, |l| l.pos);
+                        show(Kind::Blink, from, st.pos - from, PHASE);
+                    }
+                    _ => {}
+                }
+            }
+            if a.hip != b.hip && l.hip == HipGear::CyberLeg {
+                show(Kind::Upshift, st.pos, Vec3::Y, [1.0, 0.45, 0.10]);
+            }
+            if a.right != b.right && l.glove == Glove::VaultHook {
+                show(Kind::Spring, st.pos, along, [0.85, 0.90, 1.0]);
             }
             r.outfit = o;
         }
@@ -409,7 +445,7 @@ pub fn present(
         if let Ok((mut tf, mut vis, mut drive)) = rigs.get_mut(r.root) {
             tf.translation = st.pos;
             *vis = Visibility::Inherited;
-            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1 };
+            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1, riding: r.outfit.active.gliding && r.outfit.loadout.back == shared::loadout::BackGear::Deck };
         }
         if let Ok((mut tf, mut vis)) = others.get_mut(r.rope) {
             *vis = place_rope(&mut tf, st.pos + Vec3::Y * 1.75, st.hook);

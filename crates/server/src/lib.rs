@@ -6,7 +6,7 @@
 
 use shared::city::City;
 use shared::glam::Vec3;
-use shared::loadout::Outfit;
+use shared::loadout::{BackGear, Outfit};
 use shared::protocol::*;
 use shared::trials::{Run, TrialEvent};
 use std::collections::HashMap;
@@ -46,6 +46,8 @@ impl Default for Config {
 
 /// Faster than any legal move, including pads and terminal falls.
 const MAX_SPEED: f32 = 85.0;
+/// The same for somebody whose uncapper is switched off its limit.
+const MAX_UNCAPPED: f32 = 500.0;
 /// Allowed gap between a claimed trial time and what the server measured.
 const TRIAL_SLACK: f32 = 0.6;
 const BOARD_SIZE: usize = 10;
@@ -68,6 +70,7 @@ struct Player {
     measured: HashMap<u8, f32>,
     chat_tokens: f32,
     springs: Vec<Vec3>,
+    lines: Vec<(Vec3, Vec3)>,
 }
 
 pub struct Server {
@@ -243,9 +246,10 @@ impl Server {
             measured: HashMap::new(),
             chat_tokens: 4.0,
             springs: Vec::new(),
+            lines: Vec::new(),
         });
         // Pads that are already out.
-        let out: Vec<ServerEvent> = self.players.iter().filter(|p| !p.springs.is_empty()).map(|p| ServerEvent::Springs { owner: p.id, at: p.springs.clone() }).collect();
+        let out: Vec<ServerEvent> = self.players.iter().filter(|p| !p.springs.is_empty()).map(|p| ServerEvent::Springs { owner: p.id, at: p.springs.clone() }).chain(self.players.iter().filter(|p| !p.lines.is_empty()).map(|p| ServerEvent::Lines { owner: p.id, at: p.lines.clone() })).collect();
         if let Some(p) = self.players.last_mut() {
             out.into_iter().for_each(|e| p.channel.push(e));
         }
@@ -272,7 +276,9 @@ impl Server {
         if !s.pos.is_finite() || !s.vel.is_finite() || s.pos.abs().max_element() > 4000.0 {
             return;
         }
-        s.vel = s.vel.clamp_length_max(MAX_SPEED);
+        let active = Outfit::unpack(s.outfit);
+        let fastest = if active.active.uncapped && active.loadout.back == BackGear::Uncapper { MAX_UNCAPPED } else { MAX_SPEED };
+        s.vel = s.vel.clamp_length_max(fastest);
         let now = Instant::now();
         if let Some((last_time, last)) = p.latest {
             if time <= last_time {
@@ -281,7 +287,7 @@ impl Server {
             let dt = (time - last_time) as f32 / 1000.0;
             // Trust neither clock alone: use whichever says more time went by.
             let real = (now - p.latest_at).as_secs_f32().max(dt.min(0.25));
-            let legal = last.pos.distance(s.pos) <= MAX_SPEED * real + 1.5;
+            let legal = last.pos.distance(s.pos) <= fastest * real + 1.5;
             if last.warp != s.warp || !legal {
                 // Teleported: fine for exploring, but it ends a timed run unless it
                 // was a respawn at the last ring.
@@ -293,7 +299,7 @@ impl Server {
                 }
             } else {
                 // Active gear and timed runs do not mix.
-                let fair = Outfit::unpack(s.outfit).loadout.trial_legal();
+                let fair = active.loadout.trial_legal();
                 for (c, run) in p.runs.iter_mut().enumerate() {
                     if !fair {
                         run.reset();
@@ -318,6 +324,12 @@ impl Server {
         p.latest_at = now;
     }
 
+    fn tell_others(&mut self, i: usize, ev: ServerEvent) {
+        for (_, p) in self.players.iter_mut().enumerate().filter(|(k, _)| *k != i) {
+            p.channel.push(ev.clone());
+        }
+    }
+
     fn client_event(&mut self, i: usize, ev: ClientEvent) {
         match ev {
             ClientEvent::Chat(text) => {
@@ -338,11 +350,27 @@ impl Server {
                 let at: Vec<Vec3> = at.into_iter().filter(|v| v.is_finite()).take(MAX_SPRINGS).filter(|v| p.springs.contains(v) || v.distance(here) < 40.0).collect();
                 p.springs = at.clone();
                 let ev = ServerEvent::Springs { owner: p.id, at };
-                for (k, p) in self.players.iter_mut().enumerate() {
-                    if k != i {
-                        p.channel.push(ev.clone());
-                    }
+                self.tell_others(i, ev);
+            }
+            ClientEvent::Lines(at) => {
+                let p = &mut self.players[i];
+                let here = p.latest.map_or(Vec3::ZERO, |l| l.1.pos);
+                // As long as they can be, and with one end near whoever set them.
+                let sane = |(a, b): &(Vec3, Vec3)| a.is_finite() && b.is_finite() && (4.0..80.0).contains(&a.distance(*b)) && a.distance(here).min(b.distance(here)) < 90.0;
+                let at: Vec<_> = at.into_iter().take(MAX_LINES).filter(|l| p.lines.contains(l) || sane(l)).collect();
+                p.lines = at.clone();
+                let ev = ServerEvent::Lines { owner: p.id, at };
+                self.tell_others(i, ev);
+            }
+            ClientEvent::Door(index) => {
+                let p = &mut self.players[i];
+                // Costs as much as talking a little, so it cannot be used as a flood.
+                if p.chat_tokens < 0.2 {
+                    return;
                 }
+                p.chat_tokens -= 0.2;
+                let ev = ServerEvent::Door { by: p.id, index };
+                self.tell_others(i, ev);
             }
             ClientEvent::Finish { course, ms } => {
                 let p = &mut self.players[i];

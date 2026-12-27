@@ -8,13 +8,15 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 6;
+pub const PROTOCOL: u16 = 7;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
 pub const MAX_CHAT: usize = 160;
 /// Spring pads one player can have out.
 pub const MAX_SPRINGS: usize = 3;
+/// Cables of the zipline pack one player can have out.
+pub const MAX_LINES: usize = 3;
 
 pub type PlayerId = u16;
 
@@ -95,6 +97,10 @@ pub enum ClientEvent {
     Finish { course: u8, ms: u32 },
     /// Where the player's spring pads are now, all of them.
     Springs(Vec<Vec3>),
+    /// The same for the cables of a zipline pack, end to end.
+    Lines(Vec<(Vec3, Vec3)>),
+    /// Went through a rooftop door.
+    Door(u16),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -111,6 +117,8 @@ pub enum ServerEvent {
     Notice(String),
     Board { course: u8, top: Vec<BoardEntry> },
     Springs { owner: PlayerId, at: Vec<Vec3> },
+    Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
+    Door { by: PlayerId, index: u16 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

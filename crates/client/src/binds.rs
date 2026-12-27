@@ -108,7 +108,8 @@ actions! {
     Quickturn180, "Quickturn 180", [K(C::KeyQ), M(MouseButton::Back)];
     UseLeftArmGear, "Left-arm gear", [K(C::KeyE)];
     UseBackGear, "Back gear", [K(C::KeyR)];
-    UseLegGear, "Leg gear", [K(C::KeyV), K(C::KeyX)];
+    UseRightLeg, "Right-leg gear", [K(C::KeyV)];
+    UseLeftLeg, "Left-leg gear", [K(C::KeyX)];
     Loadout, "Gear & Gloves", [K(C::Tab)];
     Walk, "Walk", [K(C::AltLeft)];
     CameraMode, "First / third person", [K(C::F5)];
@@ -124,6 +125,8 @@ impl Action {
     pub fn from_id(id: &str) -> Option<Self> {
         // Its name in files up to version 2.
         let id = if id.eq_ignore_ascii_case("GearLoadout") { "Loadout" } else { id };
+        // And while both legs shared one slot.
+        let id = if id.eq_ignore_ascii_case("UseLegGear") { "UseRightLeg" } else { id };
         Self::ALL.iter().copied().find(|a| a.id().eq_ignore_ascii_case(id))
     }
 
@@ -262,9 +265,12 @@ impl Binds {
         let mut out: BTreeMap<Action, Vec<Bind>> = BTreeMap::new();
         let mut used: Vec<Bind> = Vec::new();
         let named = |a: Action| file.iter().find(|(k, _)| Action::from_id(k) == Some(a)).map(|(_, v)| v);
+        // One slot for both legs had both their keys; the second is the left leg's now.
+        let shared = file.keys().any(|k| k.eq_ignore_ascii_case("UseLegGear")) && !file.keys().any(|k| k.eq_ignore_ascii_case("UseLeftLeg"));
         for a in Action::ALL {
             if let Some(names) = named(*a) {
                 let mut v = Vec::new();
+                let names: Vec<String> = if shared && *a == Action::UseRightLeg { names.iter().filter(|n| Bind::parse(n) != Some(K(C::KeyX))).cloned().collect() } else { names.clone() };
                 for b in names.iter().filter_map(|n| Bind::parse(n)).take(SLOTS) {
                     if !used.contains(&b) {
                         used.push(b);
@@ -308,7 +314,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 22] = [
+    const LEGACY: [(Action, &str); 23] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -321,7 +327,8 @@ mod tests {
         (Action::Quickturn180, "Q / MouseBack"),
         (Action::UseLeftArmGear, "E"),
         (Action::UseBackGear, "R"),
-        (Action::UseLegGear, "V / X"),
+        (Action::UseRightLeg, "V"),
+        (Action::UseLeftLeg, "X"),
         (Action::Loadout, "Tab"),
         (Action::Walk, "LeftAlt"),
         (Action::CameraMode, "F5"),

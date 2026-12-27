@@ -49,6 +49,7 @@ pub enum Look {
     NeonPink,
     NeonCyan,
     NeonAmber,
+    NeonGreen,
     Beacon,
     /// Baked contact shadows.
     Contact,
@@ -56,7 +57,7 @@ pub enum Look {
     Pool,
 }
 
-const LOOKS: [Look; 25] = [
+const LOOKS: [Look; 26] = [
     Look::Concrete,
     Look::Glass,
     Look::Brick,
@@ -79,6 +80,7 @@ const LOOKS: [Look; 25] = [
     Look::NeonPink,
     Look::NeonCyan,
     Look::NeonAmber,
+    Look::NeonGreen,
     Look::Beacon,
     Look::Contact,
     Look::Pool,
@@ -191,6 +193,7 @@ pub fn neon_color(l: Look) -> Option<LinearRgba> {
         Look::NeonPink => LinearRgba::rgb(1.0, 0.09, 0.42),
         Look::NeonCyan => LinearRgba::rgb(0.05, 0.85, 1.0),
         Look::NeonAmber => LinearRgba::rgb(1.0, 0.48, 0.08),
+        Look::NeonGreen => LinearRgba::rgb(0.08, 1.0, 0.22),
         Look::Beacon => LinearRgba::rgb(1.0, 0.12, 0.06),
         _ => return None,
     })
@@ -209,7 +212,7 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Concrete => (Look::Paint, Vec3::new(0.50, 0.505, 0.52)),
         Surface::White => (Look::Paint, Vec3::new(0.80, 0.81, 0.82)),
         Surface::Grass => (Look::Grass, Vec3::new(0.16, 0.34, 0.10)),
-        Surface::MatBlue => (Look::Mat, Vec3::new(0.035, 0.17, 0.62)),
+        Surface::MatRed => (Look::Mat, Vec3::new(0.62, 0.030, 0.026)),
         Surface::Metal => (Look::Steel, Vec3::new(0.46, 0.48, 0.51)),
         Surface::Duct => (Look::Duct, Vec3::new(0.82, 0.84, 0.86)),
         Surface::RunnerRed => (Look::CueRed, Vec3::ONE),
@@ -225,6 +228,7 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::NeonPink => (Look::NeonPink, Vec3::ONE),
         Surface::NeonCyan => (Look::NeonCyan, Vec3::ONE),
         Surface::NeonAmber => (Look::NeonAmber, Vec3::ONE),
+        Surface::NeonGreen => (Look::NeonGreen, Vec3::ONE),
         Surface::Beacon => (Look::Beacon, Vec3::ONE),
     };
     (look, color, scale_of(look))

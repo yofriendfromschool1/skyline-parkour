@@ -166,6 +166,41 @@ fn wires_over_the_street_stay_off_the_roofs_and_out_of_the_way() {
 }
 
 #[test]
+fn anchor_spots_doors_and_pyramids_are_where_they_can_be_used() {
+    let (c, w) = city();
+    let f = &c.features;
+    println!("{} anchor spots, {} doors, {} pads", f.anchors.len(), f.doors.len(), f.pads.len());
+    assert!(f.anchors.len() > 200 && f.doors.len() > 60);
+    for a in &f.anchors {
+        // Room to swing, and some roof within reach of a rope.
+        assert!(!w.overlaps(Capsule { radius: 1.2, height: 2.6 }, *a - Vec3::Y * 1.3), "anchor in the way at {a}");
+        let near = c.buildings.iter().any(|b| {
+            let p = Vec2::new(a.x, a.z);
+            let edge = p.clamp(b.min, b.max);
+            Vec3::new(edge.x, b.roof + 1.6, edge.y).distance(*a) < Tuning::default().tether_range + 2.0
+        });
+        assert!(near, "nobody can reach the anchor at {a}");
+    }
+    for d in &f.doors {
+        // One can stand on the threshold and walk out on both sides of it.
+        for k in [-1.6f32, -0.8, 0.0, 0.8, 1.6] {
+            let p = d.pos + d.normal * k + Vec3::Y * 0.05;
+            assert!(!w.overlaps(STAND, p) && w.cast_ray(p + Vec3::Y * 0.3, Vec3::NEG_Y, 0.6).is_some(), "door blocked at {p}");
+        }
+    }
+    // Straight through a tunnel at a run: both doors smashed, nothing lost.
+    let d = f.doors[0];
+    let other = f.doors[1];
+    let way = (other.pos - d.pos).normalize();
+    let mut p = PlayerSim::new(d.pos - way * 1.2 + Vec3::Y * 0.05, yaw_of(way));
+    p.vel = way * 10.0;
+    for _ in 0..60 {
+        p.step(&MoveInput { wish: Vec2::Y, yaw: yaw_of(way), ..Default::default() }, w, f, &Tuning::default(), SIM_DT);
+    }
+    assert!(p.doors_open.len() == 2 && p.speed() > 10.0 && p.state == MoveState::Run, "{:?} {} {:?}", p.doors_open, p.speed(), p.state);
+}
+
+#[test]
 fn spawns_are_clear_and_supported() {
     let (c, w) = city();
     for d in District::ALL {

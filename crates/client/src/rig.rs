@@ -5,7 +5,8 @@ use crate::sculpt::{loft, loft_forward, plate};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
-use shared::loadout::{BackGear, Glove, LeftGear, LegGear, Loadout, skin};
+use crate::models::{self, Form, Paint};
+use shared::loadout::{BackGear, Glove, HipGear, LeftGear, LegGear, Loadout, skin};
 use shared::movement::MoveState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -74,6 +75,8 @@ pub struct RigInput {
     pub since: f32,
     /// Extra turn of the whole body, on top of where it faces.
     pub spin: f32,
+    /// On the board, also in the air with it.
+    pub riding: bool,
 }
 
 /// Latest input for a rig; systems elsewhere fill this in.
@@ -82,7 +85,7 @@ pub struct Drive(pub RigInput);
 
 impl Default for Drive {
     fn default() -> Self {
-        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0 })
+        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0, riding: false })
     }
 }
 
@@ -124,6 +127,8 @@ pub struct RigMeshes {
     ball: Handle<Mesh>,
     rod: Handle<Mesh>,
     ring: Handle<Mesh>,
+    pill: Handle<Mesh>,
+    cone: Handle<Mesh>,
     wing: Handle<Mesh>,
     /// Wingsuit cloth, wrist to hip on both sides and between the legs.
     suit_panels: Handle<Mesh>,
@@ -217,6 +222,8 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         ball: add(Sphere::new(0.5).mesh().uv(20, 14)),
         rod: add(Cylinder::new(0.5, 1.0).mesh().resolution(20).build()),
         ring: add(Torus { minor_radius: 0.07, major_radius: 0.5 }.mesh().minor_resolution(8).major_resolution(28).build()),
+        pill: add(Capsule3d::new(0.5, 1.0).mesh().longitudes(16).latitudes(8).build()),
+        cone: add(Cone { radius: 0.5, height: 1.0 }.mesh().resolution(16).build()),
         wing: add(crate::viewmodel::wing_mesh()),
         suit_panels: add(suit_mesh()),
         cloth: mats.add(StandardMaterial { base_color: Color::srgb(0.20, 0.22, 0.27), perceptual_roughness: 0.88, reflectance: 0.35, ..default() }),
@@ -626,7 +633,68 @@ fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             set(ShinL, -0.12, 0.0, 0.0);
             set(ShinR, -0.12, 0.0, 0.0);
         }
-        MoveState::Zipline | MoveState::Swing => {
+        MoveState::Skate => {
+            // Side on, knees soft, arms out for balance.
+            let sway = (d.since * 2.1).sin() * 0.05;
+            hips.y = 0.90;
+            set(Hips, -0.10, -0.95, lean * 1.2);
+            set(Chest, -0.18, 0.35, 0.0);
+            set(Head, 0.05 + d.pitch * 0.4, 0.60, 0.0);
+            set(ArmL, 0.25 + sway, 0.0, -0.95);
+            set(ArmR, 0.10 - sway, 0.0, 1.00);
+            set(ForeL, 0.35, 0.0, 0.0);
+            set(ForeR, 0.35, 0.0, 0.0);
+            set(ThighL, 0.40, 0.0, -0.36);
+            set(ThighR, 0.40, 0.0, 0.36);
+            set(ShinL, -0.62, 0.0, 0.12);
+            set(ShinR, -0.62, 0.0, -0.12);
+        }
+        MoveState::Skydive => {
+            // Belly down, limbs wide; head first when looking down.
+            let dive = (-d.pitch / 1.2).clamp(0.0, 1.0);
+            let shiver = (d.since * 31.0).sin() * 0.03;
+            hips.y = 1.0;
+            set(Hips, -1.45 - 0.75 * dive, 0.0, lean);
+            set(Chest, 0.28 * (1.0 - dive), 0.0, 0.0);
+            set(Head, 0.55 * (1.0 - dive), 0.0, 0.0);
+            set(ArmL, 0.9 * (1.0 - dive) + shiver, 0.0, -1.35 + 1.15 * dive);
+            set(ArmR, 0.9 * (1.0 - dive) - shiver, 0.0, 1.35 - 1.15 * dive);
+            set(ForeL, 0.55 * (1.0 - dive), 0.0, 0.0);
+            set(ForeR, 0.55 * (1.0 - dive), 0.0, 0.0);
+            set(ThighL, -0.15, 0.0, -0.30 * (1.0 - dive));
+            set(ThighR, -0.15, 0.0, 0.30 * (1.0 - dive));
+            set(ShinL, -0.70 * (1.0 - dive) - 0.05 + shiver, 0.0, 0.0);
+            set(ShinR, -0.70 * (1.0 - dive) - 0.05 - shiver, 0.0, 0.0);
+        }
+        MoveState::Phase => {
+            // Drawn out thin behind the blade.
+            set(Hips, -0.55, 0.0, 0.0);
+            set(Chest, -0.25, 0.0, 0.0);
+            set(Head, 0.55, 0.0, 0.0);
+            set(ArmL, -0.8, 0.0, -0.25);
+            set(ArmR, 1.75, 0.0, 0.05);
+            set(ForeL, 0.2, 0.0, 0.0);
+            set(ForeR, 0.1, 0.0, 0.0);
+            set(ThighL, 0.75, 0.0, 0.0);
+            set(ThighR, -0.55, 0.0, 0.0);
+            set(ShinL, -0.8, 0.0, 0.0);
+            set(ShinR, -0.35, 0.0, 0.0);
+        }
+        MoveState::AxeHang => {
+            let sway = (d.since * 2.2).sin() * 0.04;
+            set(Hips, 0.10, 0.0, sway);
+            set(Chest, -0.05, 0.20, 0.0);
+            set(Head, 0.25, -0.15, 0.0);
+            set(ArmL, 2.85, 0.0, -0.05);
+            set(ArmR, 1.25, 0.0, 0.35);
+            set(ForeL, 0.15, 0.0, 0.0);
+            set(ForeR, 0.75, 0.0, 0.0);
+            set(ThighL, 0.85 + sway, 0.0, -0.10);
+            set(ThighR, 0.35, 0.0, 0.10);
+            set(ShinL, -1.25, 0.0, 0.0);
+            set(ShinR, -0.75, 0.0, 0.0);
+        }
+        MoveState::Zipline | MoveState::Swing | MoveState::Tether => {
             let sway = (d.since * 3.0).sin() * 0.08;
             let drag = (speed / 22.0).min(1.0);
             set(Hips, 0.35 * drag + sway, 0.0, lean);
@@ -701,15 +769,59 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
     }
 }
 
+/// Light on somebody's gloves that runs through the colours.
+#[derive(Component)]
+pub struct Shimmer {
+    pub lit: Handle<StandardMaterial>,
+    pub wash: Handle<StandardMaterial>,
+    /// 0 stands still.
+    pub cycle: u8,
+    pub light: f32,
+    pub washed: f32,
+}
+
+pub fn shimmer(q: Query<&Shimmer>, mut mats: ResMut<Assets<StandardMaterial>>, time: Res<Time>) {
+    for s in &q {
+        if s.cycle == 0 {
+            continue;
+        }
+        let c = Color::hsl((time.elapsed_secs() * [0.0, 24.0, 70.0, 180.0][s.cycle as usize % 4]).rem_euclid(360.0), 0.95, 0.55).to_linear();
+        for (h, k) in [(&s.lit, s.light), (&s.wash, s.washed)] {
+            if k > 0.0
+                && let Some(mut m) = mats.get_mut(h)
+            {
+                m.emissive = c * k;
+            }
+        }
+    }
+}
+
 /// What a rig is wearing; changing it rebuilds the attached gear.
 #[derive(Component, Default)]
-pub struct Dress(pub Loadout);
+pub struct Dress {
+    pub loadout: Loadout,
+    /// Gear that grows goes by it.
+    pub level: u32,
+}
 
 /// Entities added by the last [`Dress`].
 #[derive(Component, Default)]
 pub struct Worn {
     parts: Vec<Entity>,
-    wing: Option<Entity>,
+    /// Pieces that are only there some of the time.
+    sometimes: Vec<(Entity, When)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// In flight under a wing or in the suit.
+    Flying,
+    /// Riding the board, or not.
+    Riding,
+    Walking,
+    /// The sword out, or in its sheath.
+    Cutting,
+    Sheathed,
 }
 
 /// Hangs pieces on joints and remembers them.
@@ -717,6 +829,19 @@ struct Fitter<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     joints: [Entity; JOINTS],
     parts: Vec<Entity>,
+}
+
+impl RigMeshes {
+    fn form(&self, f: Form) -> &Handle<Mesh> {
+        match f {
+            Form::Cube => &self.cube,
+            Form::Rod => &self.rod,
+            Form::Ring => &self.ring,
+            Form::Ball => &self.ball,
+            Form::Pill => &self.pill,
+            Form::Cone => &self.cone,
+        }
+    }
 }
 
 impl Fitter<'_, '_, '_> {
@@ -734,6 +859,16 @@ impl Fitter<'_, '_, '_> {
         self.commands.entity(parent).add_child(e);
         e
     }
+    /// The same for something made of several parts.
+    fn group(&mut self, parent: Entity, tf: Transform, bits: &[(&Handle<Mesh>, &Handle<StandardMaterial>, [f32; 3], [f32; 3])]) -> Entity {
+        let e = self.commands.spawn((tf, Visibility::Hidden)).id();
+        self.commands.entity(parent).add_child(e);
+        for (mesh, mat, at, size) in bits {
+            let b = self.commands.spawn((Mesh3d((*mesh).clone()), MeshMaterial3d((*mat).clone()), Transform::from_translation((*at).into()).with_scale((*size).into()))).id();
+            self.commands.entity(e).add_child(b);
+        }
+        e
+    }
 }
 
 /// Attach gloves, arm gear, back gear and leg gear to rigs whose outfit changed.
@@ -745,12 +880,12 @@ pub fn attire(
 ) {
     for (root, rig, dress, worn) in &mut q {
         if let Some(w) = worn {
-            for e in w.parts.iter().chain(&w.wing) {
+            for e in w.parts.iter().chain(w.sometimes.iter().map(|s| &s.0)) {
                 commands.entity(*e).despawn();
             }
         }
-        let l = dress.0;
-        let (gs, ls) = (skin(l.glove_skin), skin(l.left_skin));
+        let l = dress.loadout;
+        let (look, ls) = (models::finish(&l), skin(l.left_skin));
         let c = |v: [f32; 3]| Color::linear_rgb(v[0], v[1], v[2]);
         let mut mat = |v: [f32; 3], rough: f32, metal: f32, glow: f32| {
             mats.add(StandardMaterial {
@@ -761,50 +896,63 @@ pub fn attire(
                 ..default()
             })
         };
-        let (glove, glove_trim, glove_glow) = (mat(gs.base, 0.55, 0.0, 0.05), mat(gs.trim, 0.4, 0.4, 0.0), mat(gs.glow, 0.4, 0.0, 4.0));
+        let (glove, glove_trim, glove_glow) = (mat(look.base, look.rough, look.metal, 0.05), mat(look.trim, 0.4, 0.4, 0.0), mat(look.glow, 0.4, 0.0, look.light * 1.4));
         let (base, trim, glow) = (mat(ls.base, 0.4, 0.5, 0.03), mat(ls.trim, 0.35, 0.7, 0.0), mat(ls.glow, 0.4, 0.0, 5.0));
         let tape = mat([0.70, 0.66, 0.56], 0.9, 0.0, 0.0);
+        let (steel, dark) = (mat([0.40, 0.42, 0.46], 0.3, 0.9, 0.0), mat([0.02, 0.022, 0.028], 0.5, 0.3, 0.0));
         let bare = mat([0.30, 0.15, 0.09], 0.6, 0.0, 0.0);
         let (cyan, green) = (mat([0.05, 0.85, 1.0], 0.3, 0.0, 6.0), mat([0.05, 1.0, 0.35], 0.3, 0.0, 5.0));
         let (flame, violet) = (mat([1.0, 0.45, 0.10], 0.3, 0.0, 6.0), mat([0.35, 0.20, 1.0], 0.3, 0.0, 7.0));
+        if let Some(mut m) = mats.get_mut(&glove) {
+            m.emissive = LinearRgba::rgb(look.glow[0], look.glow[1], look.glow[2]) * look.wash;
+        }
+        // Cloth is seen from both sides.
+        let canvas = mats.add(StandardMaterial { base_color: c(ls.base).mix(&Color::WHITE, 0.08), perceptual_roughness: 0.75, double_sided: true, cull_mode: None, ..default() });
+        commands.entity(root).insert(Shimmer { lit: glove_glow.clone(), wash: glove.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light * 1.4, washed: look.wash });
         let mut worn = Worn::default();
         let mut fit = Fitter { commands: &mut commands, joints: rig.joints, parts: Vec::new() };
         for (j, side) in [(Joint::ForeL, -1.0), (Joint::ForeR, 1.0)] {
             // The palm and thumb are taped or gloved; bare fingers show on tape.
             let palm = match l.glove {
                 Glove::Bare => &bare,
-                Glove::Wraps => &tape,
+                Glove::CyberArm => &steel,
+                g if g.is_tool() => &tape,
                 _ => &glove,
             };
-            let digits = if l.glove <= Glove::Wraps { &bare } else { &glove };
+            let digits = if l.glove == Glove::CyberArm && side > 0.0 { &steel } else if l.glove == Glove::Bare || l.glove.is_tool() { &bare } else { &glove };
             fit.set(j, &m.hand, palm, Transform::IDENTITY);
             for f in 0..4 {
                 let k = f as f32 - 1.5;
                 fit.set(j, &m.finger, digits, Transform::from_xyz(k * 0.0195, -0.317 + k.abs() * 0.004, -0.007).with_rotation(Quat::from_euler(EulerRot::XYZ, -0.35, 0.0, k * 0.05)));
             }
             fit.set(j, &m.finger, digits, Transform::from_xyz(-side * 0.034, -0.262, -0.006).with_rotation(Quat::from_euler(EulerRot::XYZ, -0.45, 0.0, -side * 0.55)).with_scale(Vec3::new(1.2, 0.95, 1.2)));
-            if l.glove == Glove::Wraps {
-                for y in [-0.205, -0.222] {
-                    fit.put(j, &m.rod, &tape, [0.0, y, 0.0], [0.064, 0.013, 0.058]);
-                }
-            } else if l.glove >= Glove::Carbon {
-                fit.put(j, &m.rod, &glove, [0.0, -0.215, 0.0], [0.070, 0.035, 0.064]);
-                fit.put(j, &m.rod, &glove_trim, [0.0, -0.200, 0.0], [0.074, 0.008, 0.068]);
-                fit.put(j, &m.cube, &glove_trim, [0.0, -0.308, 0.016], [0.066, 0.018, 0.012]);
+            let mut pieces = if l.glove.is_tool() { Vec::new() } else { models::glove(l.glove, dress.level) };
+            if side > 0.0 {
+                pieces.extend(models::right_tool(l.glove));
             }
-            if l.glove >= Glove::Kinetic {
-                fit.put(j, &m.cube, &glove_trim, [0.0, -0.272, 0.021], [0.046, 0.034, 0.010]);
-            }
-            if l.glove >= Glove::Apex {
-                fit.put(j, &m.ring, &glove_trim, [0.0, -0.232, 0.0], [0.078, 0.5, 0.070]);
-            }
-            if l.glove == Glove::Vanguard {
-                fit.put(j, &m.ring, &glove_glow, [0.0, -0.208, 0.0], [0.082, 0.45, 0.076]);
-                fit.put(j, &m.cube, &glove_glow, [0.0, -0.272, 0.0275], [0.014, 0.026, 0.004]);
+            for p in pieces {
+                let paint = match p.paint {
+                    Paint::Base => &glove,
+                    Paint::Trim => &glove_trim,
+                    Paint::Glow => &glove_glow,
+                    Paint::Dark => &dark,
+                    Paint::Steel => &steel,
+                };
+                fit.set(j, m.form(p.form), paint, models::on_runner(&p));
             }
         }
+        for p in models::left_tool(l.left) {
+            let paint = match p.paint {
+                Paint::Base => &base,
+                Paint::Trim => &trim,
+                Paint::Glow => &glow,
+                Paint::Dark => &dark,
+                Paint::Steel => &steel,
+            };
+            fit.set(Joint::ForeL, m.form(p.form), paint, models::on_runner(&p));
+        }
         match l.left {
-            LeftGear::None => {}
+            LeftGear::None | LeftGear::Tether | LeftGear::IceAxe | LeftGear::Redirector => {}
             LeftGear::MagRail => {
                 for x in [-0.03, 0.03] {
                     fit.put(Joint::ForeL, &m.cube, &base, [x, -0.14, 0.075], [0.022, 0.34, 0.035]);
@@ -843,7 +991,10 @@ pub fn attire(
                 for x in [-0.11, 0.11] {
                     fit.put(Joint::Chest, &m.rod, &base, [x, 0.100, 0.160], [0.045, 0.52, 0.045]);
                 }
-                worn.wing = Some(fit.cloth(root, &m.wing, &glove, Transform::from_xyz(0.0, 2.25, -0.1)));
+                worn.sometimes.push((fit.cloth(root, &m.wing, &canvas, Transform::from_xyz(0.0, 2.34, -0.15).with_rotation(Quat::from_rotation_x(-0.30)).with_scale(Vec3::new(1.2, 1.6, 1.35))), When::Flying));
+                // Its bar, and lines up to it.
+                let bar = fit.group(root, Transform::from_xyz(0.0, 0.0, -0.55), &[(&m.cube, &steel, [0.0, 1.62, 0.0], [0.80, 0.022, 0.022]), (&m.cube, &dark, [-0.38, 1.95, 0.20], [0.010, 0.72, 0.010]), (&m.cube, &dark, [0.38, 1.95, 0.20], [0.010, 0.72, 0.010])]);
+                worn.sometimes.push((bar, When::Flying));
             }
             BackGear::Overdrive => {
                 fit.put(Joint::Hips, &m.rod, &trim, [0.0, 0.005, 0.006], [0.330, 0.040, 0.256]);
@@ -855,7 +1006,7 @@ pub fn attire(
                 // A slim pack, with panels from wrist to hip that only show in flight.
                 fit.put(Joint::Chest, &m.cube, &base, [0.0, 0.120, 0.205], [0.20, 0.34, 0.06]);
                 fit.put(Joint::Chest, &m.cube, &glow, [0.0, 0.120, 0.238], [0.03, 0.26, 0.008]);
-                worn.wing = Some(fit.cloth(rig.joints[Joint::Chest as usize], &m.suit_panels, &glove, Transform::from_xyz(0.0, 0.03, 0.02)));
+                worn.sometimes.push((fit.cloth(rig.joints[Joint::Chest as usize], &m.suit_panels, &canvas, Transform::from_xyz(0.0, 0.03, 0.02)), When::Flying));
             }
             BackGear::Resetter => {
                 fit.put(Joint::Chest, &m.cube, &trim, [0.0, 0.120, 0.205], [0.24, 0.24, 0.05]);
@@ -870,9 +1021,100 @@ pub fn attire(
                     fit.put(Joint::Chest, &m.rod, &green, [0.0, y - 0.10, 0.225], [0.16, 0.008, 0.16]);
                 }
             }
+            BackGear::ZipPack | BackGear::Sword | BackGear::Deck | BackGear::Uncapper => {}
+        }
+        match l.back {
+            BackGear::ZipPack => {
+                // Three reels on a frame, one for each cable.
+                fit.put(Joint::Chest, &m.cube, &dark, [0.0, 0.110, 0.180], [0.22, 0.36, 0.05]);
+                for y in [-0.02, 0.11, 0.24] {
+                    fit.set(Joint::Chest, &m.rod, &base, Transform::from_xyz(0.0, y, 0.245).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.105, 0.17, 0.105)));
+                    for x in [-0.092, 0.092] {
+                        fit.set(Joint::Chest, &m.rod, &steel, Transform::from_xyz(x, y, 0.245).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.128, 0.012, 0.128)));
+                    }
+                }
+                fit.put(Joint::Chest, &m.rod, &glow, [0.125, 0.110, 0.200], [0.022, 0.52, 0.022]);
+            }
+            BackGear::Sword => {
+                // Across the back in its sheath, or in the hand.
+                let tilt = Transform::from_xyz(0.0, 0.08, 0.165).with_rotation(Quat::from_rotation_z(0.72));
+                let hilt = [(&m.rod, &dark, [0.0, 0.40, 0.0], [0.030, 0.17, 0.030]), (&m.cube, &trim, [0.0, 0.305, 0.0], [0.095, 0.018, 0.030])];
+                let sheath = [(&m.cube, &dark, [0.0, -0.10, 0.0], [0.055, 0.78, 0.022]), (&m.cube, &violet, [0.0, -0.10, 0.012], [0.010, 0.66, 0.004])];
+                fit.set(Joint::Chest, &m.cube, &dark, tilt * Transform::from_xyz(0.0, -0.10, 0.0).with_scale(Vec3::new(0.055, 0.78, 0.022)));
+                let resting: Vec<_> = hilt.iter().chain(&sheath[1..]).copied().collect();
+                worn.sometimes.push((fit.group(rig.joints[Joint::Chest as usize], tilt, &resting), When::Sheathed));
+                let held = Transform::from_xyz(0.0, -0.29, -0.02).with_rotation(Quat::from_rotation_x(-1.9));
+                worn.sometimes.push((fit.group(rig.joints[Joint::ForeR as usize], held, &[(&m.rod, &dark, [0.0, -0.02, 0.0], [0.030, 0.17, 0.030]), (&m.cube, &trim, [0.0, 0.075, 0.0], [0.095, 0.018, 0.030]), (&m.cube, &violet, [0.0, 0.47, 0.0], [0.040, 0.78, 0.010])]), When::Cutting));
+            }
+            BackGear::Deck => {
+                let board = [
+                    (&m.cube, &base, [0.0, 0.0, 0.0], [0.21, 0.018, 0.62]),
+                    (&m.cube, &dark, [0.0, 0.010, 0.0], [0.20, 0.006, 0.60]),
+                    (&m.cube, &base, [0.0, 0.028, -0.355], [0.20, 0.016, 0.12]),
+                    (&m.cube, &base, [0.0, 0.028, 0.355], [0.20, 0.016, 0.12]),
+                    (&m.cube, &steel, [0.0, -0.032, -0.22], [0.17, 0.022, 0.030]),
+                    (&m.cube, &steel, [0.0, -0.032, 0.22], [0.17, 0.022, 0.030]),
+                    (&m.ball, &trim, [-0.088, -0.050, -0.22], [0.030, 0.056, 0.056]),
+                    (&m.ball, &trim, [0.088, -0.050, -0.22], [0.030, 0.056, 0.056]),
+                    (&m.ball, &trim, [-0.088, -0.050, 0.22], [0.030, 0.056, 0.056]),
+                    (&m.ball, &trim, [0.088, -0.050, 0.22], [0.030, 0.056, 0.056]),
+                    (&m.cube, &glow, [0.0, -0.011, 0.0], [0.04, 0.004, 0.50]),
+                ];
+                worn.sometimes.push((fit.group(root, Transform::from_xyz(0.0, 0.082, 0.0), &board), When::Riding));
+                let stowed = Transform::from_xyz(0.0, 0.06, 0.190).with_rotation(Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_y(0.0));
+                worn.sometimes.push((fit.group(rig.joints[Joint::Chest as usize], stowed, &board), When::Walking));
+            }
+            BackGear::Uncapper => {
+                // A core that looks as if it should not be opened.
+                fit.put(Joint::Chest, &m.cube, &dark, [0.0, 0.110, 0.185], [0.20, 0.26, 0.06]);
+                fit.put(Joint::Chest, &m.ball, &flame, [0.0, 0.120, 0.225], [0.10, 0.10, 0.05]);
+                for a in [0.0, 1.05, 2.09] {
+                    fit.set(Joint::Chest, &m.ring, &steel, Transform::from_xyz(0.0, 0.120, 0.226).with_rotation(Quat::from_rotation_z(a) * Quat::from_rotation_x(1.05)).with_scale(Vec3::new(0.15, 0.10, 0.15)));
+                }
+                for x in [-0.085, 0.085] {
+                    fit.put(Joint::Chest, &m.cube, &flame, [x, 0.110, 0.218], [0.010, 0.20, 0.006]);
+                }
+            }
+            _ => {}
+        }
+        match l.hip {
+            HipGear::None => {}
+            HipGear::Can => {
+                fit.put(Joint::Hips, &m.cube, &dark, [-0.165, -0.045, 0.02], [0.030, 0.090, 0.090]);
+                fit.put(Joint::Hips, &m.rod, &green, [-0.200, -0.030, 0.02], [0.062, 0.125, 0.062]);
+                fit.put(Joint::Hips, &m.rod, &steel, [-0.200, -0.030, 0.02], [0.054, 0.133, 0.054]);
+            }
+            HipGear::CyberLeg => {
+                // The whole left leg, from the thigh down.
+                fit.put(Joint::ThighL, &m.rod, &steel, [0.0, -0.20, 0.0], [0.176, 0.24, 0.190]);
+                for y in [-0.09, -0.31] {
+                    fit.put(Joint::ThighL, &m.rod, &dark, [0.0, y, 0.0], [0.186, 0.022, 0.198]);
+                }
+                fit.put(Joint::ThighL, &m.cube, &glow, [-0.090, -0.20, 0.0], [0.008, 0.17, 0.030]);
+                fit.put(Joint::ShinL, &m.ball, &dark, [0.0, 0.0, -0.01], [0.135, 0.135, 0.145]);
+                fit.put(Joint::ShinL, &m.rod, &steel, [0.0, -0.16, 0.010], [0.125, 0.22, 0.140]);
+                fit.put(Joint::ShinL, &m.rod, &dark, [0.0, -0.33, 0.055], [0.034, 0.17, 0.034]);
+                fit.put(Joint::ShinL, &m.rod, &steel, [0.0, -0.37, 0.0], [0.095, 0.10, 0.100]);
+                fit.put(Joint::ShinL, &m.cube, &flame, [0.0, -0.455, 0.050], [0.060, 0.020, 0.040]);
+                fit.put(Joint::ShinL, &m.cube, &glow, [0.0, -0.16, -0.064], [0.020, 0.17, 0.006]);
+            }
         }
         match l.leg {
             LegGear::None => {}
+            LegGear::Scope => {
+                // On the right hip, lens forward.
+                fit.put(Joint::ThighR, &m.cube, &dark, [0.095, -0.06, 0.0], [0.030, 0.11, 0.11]);
+                for (z, d) in [(0.045, 0.052), (-0.030, 0.062), (-0.095, 0.074)] {
+                    fit.set(Joint::ThighR, &m.rod, &trim, Transform::from_xyz(0.130, -0.06, z).with_rotation(Quat::from_rotation_x(FRAC_PI_2)).with_scale(Vec3::new(d, 0.07, d)));
+                }
+                fit.set(Joint::ThighR, &m.rod, &cyan, Transform::from_xyz(0.130, -0.06, -0.133).with_rotation(Quat::from_rotation_x(FRAC_PI_2)).with_scale(Vec3::new(0.060, 0.006, 0.060)));
+            }
+            LegGear::Radio => {
+                fit.put(Joint::ThighR, &m.cube, &base, [0.105, -0.07, 0.0], [0.045, 0.125, 0.085]);
+                fit.set(Joint::ThighR, &m.rod, &dark, Transform::from_xyz(0.130, -0.09, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.060, 0.008, 0.060)));
+                fit.put(Joint::ThighR, &m.cube, &glow, [0.129, -0.030, 0.0], [0.006, 0.020, 0.060]);
+                fit.put(Joint::ThighR, &m.rod, &steel, [0.110, 0.05, 0.030], [0.006, 0.16, 0.006]);
+            }
             LegGear::Impact => {
                 for j in [Joint::ShinL, Joint::ShinR] {
                     fit.put(j, &m.rod, &trim, [0.0, -0.345, 0.0], [0.104, 0.110, 0.108]);
@@ -902,13 +1144,24 @@ pub fn attire(
     }
 }
 
-/// Wings open only while gliding.
-pub fn wings(q: Query<(&Drive, &Worn)>, mut vis: Query<&mut Visibility>) {
+/// Wings open in flight, the board is under the feet or on the back, the sword in the
+/// hand or in its sheath.
+pub fn sometimes(q: Query<(&Drive, &Worn)>, mut vis: Query<&mut Visibility>) {
     for (d, w) in &q {
-        if let Some(e) = w.wing
-            && let Ok(mut v) = vis.get_mut(e)
-        {
-            v.set_if_neq(if matches!(d.0.state, MoveState::Glide | MoveState::Wingsuit) { Visibility::Inherited } else { Visibility::Hidden });
+        let flying = matches!(d.0.state, MoveState::Glide | MoveState::Wingsuit);
+        let riding = d.0.state == MoveState::Skate || d.0.riding;
+        let cutting = d.0.state == MoveState::Phase;
+        for (e, when) in &w.sometimes {
+            let on = match when {
+                When::Flying => flying,
+                When::Riding => riding,
+                When::Walking => !riding,
+                When::Cutting => cutting,
+                When::Sheathed => !cutting,
+            };
+            if let Ok(mut v) = vis.get_mut(*e) {
+                v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+            }
         }
     }
 }

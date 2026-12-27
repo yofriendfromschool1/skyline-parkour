@@ -84,6 +84,8 @@ enum Knob {
     Master,
     Wind,
     Sfx,
+    Radio,
+    IceAxe,
 }
 
 /// One line of a page: what it does, its name, and up to two values.
@@ -172,6 +174,8 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::Master => pct(s.audio.master),
         Knob::Wind => pct(s.audio.wind),
         Knob::Sfx => pct(s.audio.sfx),
+        Knob::Radio => pct(s.audio.radio),
+        Knob::IceAxe => if s.gameplay.tap_to_ice_axe { "Tap" } else { "Hold" }.into(),
     }
 }
 
@@ -213,6 +217,8 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Master => step(&mut s.audio.master, 0.1),
         Knob::Wind => step(&mut s.audio.wind, 0.1),
         Knob::Sfx => step(&mut s.audio.sfx, 0.1),
+        Knob::Radio => step(&mut s.audio.radio, 0.1),
+        Knob::IceAxe => s.gameplay.tap_to_ice_axe = !s.gameplay.tap_to_ice_axe,
     }
     s.repair();
 }
@@ -254,6 +260,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Vault, "Vault control"),
             k(Knob::Downshift, "Downshift mode"),
             k(Knob::Boots, "Downshift needs boots"),
+            k(Knob::IceAxe, "Tap to Ice Axe"),
             k(Knob::Quickturn, "Quickturn"),
             k(Knob::Telemetry, "Debug telemetry"),
             k(Knob::Time, "Time of day"),
@@ -284,7 +291,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::FpsCap, "Frame rate limit"),
             back,
         ],
-        Page::Sound => vec![k(Knob::Master, "Master volume"), k(Knob::Wind, "Wind"), k(Knob::Sfx, "Effects"), back],
+        Page::Sound => vec![k(Knob::Master, "Master volume"), k(Knob::Wind, "Wind"), k(Knob::Sfx, "Effects"), k(Knob::Radio, "Pocket radio"), back],
         Page::Keybinds => {
             let mut v: Vec<Entry> = Action::ALL
                 .iter()
@@ -454,7 +461,7 @@ pub fn build(
                     DownshiftMode::Legacy => "Straight down, speed untouched. Coil first for a downslam on the spot",
                     DownshiftMode::New => "Down with a burst toward your keys or view. Faster still off cables",
                 }),
-                Some(Act::Adjust(Knob::Boots)) => Some("Off: anyone can downshift. On: only with Shock Boots, like later versions"),
+                Some(Act::Adjust(Knob::Boots)) => Some("Off: anyone can downshift. On: only with Impact Boots, like later versions"),
                 Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
                     VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on)",
                     VaultControl::Auto => "Hold jump for Monkey, tap it at speed for Speed",

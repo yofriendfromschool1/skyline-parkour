@@ -56,7 +56,7 @@ fn rise(l: &mut Lab, from: Vec3) -> (f32, f32, f32) {
 #[test]
 fn a_boost_needs_no_movement_keys_and_goes_straight_up() {
     println!("gloves                  turned   up      along   off the wall");
-    for (glove, least) in [(Glove::Wraps, 5.1), (Glove::Vanguard, 11.0)] {
+    for (glove, least) in [(Glove::Runner, 5.1), (Glove::Radiant, 11.0)] {
         // Left, right, half round and all the way.
         for yaw in [FRAC_PI_2, -FRAC_PI_2, 1.2, -2.4, PI] {
             let mut l = at_wall(glove);
@@ -84,7 +84,7 @@ fn a_boost_needs_no_movement_keys_and_goes_straight_up() {
 fn forward_held_through_the_flick_does_not_fling_either() {
     // Most people never let go of W. It points wherever the view does.
     for yaw in [FRAC_PI_2, -FRAC_PI_2, 1.2, -1.9] {
-        let mut l = at_wall(Glove::Wraps);
+        let mut l = at_wall(Glove::Runner);
         l.input.wish = Vec2::Y;
         grab(&mut l);
         let from = l.p.pos;
@@ -99,7 +99,7 @@ fn forward_held_through_the_flick_does_not_fling_either() {
 fn strafing_steers_along_the_wall_on_purpose() {
     for (key, dir) in [(1.0, -1.0), (-1.0, 1.0)] {
         // Looking away from the wall, D is toward -X.
-        let mut l = at_wall(Glove::Wraps);
+        let mut l = at_wall(Glove::Runner);
         grab(&mut l);
         let from = l.p.pos;
         l.input.wish = Vec2::X * key;
@@ -128,7 +128,7 @@ fn double(glove: Glove, wait: f32) -> (Lab, f32, f32) {
 
 #[test]
 fn two_boosts_off_one_wall_hands_free() {
-    for (glove, least) in [(Glove::Wraps, 9.8), (Glove::Vanguard, 21.0)] {
+    for (glove, least) in [(Glove::Runner, 9.8), (Glove::Radiant, 21.0)] {
         for wait in [0.08, 0.2, 0.35] {
             let (l, up, side) = double(glove, wait);
             println!("{}: double boost, {wait} s apart: {up:.1} m up, {side:.2} m along", glove.name());
@@ -144,7 +144,7 @@ fn two_boosts_off_one_wall_hands_free() {
 #[test]
 fn a_wall_jump_is_still_in_reach_after_a_boost() {
     for yaw in [FRAC_PI_2, -FRAC_PI_2, PI] {
-        let mut l = at_wall(Glove::Wraps);
+        let mut l = at_wall(Glove::Runner);
         grab(&mut l);
         flick(&mut l, yaw, 0.066);
         l.run(0.3);
@@ -163,17 +163,23 @@ fn every_glove_tier_is_unmistakably_better() {
     // Metres from the grab to the top of one crisp boost, standing start, no keys;
     // and how fast the climb itself sets off.
     let mut last = (0.0, 0.0);
-    for (glove, want) in Glove::ALL.iter().zip([4.0, 5.2, 6.4, 7.8, 9.2, 11.0]) {
+    for glove in &Glove::ALL[..14] {
         let mut l = at_wall(*glove);
         grab(&mut l);
         let (from, start) = (l.p.pos, l.p.vel.y);
         flick(&mut l, PI, 0.066);
         let (up, ..) = rise(&mut l, from);
-        println!("{:<24} WC power {:>4.0}%  climbs off at {start:.1} m/s, boosts {up:.2} m", glove.name(), l.p.powers().climb * 100.0);
-        assert!((up - want).abs() < 0.25, "{} gave {up:.2} m, not {want}", glove.name());
-        assert!(up > last.0 + 1.0 && start > last.1 + 0.6, "no real step up at {}", glove.name());
+        let (wcp, wrp) = glove.power(1);
+        println!("{:<18} WCP {wcp:>2} WRP {wrp:>3}  climbs off at {start:.1} m/s, boosts {up:.2} m", glove.name());
+        // Two pairs share a grip on purpose. Every other tier climbs clearly higher.
+        if matches!(glove, Glove::Custom | Glove::Gilded | Glove::Celestial) {
+            assert!((up - last.0).abs() < 0.01 && (start - last.1).abs() < 0.01);
+        } else {
+            assert!(up > last.0 + 0.3 && start > last.1 + 0.15, "no real step up at {}", glove.name());
+        }
         last = (up, start);
     }
+    assert!((10.8..11.3).contains(&last.0), "the best grip is worth eleven metres: {}", last.0);
 }
 
 #[test]
@@ -202,7 +208,7 @@ fn nothing_grabs_or_boosts_off_a_wall_while_falling() {
 fn a_boost_pressed_after_the_climb_has_turned_into_a_fall_is_refused() {
     // Let go near the end of a climb, wait until it drops, then ask for the boost.
     let late = |left: LeftGear| {
-        let mut l = at_wall(Glove::Wraps);
+        let mut l = at_wall(Glove::Runner);
         l.p.loadout.left = left;
         l.input.jump = true;
         l.until(0.3, |p| p.state == MoveState::WallClimb);
@@ -219,7 +225,7 @@ fn a_boost_pressed_after_the_climb_has_turned_into_a_fall_is_refused() {
 #[test]
 fn climbing_needs_no_keys_either() {
     let climb = |wish: Vec2, vy: f32| {
-        let mut l = at_wall(Glove::Wraps);
+        let mut l = at_wall(Glove::Runner);
         if vy != 0.0 {
             l.p = PlayerSim::new(l.p.pos + Vec3::Y * 12.0, 0.0);
             l.p.vel.y = vy;

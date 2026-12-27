@@ -186,13 +186,13 @@ fn wallruns_last_1_35_seconds_scaled_by_gloves_and_gear() {
         assert!(reach_for(&mut l, 1.0, 0.0, 0.4));
         l.until(6.0, |p| !p.state.is_wallrun())
     };
-    let base = time(Glove::Wraps, LeftGear::None);
-    let glove = time(Glove::Vanguard, LeftGear::None);
-    let rail = time(Glove::Wraps, LeftGear::MagRail);
-    let clamp = time(Glove::Wraps, LeftGear::Clamp);
-    println!("wallrun {base:.2} s, Vanguard {glove:.2}, rail {rail:.2}, clamp {clamp:.2}");
+    let base = time(Glove::Runner, LeftGear::None);
+    let glove = time(Glove::Radiant, LeftGear::None);
+    let rail = time(Glove::Runner, LeftGear::MagRail);
+    let clamp = time(Glove::Runner, LeftGear::Clamp);
+    println!("wallrun {base:.2} s, Radiant {glove:.2}, rail {rail:.2}, clamp {clamp:.2}");
     assert!((base - 1.35).abs() < 0.03);
-    assert!((glove / base - 1.7).abs() < 0.03);
+    assert!((glove / base - 1.78).abs() < 0.03);
     assert!((rail / base - 1.5).abs() < 0.03 && (clamp / base - 1.5).abs() < 0.03);
 }
 
@@ -330,7 +330,7 @@ fn boost_height_depends_on_timing() {
     println!("held   grade       gain, bare hands");
     let mut gains = vec![];
     for ms in [33.0, 66.0, 100.0, 133.0, 166.0, 200.0, 250.0, 400.0] {
-        let (l, gain) = wcb(ms / 1000.0, LOOK_UP, Glove::Wraps);
+        let (l, gain) = wcb(ms / 1000.0, LOOK_UP, Glove::Runner);
         let b = boost_of(&l);
         println!("{ms:3.0} ms  {:<10} {gain:.2} m", b.grade.label());
         assert!((b.ms - ms).abs() < 9.0, "HUD would say {:.0} ms for {ms:.0}", b.ms);
@@ -351,7 +351,7 @@ fn boost_height_depends_on_timing() {
 
 #[test]
 fn boost_height_depends_on_looking_up() {
-    let gains: Vec<f32> = [-0.4, 0.0, 0.35, 0.6, 0.9, 1.3].iter().map(|p| wcb(0.066, *p, Glove::Wraps).1).collect();
+    let gains: Vec<f32> = [-0.4, 0.0, 0.35, 0.6, 0.9, 1.3].iter().map(|p| wcb(0.066, *p, Glove::Runner).1).collect();
     println!("pitch -23, 0, 20, 34, 52, 74 degrees: {gains:.2?} m");
     assert!(gains.windows(2).all(|w| w[1] >= w[0] - 0.02), "{gains:.2?}");
     assert!(gains[4] > gains[1] * 1.7, "looking up is what makes it high: {gains:.2?}");
@@ -359,8 +359,8 @@ fn boost_height_depends_on_looking_up() {
 
 #[test]
 fn a_crisp_boost_beats_climbing_first() {
-    let (_, crisp) = wcb(0.066, LOOK_UP, Glove::Wraps);
-    let (l, late) = wcb(0.66, LOOK_UP, Glove::Wraps);
+    let (_, crisp) = wcb(0.066, LOOK_UP, Glove::Runner);
+    let (l, late) = wcb(0.66, LOOK_UP, Glove::Runner);
     assert_eq!(boost_of(&l).grade, BoostGrade::Fail);
     println!("crisp {crisp:.2} m, climb to the top then kick {late:.2} m");
     assert!(crisp > late);
@@ -652,8 +652,8 @@ fn height_combo(glove: Glove) -> (Lab, f32) {
 
 #[test]
 fn the_height_combo_scales_a_bare_facade() {
-    let (l, bare) = height_combo(Glove::Wraps);
-    let (_, top) = height_combo(Glove::Vanguard);
+    let (l, bare) = height_combo(Glove::Runner);
+    let (_, top) = height_combo(Glove::Radiant);
     println!("height combo: {bare:.1} m bare-handed, {top:.1} m with the best gloves");
     println!("{:?}", l.tricks());
     assert!(bare > 13.0, "{bare}");

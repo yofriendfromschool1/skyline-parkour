@@ -126,7 +126,7 @@ fn flying_keeps_the_combo_alive() {
     for back in [BackGear::Glider, BackGear::Wingsuit] {
         let mut l = flying(back, Vec3::new(0.0, -4.0, -18.0));
         for _ in 0..4 {
-            l.p.flow.add(Trick::LongJump, 1.0);
+            l.p.flow.add(Trick::LongJump);
         }
         let chain = l.p.flow.chain;
         l.run(5.0);

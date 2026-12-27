@@ -33,6 +33,9 @@ pub enum NetEvent {
     Board { course: u8, top: Vec<BoardEntry> },
     /// Somebody else's spring pads, all of them.
     Springs { owner: PlayerId, at: Vec<Vec3> },
+    /// Somebody else's cables, all of them, and a door somebody else went through.
+    Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
+    Door(usize),
 }
 
 /// Artificial bad weather, for tests and `--lag`.
@@ -138,6 +141,14 @@ impl NetClient {
     }
 
     /// Tell everyone where our spring pads are.
+    pub fn lines(&mut self, at: &[crate::world::Zipline]) {
+        self.channel.push(ClientEvent::Lines(at.iter().map(|z| (z.a, z.b)).collect()));
+    }
+
+    pub fn door(&mut self, index: usize) {
+        self.channel.push(ClientEvent::Door(index as u16));
+    }
+
     pub fn springs(&mut self, at: &[Vec3]) {
         self.channel.push(ClientEvent::Springs(at.to_vec()));
     }
@@ -300,6 +311,9 @@ impl NetClient {
             ServerEvent::Notice(t) => out.push(NetEvent::Notice(t)),
             ServerEvent::Board { course, top } => out.push(NetEvent::Board { course, top }),
             ServerEvent::Springs { owner, at } => out.push(NetEvent::Springs { owner, at }),
+            ServerEvent::Lines { owner, at } => out.push(NetEvent::Lines { owner, at }),
+            ServerEvent::Door { by, index } if by != self.id => out.push(NetEvent::Door(index as usize)),
+            ServerEvent::Door { .. } => {}
         }
     }
 
