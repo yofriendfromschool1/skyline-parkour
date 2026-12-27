@@ -255,7 +255,8 @@ pub fn simulate(
             // Turn the view smoothly even though the bot snaps its heading.
             let want = input.yaw;
             p.yaw = shared::interp::lerp_angle(p.yaw, want, 0.07);
-            p.pitch += (-0.06 - p.pitch) * 0.03;
+            let look = if input.pitch == 0.0 { -0.06 } else { input.pitch };
+            p.pitch += (look - p.pitch) * if look > 0.0 { 0.10 } else { 0.03 };
         }
     }
     p.prev = p.sim.anchor();

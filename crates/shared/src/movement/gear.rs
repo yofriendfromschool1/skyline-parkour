@@ -274,8 +274,14 @@ impl PlayerSim {
             }
             // From a clamp the usual choices are open: climb on, or boost away. The
             // grip was no quick grab, so a boost from it is good but never crisp.
+            let onward = look_flat(self.yaw).dot(wall.normal) < -0.7;
+            if onward && !self.climb_ready {
+                // Holding on does not make the arms any fresher.
+                self.forget(T::JumpPress);
+                return;
+            }
             self.grip = None;
-            if look_flat(self.yaw).dot(wall.normal) < -0.7 {
+            if onward {
                 self.start_climb(wall, tune);
                 self.trick(Trick::WallClimb);
             } else {

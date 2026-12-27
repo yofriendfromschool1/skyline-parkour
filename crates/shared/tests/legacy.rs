@@ -647,6 +647,19 @@ fn wall_slj_needs_charge_air_and_a_wall_behind() {
     assert_eq!(count(&l, Trick::Slj), 1);
 }
 
+#[test]
+fn a_stray_tap_after_a_boost_does_not_waste_it() {
+    // Sprinting (charge held) with W down, and Up tapped once too often.
+    let mut l = Lab::new(&[runway(200.0), slab([-20.0, 0.0, -14.0], [20.0, 90.0, -10.0])], Vec3::new(0.0, 0.05, -9.5));
+    l.input = MoveInput { wish: Vec2::Y, charge: true, ..Default::default() };
+    assert!(climb_and_boost(&mut l, 0.0, 0.06));
+    l.run(0.03);
+    l.tap_jump();
+    l.run(0.05);
+    assert!(l.did(Trick::Wcb) && !l.did(Trick::Slj), "{:?}", l.tricks());
+    assert!(l.p.vel.y > 10.0);
+}
+
 /// WCB, back to the wall, straight-up SLJ, WCB, wallrun, SLJ. One flat facade.
 fn height_combo(glove: Glove) -> (Lab, f32) {
     let mut l = Lab::new(&[runway(200.0), slab([-90.0, 0.0, -14.0], [90.0, 120.0, -10.0])], Vec3::new(0.0, 0.05, -9.5));

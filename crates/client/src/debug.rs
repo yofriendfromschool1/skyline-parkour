@@ -342,7 +342,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<K
         // From the edge of a roof of the default city, looking along it.
         "dropdown" => (Vec3::new(-556.0, 23.25, 561.03), Vec3::ZERO, 0.0, -0.10, &[(KeyCode::ControlLeft, 0.35, 0.45)]),
         // Into the wall of the shaft, then away and up.
-        "wcb" => (Vec3::new(264.9, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::Space, 0.10, 0.13), (KeyCode::Space, 0.165, 0.25)]),
+        "wcb" => (Vec3::new(265.35, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::Space, 0.10, 0.13), (KeyCode::Space, 0.165, 0.25)]),
         "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::ShiftLeft, 0.2, 0.6), (KeyCode::ControlLeft, 0.3, 0.6)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         _ => return,

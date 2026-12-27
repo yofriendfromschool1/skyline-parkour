@@ -1385,13 +1385,15 @@ impl PlayerSim {
         ok
     }
 
-    /// Kick off the top of something low: a high arc, or with charge a flat one.
+    /// Kick off the top of something low: a high arc, or a flat fast one if charge
+    /// was tapped on the way.
     fn spring_off(&mut self, world: &impl CollisionWorld, l: Ledge, tune: &Tuning) -> bool {
         let speed = self.speed();
         if !self.start_path(world, l, Some(0.0), 0.0) {
             return false;
         }
-        let dash = self.primed();
+        // A tap of charge on the way in; simply sprinting there keeps it high.
+        let dash = self.ago(T::ChargePress) < 0.5;
         if let Some(p) = &mut self.path {
             // One foot on the edge is enough, wherever the far side is.
             p.points[1] = p.points[0] + (p.points[1] - p.points[0]).clamp_length_max(l.gap + self.cap.radius * 2.0);

@@ -289,8 +289,9 @@ pub fn setup(mut commands: Commands) {
             });
             // Timing of the last climb boost, where the eyes already are.
             p.spawn(Node { width: percent(100), top: percent(57), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(2), ..abs() }).with_children(|p| {
-                p.spawn((Item::Boost, Text::default(), text(36.0, 700, PALE)));
-                p.spawn((Item::Notice, Text::default(), text(20.0, 600, DIM)));
+                let chip = |x: f32| Node { padding: UiRect::axes(px(x), px(3)), border_radius: BorderRadius::all(px(5)), ..default() };
+                p.spawn((Item::Boost, Text::default(), text(36.0, 700, PALE), chip(14.0), BackgroundColor(Color::NONE)));
+                p.spawn((Item::Notice, Text::default(), text(20.0, 600, DIM), chip(12.0), BackgroundColor(Color::NONE)));
             });
             p.spawn((
                 Item::Telemetry,
@@ -525,6 +526,12 @@ pub fn update(
                 c.set_if_neq(TextColor(k));
             }
         };
+        // Bright facades are right behind this text; it needs something to sit on.
+        let back = |b: Option<Mut<BackgroundColor>>, k: f32| {
+            if let Some(mut b) = b {
+                b.set_if_neq(BackgroundColor(Color::srgba(0.02, 0.05, 0.09, 0.55 * k)));
+            }
+        };
         match item {
             Item::Speed => {
                 set(text, format!("{:.1}", *shown));
@@ -611,6 +618,7 @@ pub fn update(
                     (None, Some((b, age))) if age < 1.9 => (format!("WCB {:.0}ms", b.ms), boost_color(b.grade).with_alpha(fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),
                 };
+                back(bg, c.alpha());
                 set(text, s);
                 paint(color, c);
             }
@@ -629,6 +637,7 @@ pub fn update(
                     (_, Some((b, age))) if age < 1.9 => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),
                 };
+                back(bg, c.alpha());
                 set(text, s);
                 paint(color, c);
             }

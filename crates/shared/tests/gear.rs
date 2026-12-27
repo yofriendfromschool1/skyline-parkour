@@ -357,6 +357,25 @@ fn clamp_catches_falls_and_descends_slowly() {
 }
 
 #[test]
+fn clamping_again_and_again_is_not_a_ladder() {
+    let mut l = air_by_wall(LeftGear::Clamp, Vec3::ZERO);
+    let start = l.p.pos.y;
+    (l.input.yaw, l.input.wish) = (-PI * 0.5, Vec2::Y);
+    let mut peak = start;
+    for _ in 0..12 {
+        // Clamp, press Up to climb, let go of the clamp, clamp again at the top.
+        l.input.left = true;
+        l.run(0.1);
+        l.tap_jump();
+        l.input.left = false;
+        l.run(0.6);
+        peak = peak.max(l.p.pos.y);
+    }
+    println!("clamping up a wall: {:.1} m", peak - start);
+    assert!(peak - start < 6.0, "{}", peak - start);
+}
+
+#[test]
 fn clamp_climbs_while_falling_and_bare_hands_do_not() {
     let try_climb = |left: LeftGear| {
         let mut l = air_by_wall(left, Vec3::new(0.0, -24.0, 0.0));

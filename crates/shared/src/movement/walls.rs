@@ -317,7 +317,10 @@ impl PlayerSim {
         if self.grounded || !self.slj_ready || !self.primed() || self.ago(T::JumpPress) >= tune.buffer || self.vel.y < -tune.slj_fall {
             return false;
         }
-        let Some(wall) = self.wall_behind(world) else {
+        // With a direction held, a tap this close behind a kick is a stray one from
+        // the double-tap, and would trade the climb for a dash nobody asked for.
+        let stray = self.ago(T::Kick) - self.ago(T::JumpPress) < 0.1 && self.wish.length() > 0.1;
+        let Some(wall) = self.wall_behind(world).filter(|_| !stray) else {
             return false;
         };
         self.slj_ready = false;
