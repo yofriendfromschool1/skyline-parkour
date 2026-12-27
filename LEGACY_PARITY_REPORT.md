@@ -7,6 +7,9 @@ textures, sounds and music are original and made by code in this repository.
 
 "Before" is the branch `backup/pre_full_legacy_parity`. One stud is 0.3 m.
 
+Vaults, steering in the air, graphics and frame rates have changed since:
+[POLISH_RT_REPORT.md](POLISH_RT_REPORT.md) has the current state.
+
 ## The five bugs
 
 | Bug | Now | Test (`crates/shared/tests`) |

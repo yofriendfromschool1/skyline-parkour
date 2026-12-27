@@ -456,8 +456,7 @@ mod tests {
 
     #[test]
     fn one_in_flight_means_one() {
-        let mut p = Pace::default();
-        p.frame = 5;
+        let mut p = Pace { frame: 5, ..default() };
         // Nothing heard yet, or nothing for long: no waiting for it.
         assert!(!p.crowded());
         for (done, wait) in [(5, false), (4, false), (3, true), (2, true)] {

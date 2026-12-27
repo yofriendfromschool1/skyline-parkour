@@ -6,8 +6,9 @@ multiplayer. Everything in it (city, textures, sky, characters, brands, sound) i
 made by code in this repository; there are no asset files and nothing is taken
 from another game.
 
-![Looking down a canyon in Neon Night](docs/night.jpg)
-![Two players in Wallrun Alley at sunset](docs/multiplayer.jpg)
+![Neon Night over Downtown, ray traced](docs/night.jpg)
+![Another player running along a wall at sunset](docs/multiplayer.jpg)
+![Gear & Gloves with the runner beside it](docs/loadout.jpg)
 
 ## Play
 

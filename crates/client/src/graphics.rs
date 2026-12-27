@@ -242,7 +242,9 @@ pub fn calm_reflections(mut shaders: ResMut<Assets<Shader>>, assets: Res<AssetSe
 
 fn calmed(source: &str) -> Option<String> {
     let march = "    let ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter);";
-    let after = "    var ssr_specular = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    // The hands before the eyes take the panorama: what few rays find glitters on them.
+    let after = "    fade *= select(1.0, 0.0, view.clip_from_view[3][2] < 1.1 * frag_coord.z);
+    var ssr_specular = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     if fade > 0.0 {
         let even = perceptual_roughness < 0.15;
         ssr_specular = evaluate_ssr(select(R_stochastic, reflect(-V, N), even), world_position, select(raymarch_jitter, 0.5, even));
@@ -251,7 +253,11 @@ fn calmed(source: &str) -> Option<String> {
     let once = "    if perceptual_roughness <= ssr_settings.max_perceptual_roughness && perceptual_roughness >= ssr_settings.min_perceptual_roughness {
         indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);
     }";
-    [march, shine].iter().all(|l| source.matches(l).count() == 1).then(|| source.replace(march, after).replace(shine, once))
+    // One's own hands float right before the eyes: no pane across the street shows them.
+    let hit = "    if (raymarch_result.hit) {";
+    let far = "    let met = textureLoad(depth_prepass_texture, vec2<i32>(raymarch_result.hit_uv * depth_size), 0);
+    if (raymarch_result.hit && view.clip_from_view[3][2] > 1.1 * met) {";
+    [march, shine, hit].iter().all(|l| source.matches(l).count() == 1).then(|| source.replace(march, after).replace(shine, once).replace(hit, far))
 }
 
 #[cfg(test)]
@@ -260,9 +266,9 @@ mod tests {
 
     #[test]
     fn the_reflection_shader_is_changed_or_left_alone() {
-        let known = "fn f() {\n    let ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter);\n    indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);\n}";
+        let known = "fn f() {\n    if (raymarch_result.hit) {\n    let ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter);\n    indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);\n}";
         let new = calmed(known).unwrap();
-        assert!(new.contains("if fade > 0.0") && new.contains("evaluate_ssr(select(") && new.contains("if perceptual_roughness <="));
+        assert!(new.contains("if fade > 0.0") && new.contains("evaluate_ssr(select(") && new.contains("if perceptual_roughness <=") && new.contains("> 1.1 * met"));
         assert_eq!(calmed("something else entirely"), None);
     }
 
