@@ -237,6 +237,7 @@ fn a_new_downshift_loses_nothing_on_a_wall_over_a_rail_or_on_landing() {
     l.input.crouch = true;
     l.tick();
     (l.input.charge, l.input.crouch) = (false, false);
+    l.vaults = true;
     l.until(1.0, |p| p.state == MoveState::Vault);
     l.input.down = true;
     l.until(1.5, |p| p.state == MoveState::Slide);
@@ -395,6 +396,7 @@ fn over_and_slide(l: &mut Lab, turn: f32) -> (f32, f32, f32) {
     l.p.vel = Vec3::new(0.0, -1.0, -speed);
     l.p.vault_mode = VaultMode::Speed;
     l.input = MoveInput { wish: Vec2::Y, ..Default::default() };
+    l.vaults = true;
     l.until(2.0, |p| p.state == MoveState::Vault);
     let before = l.p.speed();
     l.input.yaw = turn;

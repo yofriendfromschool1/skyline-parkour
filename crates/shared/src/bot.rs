@@ -1,7 +1,7 @@
 //! A simple runner that follows waypoints with the real controller. Tests use it
 //! to prove links and courses are possible; the client uses it for `--bot`.
 
-use crate::movement::{MoveInput, MoveState, PlayerSim, look_flat, yaw_of};
+use crate::movement::{MoveInput, MoveState, PlayerSim, Tuning, VaultMode, look_flat, yaw_of};
 use crate::world::CollisionWorld;
 use glam::{Vec2, Vec3};
 
@@ -56,10 +56,13 @@ pub struct Bot {
     tap: bool,
     airborne: bool,
     slide_t: f32,
-    kicked: bool,
+    /// The side of the last wall run along on this leg.
+    kicked: f32,
     /// Jump is being held since the last take-off.
     held: bool,
     backing: bool,
+    /// The vault key is down.
+    swapping: bool,
 }
 
 fn flat(v: Vec3) -> Vec3 {
@@ -68,7 +71,7 @@ fn flat(v: Vec3) -> Vec3 {
 
 impl Bot {
     pub fn new(path: Vec<Waypoint>, start: Vec3) -> Self {
-        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: false, held: false, backing: false }
+        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: 0.0, held: false, backing: false, swapping: false }
     }
 
     pub fn done(&self) -> bool {
@@ -89,10 +92,11 @@ impl Bot {
                 d.y.abs() < 0.7 && flat(d).length() < 5.0
             })
         {
+            // Already up there: standing on it is enough to have arrived.
             self.next = back;
             self.from = p.pos;
             self.leg_t = 0.0;
-            self.airborne = false;
+            self.airborne = true;
             self.backing = false;
         }
         let Some(wp) = self.path.get(self.next).copied() else {
@@ -149,6 +153,7 @@ impl Bot {
         let at_edge = p.grounded && world.cast_ray(p.pos + ahead * lead + Vec3::Y * 0.5, Vec3::NEG_Y, 1.5).is_none();
         let mut jump = false;
         match wp.leg {
+            Leg::Land | Leg::Run if !p.grounded && (wp.leg == Leg::Land || p.pos.y > wp.pos.y + 2.0) => self.drop_onto(wp.pos, p, &mut input),
             Leg::Run | Leg::Pad | Leg::Land => {}
             Leg::Jump => jump = at_edge,
             Leg::LongJump => {
@@ -225,10 +230,14 @@ impl Bot {
                     if p.state_t > DASH_OVER && ((left < 6.0 && low) || (p.state_t > 1.1 && left > 3.0)) {
                         jump = self.tap;
                         self.tap = !self.tap;
+                        self.kicked = side;
                     }
                 } else if p.grounded {
                     self.yaw = yaw_of(to);
                     jump = at_edge;
+                } else if self.kicked != 0.0 {
+                    // The wall is behind: on to the far side.
+                    self.drop_onto(wp.pos, p, &mut input);
                 } else {
                     self.yaw = yaw_of(line) - side * 0.18;
                     jump = true;
@@ -251,11 +260,18 @@ impl Bot {
                     self.yaw = yaw_of(line) - side * 0.12;
                     jump = at_edge;
                 } else if self.airborne && p.vel.y > -11.0 && left > 7.0 {
-                    let lean = if self.kicked { 0.0 } else { side * 0.2 };
+                    // Off one wall, over to the other.
+                    let lean = if self.kicked != 0.0 { -self.kicked * 0.4 } else { side * 0.2 };
                     self.yaw = yaw_of(line) - lean;
                     jump = true;
+                } else if self.airborne {
+                    self.drop_onto(wp.pos, p, &mut input);
                 }
-                self.kicked |= p.state.is_wallrun();
+                match p.state {
+                    MoveState::WallrunR => self.kicked = 1.0,
+                    MoveState::WallrunL => self.kicked = -1.0,
+                    _ => {}
+                }
             }
             Leg::Zip => {
                 jump = p.grounded && dist < 2.6;
@@ -268,6 +284,17 @@ impl Bot {
                 input.down = self.slide_t > 0.0;
             }
         }
+        // Something in the way: over it by hand. High where the way leads up, low and
+        // fast where it goes on.
+        let up = wp.pos.y - p.pos.y > 1.6 && dist < 6.0;
+        let want = if up { VaultMode::Monkey } else { VaultMode::Speed };
+        self.swapping = p.vault_mode != want && !self.swapping;
+        input.swap = self.swapping;
+        if !jump && !self.held && !p.state.is_wallrun() && p.vault_ahead(world, &Tuning::default()) {
+            jump = true;
+        }
+        // A little short of a roof: hands on the edge.
+        jump |= !p.grounded && p.vel.y < 4.0 && !p.state.is_wallrun() && !matches!(wp.leg, Leg::Chimney | Leg::Ledge) && p.edge_ahead(world);
         input.jump = jump;
         self.held = jump;
 
@@ -280,7 +307,28 @@ impl Bot {
         input
     }
 
+    /// Steer a fall onto a spot: turn to it, and carry no more speed than gets there.
+    fn drop_onto(&mut self, spot: Vec3, p: &PlayerSim, input: &mut MoveInput) {
+        let to = flat(spot - p.pos);
+        let rise = p.vel.y.max(0.0);
+        let top = p.pos.y + rise * rise / 40.0;
+        let fall = (-p.vel.y).max(0.0);
+        let left = rise / 20.0 + ((fall * fall + 46.0 * (top - spot.y).max(0.0)).sqrt() - fall) / 23.0;
+        let want = to / left.max(0.15);
+        let off = want - flat(p.vel);
+        if to.length() > 0.3 {
+            self.yaw = yaw_of(to);
+        }
+        let ahead = look_flat(self.yaw);
+        let right = Vec3::new(-ahead.z, 0.0, ahead.x);
+        input.wish = if off.length() < 0.8 { Vec2::ZERO } else { Vec2::new(off.dot(right), off.dot(ahead)).normalize() };
+    }
+
     fn arrive(&mut self, p: &PlayerSim) {
+        // Onto the pad sooner than planned: up it goes all the same.
+        if p.vel.y > 9.0 && self.path[self.next..].iter().take(2).map(|w| w.leg).eq([Leg::Run, Leg::Pad]) {
+            self.next += 1;
+        }
         let Some(wp) = self.path.get(self.next) else { return };
         let d = wp.pos - p.pos;
         let near = flat(d).length();
@@ -300,7 +348,7 @@ impl Bot {
             self.leg_t = 0.0;
             self.airborne = false;
             self.tap = false;
-            self.kicked = false;
+            self.kicked = 0.0;
         }
     }
 }

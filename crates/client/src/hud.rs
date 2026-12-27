@@ -226,7 +226,7 @@ const TIPS: [(&str, &[Trick]); 14] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
     ("{Charge}, then {UpMovement} at a roof edge: long jump. Charge lasts half a second", &[Trick::LongJump]),
     ("Away from an edge, {Charge} + {UpMovement} is a high jump", &[Trick::HighJump]),
-    ("Run at a low wall to vault it. Hold {UpMovement} as you do to hop high off the top", &[Trick::MonkeyHop]),
+    ("Press {UpMovement} at a low wall to vault it. Hold it to be thrown high off the top", &[Trick::MonkeyHop]),
     ("Press {VaultSwap} for speed vaults: low, fast, and they turn where you look", &[Trick::SpeedVault, Trick::DropdownDash, Trick::CoilVaultDash]),
     ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
     ("The moment you grab a wall, flick away, look up and tap {UpMovement}: climb boost. Faster is higher", &[Trick::Wcb, Trick::DoubleWcb]),
@@ -853,7 +853,7 @@ pub fn update(
                 let key = settings.binds.short(Action::VaultSwap);
                 let (s, c) = match p.vault_control {
                     VaultControl::Toggle => (format!("[{key}]  VAULT: {}", p.vault_mode.label().to_uppercase()), vault_color(p.vault_mode)),
-                    VaultControl::Auto => ("VAULT: AUTO".to_string(), PALE),
+                    VaultControl::Auto => ("VAULT: BY PRESS".to_string(), PALE),
                 };
                 set(text, s);
                 paint(color, c);

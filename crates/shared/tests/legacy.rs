@@ -639,7 +639,9 @@ fn height_combo(glove: Glove) -> (Lab, f32) {
     l.until(1.5, |p| p.state.is_wallrun());
     l.input.yaw = FRAC_PI_2;
     l.input.jump = false;
-    l.run(0.3);
+    // Charge has to come back first: that is what the run is for.
+    let tune = l.tune;
+    l.until(1.2, |p| p.charge_bar(&tune).1 >= 1.0);
     up(&mut l);
     assert_eq!(count(&l, Trick::Slj), 2, "{:?}", l.tricks());
     l.input = MoveInput::default();
@@ -846,6 +848,7 @@ fn dropdown_slj_double_wallrun_speed_vault_slide() {
     l.input.down = true;
     l.until(3.0, |p| p.grounded);
     l.input.down = false;
+    l.vaults = true;
     l.until(3.0, |p| p.state == MoveState::Vault);
     l.input.down = true;
     l.until(2.0, |p| p.state == MoveState::Slide);
@@ -1123,7 +1126,8 @@ fn a_held_jump_springs_off_low_obstacles() {
     };
     let (l, peak, _) = run(1.0, -18.9, true, false);
     println!("off a 1 m box: {peak:.1} m");
-    assert!(l.did(Trick::Springboard) && peak > 3.4, "{:?} {peak}", l.tricks());
+    // That close the hands do it, further off a foot: either way it goes up.
+    assert!(l.did(Trick::MonkeyHop) && peak > 3.4, "{:?} {peak}", l.tricks());
     let run = |hold, charge| run(1.9, -16.6, hold, charge);
     let (held, high, _) = run(true, false);
     let (loose, low, _) = run(false, false);
@@ -1191,6 +1195,7 @@ fn vaulting_out_of_a_slide_keeps_the_speed() {
     l.until(3.0, |p| p.pos.z < -18.0);
     l.p.vel = Vec3::NEG_Z * 17.0;
     l.input.down = true;
+    l.vaults = true;
     l.tick();
     let mut entry = 0.0;
     l.until(2.0, |p| {

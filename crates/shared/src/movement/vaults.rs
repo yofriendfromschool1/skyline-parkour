@@ -1,6 +1,7 @@
 //! Over waist-high things: two ways of doing it, and what each is good for.
 //!
-//! *Monkey* spends the obstacle on height, *Speed* on pace and direction.
+//! *Monkey* spends the obstacle on height, *Speed* on pace and direction. Neither
+//! happens by itself: without a press of Up an obstacle is just in the way.
 
 use super::*;
 
@@ -8,7 +9,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VaultMode {
-    /// A tap skips over; holding Up kicks off the top, high.
+    /// Both hands: a tap hops over, holding Up throws you high off the top.
     #[default]
     Monkey,
     /// Flat and fast, then briefly wherever the view points.
@@ -43,7 +44,7 @@ impl VaultControl {
     pub fn label(self) -> &'static str {
         match self {
             Self::Toggle => "Toggle",
-            Self::Auto => "Auto",
+            Self::Auto => "By press",
         }
     }
 }
@@ -54,17 +55,22 @@ pub(super) struct Vaulting {
     /// Speed coming in.
     entry: f32,
     heading: Vec3,
-    /// What it will be, once that is known. Monkey and auto wait until the top of
-    /// the obstacle to see whether Up is still held.
+    /// What it will be, once that is known. Monkey waits for the top of the
+    /// obstacle, choosing by press until the press has told.
     chosen: Option<VaultMode>,
+    /// How long Up has been held for it, and whether it was let go since.
+    held: f32,
+    let_go: bool,
+    /// Room above for a hop. Under a pipe it stays a skip.
+    room: bool,
 }
 
 /// Up held this long is a hold, not a tap.
-const HOLD: f32 = 0.10;
+const HOLD: f32 = 0.13;
 /// A press this soon after a speed vault began is what asked for it, not a jump
 /// out of it.
 const TRIGGER: f32 = 0.12;
-/// Pace from which auto turns a tap into a speed vault.
+/// Pace from which choosing by press turns a tap into a speed vault.
 const FAST: f32 = 9.0;
 
 impl PlayerSim {
@@ -101,7 +107,8 @@ impl PlayerSim {
             return false;
         };
         let pace = entry.max(7.0);
-        let mut path = Path { points: [up, over, over], next: 0, speed: [entry.max(9.0), pace, pace], exit: heading * pace, kind: PathKind::Vault(Vaulting { entry, heading, chosen: None }) };
+        let room = world.cast_capsule(LOW, up, Vec3::Y, 0.75).is_none();
+        let mut path = Path { points: [up, over, over], next: 0, speed: [entry.max(9.0), pace, pace], exit: heading * pace, kind: PathKind::Vault(Vaulting { entry, heading, chosen: None, held: 0.0, let_go: false, room }) };
         if self.perks.vault_hook {
             self.cushion = self.cushion.max(tune.hook_cushion);
         }
@@ -155,7 +162,7 @@ impl PlayerSim {
                 // Out of a slide it kicks harder, and there is longer to land back in one.
                 let (extra, window) = if self.sliding_vault { (extra + 1.6, 2.2) } else { (extra, 1.2) };
                 self.vault_slide_for = window;
-                (entry + self.gain(entry, tune.speed_vault + extra)).max(7.0)
+                (entry + self.burst(entry, tune) + self.gain(entry, extra)).max(7.0)
             }
         };
         path.exit = heading * speed;
@@ -164,37 +171,80 @@ impl PlayerSim {
         self.vel = path.exit;
     }
 
+    /// What a speed vault adds: the whole kick at any pace legs and dashes reach, less
+    /// only beyond that.
+    fn burst(&self, entry: f32, tune: &Tuning) -> f32 {
+        if self.uncapped { tune.speed_vault } else { tune.speed_vault / (1.0 + (entry - 25.0).max(0.0) / 12.0) }
+    }
+
     /// The part of a vault the player still has a say in. True when it ended in a
     /// hop off the top.
-    pub(super) fn steer_vault(&mut self, path: &mut Path, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        let PathKind::Vault(v) = path.kind else { return false };
+    pub(super) fn steer_vault(&mut self, path: &mut Path, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) -> bool {
+        let PathKind::Vault(v) = &mut path.kind else { return false };
         if v.chosen == Some(VaultMode::Speed) {
             if self.state_t < TRIGGER {
                 self.forget(T::JumpPress);
             }
             return false;
         }
-        let done = path.next >= path.points.len();
+        v.let_go |= !input.jump;
+        if !v.let_go {
+            v.held += dt;
+        }
         if v.chosen.is_some() || path.next == 0 {
             return false;
         }
-        if input.jump {
-            if self.ago(T::JumpPress) < HOLD && !done {
+        let v = *v;
+        let high = v.held >= HOLD;
+        if self.vault_control == VaultControl::Auto && !high {
+            // Over the top, but not told yet: wait for the press to say.
+            if !v.let_go && path.next < path.points.len() {
                 return false;
             }
-            // Hands on the top, feet through, and up.
-            self.path = None;
-            self.set_stance(world, false);
-            self.vel = v.heading * v.entry.max(4.0) + Vec3::Y * tune.monkey_vy;
-            self.climb_ready = true;
-            self.leave_ground();
-            self.mark(T::Kick);
-            self.trick(Trick::MonkeyHop);
-            return true;
+            if v.let_go && v.entry >= FAST {
+                self.choose(path, VaultMode::Speed, tune);
+                return false;
+            }
         }
-        let auto = self.vault_control == VaultControl::Auto && v.entry >= FAST;
-        self.choose(path, if auto { VaultMode::Speed } else { VaultMode::Monkey }, tune);
-        false
+        if !v.room {
+            self.choose(path, VaultMode::Monkey, tune);
+            return false;
+        }
+        // Hands on the top, legs through between them, and up.
+        self.path = None;
+        self.set_stance(world, false);
+        let on = (v.entry + self.gain(v.entry, tune.monkey_bump)).max(5.0);
+        self.vel = v.heading * on + Vec3::Y * if high { tune.monkey_vy } else { tune.monkey_tap };
+        self.climb_ready = true;
+        self.leave_ground();
+        self.mark(T::Kick);
+        self.mark(T::Vault);
+        if high {
+            self.trick(Trick::MonkeyHop);
+        } else {
+            // Still down: there is time left to make it a high one.
+            self.hop_open = if v.let_go { None } else { Some(v.held) };
+            if v.let_go {
+                self.trick(Trick::Vault);
+            }
+        }
+        true
+    }
+
+    /// Off the obstacle with Up still down: once it has been held long enough the
+    /// hop becomes a high one, so neither has to wait for the other.
+    pub(super) fn finish_hop(&mut self, input: &MoveInput, tune: &Tuning, dt: f32) {
+        let Some(held) = self.hop_open else { return };
+        if self.grounded || self.path.is_some() || !self.state.is_air() || !input.jump {
+            self.hop_open = None;
+            self.trick(Trick::Vault);
+        } else if held + dt >= HOLD {
+            self.hop_open = None;
+            self.vel.y += tune.monkey_vy - tune.monkey_tap;
+            self.trick(Trick::MonkeyHop);
+        } else {
+            self.hop_open = Some(held + dt);
+        }
     }
 
     /// For a moment after a speed vault, momentum follows the view: all of it, only
@@ -209,29 +259,59 @@ impl PlayerSim {
         (self.vel.x, self.vel.z) = (v.x, v.z);
     }
 
-    /// Vault by running or jumping into something, no key needed.
-    pub(super) fn auto_vault(&mut self, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, input: &MoveInput) -> bool {
+    /// How early Up may be pressed for a vault.
+    pub(super) fn vault_buffer(&self, tune: &Tuning) -> f32 {
+        if self.perks.vault_hook { tune.hook_buffer } else { tune.vault_buffer }
+    }
+
+    /// Something ahead that can be vaulted from here, on this heading, by a press this
+    /// long ago.
+    fn vaultable(&self, dir: Vec3, ago: f32, world: &impl CollisionWorld, tune: &Tuning) -> Option<Ledge> {
+        let (reach, height) = if self.perks.vault_hook { (tune.hook_reach, tune.hook_height) } else { (0.0, 0.0) };
+        // From as far off as the buffer covers: the body rises on the way in, so
+        // the press is answered at once.
+        let early = (self.vault_buffer(tune) - ago).clamp(0.0, tune.vault_buffer);
+        let l = self.probe_ledge(world, dir, 0.25 + self.speed() * early + reach, 1.4 + height)?;
+        (l.top - self.pos.y > if self.grounded { STEP } else { 0.08 }).then_some(l)
+    }
+
+    /// Whether Up pressed now would go over something. For prompts and the runner.
+    pub fn vault_ahead(&self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        let dir = if self.speed() > 1.0 { flat(self.vel).normalize() } else { look_flat(self.yaw) };
+        self.path.is_none() && dir.dot(look_flat(self.yaw)) > 0.3 && self.vaultable(dir, 0.0, world, tune).is_some()
+    }
+
+    /// An edge within reach of the hands, which Up held would pull up on.
+    pub fn edge_ahead(&self, world: &impl CollisionWorld) -> bool {
+        self.path.is_none() && self.probe_ledge(world, look_flat(self.yaw), 0.4 + self.speed() * 0.05, 2.3).is_some_and(|l| l.top - self.pos.y > 0.3)
+    }
+
+    /// Up was pressed and there is something to go over. Never without the press.
+    pub(super) fn try_vault(&mut self, way: Vec3, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        if self.ago(T::JumpPress) >= self.vault_buffer(tune) || way.length() < 0.3 {
+            return false;
+        }
         let speed = self.speed();
-        if speed < 3.6 || wish.length() < 0.3 {
+        let dir = if speed > 1.0 { flat(self.vel) / speed } else { way.normalize() };
+        if dir.dot(way) < 0.3 {
+            return false;
+        }
+        self.vaultable(dir, self.ago(T::JumpPress), world, tune).is_some_and(|l| self.vault(world, l, tune))
+    }
+
+    /// Still holding the jump that led here: a foot goes on it, not a hand.
+    pub(super) fn try_spring(&mut self, wish: Vec3, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        let monkey = self.vault_control == VaultControl::Auto || self.vault_mode == VaultMode::Monkey;
+        let speed = self.speed();
+        if !monkey || !input.jump || self.grounded || self.dive.is_some() || self.ago(T::JumpPress) < 0.22 || speed < 3.6 || wish.length() < 0.3 {
             return false;
         }
         let dir = flat(self.vel) / speed;
         if dir.dot(wish) < 0.4 {
             return false;
         }
-        let (reach, height) = if self.perks.vault_hook { (tune.hook_reach, tune.hook_height) } else { (0.0, 0.0) };
-        let Some(l) = self.probe_ledge(world, dir, 0.12 + speed * 0.045 + reach, 1.4 + height) else {
-            return false;
-        };
-        if l.top - self.pos.y <= if self.grounded { STEP } else { 0.08 } {
-            return false;
-        }
-        // Still holding the jump that led here: a foot goes on it, not a hand.
-        let monkey = self.vault_control == VaultControl::Auto || self.vault_mode == VaultMode::Monkey;
-        if monkey && input.jump && !self.grounded && self.dive.is_none() && self.ago(T::JumpPress) >= 0.22 {
-            return self.spring_off(world, l, tune);
-        }
-        self.vault(world, l, tune)
+        let Some(l) = self.probe_ledge(world, dir, 0.12 + speed * 0.045, 1.4) else { return false };
+        l.top - self.pos.y > 0.08 && self.spring_off(world, l, tune)
     }
 
     /// Kick off the top of something low: a high arc, or a flat fast one if charge

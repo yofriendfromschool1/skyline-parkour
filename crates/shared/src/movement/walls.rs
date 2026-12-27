@@ -474,6 +474,11 @@ impl PlayerSim {
             if gap > 0.7 && !double {
                 continue;
             }
+            // The slanted probe sees a wall before the body is beside it. Starting then
+            // would let go again at once, with the arm spent.
+            if !double && self.wall_ahead(world, -wall.normal, 1.0f32.max(gap + 0.4)).is_none() {
+                continue;
+            }
             // Looking along the wall, not into it or away from it.
             let along = facing - wall.normal * facing.dot(wall.normal);
             if along.length() < 0.55 {

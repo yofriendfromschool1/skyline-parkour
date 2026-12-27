@@ -688,7 +688,7 @@ mod tests {
         // On automatic there is nothing to switch.
         g.app.world_mut().resource_mut::<Settings>().gameplay.vault_control = VaultControl::Auto;
         g.frames(2);
-        assert!(g.sees("VAULT: AUTO"));
+        assert!(g.sees("VAULT: BY PRESS"));
         g.tap_mouse(MouseButton::Forward);
         assert_eq!(g.player().sim.vault_mode, VaultMode::Speed);
         assert!(g.sees("[Tab] Gear & Gloves"));

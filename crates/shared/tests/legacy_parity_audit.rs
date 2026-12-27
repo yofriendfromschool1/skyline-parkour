@@ -143,6 +143,7 @@ fn the_vault_hook_ends_a_skydive_at_speed() {
     // this line ends with the hands on the rail.
     let drop = |z: f32| {
         let mut l = air(glove(Glove::VaultHook), &[roof, rail], Vec3::new(0.0, 60.0, z), Vec3::new(0.0, -34.0, 0.0));
+        l.vaults = true;
         l.forward().tick();
         assert_eq!(l.p.state, MoveState::Skydive);
         for _ in 0..400 {

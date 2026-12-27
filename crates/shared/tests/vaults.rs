@@ -1,11 +1,12 @@
-//! Monkey and Speed vaults: what each mode is worth, and that neither leaks into
-//! the other.
+//! Monkey and Speed vaults: that neither happens without a press, what each is worth,
+//! and that neither leaks into the other.
 
 mod common;
 use common::*;
 use shared::SIM_DT;
 use shared::glam::{Vec2, Vec3};
 use shared::interp::lerp_angle;
+use shared::loadout::Glove;
 use shared::movement::*;
 use shared::world::Solid;
 use std::f32::consts::FRAC_PI_2;
@@ -16,12 +17,30 @@ fn rail() -> Solid {
     slab([-30.0, 0.0, -20.4], [30.0, TOP, -20.0])
 }
 
-/// Running at a metre-high rail at `speed`, in this mode.
+/// Running at a metre-high rail at `speed`, in this mode, with Up tapped on the way.
 fn approach(mode: VaultMode, speed: f32) -> Lab {
     let mut l = Lab::full_speed(&[runway(400.0), rail()]);
     l.p.vault_mode = mode;
-    l.p.pos.z = -20.0 + (0.9 + speed * 0.06);
+    l.p.pos.z = -20.0 + (0.9 + speed * 0.13);
     l.p.vel = Vec3::NEG_Z * speed;
+    l.vaults = true;
+    l
+}
+
+/// The same, with Up pressed at the rail and held for `hold` seconds from there.
+fn press(mode: VaultMode, control: VaultControl, speed: f32, hold: f32) -> Lab {
+    let mut l = approach(mode, speed);
+    l.vaults = false;
+    l.p.vault_control = control;
+    l.input.wish = Vec2::Y * (speed / 10.7).min(1.0);
+    let tune = l.tune;
+    while !l.p.vault_ahead(&l.world, &tune) {
+        l.tick();
+    }
+    l.log.clear();
+    l.input.jump = true;
+    l.run(hold);
+    l.input.jump = false;
     l
 }
 
@@ -69,23 +88,75 @@ fn the_vault_key_switches_modes_and_says_so() {
 }
 
 #[test]
-fn a_monkey_tap_skips_over_with_a_small_nudge() {
-    for speed in [4.5, 7.0, 10.7] {
-        let mut l = approach(VaultMode::Monkey, speed);
-        l.p.vel = Vec3::NEG_Z * speed;
-        l.input.wish = Vec2::Y * (speed / 10.7);
-        l.until(1.0, |p| p.state == MoveState::Vault);
-        let entry = -l.p.vel.z.min(-speed * 0.9);
-        l.input.jump = true;
-        l.run(0.05);
-        l.input.jump = false;
+fn nothing_vaults_without_a_press() {
+    let low = |h: f32| [runway(400.0), slab([-30.0, 0.0, -20.4], [30.0, h, -20.0])];
+    for mode in VaultMode::ALL {
+        for control in VaultControl::ALL {
+            for glove in [Glove::Runner, Glove::VaultHook] {
+                for h in [0.6, 0.9, 1.3, 1.9] {
+                    for speed in [4.0, 10.7, 25.0] {
+                        // On foot and out of a slide, straight into it.
+                        for down in [false, true] {
+                            let mut l = Lab::full_speed(&low(h));
+                            (l.p.vault_mode, l.p.vault_control, l.p.loadout.glove) = (mode, control, glove);
+                            l.p.pos.z = -14.0;
+                            l.p.vel = Vec3::NEG_Z * speed;
+                            l.input.down = down;
+                            for _ in 0..240 {
+                                l.tick();
+                                assert!(!matches!(l.p.state, MoveState::Vault | MoveState::Mantle), "{mode:?} {glove:?} over {h} m at {speed}");
+                            }
+                            assert!(l.p.pos.z > -20.0 && l.p.pos.y < 0.1 && l.p.speed() < 0.5, "not a clean stop at {h} m, {speed} m/s, sliding {down}: {} {} {:?}", l.p.pos, l.p.vel, l.log);
+                        }
+                    }
+                    // And in the air, coming down in front of it.
+                    let mut l = Lab::new(&low(h), Vec3::new(0.0, 0.05, 0.0));
+                    (l.p.vault_mode, l.p.vault_control, l.p.loadout.glove) = (mode, control, glove);
+                    l.p.teleport(Vec3::new(0.0, h + 0.4, -17.6), 0.0);
+                    l.p.vel = Vec3::new(0.0, -2.0, -8.0);
+                    l.forward().run(1.5);
+                    assert!(l.p.pos.z > -20.0 && l.p.pos.y < 0.1 && l.tricks().is_empty(), "{:?} at {}", l.tricks(), l.p.pos);
+                }
+            }
+        }
+    }
+    // The same rail with one press.
+    assert!(press(VaultMode::Monkey, VaultControl::Toggle, 10.7, 0.03).p.state == MoveState::Vault);
+}
+
+#[test]
+fn a_press_counts_a_little_early_and_no_more() {
+    // Up tapped this long before the body would touch the rail.
+    let vaulted = |glove: Glove, early: f32| {
+        let mut l = approach(VaultMode::Speed, 10.7);
+        l.vaults = false;
+        l.p.loadout.glove = glove;
+        // In the air already, so that a press can do nothing else.
+        l.p.teleport(Vec3::new(0.0, 3.3, -20.0 + 0.35 + 10.7 * 0.6), 0.0);
+        l.p.vel = Vec3::new(0.0, 0.0, -10.7);
+        l.run(0.6 - early);
+        l.tap_jump();
+        l.run(0.4);
+        l.did(Trick::SpeedVault) || l.did(Trick::SpringVault)
+    };
+    let limit = |glove| (1..60).map(|k| k as f32 * 0.01).take_while(|e| vaulted(glove, *e)).last().unwrap_or(0.0);
+    let (plain, hook) = (limit(Glove::Runner), limit(Glove::VaultHook));
+    println!("Up counts {plain:.2} s early, {hook:.2} s with the vault hook");
+    assert!((0.10..=0.17).contains(&plain) && (0.45..=0.56).contains(&hook));
+}
+
+#[test]
+fn a_monkey_tap_hops_over() {
+    for speed in [4.5, 7.0, 10.7, 18.0] {
+        let mut l = press(VaultMode::Monkey, VaultControl::Toggle, speed, 0.07);
         l.until(1.0, |p| p.state != MoveState::Vault);
-        let out = l.p.speed();
-        let top = peak(&mut l, 0.5);
-        println!("monkey tap at {speed:.1}: out at {out:.1} m/s, feet {top:.2} m up");
+        let (up, out) = (l.p.vel.y, l.p.speed());
+        let top = peak(&mut l, 0.6);
+        println!("monkey tap at {speed:.1}: {up:.1} up, {out:.1} on, feet {top:.2} m up");
         assert!(l.did(Trick::Vault) && !l.did(Trick::MonkeyHop) && !l.did(Trick::SpeedVault), "{:?}", l.tricks());
-        assert!(out >= speed * 0.98 && out <= entry.max(7.0) + 1.1, "{speed} -> {out}");
-        assert!(top < TOP + 0.15, "a skip, not a jump: {top}");
+        assert!((5.5..=6.5).contains(&up), "{up}");
+        assert!(out >= speed * 0.98 && out <= speed.max(5.0) + 1.0, "{speed} -> {out}");
+        assert!(top > TOP + 0.6 && top < TOP + 1.1, "{top}");
         assert!(!l.log.contains(&MoveEvent::Jump), "the tap was spent on the vault");
     }
     // From a standstill, facing it, with no direction held at all.
@@ -93,6 +164,11 @@ fn a_monkey_tap_skips_over_with_a_small_nudge() {
     l.tap_jump();
     l.until(0.5, |p| p.pos.z < -20.9);
     assert!(l.did(Trick::Vault) && l.p.pos.y > 0.5);
+    // Under a pipe there is no room for a hop: through, without a bump.
+    let mut l = Lab::full_speed(&[runway(400.0), rail(), slab([-30.0, 2.1, -20.6], [30.0, 2.5, -19.8])]);
+    l.vaults = true;
+    l.until(3.0, |p| p.pos.z < -22.0);
+    assert!(l.did(Trick::Vault) && l.p.speed() > 9.5, "{:?} {}", l.tricks(), l.p.speed());
 }
 
 #[test]
@@ -100,18 +176,28 @@ fn a_held_monkey_vault_hops_high_off_the_top() {
     let mut plain = Lab::full_speed(&[runway(200.0)]);
     plain.tap_jump();
     let jump = peak(&mut plain, 0.8);
-    for speed in [5.0, 10.7, 18.0] {
-        let mut l = approach(VaultMode::Monkey, speed);
-        l.input.jump = false;
-        l.until(1.0, |p| p.state == MoveState::Vault);
-        l.input.jump = true;
-        l.until(0.5, |p| p.state != MoveState::Vault);
-        assert!(l.did(Trick::MonkeyHop) && !l.did(Trick::Vault), "{:?}", l.tricks());
-        let (vy, out) = (l.p.vel.y, l.p.speed());
-        let top = peak(&mut l, 0.8);
-        println!("monkey hop at {speed:.1}: {vy:.1} m/s up, {out:.1} on, feet {top:.2} m (a jump: {jump:.2})");
-        assert!(vy > 9.0 && out > speed * 0.95);
-        assert!(top > TOP + 2.0 && top > jump * 2.0);
+    for speed in [5.0, 10.7, 18.0, 30.0] {
+        let hop = |hold: f32| {
+            let mut l = press(VaultMode::Monkey, VaultControl::Toggle, speed, hold);
+            let mut up = 0f32;
+            let mut top = 0f32;
+            for _ in 0..110 {
+                l.tick();
+                up = up.max(l.p.vel.y);
+                top = top.max(l.p.pos.y);
+            }
+            (l, up, top)
+        };
+        let (tap, _, low) = hop(0.07);
+        let (held, up, high) = hop(0.16);
+        println!("at {speed:.1}: tapped {low:.2} m, held {high:.2} m ({up:.1} m/s up); a jump: {jump:.2}");
+        assert!(tap.did(Trick::Vault) && !tap.did(Trick::MonkeyHop), "{:?}", tap.tricks());
+        assert!(held.did(Trick::MonkeyHop) && !held.did(Trick::Vault), "{:?}", held.tricks());
+        assert!((9.0..=11.0).contains(&up), "{up}");
+        assert!(high > low + 1.2 && high > TOP + 2.0 && high > jump * 2.0);
+        assert!(held.p.speed() > speed * 0.95);
+        // Held for longer is no higher still.
+        assert!((hop(0.5).2 - high).abs() < 0.2);
     }
 }
 
@@ -141,26 +227,29 @@ fn a_monkey_hop_reaches_ledges_a_jump_cannot() {
 #[test]
 fn a_speed_vault_keeps_all_the_speed_and_adds_a_kick() {
     for speed in [6.0, 10.7, 16.0, 24.0, 34.0] {
-        // Not touching Up, tapping it, and holding it all come out the same.
-        for press in [0.0, 0.05, 1.0] {
-            let mut l = approach(VaultMode::Speed, speed);
-            l.input.wish = Vec2::Y * (speed / 10.7).min(1.0);
-            l.until(1.0, |p| p.state == MoveState::Vault);
+        // A tap and a hold come out the same.
+        for hold in [0.05, 0.6] {
+            let mut l = press(VaultMode::Speed, VaultControl::Toggle, speed, 0.0);
             let start = l.p.pos.z;
-            let (mut top, mut t, mut out) = (0f32, 0.0, 0.0);
+            let (mut top, mut t, mut out, mut up) = (0f32, 0.0, 0.0, 0f32);
+            l.input.jump = true;
             while l.p.state == MoveState::Vault || t < 0.6 {
-                l.input.jump = t < press;
+                l.input.jump = t < hold;
                 l.tick();
                 t += SIM_DT;
                 top = top.max(l.p.pos.y);
-                if out == 0.0 && l.p.state != MoveState::Vault {
-                    out = l.p.speed();
+                if out == 0.0 && t > 0.05 && l.p.state != MoveState::Vault {
+                    (out, up) = (l.p.speed(), l.p.vel.y);
                 }
             }
-            println!("speed vault at {speed:.1}, Up {press} s: {out:.1} m/s, feet {top:.2} m, {:.1} m in 0.6 s", start - l.p.pos.z);
+            println!("speed vault at {speed:.1}, Up {hold} s: {out:.1} m/s, {up:.1} up, feet {top:.2} m, {:.1} m in 0.6 s", start - l.p.pos.z);
             assert!(l.did(Trick::SpeedVault) && !l.did(Trick::Vault) && !l.did(Trick::MonkeyHop), "{:?}", l.tricks());
-            assert!(out >= speed + 0.6, "{speed} -> {out}");
-            assert!(top < TOP + 0.15, "it must stay low: {top}");
+            // The whole kick at any pace a dash reaches.
+            if speed < 25.0 {
+                assert!((3.5..=4.6).contains(&(out - speed)), "{speed} -> {out}");
+            }
+            assert!(out > speed + 2.0 && up <= 0.01);
+            assert!(top < TOP + 0.10, "it must stay flat: {top}");
             // And it does not hang on the obstacle on the way.
             assert!(start - l.p.pos.z > speed * 0.6 * 0.80, "stalled at {speed}");
         }
@@ -169,19 +258,18 @@ fn a_speed_vault_keeps_all_the_speed_and_adds_a_kick() {
 
 #[test]
 fn monkey_goes_up_where_speed_goes_on() {
-    let run = |mode| {
-        let mut l = approach(mode, 14.0);
-        l.until(1.0, |p| p.state == MoveState::Vault);
-        l.input.jump = true;
+    let run = |mode, hold| {
+        let mut l = press(mode, VaultControl::Toggle, 14.0, hold);
         l.until(1.0, |p| p.state != MoveState::Vault);
-        l.input.jump = false;
+        l.run(0.05);
         let v = l.p.vel;
         (v.y, l.p.speed(), peak(&mut l, 0.8))
     };
-    let ((mup, mout, mtop), (sup, sout, stop)) = (run(VaultMode::Monkey), run(VaultMode::Speed));
-    println!("monkey: {mup:.1} up, {mout:.1} on, {mtop:.2} m; speed: {sup:.1} up, {sout:.1} on, {stop:.2} m");
-    assert!(mup > 9.0 && sup <= 0.01, "only monkey pops");
-    assert!(sout > mout + 1.5 && mtop > stop + 2.0);
+    let ((tup, tout, ttop), (mup, mout, mtop), (sup, sout, stop)) = (run(VaultMode::Monkey, 0.06), run(VaultMode::Monkey, 0.2), run(VaultMode::Speed, 0.2));
+    println!("monkey tap: {tup:.1} up, {tout:.1} on, {ttop:.2} m; held: {mup:.1} up, {mout:.1} on, {mtop:.2} m; speed: {sup:.1} up, {sout:.1} on, {stop:.2} m");
+    assert!(sup <= 0.01, "only monkey pops");
+    assert!(sout > tout + 2.5 && sout > mout + 2.5);
+    assert!(mtop > ttop + 1.0 && ttop > stop + 0.5);
 }
 
 #[test]
@@ -198,7 +286,7 @@ fn a_speed_vault_turns_momentum_toward_the_view() {
             for _ in 0..(0.42 / SIM_DT) as usize {
                 l.tick();
                 let now = heading(&l);
-                assert!((lerp_angle(last, now, 1.0) - last).abs() < 0.09, "jerked round");
+                assert!((lerp_angle(last, now, 1.0) - last).abs() < 0.11, "jerked round");
                 last = now;
             }
             println!("looked {:.0} degrees away: moving at {:.0}, {speed:.1} -> {:.1} m/s", turn.to_degrees(), heading(&l).to_degrees(), l.p.speed());
@@ -247,6 +335,7 @@ fn a_speed_vault_flows_into_an_edge_jump() {
     let mut l = approach(VaultMode::Speed, 17.0);
     l.world = shared::BoxWorld::new(&course);
     l.until(1.0, |p| p.state == MoveState::Vault);
+    l.vaults = false;
     l.run(0.13); // past the press that belongs to the vault
     l.input.jump = true;
     l.until(0.4, |p| p.vel.y > 7.0);
@@ -255,28 +344,19 @@ fn a_speed_vault_flows_into_an_edge_jump() {
 }
 
 #[test]
-fn auto_reads_the_mode_from_the_press() {
-    let run = |speed: f32, press: std::ops::Range<f32>| {
-        let mut l = approach(VaultMode::Monkey, speed);
-        l.p.vault_control = VaultControl::Auto;
-        l.input.wish = Vec2::Y * (speed / 10.7).min(1.0);
-        l.until(1.0, |p| p.state == MoveState::Vault);
-        let mut t = 0.0;
-        while l.p.state == MoveState::Vault {
-            l.input.jump = press.contains(&t);
-            l.tick();
-            t += SIM_DT;
-        }
+fn by_press_reads_the_mode_from_the_press() {
+    let run = |speed: f32, hold: f32| {
+        let mut l = press(VaultMode::Monkey, VaultControl::Auto, speed, hold);
+        l.run(0.2);
         l
     };
-    assert!(run(14.0, 0.0..9.0).did(Trick::MonkeyHop), "held is Monkey");
-    assert!(run(14.0, 0.0..0.05).did(Trick::SpeedVault), "a tap at speed is Speed");
-    assert!(run(14.0, 9.0..9.0).did(Trick::SpeedVault), "so is just running into it");
-    assert!(run(5.0, 0.0..0.05).did(Trick::Vault), "a tap at a jog is a skip");
+    assert!(run(14.0, 0.3).did(Trick::MonkeyHop), "held is Monkey");
+    assert!(run(14.0, 0.05).did(Trick::SpeedVault), "a tap at speed is Speed");
+    assert!(run(5.0, 0.05).did(Trick::Vault), "a tap at a jog is a hop");
     // Whatever was chosen, the redirect only comes with Speed.
-    let mut l = run(14.0, 0.0..0.05);
+    let mut l = run(14.0, 0.05);
     l.input.yaw = 1.0;
-    l.run(0.4);
+    l.run(0.35);
     assert!((heading(&l) - 1.0).abs() < 0.05);
 }
 

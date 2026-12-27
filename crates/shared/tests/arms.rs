@@ -122,6 +122,7 @@ fn fall_onto_rail(glove: Glove, vy: f32, press: Option<f32>) -> Lab {
         l.run((t - early).max(0.0));
         l.tap_jump();
     }
+    l.vaults = press.is_none();
     for _ in 0..90 {
         l.tick();
         if l.p.state == MoveState::Vault {
@@ -142,6 +143,7 @@ fn the_vault_hook_springs_a_fall_forward() {
     // Running into one on the level there is nothing to convert.
     let mut l = Lab::full_speed(&[runway(200.0), slab([-3.0, 0.0, -30.4], [3.0, 1.0, -30.0])]);
     l.p.loadout.glove = Glove::VaultHook;
+    l.vaults = true;
     l.until(6.0, |p| p.state == MoveState::Vault);
     assert!(!l.did(Trick::SpringVault) && l.p.speed() < 16.0);
 }
@@ -157,6 +159,7 @@ fn the_vault_hook_takes_an_early_press_and_a_longer_reach() {
     let reach = |glove: Glove| {
         let mut l = Lab::full_speed(&[runway(200.0), slab([-3.0, 0.0, -31.0], [3.0, 1.0, -30.0])]);
         l.p.loadout.glove = glove;
+        l.vaults = true;
         l.until(6.0, |p| p.state == MoveState::Vault);
         l.p.pos.z + 30.0
     };
@@ -174,6 +177,8 @@ fn the_vault_hook_forgives_six_metres_after_a_vault() {
         let floor = slab([-90.0, -drop - 2.0, -200.0], [90.0, -drop, 60.0]);
         let mut l = midair(&[roof, rail, floor], Vec3::new(0.0, 0.05, 5.0), Vec3::new(0.0, 0.0, -10.7));
         l.p.loadout.glove = glove;
+        l.p.vault_mode = VaultMode::Speed;
+        l.vaults = true;
         l.forward();
         l.until(6.0, |p| p.pos.z < -20.5);
         l.input.wish = Vec2::ZERO;
@@ -272,7 +277,7 @@ fn the_arm_key_does_what_is_closest_at_hand() {
     l.input.pitch = 0.5;
     let (mut swing, mut bounce) = (l.p.clone(), l.p.clone());
     for (p, yaw, pitch) in [(&mut swing, 0.0, 0.5), (&mut bounce, 0.0, -0.8)] {
-        let mut l = Lab { p: p.clone(), world: shared::BoxWorld::new(&[wall]), features: l.features.clone(), input: MoveInput { yaw, pitch, ..Default::default() }, tune: l.tune, log: vec![], t: 0.0 };
+        let mut l = Lab { p: p.clone(), world: shared::BoxWorld::new(&[wall]), features: l.features.clone(), input: MoveInput { yaw, pitch, ..Default::default() }, tune: l.tune, log: vec![], t: 0.0, vaults: false, tapped: false };
         tap(&mut l, left);
         *p = l.p.clone();
         p.events = l.log;
@@ -314,7 +319,7 @@ fn the_axe_reels_in_and_holds() {
     l.run(3.0);
     assert!(l.p.state == MoveState::AxeHang && l.p.pos.distance(hang) < 0.02);
     // Up along the wall, or away with the keys.
-    let mut up = Lab { p: l.p.clone(), world: shared::BoxWorld::new(&[slab([-60.0, 100.0, -10.0], [60.0, 290.0, -6.0])]), features: Features::default(), input: l.input, tune: l.tune, log: vec![], t: 0.0 };
+    let mut up = Lab { p: l.p.clone(), world: shared::BoxWorld::new(&[slab([-60.0, 100.0, -10.0], [60.0, 290.0, -6.0])]), features: Features::default(), input: l.input, tune: l.tune, log: vec![], t: 0.0, vaults: false, tapped: false };
     up.tap_jump();
     assert!(up.did(Trick::AxeLeap) && up.p.vel.y > 9.0, "{}", up.p.vel);
     l.input.wish = Vec2::X;

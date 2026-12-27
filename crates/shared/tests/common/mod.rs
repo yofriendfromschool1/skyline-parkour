@@ -14,6 +14,9 @@ pub struct Lab {
     pub tune: Tuning,
     pub log: Vec<MoveEvent>,
     pub t: f32,
+    /// Tap Up whenever there is something to vault, as a player would.
+    pub vaults: bool,
+    pub tapped: bool,
 }
 
 pub fn slab(min: [f32; 3], max: [f32; 3]) -> Solid {
@@ -41,12 +44,17 @@ impl Lab {
             tune: Tuning::default(),
             log: vec![],
             t: 0.0,
+            vaults: false,
+            tapped: false,
         };
         lab.run(0.1);
         lab
     }
     pub fn tick(&mut self) {
-        self.p.step(&self.input, &self.world, &self.features, &self.tune, SIM_DT);
+        let mut input = self.input;
+        self.tapped = self.vaults && !input.jump && !self.tapped && self.p.vault_ahead(&self.world, &self.tune);
+        input.jump |= self.tapped;
+        self.p.step(&input, &self.world, &self.features, &self.tune, SIM_DT);
         self.t += SIM_DT;
         self.log.append(&mut self.p.events);
         assert!(self.p.pos.is_finite() && self.p.vel.is_finite(), "NaN in {:?}", self.p.state);

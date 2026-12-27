@@ -160,6 +160,7 @@ fn wing_vaults_refill_it_and_dashes_throw_it() {
     let at = l.p.pos;
     let block = Solid::from_min_max(at + Vec3::new(-5.0, -30.0, -9.0), at + Vec3::new(5.0, l.p.vel.y * 0.3 + 0.6, -6.0), Surface::Concrete, Role::Building);
     l.world = shared::BoxWorld::new(&[block]);
+    l.vaults = true;
     l.until(1.0, |p| p.state == MoveState::Vault);
     assert!(before < 0.95 && l.did(Trick::WingVault) && l.p.back_charge(&l.tune) == 1.0);
     // Out of a dash the suit adds to it.

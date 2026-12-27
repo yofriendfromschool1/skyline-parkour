@@ -163,6 +163,7 @@ fn a_speed_vault_out_of_a_slide_gives_more_and_slides_on_later() {
         l.until(5.0, |p| p.pos.z < -26.0);
         l.p.vel = Vec3::new(0.0, 0.0, -13.0);
         l.input.down = slide;
+        l.vaults = true;
         l.until(2.0, |p| p.state == MoveState::Vault);
         l.tick();
         let v = l.p.speed();

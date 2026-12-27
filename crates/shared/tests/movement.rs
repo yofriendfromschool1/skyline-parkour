@@ -132,8 +132,8 @@ fn air_strafe_turns_without_losing_speed() {
         l.input.yaw -= 1.2 * SIM_DT;
         l.tick();
     }
-    assert!(l.p.speed() >= before, "{before} -> {}", l.p.speed());
-    assert!(l.p.speed() < 17.5, "strafing must not be unbounded");
+    assert!(l.p.speed() >= before - 0.01, "{before} -> {}", l.p.speed());
+    assert!(l.p.speed() < before + 0.1, "strafing must not be unbounded");
     assert!(l.p.vel.x > 1.0, "strafe had no effect");
 }
 
@@ -144,6 +144,7 @@ fn vault_keeps_momentum() {
         for (mode, name) in [(VaultMode::Monkey, Trick::Vault), (VaultMode::Speed, Trick::SpeedVault)] {
             let mut l = Lab::full_speed(&[runway(200.0), ledge]);
             l.p.vault_mode = mode;
+            l.vaults = true;
             let before = l.p.speed();
             let t = l.until(3.0, |p| p.pos.z < -22.0);
             assert!(l.did(name), "no vault at {height}: {:?}", l.log);
@@ -278,6 +279,8 @@ fn wallrun_corridor_chains_between_walls() {
     for _ in 0..(8.0 / SIM_DT) as usize {
         if l.p.state.is_wallrun() && l.p.state_t > 0.9 && l.p.pos.z > -34.0 {
             l.tap_jump();
+            // Over to the other wall: that is where to look.
+            l.input.yaw = -l.input.yaw;
             l.input.jump = true;
             kicks += 1;
         }
@@ -433,6 +436,7 @@ fn zipline_carries_and_releases() {
 fn flow_rewards_variety_and_decays() {
     let solids = [runway(900.0), slab([-5.0, 0.0, -20.6], [5.0, 1.0, -20.0]), slab([-5.0, 0.0, -60.6], [5.0, 1.0, -60.0])];
     let mut l = Lab::full_speed(&solids);
+    l.vaults = true;
     l.until(3.0, |p| p.pos.z < -22.0 && p.grounded);
     l.input.down = true;
     l.tick();
@@ -726,6 +730,7 @@ fn speed_vault_kicks_into_a_slide() {
     let mut l = Lab::full_speed(&[runway(200.0), rail]);
     l.p.vault_mode = VaultMode::Speed;
     let before = l.p.speed();
+    l.vaults = true;
     l.until(3.0, |p| p.state == MoveState::Vault);
     l.input.down = true;
     l.until(1.0, |p| p.state == MoveState::Slide);
@@ -744,6 +749,7 @@ fn dash_chains_are_never_clamped() {
     }
     let mut l = Lab::full_speed(&solids);
     l.p.vault_mode = VaultMode::Speed;
+    l.vaults = true;
     let mut peak = 0f32;
     let mut at_vaults = vec![];
     let mut last = MoveState::Idle;

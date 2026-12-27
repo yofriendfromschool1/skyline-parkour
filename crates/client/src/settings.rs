@@ -67,7 +67,8 @@ fn downshift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DownshiftMode, D:
     forgiving(d, &DownshiftMode::ALL, DownshiftMode::label)
 }
 fn vault<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VaultControl, D::Error> {
-    forgiving(d, &VaultControl::ALL, VaultControl::label)
+    // The word in the file, which the menu may put differently.
+    forgiving(d, &VaultControl::ALL, |v| if v == VaultControl::Auto { "auto" } else { "toggle" })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

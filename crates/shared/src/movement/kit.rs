@@ -181,18 +181,18 @@ impl PlayerSim {
         if self.dive_pressed() && self.try_dive(world, tune, false) {
             return;
         }
+        // Skimming an obstacle with the hands gives the suit its lift back.
+        if self.try_vault(flat(self.vel).normalize_or(wish), world, tune) {
+            self.glide_fuel = 1.0;
+            self.trick(Trick::WingVault);
+            return;
+        }
         if self.glide_fuel <= 0.0 || self.ago(T::JumpPress) < tune.buffer {
             self.glide_fuel = self.glide_fuel.max(0.0);
             self.enter(MoveState::Air);
             return;
         }
         if self.try_zip(world, features, tune, ZIP_REACH) {
-            return;
-        }
-        // Skimming an obstacle with the hands gives the suit its lift back.
-        if self.auto_vault(wish, world, tune, input) {
-            self.glide_fuel = 1.0;
-            self.trick(Trick::WingVault);
             return;
         }
         // Turn toward the view, tighter when slow.

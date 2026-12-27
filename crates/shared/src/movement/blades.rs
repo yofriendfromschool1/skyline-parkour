@@ -98,6 +98,10 @@ impl PlayerSim {
     /// Through the solid thing within `reach`, if there is an end to it within `depth`.
     fn cut_through(&mut self, world: &impl CollisionWorld, way: Vec3, reach: f32, depth: f32, tune: &Tuning) -> bool {
         const STEP_IN: f32 = 0.35;
+        // A hard landing still being judged is not escaped into a wall.
+        if self.pending.is_some() {
+            return false;
+        }
         let from = self.pos + Vec3::Y * 0.05;
         let Some(hit) = world.cast_capsule(STAND, from, way, reach).filter(|h| h.normal.y.abs() < 0.6 && h.normal.dot(way) < -0.2) else {
             return false;

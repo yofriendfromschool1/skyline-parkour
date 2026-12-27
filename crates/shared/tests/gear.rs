@@ -276,6 +276,7 @@ fn mag_vault_dash() {
     l.input.jump = false;
     assert!(l.did(Trick::MagDash));
     l.input.yaw = 0.0;
+    l.vaults = true;
     l.until(3.0, |p| p.state == MoveState::Vault);
     assert!(l.did(Trick::MagVaultDash), "{:?}", l.tricks());
     assert!(l.p.speed() > 19.0, "{}", l.p.speed());

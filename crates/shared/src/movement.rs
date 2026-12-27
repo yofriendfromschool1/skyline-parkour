@@ -229,9 +229,12 @@ pub struct Tuning {
     pub jump_vy: f32,
     pub coyote: f32,
     pub buffer: f32,
-    pub air_accel: f32,
-    pub air_wish: f32,
-    pub air_soft_cap: f32,
+    /// In the air: how hard the keys push and brake (m/s each second), how fast speed
+    /// turns toward them at a run (radians a second), and the most that strafing
+    /// alone ever reaches.
+    pub air_control: f32,
+    pub air_strafe_turn: f32,
+    pub air_speed: f32,
     pub long_min: f32,
     pub long_add: f32,
     pub long_vy: f32,
@@ -343,10 +346,12 @@ pub struct Tuning {
     pub dash_vy: f32,
     /// How much of the fall into a wallrun a dash turns into speed.
     pub drop_convert: f32,
-    /// Vaults: speed a monkey vault nudges, take-off speed of a hop off the top,
-    /// speed a speed vault adds, and how fast and how long it turns momentum
+    /// Vaults: how early Up may be pressed; the nudge a monkey vault gives, and its
+    /// take-off speed tapped and held; speed a speed vault adds, and how fast and how long it turns momentum
     /// toward the view.
+    pub vault_buffer: f32,
     pub monkey_bump: f32,
+    pub monkey_tap: f32,
     pub monkey_vy: f32,
     pub speed_vault: f32,
     pub vault_turn: f32,
@@ -465,9 +470,9 @@ impl Default for Tuning {
             jump_vy: 7.7,
             coyote: 0.12,
             buffer: 0.15,
-            air_accel: 34.0,
-            air_wish: 2.6,
-            air_soft_cap: 17.0,
+            air_control: 36.0,
+            air_strafe_turn: 5.5,
+            air_speed: 9.0,
             long_min: 15.0,
             long_add: 3.6,
             long_vy: 6.7,
@@ -546,10 +551,12 @@ impl Default for Tuning {
             dash_ease: 8.0,
             dash_vy: 3.8,
             drop_convert: 0.20,
-            monkey_bump: 0.9,
-            monkey_vy: 9.6,
-            speed_vault: 2.4,
-            vault_turn: 5.5,
+            vault_buffer: 0.12,
+            monkey_bump: 0.6,
+            monkey_tap: 6.0,
+            monkey_vy: 10.4,
+            speed_vault: 4.2,
+            vault_turn: 7.0,
             vault_turn_time: 0.45,
             slide_boost: 2.6,
             slide_friction: 3.4,
@@ -876,6 +883,10 @@ pub struct PlayerSim {
     vault_slide_for: f32,
     /// The vault under way began in a slide.
     sliding_vault: bool,
+    /// Where the keys pointed when the feet last pushed off a wall.
+    kick_wish: Vec3,
+    /// Off a monkey vault with Up still down: how long it has been held.
+    hop_open: Option<f32>,
     path: Option<Path>,
     clock: [f32; T::Count as usize],
     last_climb: Option<Wall>,
@@ -1123,6 +1134,8 @@ impl PlayerSim {
             vault_slide: false,
             vault_slide_for: 1.2,
             sliding_vault: false,
+            hop_open: None,
+            kick_wish: Vec3::ZERO,
             path: None,
             clock: [LONG_AGO; T::Count as usize],
             last_climb: None,
@@ -1610,7 +1623,7 @@ impl PlayerSim {
                 path.next += 1;
             }
         }
-        if self.steer_vault(&mut path, input, world, tune) {
+        if self.steer_vault(&mut path, input, world, tune, dt) {
             return;
         }
         if path.next < path.points.len() {
@@ -1695,11 +1708,6 @@ impl PlayerSim {
         if self.slip_through(world, tune) {
             return;
         }
-        // Automatic vault when running into something waist high.
-        if !matches!(self.state, MoveState::Stagger | MoveState::Crouch) && self.auto_vault(wish, world, tune, input) {
-            return;
-        }
-
         self.ground_move(world, dt);
 
         let speed = self.speed();
@@ -1825,8 +1833,13 @@ impl PlayerSim {
             self.slide_move(world, dt);
             let landed = self.probe_ground(world, head + 0.02);
             let gained = flat(self.pos - before).length() > flat(blocked.0 - before).length() + 1e-4;
+            // The rounded feet would find a hold on the edge of more than a step, and
+            // slide on up from there. That takes hands.
+            let toe = self.pos + flat(vel).normalize_or_zero() * (self.cap.radius + 0.05);
+            let from = Vec3::new(toe.x, before.y + 1.0, toe.z);
+            let tall = world.cast_ray(from, Vec3::NEG_Y, 1.0 - STEP - 0.03).is_some();
             match landed {
-                Some((d, _)) if gained => self.pos.y -= d - GAP,
+                Some((d, _)) if gained && !tall => self.pos.y -= d - GAP,
                 _ => (self.pos, self.vel) = blocked,
             }
         }
@@ -1860,14 +1873,14 @@ impl PlayerSim {
         let speed = self.speed();
         let facing = look_flat(self.yaw);
         // Facing something, Up goes over it or up it, with or without a direction held.
+        if self.onward() && !input.crouch && self.try_vault(facing, world, tune) {
+            return true;
+        }
         if self.onward() && !input.down && !input.crouch {
             if let Some(l) = self.probe_ledge(world, facing, 0.55, 2.35)
                 && l.top - self.pos.y > 0.4
             {
                 let h = l.top - self.pos.y;
-                if h <= 1.4 && self.vault(world, l, tune) {
-                    return true;
-                }
                 if h > 1.4 && self.pull_up(world, l, 5.0) {
                     self.forget(T::JumpPress);
                     self.trick(Trick::Ledge);
@@ -2025,30 +2038,9 @@ impl PlayerSim {
             }
             wish = Vec3::ZERO;
         }
+        self.finish_hop(input, tune, dt);
 
-        // Air strafing: speed can only be added along the wish direction, up to
-        // a small cap, which rewards turning into a strafe. From a standstill the
-        // cap is higher so short hops stay controllable.
-        if wish.length() > 0.05 {
-            let dir = wish.normalize();
-            let speed = self.speed();
-            let stim = self.stim(tune);
-            let cap = if speed < 6.0 { 6.0 } else { tune.air_wish } * stim * wish.length().min(1.0);
-            let add = (cap - self.vel.dot(dir)).clamp(0.0, tune.air_accel * stim * dt);
-            let mut v = flat(self.vel) + dir * add;
-            let limit = speed.max(tune.air_soft_cap * stim);
-            if v.length() > limit && !self.uncapped {
-                v = v.normalize() * limit;
-            }
-            // Gentle steering toward where the player points.
-            let s = v.length();
-            if s > 1.0 && v.dot(dir) > 0.0 {
-                let steer = ((self.ago(T::Kick) - 0.35) / 0.3).clamp(0.0, 1.0);
-                v = rotate_toward(v / s, dir, 1.15 * steer * dt) * s;
-            }
-            self.vel.x = v.x;
-            self.vel.z = v.z;
-        }
+        self.air_steer(input, wish, tune, dt);
 
         if self.state == MoveState::Skydive && wish.length() > 0.1 {
             // Lying on the air there is something to push against.
@@ -2059,10 +2051,11 @@ impl PlayerSim {
 
         let facing = look_flat(self.yaw);
         let forward = self.wish.dot(facing) > 0.3;
-        // Up pressed a little early still finds the edge, with a hook to catch it.
-        if self.perks.vault_hook && self.ago(T::JumpPress) < tune.hook_buffer && self.deck.is_none() {
-            let way = flat(self.vel).normalize_or(facing);
-            if self.auto_vault(way, world, tune, input) {
+        // Over whatever is ahead, if Up was pressed for it. A hook also catches edges
+        // the view is not on.
+        if self.deck.is_none() && (self.onward() || self.perks.vault_hook) {
+            let way = if self.perks.vault_hook { flat(self.vel).normalize_or(facing) } else { facing };
+            if self.try_vault(way, world, tune) {
                 return;
             }
         }
@@ -2071,10 +2064,6 @@ impl PlayerSim {
         if self.deck.is_some() {
             // On the board, nothing is grabbed on the way.
         } else if self.dive.is_some() && self.onward() {
-            // A dive runs into walls and over rails without losing its push.
-            if forward && self.auto_vault(self.wish, world, tune, input) {
-                return;
-            }
             if (input.jump || fresh) && self.try_wallrun(world, tune) {
                 return;
             }
@@ -2083,14 +2072,13 @@ impl PlayerSim {
             // direction held it takes Up to say so.
             if self.ago(T::Kick) > 0.12 && (hug.is_none() || fresh) && (forward || input.jump) {
                 // A foot can go on something at any point of a jump, hands only
-                // once it slows down.
-                let low = self.vel.y < 5.5;
-                if (low || input.jump) && self.auto_vault(wish, world, tune, input) {
+                // once it slows down, and only with Up down.
+                if self.try_spring(wish, input, world, tune) {
                     return;
                 }
-                if low
+                if self.vel.y < 5.5
+                    && (input.jump || fresh)
                     && let Some(l) = self.probe_ledge(world, facing, 0.38, 2.3)
-                    && (input.jump || self.vel.y < 1.0)
                     && l.top - self.pos.y > 0.3
                     && self.pull_up(world, l, 5.0)
                 {
@@ -2120,7 +2108,12 @@ impl PlayerSim {
         self.vel.y = (self.vel.y + vy) * 0.5;
         let fall_before = -vy;
         let applied = self.vel;
-        self.slide_move(world, dt);
+        let before = self.pos;
+        if self.slide_move(world, dt).is_some() && applied.y <= 1.0 && self.cap != COILED && self.step_onto(before, applied, world, dt) {
+            self.fall_peak = self.fall_peak.max(fall_before);
+            self.land(self.ground_normal, features, input, tune, world);
+            return;
+        }
         if (self.vel.y - applied.y).abs() < 1e-4 {
             self.vel.y = vy;
         }
@@ -2133,6 +2126,78 @@ impl PlayerSim {
             self.pos.y -= d - GAP;
             self.land(n, features, input, tune, world);
         }
+    }
+
+    /// Coming down a hand's breadth short of a roof is a step up, as it is on foot.
+    /// Anything higher takes hands, and Up.
+    fn step_onto(&mut self, before: Vec3, vel: Vec3, world: &impl CollisionWorld, dt: f32) -> bool {
+        let blocked = (self.pos, self.vel);
+        self.pos = before;
+        let head = sweep(world, self.cap, &mut self.pos, Vec3::Y, STEP).map_or(STEP, |h| h.dist);
+        self.pos.y += head;
+        self.vel = flat(vel);
+        self.slide_move(world, dt);
+        // Far enough over the edge to stand on it.
+        let way = flat(vel).normalize_or_zero();
+        let inside = self.pos + way * (self.cap.radius + 0.05) + Vec3::Y * 0.1;
+        if flat(self.pos - before).length() > flat(blocked.0 - before).length() + 1e-4
+            && world.cast_ray(inside, Vec3::NEG_Y, head + 0.15).is_some_and(|h| h.dist > 0.0 && h.normal.y > WALKABLE)
+            && let Some((d, n)) = self.probe_ground(world, head + 0.02)
+        {
+            self.pos.y -= d - GAP;
+            self.ground_normal = n;
+            return true;
+        }
+        (self.pos, self.vel) = blocked;
+        false
+    }
+
+    /// Keys in the air. Speed there is turns to where they point without losing any;
+    /// against the flight they brake; and from nothing they build up to a jog, never
+    /// more, so only moves make speed.
+    fn air_steer(&mut self, input: &MoveInput, wish: Vec3, tune: &Tuning, dt: f32) {
+        let amount = wish.length().min(1.0);
+        // Out of a speed vault the view alone steers, and does it already.
+        if amount < 0.05 || (self.redirecting > 0.0 && input.wish.y > 0.1) {
+            return;
+        }
+        let dir = wish.normalize();
+        let stim = self.stim(tune);
+        // Just off a wall the push away from it comes first: a little longer while
+        // the keys only repeat what they said then, hardly at all once they or the
+        // view ask for something new.
+        if self.ago(T::Kick) < dt * 1.5 {
+            self.kick_wish = dir;
+        }
+        let kicked = self.ago(T::Kick);
+        let same = self.kick_wish.dot(dir) > 0.96;
+        let grip = if same { (kicked - 0.35) / 0.3 } else { (kicked - 0.12) / 0.2 }.clamp(0.0, 1.0) * stim * amount;
+        let mut v = flat(self.vel);
+        let mut speed = v.length();
+        if speed > 1.0 {
+            // Looking round with the keys still forward steers, however far; pulling
+            // back on them brakes.
+            // Turning back to a wall just left is a return, not a wide curve.
+            let back = self.ago(T::LastRun) < 0.9 || self.ago(T::Pushed) < 0.6;
+            if v.dot(dir) < -0.3 * speed && (input.wish.y < 0.1 || back) {
+                speed = (speed - tune.air_control * 1.25 * grip * dt).max(0.0);
+                v = v.normalize() * speed;
+            } else {
+                // Faster flight takes a wider curve.
+                let turn = tune.air_strafe_turn * (13.0 / speed).clamp(0.45, 1.0);
+                v = rotate_toward(v / speed, dir, turn * grip * dt) * speed;
+            }
+        }
+        // Down along a wall there is less to push off from.
+        let pace = if self.state == MoveState::Dropdown { 6.0 } else { tune.air_speed } * stim * amount;
+        let limit = speed.max(pace);
+        let short = (pace - v.dot(dir)).max(0.0);
+        // Pushing sideways or on, never against what the turn above is keeping.
+        if speed < pace || v.dot(dir) >= 0.0 {
+            v += dir * short.min(tune.air_control * grip * dt);
+        }
+        v = v.clamp_length_max(limit);
+        (self.vel.x, self.vel.z) = (v.x, v.z);
     }
 
     /// A wall jump pressed in midair: out of a climb or wallrun that has only just

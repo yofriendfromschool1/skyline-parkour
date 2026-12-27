@@ -463,8 +463,8 @@ pub fn build(
                 }),
                 Some(Act::Adjust(Knob::Boots)) => Some("Off: anyone can downshift. On: only with Impact Boots, like later versions"),
                 Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
-                    VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on)",
-                    VaultControl::Auto => "Hold jump for Monkey, tap it at speed for Speed",
+                    VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on). Both take a press of jump",
+                    VaultControl::Auto => "At an obstacle: hold jump for Monkey, tap it at speed for Speed",
                 }),
                 Some(Act::Adjust(Knob::BodyFade | Knob::ArmsFade)) => Some("0% is solid, 100% is gone. Others always see all of you"),
                 Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
