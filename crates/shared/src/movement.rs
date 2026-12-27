@@ -272,6 +272,9 @@ pub struct Tuning {
     pub hook_window: f32,
     pub hook_dash: f32,
     pub hook_high: f32,
+    /// Speed of the slow reel with Crouch held, and how long it may last.
+    pub hook_crawl: f32,
+    pub hook_crawl_time: f32,
     /// The rail: how fast a bounce goes out and up, looking along the wall and
     /// looking up; how long its speed holds; and the fall it stops working at,
     /// which a wallrun straight after can still stretch to `mag_rescue` times.
@@ -308,6 +311,10 @@ pub struct Tuning {
     pub blink_cd: f32,
     pub glide_time: f32,
     pub glide_sink: f32,
+    /// Speed a charge adds in midglide, and how long that, or whatever was brought
+    /// into the glide, is kept whole.
+    pub glide_burst: f32,
+    pub glide_hold: f32,
     /// The stim: how long until an overdose, what it multiplies speed by, the wait
     /// after pulling it at once and at the last moment, and what of the gauge
     /// has to be gone for a perfect pull and its even shorter wait.
@@ -414,15 +421,18 @@ impl Default for Tuning {
             lethal_impact: 29.0,
             roll_max_impact: 47.0,
             zip_speed: 21.0,
-            hook_range: 36.0,
-            hook_range_speed: 0.6,
-            hook_range_max: 50.0,
+            // Thirty-five studs standing, sixty-two at full speed.
+            hook_range: 10.5,
+            hook_range_speed: 0.30,
+            hook_range_max: 18.5,
             hook_snap: 0.13,
             hook_speed: 25.0,
             hook_time: 0.55,
             hook_window: 0.28,
             hook_dash: 12.0,
             hook_high: 13.0,
+            hook_crawl: 6.0,
+            hook_crawl_time: 3.0,
             mag_out: 9.0,
             mag_out_up: 4.5,
             mag_vy: 7.8,
@@ -450,6 +460,8 @@ impl Default for Tuning {
             blink_cd: 4.0,
             glide_time: 10.0,
             glide_sink: 2.3,
+            glide_burst: 8.0,
+            glide_hold: 1.5,
             overdrive_time: 15.0,
             overdrive_speed: 1.3,
             overdrive_cd: 26.0,
@@ -487,6 +499,8 @@ const STEP: f32 = 0.46;
 const WALKABLE: f32 = 0.66;
 /// Climb boosts per airtime.
 pub const MAX_WCB: u8 = 2;
+/// Shots of the winch per airtime; one fired from the ground is free.
+pub const HOOK_AIR: u8 = 1;
 /// Downward speed that still counts as "not falling": about a fortieth of a
 /// second past the top of a jump.
 const APEX: f32 = 0.5;
@@ -599,6 +613,8 @@ pub struct PlayerSim {
     pulse_air: u8,
     reset_used: bool,
     jet_used: bool,
+    /// Midair shots left in the winch.
+    pub grapple_air_ammo: u8,
     /// Fastest this airtime.
     air_best: f32,
     blink_aim: Option<Vec3>,
@@ -714,8 +730,12 @@ enum T {
     JumpPress,
     DownPress,
     CrouchPress,
+    /// Charge was pressed and is ready.
+    Primed,
     /// Charge was put into something: a jump off an edge or a wall, a downshift.
     Charged,
+    /// The glider opened, or was pushed on.
+    GlideKick,
     Dive,
     Zip,
     Pad,
@@ -741,6 +761,21 @@ enum T {
     MagDash,
     Hook,
     Count,
+}
+
+/// How far the view leans, in degrees, for a body moving sideways at `side` m/s:
+/// away from walls, a little into strafes. Under a glider the horizon stays level,
+/// however hard the turn.
+pub fn view_lean(state: MoveState, side: f32) -> f32 {
+    match state {
+        MoveState::WallrunL => -12.0,
+        MoveState::WallrunR => 12.0,
+        MoveState::Glide => 0.0,
+        MoveState::Wingsuit => -side * 2.2,
+        MoveState::Slide => 2.5,
+        MoveState::Zipline => -side * 0.5,
+        _ => -side * 0.22,
+    }
 }
 
 pub fn look_flat(yaw: f32) -> Vec3 {
@@ -822,6 +857,7 @@ impl PlayerSim {
             pulse_air: 0,
             reset_used: false,
             jet_used: false,
+            grapple_air_ammo: HOOK_AIR,
             air_best: 0.0,
             blink_aim: None,
             counts: kit::Counts::default(),
@@ -1054,6 +1090,10 @@ impl PlayerSim {
         self.check_pads(features, tune);
         self.check_springs(tune);
         self.heal(dt);
+        if matches!(self.state, MoveState::Glide | MoveState::Wingsuit) {
+            // Flying is part of the run, not a pause in it.
+            self.flow.idle = 0.0;
+        }
         if let Some((score, chain)) = self.flow.tick(dt, self.vel.length()) {
             self.events.push(MoveEvent::Banked { score, chain });
         }
@@ -1074,6 +1114,7 @@ impl PlayerSim {
         if press && self.charge_left <= 0.0 {
             if self.charge_wait <= 0.0 {
                 self.charge_left = tune.charge_window;
+                self.mark(T::Primed);
                 self.events.push(MoveEvent::Charged);
             } else {
                 self.events.push(MoveEvent::Denied(Denied::Charge));
@@ -1325,6 +1366,7 @@ impl PlayerSim {
     fn step_ground(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         self.mark(T::Ground);
         self.refill();
+        self.reload();
         self.wall = None;
         self.dive = None;
         let speed = self.speed();
@@ -1953,6 +1995,7 @@ impl PlayerSim {
         self.pending = None;
         self.dive = None;
         self.refill();
+        self.reload();
         self.leave_ground();
         self.mark(T::Pad);
         self.trick(if dash { Trick::SpringboardDash } else { Trick::Springboard });
@@ -1978,6 +2021,7 @@ impl PlayerSim {
         self.fall_peak = 0.0;
         self.dive = None;
         self.climb_ready = true;
+        self.reload();
         self.enter(MoveState::Zipline);
         self.trick(Trick::Zipline);
         true

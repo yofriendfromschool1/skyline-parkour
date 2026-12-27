@@ -175,8 +175,8 @@ fn wing_vaults_refill_it_and_dashes_throw_it() {
     tap(&mut l, back);
     println!("mag dash {v:.1}, wing dash {:.1} m/s", l.p.vel.length());
     assert!(l.did(Trick::MagDash) && l.did(Trick::WingDash) && l.p.vel.length() > v + 4.0);
-    // The combo is over either way.
-    assert_eq!((l.p.flow.tier, l.p.flow.chain), (0, 1));
+    // The combo goes on through it.
+    assert_eq!(l.p.flow.chain, 3);
 }
 
 // --- resetter ----------------------------------------------------------------------

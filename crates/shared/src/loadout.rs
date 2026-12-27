@@ -42,7 +42,7 @@ slot! {
     LeftGear = None {
         None, "Gearless", 1, "Nothing but skill. +20% flow and XP.";
         MagRail, "Mag Rail", 5, "Bounce off any wall the way you look, then dash. Longer wallruns, hang on left walls, ride cables both ways.";
-        Grappler, "Winch Grappler", 4, "One hard yank toward anything in range. Jump at once to dash, under something to go high.";
+        Grappler, "Winch Grappler", 4, "One hard yank toward a wall, ledge, prop or cable nearby. Once per airtime. Jump at once to dash, under something to go high.";
         Pulse, "Pulse Gauntlet", 10, "Punches the air and throws you where you look, grounded or not. Two charges; only one comes back before you land.";
         Clamp, "Clamp Gauntlet", 8, "Climb even while falling, and run up or down walls wherever you look. The arm key switches that hold.";
     }
@@ -53,8 +53,8 @@ slot! {
     BackGear = None {
         None, "Nothing", 1, "Travel light.";
         Overdrive, "Overdrive Stim", 9, "A third faster at everything while it is in. Pull it late for a short wait; forget it and it kills you.";
-        Glider, "Aero Glider", 6, "Ten seconds of gliding between districts. Opens after a mag bounce or a grapple even at deadly speed. Ends the combo.";
-        Wingsuit, "Apex Wingsuit", 14, "Dive for speed, pull up to spend it. Vaults refill it, dashes throw it forward, landings never hurt. Ends the combo.";
+        Glider, "Aero Glider", 6, "Ten seconds of gliding between districts. Opens after a mag bounce or a grapple even at deadly speed. Charge pushes it on, Charge then Crouch slams down out of it.";
+        Wingsuit, "Apex Wingsuit", 14, "Dive for speed, pull up to spend it. Vaults refill it, dashes throw it forward, landings never hurt.";
         Resetter, "Kinetic Resetter", 11, "Once before you land: both wallruns and both climb boosts back at once.";
         Springs, "Spring Pack", 7, "Up to three spring pads, dropped where you aim. They throw anyone high and catch any fall.";
     }

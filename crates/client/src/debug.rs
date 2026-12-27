@@ -364,6 +364,8 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "run" => (Vec3::new(203.0, 66.06, -300.0), Vec3::new(10.7, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
+        // Turning hard under the canopy, one way or the other.
+        "glideleft" | "glideright" => (Vec3::new(120.0, 185.0, -300.0), Vec3::new(17.0, 0.0, 0.0), if scene == "glideleft" { 1.3 * t.min(1.5) } else { -1.3 * t.min(1.5) }, -0.10, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), -0.16, 0.26, &[(UseLeftArmGear, 0.1, 1.2)]),
         "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(MoveForward, 0.0, 9.0), (DownMovement, 0.0, 9.0)]),
         "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.35, &[]),
@@ -386,7 +388,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         _ => return vec![],
     };
     focus.game = true;
-    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs");
+    let looping = !matches!(scene, "hang" | "glide" | "glideleft" | "glideright" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
     if (looping && last > k) || (!looping && last < 0.0) {

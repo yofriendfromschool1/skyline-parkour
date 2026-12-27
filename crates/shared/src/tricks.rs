@@ -95,7 +95,11 @@ tricks! {
     GrappleCancel, "GRAPPLE CANCEL", 46.0, Gear;
     GrappleHigh, "GRAPPLE HIGH JUMP", 36.0, Gear;
     GrappleWallDash, "GRAPPLE WALLRUN DASH", 52.0, Gear;
+    /// Legs tucked as the cable lets go.
+    GrappleCoil, "GRAPPLE COIL", 34.0, Gear;
     Glide, "GLIDE", 14.0, Gear;
+    /// A charge spent under the canopy.
+    GlideBoost, "GLIDE BOOST", 22.0, Gear;
     FallCancel, "FALL CANCEL", 20.0, Gear;
     Pulse, "PULSE", 24.0, Gear;
     Wingsuit, "WINGSUIT", 16.0, Gear;

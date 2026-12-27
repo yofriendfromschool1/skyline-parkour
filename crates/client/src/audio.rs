@@ -403,9 +403,13 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 }
                 Trick::GrappleDash | Trick::GrappleWallDash | Trick::GrappleVaultDash | Trick::Downshift => out(Sfx::Dash, 0.8, 0.9),
                 Trick::Downslam => out(Sfx::Dash, 0.95, 0.7),
-                Trick::GrappleHigh | Trick::GrappleCancel | Trick::StimHop | Trick::StimReset => out(Sfx::Boost, 0.8, 1.15),
+                Trick::GrappleHigh | Trick::GrappleCancel | Trick::GrappleCoil | Trick::StimHop | Trick::StimReset => out(Sfx::Boost, 0.8, 1.15),
                 Trick::RailHang | Trick::Clamp => out(Sfx::Grab, 0.8, 0.7),
                 Trick::Glide | Trick::FallCancel => out(Sfx::Wing, 0.75, vary),
+                Trick::GlideBoost => {
+                    out(Sfx::Wing, 0.8, 1.2);
+                    out(Sfx::Dash, 0.5, 1.15);
+                }
                 // The shot itself makes the noise.
                 Trick::Grapple => {}
             },

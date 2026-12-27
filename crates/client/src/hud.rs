@@ -751,8 +751,9 @@ pub fn update(
                             Denied::Arm(0) => "Left arm used until you land",
                             Denied::Arm(_) => "Right arm used until you land",
                             Denied::Boost => "Both climb boosts used until you land",
+                            Denied::Grapple => "The winch has had its midair shot: touch down, a pad or a cable first",
                             Denied::Charge => "",
-                            Denied::Downshift => "Downshift is set to need Shock Boots",
+                            Denied::Downshift => "Downshift is set to need Impact Boots",
                         };
                         (s.to_string(), PALE.with_alpha(0.85 * fade(age, 0.9)))
                     }
@@ -833,6 +834,7 @@ pub fn update(
                     1 => match l.left {
                         LeftGear::None => "Gearless +20%".to_string(),
                         LeftGear::Pulse => format!("{}  Pulse {}", key(Action::UseLeftArmGear), pips(p.pulse_charges(&player.tune).0 as usize, player.tune.pulse_charges as usize)),
+                        LeftGear::Grappler => format!("{}  Winch {}", key(Action::UseLeftArmGear), pips(p.grapple_air_ammo as usize, HOOK_AIR as usize)),
                         g => format!("{}  {}", key(Action::UseLeftArmGear), g.name()),
                     },
                     2 => match l.back {

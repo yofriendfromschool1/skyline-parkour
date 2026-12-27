@@ -665,7 +665,9 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
         // Bank into turns.
         let turn = (d.yaw - rig.last_yaw + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
         rig.last_yaw = d.yaw;
-        let want = (turn / dt.max(1e-3) * 0.05).clamp(-0.35, 0.35) * (speed / 8.0).min(1.0);
+        // Under the canopy everything hangs level.
+        let bank = if d.state == MoveState::Glide { 0.0 } else { (speed / 8.0).min(1.0) };
+        let want = (turn / dt.max(1e-3) * 0.05).clamp(-0.35, 0.35) * bank;
         rig.lean += (want - rig.lean) * (1.0 - (-7.0 * dt).exp());
         let mut goal = target(&d, rig.phase, rig.lean);
         if d.spin != 0.0 {

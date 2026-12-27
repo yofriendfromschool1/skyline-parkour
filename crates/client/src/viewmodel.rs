@@ -588,8 +588,8 @@ pub fn body(
         let on = p.state == MoveState::Glide && player.loadout.back == BackGear::Glider && !hidden && !v.third_person;
         ids.1.iter().for_each(|e| show(e, on));
         t.translation = feet + Vec3::Y * 2.42 - back * 0.10;
-        let bank = -p.vel.dot(Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin())) * 0.03;
-        t.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, (p.vel.y * 0.03).clamp(-0.35, 0.2), bank);
+        // Level, whatever the turn: a tilting wing reads as a tilting horizon.
+        t.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, (p.vel.y * 0.03).clamp(-0.35, 0.2), 0.0);
     }
 }
 

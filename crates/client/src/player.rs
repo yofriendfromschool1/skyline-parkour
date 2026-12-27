@@ -380,17 +380,9 @@ pub fn camera(
     let amp = if running { (speed / 11.0).min(1.2) } else if wall { 0.8 } else { 0.0 } * bob_k;
     let bob = Vec2::new(c.bob.cos() * 0.022, (c.bob * 2.0).sin() * 0.030) * amp;
 
-    // Lean: twelve degrees away from a wall, a little into strafes and slides.
+    // Lean: away from walls, a little into strafes, never under the glider.
     let right = Vec3::new(p.yaw.cos(), 0.0, -p.yaw.sin());
-    let lean = match p.sim.state {
-        MoveState::WallrunL => -12.0,
-        MoveState::WallrunR => 12.0,
-        MoveState::Glide => -p.sim.vel.dot(right) * 1.1,
-        MoveState::Wingsuit => -p.sim.vel.dot(right) * 2.2,
-        MoveState::Slide => 2.5,
-        MoveState::Zipline => -p.sim.vel.dot(right) * 0.5,
-        _ => -p.sim.vel.dot(right) * 0.22,
-    };
+    let lean = view_lean(p.sim.state, p.sim.vel.dot(right));
     // The view does not spin with the body off a wall, but it feels it.
     let spin = p.sim.spin();
     let whip = (spin.abs() / TAU * PI).sin() * spin.signum() * 0.20;
@@ -521,6 +513,38 @@ mod tests {
         let yaw = g.player().yaw;
         g.tap(KeyCode::KeyQ);
         assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);
+    }
+
+    /// Through the real camera, in both views: a hard turn under the glider must not
+    /// tip the picture by even a tenth of a degree.
+    #[test]
+    fn the_glider_never_tilts_the_view() {
+        for third in [false, true] {
+            let mut g = Game::playing();
+            g.app.world_mut().resource_mut::<Settings>().visuals.third_person = third;
+            let mut p = g.app.world_mut().resource_mut::<Player>();
+            p.sim.pos.y += 90.0;
+            p.sim.vel = look_flat(p.yaw) * 16.0;
+            p.sim.state = MoveState::Air;
+            p.sim.grounded = false;
+            g.app.world_mut().resource_mut::<Profile>().data.sandbox = true;
+            g.app.world_mut().resource_mut::<Profile>().data.loadout.back = shared::loadout::BackGear::Glider;
+            g.frames(30);
+            g.tap(KeyCode::KeyR);
+            assert_eq!(g.player().sim.state, MoveState::Glide);
+            g.press(KeyCode::KeyD);
+            let mut side = 0f32;
+            for k in 0..90 {
+                g.look(Vec2::new(if k < 45 { 60.0 } else { -60.0 }, 0.0));
+                let (yaw, vel) = (g.player().yaw, g.player().sim.vel);
+                side = side.max(vel.dot(Vec3::new(yaw.cos(), 0.0, -yaw.sin())).abs());
+                if k > 5 {
+                    let tilt = g.camera().right().y.asin().to_degrees();
+                    assert!(tilt.abs() < 0.1, "tilted by {tilt} degrees in frame {k}, third person {third}");
+                }
+            }
+            assert!(side > 4.0 && g.player().sim.state == MoveState::Glide, "{side} {:?}", g.player().sim.state);
+        }
     }
 
     #[test]

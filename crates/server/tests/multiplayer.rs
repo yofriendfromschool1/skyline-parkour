@@ -434,7 +434,7 @@ fn gear_and_abilities_are_seen_by_others() {
 
     // The winch: its anchor travels too, so the cable can be drawn.
     a.sim.loadout.left = LeftGear::Grappler;
-    a.sim.teleport(side + Vec3::X * 12.0, std::f32::consts::FRAC_PI_2);
+    a.sim.teleport(side + Vec3::X * 7.0, std::f32::consts::FRAC_PI_2);
     a.warp += 1;
     a.script = Some(|t, i| i.left = t > 0.05);
     wait(4.0, "the cable", &mut [&mut a, &mut b], false, |p| {

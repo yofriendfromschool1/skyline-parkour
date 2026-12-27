@@ -79,6 +79,8 @@ pub enum Denied {
     Downshift,
     /// Charge is still coming back.
     Charge,
+    /// The winch has had its midair shot.
+    Grapple,
 }
 
 /// The view has to have turned this far off the wall for a boost: about sixty

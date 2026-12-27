@@ -69,6 +69,12 @@ impl PlayerSim {
         (self.left_cd / self.left_cd_from).clamp(0.0, 1.0)
     }
 
+    /// Everything that has a number of midair uses gets them back: on the ground, on
+    /// a pad or a cable, or by a reset.
+    pub(super) fn reload(&mut self) {
+        self.grapple_air_ammo = HOOK_AIR;
+    }
+
     fn wait_left(&mut self, secs: f32) {
         (self.left_cd, self.left_cd_from) = (secs, secs);
     }
@@ -222,13 +228,13 @@ impl PlayerSim {
         }
         s.ledge = self.probe_ledge(world, f, 1.1, 2.3).is_some_and(|l| l.top - self.pos.y > 0.4);
         match self.loadout.left {
-            LeftGear::Grappler => {
+            LeftGear::Grappler if self.grounded || self.grapple_air_ammo > 0 => {
                 s.target = self.aim_hook(world, features, tune).map(|p| p.distance(self.anchor() + Vec3::Y * self.eye_height()));
             }
             LeftGear::MagRail => s.grip = !self.grounded && self.left_cd <= 0.0 && self.grip_wall(world, 1.25).is_some(),
             LeftGear::Clamp => s.grip = !self.grounded && self.grip_wall(world, 0.95).is_some(),
             LeftGear::Pulse => s.grip = self.pulse_ready > 0,
-            LeftGear::None => {}
+            LeftGear::Grappler | LeftGear::None => {}
         }
         s
     }
@@ -422,6 +428,10 @@ impl PlayerSim {
         if self.left_cd > 0.0 || self.hook.is_some() || self.path.is_some() || self.state == MoveState::Dead {
             return;
         }
+        if !self.grounded && self.grapple_air_ammo == 0 {
+            self.events.push(MoveEvent::Denied(Denied::Grapple));
+            return;
+        }
         let Some(anchor) = self.aim_hook(world, features, tune) else {
             self.wait_left(0.3);
             self.events.push(MoveEvent::HookMissed);
@@ -430,6 +440,11 @@ impl PlayerSim {
         if -self.vel.y > tune.safe_impact {
             self.mark(T::HookFall);
         }
+        if !self.grounded {
+            self.grapple_air_ammo -= 1;
+        }
+        // A slide keeps its kick for afterwards.
+        self.slide_cd = 0.0;
         self.hook = Some(Hook { anchor });
         self.zip = None;
         self.wall = None;
@@ -457,6 +472,7 @@ impl PlayerSim {
         if self.cap == COILED {
             self.uncoil(world);
         }
+        let crawl = input.crouch;
         let to = hook.anchor - (self.pos + Vec3::Y * 1.2);
         let dist = to.length().max(0.01);
         let line = to / dist;
@@ -474,23 +490,30 @@ impl PlayerSim {
             return;
         }
         // Straight along the line, whatever the body was doing.
-        let pull = line * tune.hook_speed.max(self.mag_from.0 + 3.0);
+        let pull = line * if crawl { tune.hook_crawl } else { tune.hook_speed.max(self.mag_from.0 + 3.0) };
         self.vel += (pull - self.vel) * (1.0 - (-20.0 * dt).exp());
         let before = self.pos;
         self.slide_move(world, dt);
-        let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(8.0) * dt * 0.3;
+        let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(if crawl { 3.0 } else { 8.0 }) * dt * 0.3;
+        // Creeping up to the anchor, it stays on the wall until the key is let go.
+        let time = if crawl { tune.hook_crawl_time } else { tune.hook_time };
         if self.try_zip(features) {
             self.hook = None;
             self.wait_left(0.7);
             self.events.push(MoveEvent::HookReleased);
             return;
         }
-        if jump || dist < 2.6 || blocked || self.state_t > tune.hook_time || (!input.left && self.state_t > 0.12) {
+        if jump || (dist < 2.6 && !crawl) || (blocked && !crawl) || self.state_t > time || (!input.left && self.state_t > 0.12) {
             self.hook = None;
             self.wait_left(0.7);
             self.vel.y += if jump { 5.0 } else { 1.5 };
             self.events.push(MoveEvent::HookReleased);
             self.leave_ground();
+            // Down held as it lets go: legs up, and the pace carried through.
+            if input.down && !self.coil_spent {
+                self.coil();
+                self.trick(Trick::GrappleCoil);
+            }
         }
     }
 
@@ -523,6 +546,7 @@ impl PlayerSim {
                 self.mark(T::StimOut);
                 self.events.push(MoveEvent::StimOut(wait));
                 if perfect {
+                    self.reload();
                     self.trick(Trick::StimReset);
                 }
             }
@@ -556,14 +580,13 @@ impl PlayerSim {
                 return;
             }
             self.vel.y = -2.0;
-            self.flow.reset();
             self.trick(Trick::FallCancel);
         } else {
-            self.flow.reset();
             self.trick(Trick::Glide);
         }
         self.fall_peak = 0.0;
         self.dive = None;
+        self.mark(T::GlideKick);
         self.enter(MoveState::Glide);
     }
 
@@ -572,6 +595,10 @@ impl PlayerSim {
         self.fall_peak = 0.0;
         if self.cap == COILED {
             self.uncoil(world);
+        }
+        // Charge then Crouch: the canopy folds and the body slams down, at once.
+        if self.dive_pressed() && self.try_dive(world, tune, false) {
+            return;
         }
         if self.try_zip(features) {
             return;
@@ -585,11 +612,18 @@ impl PlayerSim {
         let facing = look_flat(self.yaw);
         let mut speed = self.speed();
         let heading = if speed > 1.0 { flat(self.vel) / speed } else { facing };
+        // Charge by itself throws the glider on. It stays primed for a downshift.
+        if self.ago(T::Primed) == 0.0 {
+            speed = kick(tune, speed.max(8.0), tune.glide_burst);
+            self.mark(T::GlideKick);
+            self.trick(Trick::GlideBoost);
+        }
         let steer = if wish.length() > 0.1 { (facing + wish * 0.4).normalize_or(facing) } else { facing };
         let heading = rotate_toward(heading, steer, 1.7 * dt);
         // Nose down trades height for speed, nose up the reverse.
         let nose = input.pitch.sin();
-        speed += (-nose * 13.0 - 0.9 - (speed - 18.0).max(0.0) * 0.25) * dt;
+        let drag = if self.ago(T::GlideKick) < tune.glide_hold { 0.0 } else { 0.9 + (speed - 18.0).max(0.0) * 0.12 };
+        speed += (-nose * 13.0 - drag) * dt;
         speed = speed.max(8.0);
         let sink = -tune.glide_sink + if nose < 0.0 { nose * 16.0 } else { nose * (speed - 9.0).max(0.0) * 0.55 };
         self.vel.y += (sink - self.vel.y).clamp(-20.0 * dt, 44.0 * dt);

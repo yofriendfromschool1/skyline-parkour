@@ -304,7 +304,7 @@ fn rail_rides_cables_both_ways() {
 // --- winch grappler --------------------------------------------------------------
 
 fn grapple_lab() -> Lab {
-    let beam = slab([-10.0, 14.0, -34.0], [10.0, 24.0, -28.0]);
+    let beam = slab([-4.0, 6.0, -23.0], [4.0, 18.0, -17.0]);
     let course = [slab([-5.0, -2.0, -8.0], [5.0, 0.0, 10.0]), beam, slab([-50.0, -42.0, -200.0], [50.0, -40.0, 50.0])];
     let mut l = Lab::new(&course, Vec3::new(0.0, 0.05, 6.0));
     wearing(&mut l, LeftGear::Grappler);
@@ -359,22 +359,172 @@ fn the_hook_finds_what_was_nearly_aimed_at() {
         l.tick();
         l
     };
-    let edge = (10.0f32 / 20.0).atan();
+    let edge = (4.0f32 / 8.4).atan();
     assert!(fire(edge + 0.06, 0.55, Features::default()).p.hook.is_some(), "a near miss counts");
     assert!(fire(edge + 0.35, 0.55, Features::default()).p.hook.is_none(), "a wild one does not");
     // A cable out to the side, thinner than anything one could hit.
-    let zip = Zipline { a: Vec3::new(-24.0, 9.0, -30.0), b: Vec3::new(-24.0, 5.0, 30.0) };
+    let zip = Zipline { a: Vec3::new(-10.0, 6.0, -30.0), b: Vec3::new(-10.0, 3.2, 30.0) };
     let l = fire(PI * 0.5 - 0.35, 0.24, Features::new(vec![], vec![], vec![zip]));
     let hook = l.p.hook.expect("cables count too").anchor;
-    assert!((hook.x + 24.0).abs() < 0.1, "{hook}");
+    assert!((hook.x + 10.0).abs() < 0.1, "{hook}");
     // Speed stretches the reach.
     let reach = |speed: f32| {
-        let wall = slab([-60.0, -60.0, -48.0], [60.0, 60.0, -44.0]);
+        let wall = slab([-60.0, -60.0, -18.0], [60.0, 60.0, -14.0]);
         let mut l = midair(&[wall], Vec3::ZERO, Vec3::NEG_Z * speed);
         wearing(&mut l, LeftGear::Grappler);
         l.p.aim_hook(&l.world, &l.features, &l.tune).is_some()
     };
     assert!(!reach(5.0) && reach(20.0));
+}
+
+/// High over nothing but one long wall ahead, close enough to hook again and again.
+fn open_shaft(vel: Vec3) -> Lab {
+    let wall = slab([-60.0, -90.0, -14.0], [60.0, 90.0, -10.0]);
+    let mut l = midair(&[wall], Vec3::ZERO, vel);
+    wearing(&mut l, LeftGear::Grappler);
+    l
+}
+
+fn shoot(l: &mut Lab) -> bool {
+    l.run(0.8);
+    let shots = |l: &Lab| l.tricks().iter().filter(|t| **t == Trick::Grapple).count();
+    let before = shots(l);
+    l.input.left = true;
+    l.run(0.05);
+    l.input.left = false;
+    l.run(0.1);
+    shots(l) > before
+}
+
+#[test]
+fn the_winch_has_one_shot_in_the_air() {
+    let mut l = open_shaft(Vec3::new(0.0, 6.0, 0.0));
+    assert_eq!(l.p.grapple_air_ammo, 1);
+    assert!(shoot(&mut l));
+    assert_eq!(l.p.grapple_air_ammo, 0);
+    // The wall is still right there, and it stays refused however often it is tried.
+    for _ in 0..3 {
+        l.p.pos = Vec3::new(0.0, 200.0, 0.0);
+        l.p.vel = Vec3::ZERO;
+        assert!(!shoot(&mut l));
+        assert!(l.log.contains(&MoveEvent::Denied(Denied::Grapple)));
+    }
+}
+
+#[test]
+fn only_ground_pads_cables_and_resets_reload_the_winch() {
+    let empty = |f: Features, solids: &[Solid], pos: Vec3, vel: Vec3| {
+        let mut l = midair(solids, pos, vel);
+        l.features = f;
+        wearing(&mut l, LeftGear::Grappler);
+        l.p.grapple_air_ammo = 0;
+        l
+    };
+    let up = Vec3::Y * 200.0;
+    let floor = [slab([-20.0, -2.0, -20.0], [20.0, 0.0, 20.0])];
+    let mut l = empty(Features::default(), &floor, Vec3::Y * 1.0, Vec3::ZERO);
+    l.until(2.0, |p| p.grounded);
+    l.tick();
+    assert_eq!(l.p.grapple_air_ammo, 1, "ground");
+    let pad = Pad { pos: up, radius: 1.5, launch: Vec3::Y * 15.0 };
+    let mut l = empty(Features::new(vec![pad], vec![], vec![]), &floor, Vec3::Y * 1.0, Vec3::ZERO);
+    l.until(2.0, |p| p.vel.y > 5.0);
+    assert_eq!(l.p.grapple_air_ammo, 1, "a pad");
+    let zip = Zipline { a: up + Vec3::new(0.0, 2.2, 5.0), b: up + Vec3::new(0.0, 0.2, -40.0) };
+    let mut l = empty(Features::new(vec![], vec![], vec![zip]), &[], Vec3::ZERO, Vec3::new(0.0, 0.0, -6.0));
+    l.until(1.0, |p| p.state == MoveState::Zipline);
+    assert_eq!(l.p.grapple_air_ammo, 1, "a cable");
+    let mut l = empty(Features::default(), &[], Vec3::ZERO, Vec3::ZERO);
+    l.p.loadout.back = BackGear::Resetter;
+    tap_back(&mut l);
+    assert_eq!(l.p.grapple_air_ammo, 1, "the resetter");
+    // A stim pulled at the last moment does it, one pulled early does not.
+    for (used, left) in [(0.96, 1), (0.5, 0)] {
+        let mut l = empty(Features::default(), &[], Vec3::ZERO, Vec3::ZERO);
+        l.p.loadout.back = BackGear::Overdrive;
+        tap_back(&mut l);
+        l.p.overdrive = l.tune.overdrive_time * (1.0 - used);
+        tap_back(&mut l);
+        assert_eq!((l.p.overdrive, l.p.grapple_air_ammo), (0.0, left), "stim pulled at {used}");
+    }
+    // Walls and wallruns do nothing for it.
+    let wall = slab([1.6, -90.0, -90.0], [6.0, 90.0, 90.0]);
+    let mut l = empty(Features::default(), &[wall], Vec3::X * 0.9, Vec3::new(0.0, 1.0, -11.0));
+    assert!(reach_for(&mut l, 1.0, 0.0, 0.4));
+    l.run(0.3);
+    assert_eq!(l.p.grapple_air_ammo, 0);
+}
+
+#[test]
+fn a_shot_from_the_ground_is_free() {
+    let roof = slab([-20.0, 9.0, -40.0], [20.0, 11.0, 20.0]);
+    let mut l = Lab::new(&[runway(60.0), roof], Vec3::new(0.0, 0.05, 0.0));
+    wearing(&mut l, LeftGear::Grappler);
+    l.input.pitch = 1.3;
+    l.input.left = true;
+    l.run(0.22);
+    l.input.jump = true;
+    l.tick();
+    (l.input.jump, l.input.left) = (false, false);
+    assert!(l.did(Trick::GrappleHigh) && !l.p.grounded);
+    assert_eq!(l.p.grapple_air_ammo, 1, "the high jump leaves the midair shot");
+}
+
+#[test]
+fn the_winch_reaches_thirty_five_studs_and_sixty_two_at_speed() {
+    let reach = |speed: f32| {
+        // The furthest wall it still takes, to ten centimetres.
+        (30..300).map(|d| d as f32 * 0.1).filter(|d| {
+            let wall = slab([-60.0, -60.0, -d - 4.0], [60.0, 60.0, -*d]);
+            let mut l = midair(&[wall], Vec3::ZERO, Vec3::NEG_Z * speed);
+            wearing(&mut l, LeftGear::Grappler);
+            l.p.aim_hook(&l.world, &l.features, &l.tune).is_some()
+        }).fold(0.0, f32::max)
+    };
+    let far: Vec<f32> = [0.0, 10.7, 20.0, 27.0, 44.0].map(reach).to_vec();
+    println!("winch reach at 0, 10.7, 20, 27 and 44 m/s: {far:.1?}");
+    assert!((far[0] - 10.5).abs() < 0.11 && far.windows(2).all(|w| w[1] >= w[0]));
+    assert!((far[3] - 18.5).abs() < 0.11 && far[4] == far[3], "never past 62 studs");
+    // Nothing but air, whatever the speed.
+    let mut l = midair(&[], Vec3::ZERO, Vec3::NEG_Z * 40.0);
+    wearing(&mut l, LeftGear::Grappler);
+    assert!(l.p.aim_hook(&l.world, &l.features, &l.tune).is_none());
+}
+
+#[test]
+fn crouch_reels_slowly_and_down_leaves_in_a_coil() {
+    let mut l = open_shaft(Vec3::ZERO);
+    (l.input.left, l.input.crouch) = (true, true);
+    l.run(0.5);
+    assert!(l.p.state == MoveState::Swing && l.p.vel.length() < 7.0, "a crawl: {}", l.p.vel);
+    let mut l = open_shaft(Vec3::ZERO);
+    l.input.left = true;
+    l.run(0.15);
+    (l.input.left, l.input.down) = (false, true);
+    l.run(0.05);
+    assert!(l.did(Trick::GrappleCoil) && l.p.state == MoveState::Coil && l.p.speed() > 18.0, "{:?} {}", l.tricks(), l.p.vel);
+}
+
+#[test]
+fn a_grapple_gives_a_slide_its_kick_back() {
+    let slide_twice = |hook: bool| {
+        let beam = slab([-30.0, 2.0, -45.0], [30.0, 6.0, -40.0]);
+        let mut l = Lab::full_speed(&[runway(200.0), beam]);
+        wearing(&mut l, LeftGear::Grappler);
+        l.until(5.0, |p| p.pos.z < -29.0);
+        l.input.down = true;
+        l.run(0.15);
+        if hook {
+            (l.input.left, l.input.pitch) = (true, 0.17);
+            l.run(0.05);
+        }
+        (l.input.left, l.input.down) = (false, false);
+        l.until(0.7, |p| p.grounded && p.state == MoveState::Run);
+        l.input.down = true;
+        l.run(0.05);
+        l.tricks().iter().filter(|t| **t == Trick::Slide).count()
+    };
+    assert_eq!((slide_twice(false), slide_twice(true)), (1, 2));
 }
 
 #[test]
@@ -413,12 +563,12 @@ fn grapple_dash_early_and_high_jump_late() {
     assert!((22.0..=26.0).contains(&l.p.speed()), "{before} -> {}", l.p.speed());
 
     // Hook something overhead and ride it for a moment.
-    let roof = slab([-20.0, 20.0, -40.0], [20.0, 22.0, 20.0]);
+    let roof = slab([-20.0, 9.0, -40.0], [20.0, 11.0, 20.0]);
     let mut l = Lab::new(&[runway(60.0), roof], Vec3::new(0.0, 0.05, 0.0));
     wearing(&mut l, LeftGear::Grappler);
     l.input.pitch = 1.3;
     l.input.left = true;
-    l.run(0.45);
+    l.run(0.22);
     l.input.jump = true;
     l.tick();
     println!("grapple high jump {:.1} m/s up", l.p.vel.y);
@@ -615,7 +765,7 @@ fn glider_covers_ground_and_runs_out() {
 }
 
 #[test]
-fn fall_cancel_takes_a_bounce_and_the_combo() {
+fn fall_cancel_takes_a_bounce_and_keeps_the_combo() {
     // Straight from a deadly fall: refused.
     let mut l = high_up(BackGear::Glider, Vec3::new(0.0, -36.0, -5.0));
     tap_back(&mut l);
@@ -630,14 +780,16 @@ fn fall_cancel_takes_a_bounce_and_the_combo() {
     tap_back(&mut l);
     assert!(l.did(Trick::FallCancel), "{:?}", l.tricks());
     assert!(l.p.vel.y > -4.0 && l.p.state == MoveState::Glide);
-    assert_eq!((l.p.flow.tier, l.p.flow.chain), (0, 1), "the combo is the price");
-    // An ordinary opening costs it too.
+    assert!(l.p.flow.chain == 4, "the combo goes on: {:?}", l.p.flow);
+    // So it does through an ordinary opening, and the flight itself.
     let mut l = high_up(BackGear::Glider, Vec3::new(0.0, -5.0, -11.0));
     for _ in 0..3 {
         l.p.flow.add(Trick::LongJump, 1.0);
     }
+    let before = l.p.flow.chain;
     tap_back(&mut l);
-    assert_eq!((l.p.flow.tier, l.p.flow.chain), (0, 1));
+    l.run(6.0);
+    assert!(l.p.state == MoveState::Glide && l.p.flow.chain == before + 1, "{:?}", l.p.flow);
 }
 
 /// Running with the stim in for `secs`.

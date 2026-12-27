@@ -40,6 +40,11 @@ impl PlayerSim {
         (self.leg_cd / self.leg_cd_from).clamp(0.0, 1.0)
     }
 
+    /// Under the canopy or in the suit.
+    pub fn flying(&self) -> bool {
+        matches!(self.state, MoveState::Glide | MoveState::Wingsuit)
+    }
+
     /// Whether the thrusters still have their jump.
     pub fn jet_ready(&self) -> bool {
         !self.jet_used
@@ -54,7 +59,7 @@ impl PlayerSim {
         self.leg_was = input.leg;
         match self.loadout.leg {
             // The boots have a key of their own for it, whatever the rules.
-            LegGear::Impact if leg_press && self.state.is_air() && self.ago(T::Jump) > 0.05 => {
+            LegGear::Impact if leg_press && (self.state.is_air() || self.flying()) && self.ago(T::Jump) > 0.05 => {
                 self.try_dive(world, tune, self.ago(T::Zip) < 0.6);
             }
             LegGear::Thrusters if input.crouch && self.ago(T::JumpPress) < dt * 1.5 => self.jet_jump(world, tune),
@@ -138,7 +143,6 @@ impl PlayerSim {
         if self.cap == COILED {
             self.uncoil(world);
         }
-        self.flow.reset();
         // Straight out of a dash the suit catches it and throws it on.
         let dashed = self.ago(T::Kick) < 1.0 && self.speed() > 17.0;
         if dashed {
@@ -156,6 +160,9 @@ impl PlayerSim {
         let speed = self.vel.length();
         self.glide_fuel -= dt / tune.wing_time * (1.0 + (speed - 28.0).max(0.0) / 12.0);
         self.fall_peak = 0.0;
+        if self.dive_pressed() && self.try_dive(world, tune, false) {
+            return;
+        }
         if self.glide_fuel <= 0.0 || self.ago(T::JumpPress) < tune.buffer {
             self.glide_fuel = self.glide_fuel.max(0.0);
             self.enter(MoveState::Air);
@@ -214,6 +221,7 @@ impl PlayerSim {
         self.climb_ready = true;
         self.slj_ready = true;
         self.coil_spent = false;
+        self.reload();
         self.reset_used = true;
         self.counts.resets = self.counts.resets.wrapping_add(1);
         self.events.push(MoveEvent::Reset);
@@ -265,6 +273,7 @@ impl PlayerSim {
         self.pending = None;
         self.dive = None;
         self.refill();
+        self.reload();
         self.leave_ground();
         self.mark(T::Pad);
         self.trick(if dash { Trick::SpringboardDash } else { Trick::SpringPad });
@@ -274,7 +283,7 @@ impl PlayerSim {
 
     /// A second jump, with the best speed of this airtime given back.
     fn jet_jump(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
-        if self.jet_used || self.grounded || self.path.is_some() || !(self.state.is_air() || matches!(self.state, MoveState::Glide | MoveState::Wingsuit)) || self.ago(T::Jump) < 0.08 {
+        if self.jet_used || self.grounded || self.path.is_some() || !(self.state.is_air() || self.flying()) || self.ago(T::Jump) < 0.08 {
             return;
         }
         if self.cap == COILED {

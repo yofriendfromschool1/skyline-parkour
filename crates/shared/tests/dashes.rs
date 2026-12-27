@@ -450,7 +450,7 @@ fn mag() -> Lab {
 }
 
 fn grapple() -> Lab {
-    let mut l = midair(&[slab([-10.0, 6.0, -40.0], [10.0, 20.0, -34.0])], Vec3::ZERO, Vec3::new(0.0, 2.0, -10.7));
+    let mut l = midair(&[slab([-10.0, 4.0, -18.0], [10.0, 20.0, -12.0])], Vec3::ZERO, Vec3::new(0.0, 2.0, -10.7));
     l.p.loadout.left = LeftGear::Grappler;
     l.input.wish = Vec2::Y;
     l.input.pitch = 0.25;
