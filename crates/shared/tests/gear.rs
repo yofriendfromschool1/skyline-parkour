@@ -64,6 +64,28 @@ fn a_mag_bounce_goes_where_the_view_points() {
 }
 
 #[test]
+fn a_mag_bounce_spins_the_body_once_round_and_away_from_the_wall() {
+    let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -3.0, -10.0));
+    assert_eq!(l.p.spin(), 0.0);
+    let before = l.p.outfit(1).active.zaps;
+    tap_left(&mut l);
+    assert_ne!(l.p.outfit(1).active.zaps, before, "others are told");
+    // The wall is on the right, so to the left, and never back.
+    l.tick();
+    let mut last = 0.0;
+    let mut t = 0.0;
+    while l.p.spin() != 0.0 {
+        assert!(l.p.spin() > last, "{} after {last}", l.p.spin());
+        last = l.p.spin();
+        l.tick();
+        t += shared::SIM_DT;
+    }
+    println!("{:.0} degrees in {t:.2} s", last.to_degrees());
+    assert!(last > 350f32.to_radians() && (0.35..0.5).contains(&t));
+    assert_eq!(l.input.yaw, l.p.yaw, "the view stays with the player");
+}
+
+#[test]
 fn mag_bounce_needs_a_wall_and_the_rail() {
     let mut l = air_by_wall(LeftGear::MagRail, Vec3::ZERO);
     l.p.pos.x = -8.0;

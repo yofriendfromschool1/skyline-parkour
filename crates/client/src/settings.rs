@@ -90,6 +90,19 @@ pub struct View {
     pub shake: f32,
 }
 
+/// How much of the player's own runner is on screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visuals {
+    /// 0 solid, 1 invisible: the body seen when looking down.
+    pub body_transparency: f32,
+    /// The same for arms, gloves and whatever is on them.
+    pub arms_transparency: f32,
+    pub first_person_body: bool,
+    /// Watch the runner from behind instead.
+    pub third_person: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Audio {
@@ -117,6 +130,7 @@ pub struct Settings {
     pub gameplay: Gameplay,
     pub controls: Controls,
     pub view: View,
+    pub visuals: Visuals,
     pub audio: Audio,
     pub graphics: Graphics,
     pub binds: Binds,
@@ -137,6 +151,11 @@ impl Default for View {
         Self { fov: 95.0, fov_max: 114.0, roll: 1.0, bob: 1.0, shake: 1.0 }
     }
 }
+impl Default for Visuals {
+    fn default() -> Self {
+        Self { body_transparency: 0.0, arms_transparency: 0.0, first_person_body: true, third_person: false }
+    }
+}
 impl Default for Audio {
     fn default() -> Self {
         Self { master: 0.7, wind: 1.0, sfx: 1.0 }
@@ -155,6 +174,7 @@ impl Default for Settings {
             gameplay: Gameplay::default(),
             controls: Controls::default(),
             view: View::default(),
+            visuals: Visuals::default(),
             audio: Audio::default(),
             graphics: Graphics::default(),
             binds: Binds::default(),
@@ -222,6 +242,9 @@ impl Settings {
         self.view.fov_max = self.view.fov_max.max(self.view.fov);
         for v in [&mut self.view.roll, &mut self.view.bob, &mut self.view.shake] {
             fit(v, 0.0, 1.5, 1.0);
+        }
+        for v in [&mut self.visuals.body_transparency, &mut self.visuals.arms_transparency] {
+            fit(v, 0.0, 1.0, 0.0);
         }
         fit(&mut self.audio.master, 0.0, 1.0, d.audio.master);
         for v in [&mut self.audio.wind, &mut self.audio.sfx] {
@@ -332,6 +355,16 @@ mod tests {
         assert_eq!(s.player.name, "Runner");
         assert_eq!(s.player.time_of_day, 2);
         assert!(Settings::parse("this is not toml").is_err());
+    }
+
+    #[test]
+    fn visuals_are_kept_and_kept_in_range() {
+        let mut s = Settings::default();
+        assert_eq!((s.visuals.body_transparency, s.visuals.first_person_body, s.visuals.third_person), (0.0, true, false));
+        s.visuals = Visuals { body_transparency: 0.4, arms_transparency: 1.0, first_person_body: false, third_person: true };
+        assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+        let odd = Settings::parse("[visuals]\nbody_transparency = 7\narms_transparency = nan\n").unwrap();
+        assert_eq!((odd.visuals.body_transparency, odd.visuals.arms_transparency), (1.0, 0.0));
     }
 
     #[test]

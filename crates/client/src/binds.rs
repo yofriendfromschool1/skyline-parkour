@@ -111,6 +111,7 @@ actions! {
     UseLegGear, "Leg gear", [K(C::KeyV), K(C::KeyX)];
     Loadout, "Gear & Gloves", [K(C::Tab)];
     Walk, "Walk", [K(C::AltLeft)];
+    CameraMode, "First / third person", [K(C::F5)];
     DebugOverlay, "Tools overlay", [K(C::F1)];
     LightingCycle, "Time of day", [K(C::F2)];
     VelocityReadout, "Debug telemetry", [K(C::Equal), K(C::NumpadAdd)];
@@ -307,7 +308,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 21] = [
+    const LEGACY: [(Action, &str); 22] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -323,6 +324,7 @@ mod tests {
         (Action::UseLegGear, "V / X"),
         (Action::Loadout, "Tab"),
         (Action::Walk, "LeftAlt"),
+        (Action::CameraMode, "F5"),
         (Action::DebugOverlay, "F1"),
         (Action::LightingCycle, "F2"),
         (Action::VelocityReadout, "Equal / NumPlus"),

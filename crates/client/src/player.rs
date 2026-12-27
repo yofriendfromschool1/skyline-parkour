@@ -15,6 +15,7 @@ use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use shared::bot::Bot;
 use shared::loadout::{LeftGear, Loadout};
 use shared::movement::*;
+use shared::world::CollisionWorld;
 use shared::protocol::PlayerState;
 use std::f32::consts::{PI, TAU};
 
@@ -126,6 +127,8 @@ pub struct CameraFeel {
     /// Short field-of-view kick on a dash.
     pub punch: f32,
     sway: Vec2,
+    /// How far behind the runner the camera is right now, in third person.
+    back: f32,
 }
 
 pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
@@ -169,6 +172,10 @@ pub fn look(
     let tuning = tools.open && keys.just_pressed(KeyCode::Equal);
     if (settings.binds.just_pressed(Action::VelocityReadout, &keys, &mouse) && !tuning) || (tools.open && keys.just_pressed(KeyCode::F10)) {
         settings.gameplay.telemetry = !settings.gameplay.telemetry;
+        crate::menu::save(&settings, &args);
+    }
+    if settings.binds.just_pressed(Action::CameraMode, &keys, &mouse) {
+        settings.visuals.third_person = !settings.visuals.third_person;
         crate::menu::save(&settings, &args);
     }
     let settings = &*settings;
@@ -298,7 +305,7 @@ pub fn camera(
     settings: Res<Settings>,
     args: Res<Args>,
     shot: Res<crate::debug::ShotIndex>,
-    session: Res<crate::session::Session>,
+    (session, world): (Res<crate::session::Session>, AvianWorld),
 ) {
     let Ok((mut tf, mut proj)) = cam.single_mut() else { return };
     if args.follow > 0 {
@@ -408,6 +415,19 @@ pub fn camera(
     let look = Quat::from_euler(EulerRot::YXZ, p.yaw, p.pitch + tuck + c.dip * 0.10 * shake + c.kick * shake, c.roll);
     let eye = feet + Vec3::Y * (c.eye + c.lag + c.dip * 0.62 + bob.y) + right * bob.x;
     *tf = Transform::from_translation(eye).with_rotation(look);
+    if settings.visuals.third_person {
+        // Over the right shoulder, as far back as there is room for.
+        let look = Quat::from_euler(EulerRot::YXZ, p.yaw + args.orbit, p.pitch, c.roll * 0.4);
+        let pivot = feet + Vec3::Y * (1.15 + c.eye * 0.28 + c.lag);
+        let way = look * Vec3::new(0.16, 0.10, 1.0).normalize();
+        let want = 3.5 + (p.sim.vel.length() * 0.035).min(1.2);
+        let room = world.cast_ray(pivot, way, want + 0.35).map_or(want, |h| (h.dist - 0.35).max(0.4));
+        // In at once when something is in the way, out again gently.
+        c.back = if room < c.back { room } else { c.back + (room - c.back) * ease(6.0) };
+        *tf = Transform::from_translation(pivot + way * c.back).with_rotation(look);
+    } else {
+        c.back = 0.4;
+    }
 
     // Field of view opens up with speed and flow.
     let v = p.sim.vel.length();
@@ -508,6 +528,22 @@ mod tests {
         let yaw = g.player().yaw;
         g.tap(KeyCode::KeyQ);
         assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);
+    }
+
+    #[test]
+    fn f5_steps_behind_the_runner_and_back() {
+        let mut g = Game::playing();
+        let head = |g: &Game| g.player().sim.pos + Vec3::Y * EYE_STAND;
+        let off = |g: &mut Game| g.camera().translation - head(g);
+        assert!(off(&mut g).length() < 0.4);
+        g.tap(KeyCode::F5);
+        g.frames(60);
+        assert!(g.settings().visuals.third_person);
+        let d = off(&mut g);
+        assert!((2.0..5.0).contains(&d.length()) && d.dot(look_flat(g.player().yaw)) < -1.8, "camera at {d}");
+        g.tap(KeyCode::F5);
+        g.frames(2);
+        assert!(off(&mut g).length() < 0.4);
     }
 
     #[test]

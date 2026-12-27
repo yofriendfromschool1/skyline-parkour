@@ -4,7 +4,8 @@
 use crate::args::Args;
 use crate::player::{MainCamera, Player};
 use crate::profile::Profile;
-use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
+use crate::rig::{self, Dress, Drive, Rig, RigInput, RigMeshes, Skin};
+use crate::settings::Settings;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, skin};
@@ -37,8 +38,9 @@ pub enum Moving {
     HookTip,
 }
 
+/// The player's own runner: without head and arms from inside, whole from outside.
 #[derive(Component)]
-pub struct Legs;
+pub struct OwnBody;
 
 #[derive(Component)]
 pub struct Canopy;
@@ -85,8 +87,8 @@ pub fn setup(
             commands.entity(cam).add_child(arm);
         }
     }
-    let legs = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Legs);
-    commands.entity(legs).insert(Legs);
+    let body = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Own(rig::accent(0)));
+    commands.entity(body).insert((OwnBody, rig::Dress::default()));
     let canvas = mats.add(StandardMaterial { base_color: Color::srgb(0.92, 0.34, 0.08), perceptual_roughness: 0.7, double_sided: true, cull_mode: None, ..default() });
     commands.spawn((Canopy, Mesh3d(parts.wing.clone()), MeshMaterial3d(canvas), Transform::default(), Visibility::Hidden));
     commands.insert_resource(parts);
@@ -428,7 +430,7 @@ pub fn animate(
     player: Res<Player>,
     profile: Res<Profile>,
     parts: Res<Parts>,
-    args: Res<Args>,
+    (args, settings): (Res<Args>, Res<Settings>),
     cam: Query<&Transform, (With<MainCamera>, Without<Arm>, Without<Moving>)>,
     mut q: Query<(&mut Arm, &mut Transform, &mut Visibility), Without<Moving>>,
     mut moving: Query<(&Moving, &mut Transform, &mut Visibility), Without<Arm>>,
@@ -471,7 +473,7 @@ pub fn animate(
     }
     // The wall in camera space, for bracing hands.
     let wall = p.wall_normal().map(|n| cam.rotation.inverse() * (-n * (p.capsule().radius + 0.02)));
-    let hidden = !args.views.is_empty() || args.follow > 0;
+    let hidden = !args.views.is_empty() || args.follow > 0 || settings.visuals.third_person || settings.visuals.arms_transparency > 0.995;
     for (mut a, mut t, mut vis) in &mut q {
         *vis = if hidden { Visibility::Hidden } else { Visibility::Inherited };
         let (goal, rate) = hand_pose(p, &profile.data.loadout, a.side, *phase, wall);
@@ -520,31 +522,143 @@ pub fn animate(
 /// Own legs, and the glider overhead.
 pub fn body(
     player: Res<Player>,
+    profile: Res<Profile>,
+    settings: Res<Settings>,
     args: Res<Args>,
     fixed: Res<Time<Fixed>>,
-    mut legs: Query<(&mut Transform, &mut Drive, &mut Visibility), (With<Legs>, Without<Canopy>)>,
-    mut wing: Query<(&mut Transform, &mut Visibility), (With<Canopy>, Without<Legs>)>,
+    mut own: Query<(&mut Transform, &mut Drive, &Rig, &mut Dress), (With<OwnBody>, Without<Canopy>)>,
+    mut wing: Query<&mut Transform, (With<Canopy>, Without<OwnBody>)>,
+    mut vis: Query<&mut Visibility>,
+    ids: (Query<Entity, With<OwnBody>>, Query<Entity, With<Canopy>>),
 ) {
     let p = &player.sim;
     let feet = player.smooth_pos(fixed.overstep_fraction());
     let back = look_flat(player.yaw);
     let hidden = !args.views.is_empty() || args.follow > 0;
-    if let Ok((mut t, mut d, mut v)) = legs.single_mut() {
-        // Hips sit a little behind the eyes, so looking down shows legs, not lap.
+    let v = &settings.visuals;
+    let mut show = |e: Entity, on: bool| {
+        if let Ok(mut s) = vis.get_mut(e) {
+            s.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    };
+    if let Ok((mut t, mut d, rig, mut dress)) = own.single_mut() {
+        // From inside, the body sits a little behind the eyes, so that looking down
+        // shows a chest and legs, not the inside of a neck.
         let set = match p.state {
-            MoveState::Slide => 0.05,
-            MoveState::Coil | MoveState::Roll => 0.10,
-            _ => 0.24,
+            _ if v.third_person => 0.0,
+            MoveState::Slide => 0.02,
+            MoveState::Coil | MoveState::Roll => 0.24,
+            MoveState::Wingsuit | MoveState::Glide => 0.30,
+            _ => 0.14,
         };
         t.translation = feet - back * set;
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: 0.0, since: p.state_t, spin: p.spin() };
-        v.set_if_neq(if hidden || p.state == MoveState::Dead { Visibility::Hidden } else { Visibility::Inherited });
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if v.third_person { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin() };
+        if dress.0 != profile.data.loadout {
+            dress.0 = profile.data.loadout;
+        }
+        let there = v.third_person || (v.first_person_body && v.body_transparency < 0.995);
+        ids.0.iter().for_each(|e| show(e, there && !hidden && p.state != MoveState::Dead));
+        rig.in_the_way().into_iter().for_each(|e| show(e, v.third_person));
     }
-    if let Ok((mut t, mut v)) = wing.single_mut() {
-        let on = p.state == MoveState::Glide && player.loadout.back == BackGear::Glider && !hidden;
-        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    if let Ok(mut t) = wing.single_mut() {
+        // From outside the runner's own rig carries the wing.
+        let on = p.state == MoveState::Glide && player.loadout.back == BackGear::Glider && !hidden && !v.third_person;
+        ids.1.iter().for_each(|e| show(e, on));
         t.translation = feet + Vec3::Y * 2.42 - back * 0.10;
         let bank = -p.vel.dot(Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin())) * 0.03;
         t.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, (p.vel.y * 0.03).clamp(-0.35, 0.2), bank);
+    }
+}
+
+/// Fade the player's own body and arms as far as the settings say. Everything they
+/// are made of belongs to them alone, so nobody else fades along.
+pub fn see_through(
+    settings: Res<Settings>,
+    roots: Query<(Entity, Has<OwnBody>), Or<(With<OwnBody>, With<Arm>)>>,
+    children: Query<&Children>,
+    made_of: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    let v = &settings.visuals;
+    for (root, is_body) in &roots {
+        let gone = if is_body && v.third_person { 0.0 } else if is_body { v.body_transparency } else { v.arms_transparency };
+        let alpha = 1.0 - gone;
+        for e in children.iter_descendants(root) {
+            let Ok(h) = made_of.get(e) else { continue };
+            if mats.get(&h.0).is_some_and(|m| (m.base_color.alpha() - alpha).abs() > 0.002)
+                && let Some(mut m) = mats.get_mut(&h.0)
+            {
+                m.base_color.set_alpha(alpha);
+                m.alpha_mode = if alpha > 0.998 { AlphaMode::Opaque } else { AlphaMode::Blend };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::Game;
+
+    /// Alphas of every material on the own body, or on the arms.
+    fn alphas(g: &mut Game, body: bool) -> Vec<f32> {
+        let w = g.app.world_mut();
+        let roots: Vec<Entity> = if body { w.query_filtered::<Entity, With<OwnBody>>().iter(w).collect() } else { w.query_filtered::<Entity, With<Arm>>().iter(w).collect() };
+        let mut stack = roots;
+        let mut out = vec![];
+        while let Some(e) = stack.pop() {
+            stack.extend(w.get::<Children>(e).into_iter().flat_map(|c| c.iter()));
+            if let Some(m) = w.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                out.push(w.resource::<Assets<StandardMaterial>>().get(&m.0).unwrap().base_color.alpha());
+            }
+        }
+        out
+    }
+
+    fn shown(g: &mut Game) -> (bool, bool, bool) {
+        let w = g.app.world_mut();
+        let (e, rig) = w.query_filtered::<(Entity, &Rig), With<OwnBody>>().single(w).unwrap();
+        let head = rig.in_the_way()[0];
+        let seen = |w: &World, e| *w.get::<Visibility>(e).unwrap() != Visibility::Hidden;
+        let arm = w.query_filtered::<Entity, With<Arm>>().iter(w).next().unwrap();
+        (seen(w, e), seen(w, head), seen(w, arm))
+    }
+
+    #[test]
+    fn body_and_arms_fade_by_themselves() {
+        let mut g = Game::playing();
+        g.frames(3);
+        assert!(alphas(&mut g, true).len() > 40 && alphas(&mut g, false).len() > 30);
+        assert!(alphas(&mut g, true).iter().chain(&alphas(&mut g, false)).all(|a| *a == 1.0));
+        let set = |g: &mut Game, f: fn(&mut crate::settings::Visuals)| {
+            f(&mut g.app.world_mut().resource_mut::<Settings>().visuals);
+            g.frames(3);
+        };
+        set(&mut g, |v| v.body_transparency = 0.6);
+        assert!(alphas(&mut g, true).iter().all(|a| (*a - 0.4).abs() < 0.01));
+        assert!(alphas(&mut g, false).iter().all(|a| *a == 1.0));
+        set(&mut g, |v| (v.body_transparency, v.arms_transparency) = (0.0, 0.3));
+        assert!(alphas(&mut g, true).iter().all(|a| *a == 1.0) && alphas(&mut g, false).iter().all(|a| (*a - 0.7).abs() < 0.01));
+        // New gear fades like the rest.
+        g.app.world_mut().resource_mut::<Profile>().data.loadout.left = LeftGear::Pulse;
+        g.frames(3);
+        assert!(alphas(&mut g, false).iter().all(|a| (*a - 0.7).abs() < 0.01));
+    }
+
+    #[test]
+    fn head_and_arms_only_show_from_outside() {
+        let mut g = Game::playing();
+        g.frames(3);
+        assert_eq!(shown(&mut g), (true, false, true), "from inside: body, no head, own hands");
+        g.tap(KeyCode::F5);
+        g.frames(2);
+        assert_eq!(shown(&mut g), (true, true, false), "from outside: all of the runner, no floating hands");
+        g.tap(KeyCode::F5);
+        g.app.world_mut().resource_mut::<Settings>().visuals.first_person_body = false;
+        g.frames(2);
+        assert_eq!(shown(&mut g), (false, false, true));
+        g.app.world_mut().resource_mut::<Settings>().visuals.arms_transparency = 1.0;
+        g.frames(2);
+        assert_eq!(shown(&mut g), (false, false, false));
     }
 }

@@ -88,6 +88,7 @@ this table. You always sprint; there is no key for it.
 | `V` or `X` | Leg gear |
 | `Tab` | Gear & Gloves |
 | `Alt` | Walk |
+| `F5` | First person, or a camera behind the runner |
 | `Backspace` | Respawn at the last safe spot, or the last ring |
 | `F4` | Restart the current or nearest time trial |
 | `T` | Chat |
@@ -247,6 +248,13 @@ are ziplines.
 
 Each district has a time trial. Run through a teal ring to start; your best run
 comes back as a ghost, and a fall costs time but not the run.
+
+## Your runner
+
+Look down and you see your own body; `F5` steps outside to look at all of it, gear and
+colours included. Under *Settings, Visuals* the body and the arms fade separately from
+solid to gone, or the first-person body can be switched off. Others always see all of
+you.
 
 ## Graphics
 

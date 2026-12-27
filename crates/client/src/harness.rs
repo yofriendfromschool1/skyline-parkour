@@ -76,7 +76,7 @@ impl Game {
         app.insert_resource(CityRes { city });
         app.world_mut().spawn((MainCamera, Camera3d::default()));
         // The player's own hands, dressed the way the game does it.
-        app.add_systems(Startup, (crate::rig::setup, crate::viewmodel::setup).chain()).add_systems(Update, crate::viewmodel::dress);
+        app.add_systems(Startup, (crate::rig::setup, crate::viewmodel::setup).chain()).add_systems(Update, (crate::viewmodel::dress, crate::player::camera, crate::viewmodel::animate, crate::viewmodel::body, crate::viewmodel::see_through).chain().in_set(crate::Phase::Camera));
         app.finish();
         app.cleanup();
         app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
@@ -97,6 +97,9 @@ impl Game {
     }
     pub fn settings(&self) -> &Settings {
         self.app.world().resource()
+    }
+    pub fn camera(&mut self) -> Transform {
+        *self.app.world_mut().query_filtered::<&Transform, With<MainCamera>>().single(self.app.world()).unwrap()
     }
     pub fn page(&self) -> Page {
         self.app.world().resource::<Menu>().page

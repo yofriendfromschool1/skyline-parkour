@@ -21,6 +21,7 @@ mod menu;
 mod player;
 mod profile;
 mod rig;
+mod sculpt;
 mod session;
 mod settings;
 mod sky;
@@ -58,6 +59,7 @@ fn main() {
     if args.automated() {
         // Pictures and measurements should not depend on somebody's own keys.
         settings.binds = default();
+        settings.visuals = settings::Visuals { third_person: args.third, body_transparency: args.fade.first().copied().unwrap_or(0.0), arms_transparency: args.fade.get(1).copied().unwrap_or(0.0), ..default() };
     }
     let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
     let spawn = city.spawn(District::Starter);
@@ -111,7 +113,7 @@ fn main() {
                 )
                     .in_set(Phase::Camera),
                 (
-                    (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body).run_if(in_state(Screen::Playing)),
+                    (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::hologram).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::wings).chain(),
                     (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
