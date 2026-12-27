@@ -165,9 +165,10 @@ XP.
 
 ## Gear
 
-Three slots, changed with `Tab`. Left-arm and back gear have to come off for time
-trials, and the server checks; gloves may stay on. *Sandbox Unlock All* on that screen opens
-everything for trying out and does not touch your real progress.
+Press `Tab`, or choose *Gear & Gloves* in the pause menu. Click anything to wear it;
+your hands change below the panel as you do. *Sandbox: Unlock All Gear* across the top
+opens everything for trying out and does not touch your real progress. Left-arm and
+back gear have to come off for time trials, and the server checks; gloves may stay on.
 
 | Right arm | Level | |
 |---|---|---|
@@ -184,9 +185,9 @@ everything for trying out and does not touch your real progress.
 | Mag Rail | 5 | Tap at a wall to bounce off it, then `Space` at once to **mag dash** (11.0 to 19.0 m/s), which takes that arm's wallrun. Out of a climb boost it goes high, out of a static jump it goes far. Hold on a left wall to hang. Rides cables uphill |
 | Clamp Gauntlet | 8 | Climb while falling, cling to walls, slide down slowly |
 
-| Back and legs (`Q`) | Level | |
+| Back and legs (`R`) | Level | |
 |---|---|---|
-| Shock Boots | 3 | Land from higher; downshift with `Q`, without a roll and with a stronger slide |
+| Shock Boots | 3 | Land from higher; downshift with `R`, without a roll and with a stronger slide |
 | Aero Glider | 6 | Four metres forward per metre down. After a mag bounce it opens even at deadly speed |
 | Overdrive Belt | 9 | Four seconds of extra sprint and jump |
 

@@ -79,6 +79,8 @@ pub enum Item {
     Slot(u8),
     SlotName(u8),
     SlotBar(u8),
+    /// How to open Gear & Gloves.
+    GearKey,
     Level,
     LevelBar,
     Gains,
@@ -363,6 +365,13 @@ pub fn setup(mut commands: Commands) {
                         });
                     }
                 });
+                p.spawn((
+                    Item::GearKey,
+                    Text::default(),
+                    text(18.0, 700, PALE),
+                    Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
+                    BackgroundColor(TRACK),
+                ));
                 p.spawn((
                     Node { align_items: AlignItems::Center, column_gap: px(12), padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
                     BackgroundColor(TRACK),
@@ -695,6 +704,7 @@ pub fn update(
                     _ => p.back_charge(&player.tune),
                 },
             ),
+            Item::GearKey => set(text, format!("[{}] Gear & Gloves", settings.binds.short(Action::Loadout))),
             Item::Level => {
                 let sandbox = if profile.data.sandbox { "  sandbox" } else { "" };
                 set(text, format!("Level {}{sandbox}", profile.data.level()));

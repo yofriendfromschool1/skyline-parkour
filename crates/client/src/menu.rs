@@ -90,6 +90,8 @@ struct Entry {
 #[derive(Resource, Default)]
 pub struct Menu {
     pub page: Page,
+    /// Keybinds can be reached two ways; this is the way back.
+    from: Page,
     selected: usize,
     editing: bool,
     /// Waiting for the next key or button for this action and slot.
@@ -102,6 +104,7 @@ pub struct Menu {
 
 impl Menu {
     pub fn open(&mut self, page: Page) {
+        self.from = self.page;
         self.page = page;
         self.selected = 0;
         self.editing = false;
@@ -205,9 +208,10 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         ],
         Page::Pause => vec![
             r(Act::Resume, "Resume", ""),
-            r(Act::Open(Page::Loadout), "Loadout", ""),
-            r(Act::Open(Page::Courses), "Time trials", ""),
+            r(Act::Open(Page::Loadout), "Gear & Gloves", s.binds.short(Action::Loadout)),
+            r(Act::Open(Page::Keybinds), "Keybinds", ""),
             r(Act::Open(Page::Settings), "Settings", ""),
+            r(Act::Open(Page::Courses), "Time trials", ""),
             r(Act::Leave, "Leave to main menu", &session.label),
             r(Act::Quit, "Quit", ""),
         ],
@@ -589,6 +593,7 @@ pub fn input(
         Act::Back => match menu.page {
             Page::Pause | Page::Loadout => menu.open(Page::Closed),
             Page::Main => {}
+            Page::Keybinds if menu.from == Page::Pause => menu.open(home),
             Page::Gameplay | Page::Camera | Page::Keybinds | Page::Graphics | Page::Sound => menu.open(Page::Settings),
             _ => menu.open(home),
         },
@@ -634,23 +639,33 @@ pub fn enter_game(mut menu: ResMut<Menu>) {
     menu.open(Page::Closed);
 }
 
+/// A menu is up during a session.
+fn menu_in_game(screen: Screen, page: Page) -> bool {
+    screen == Screen::Playing && page != Page::Closed
+}
+
 /// Decide who owns the mouse and keyboard.
 pub fn focus(
     menu: Res<Menu>,
     chat: Res<ChatBox>,
     screen: Res<State<Screen>>,
     mut focus: ResMut<Focus>,
-    mut cursor: Query<(&mut CursorOptions, &Window), With<PrimaryWindow>>,
+    mut cursor: Query<(&mut CursorOptions, &mut Window), With<PrimaryWindow>>,
     args: Res<Args>,
 ) {
     let playing = *screen.get() == Screen::Playing && menu.page == Page::Closed;
-    let Ok((mut c, w)) = cursor.single_mut() else { return };
+    let Ok((mut c, mut w)) = cursor.single_mut() else { return };
     focus.game = playing && !chat.open && w.focused;
     // Automated runs must not steal the mouse from whoever is at the desk.
     let grab = playing && w.focused && !args.automated();
     if c.visible == grab {
         c.visible = !grab;
         c.grab_mode = if grab { CursorGrabMode::Locked } else { CursorGrabMode::None };
+        // Put a freed pointer where it will be seen, not wherever it was locked.
+        if !grab && menu_in_game(*screen.get(), menu.page) && w.focused {
+            let middle = w.size() * 0.5;
+            w.set_cursor_position(Some(middle));
+        }
     }
 }
 

@@ -72,6 +72,8 @@ impl Game {
         }
         app.insert_resource(CityRes { city });
         app.world_mut().spawn((MainCamera, Camera3d::default()));
+        // The player's own hands, dressed the way the game does it.
+        app.add_systems(Startup, (crate::rig::setup, crate::viewmodel::setup).chain()).add_systems(Update, crate::viewmodel::dress);
         app.finish();
         app.cleanup();
         app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
@@ -102,6 +104,10 @@ impl Game {
         let c = self.app.world().entity(self.window).get::<CursorOptions>().unwrap();
         assert_eq!(c.visible, c.grab_mode == CursorGrabMode::None, "half locked: {c:?}");
         c.visible
+    }
+
+    pub fn pointer_at(&self) -> Option<Vec2> {
+        self.app.world().entity(self.window).get::<Window>().unwrap().cursor_position()
     }
 
     // --- input, as a window reports it -------------------------------------------
