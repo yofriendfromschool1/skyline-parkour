@@ -38,6 +38,8 @@ macro_rules! tricks {
 
 tricks! {
     Vault, "MONKEY VAULT", 16.0, Basic;
+    /// Up held on the way over: a kick off the top.
+    MonkeyHop, "MONKEY HOP", 22.0, Link;
     Ledge, "LEDGE", 13.0, Basic;
     WallClimb, "WALL CLIMB", 13.0, Basic;
     Slide, "SLIDE", 13.0, Basic;
@@ -63,13 +65,14 @@ tricks! {
     DoubleWcb, "DOUBLE WCB", 48.0, Link;
     /// Turned round on one wall: the other arm runs back along it.
     DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
-    DashVault, "DASH VAULT", 28.0, Dash;
     SpeedVault, "SPEED VAULT", 30.0, Dash;
     WallrunDash, "WALLRUN DASH", 40.0, Dash;
     CoilDash, "COIL DASH", 50.0, Dash;
     DropDash, "DROP DASH", 52.0, Dash;
     SpringboardDash, "SPRINGBOARD DASH", 42.0, Dash;
-    DropdownDash, "DROPDOWN DASH", 62.0, Dash;
+    /// Speed vaults straight out of a dash.
+    DropdownDash, "DROPDOWN VAULT DASH", 62.0, Dash;
+    CoilVaultDash, "COIL VAULT DASH", 56.0, Dash;
     MagBounce, "MAG BOUNCE", 26.0, Gear;
     MagDash, "MAG DASH", 40.0, Gear;
     /// Climb boost straight into a bounce.
@@ -77,6 +80,7 @@ tricks! {
     /// Static long jump straight into a bounce.
     MagJump, "MAG JUMP", 42.0, Gear;
     MagVaultDash, "MAG VAULT DASH", 50.0, Gear;
+    GrappleVaultDash, "GRAPPLE VAULT DASH", 50.0, Gear;
     RailHang, "RAIL HANG", 12.0, Gear;
     Clamp, "CLAMP", 12.0, Gear;
     Grapple, "GRAPPLE", 22.0, Gear;

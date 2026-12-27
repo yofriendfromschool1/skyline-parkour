@@ -22,7 +22,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|gameplay|binds|loadout|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift>  Open something for --shot
+  --ui <tools|pause|courses|settings|gameplay|binds|loadout|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault>  Open something for --shot
   --telemetry             Start with the movement readout on
   --gear <g,l,b[,gs,ls]>  Wear these (numbers from 0), without saving
   --after <seconds>       When to take the screenshot

@@ -87,13 +87,12 @@ fn main() {
         .insert_resource(settings)
         .insert_resource(profile::Profile::load())
         .add_message::<fx::SparkAt>()
-        .init_resource::<stash::Nearest>()
         .init_resource::<CityMaterials>()
         .add_systems(
             Startup,
             (
-                (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup, hud::setup),
-                (build_city, trials::setup, fx::setup, viewmodel::setup, fx::rope, debug::setup, light_layers),
+                (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
+                (build_city, trials::setup, fx::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
@@ -113,7 +112,6 @@ fn main() {
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::wings).chain(),
                     (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
-                    (hud::update, hud::labels).run_if(in_state(Screen::Playing)),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     audio::react,
                     audio::loops,
@@ -139,7 +137,9 @@ fn interface(app: &mut App) {
         .init_resource::<loadout_ui::Screen>()
         .init_resource::<debug::Overlay>()
         .init_resource::<debug::ShotIndex>()
+        .init_resource::<stash::Nearest>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
+        .add_systems(Startup, (hud::setup, debug::setup).chain())
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
         .add_systems(OnEnter(Screen::Playing), menu::enter_game)
         .add_systems(FixedUpdate, player::simulate.run_if(in_state(Screen::Playing)))
@@ -147,7 +147,7 @@ fn interface(app: &mut App) {
             Update,
             (
                 (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, menu::build, loadout_ui::build).in_set(Phase::Show),
+                (hud::visibility, (hud::update, hud::labels).run_if(in_state(Screen::Playing)), menu::build, loadout_ui::build).in_set(Phase::Show),
                 player::clear_events.in_set(Phase::End),
             ),
         );

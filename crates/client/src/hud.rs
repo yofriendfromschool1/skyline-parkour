@@ -97,8 +97,10 @@ pub enum Item {
     TeleArm(u8),
     /// Climb boost timing, big, just under the crosshair.
     Boost,
-    /// Why something did not happen.
+    /// Why something did not happen, or what was just switched.
     Notice,
+    /// Which vaults are in effect, and the key that changes it.
+    Vault,
     Hurt,
     Hint,
 }
@@ -155,15 +157,22 @@ pub struct Feed {
     /// The last climb boost and the last refusal, with their age.
     boost: Option<(Boost, f32)>,
     denied: Option<(Denied, f32)>,
+    /// The vault mode just switched to, with its age.
+    vault: Option<(VaultMode, f32)>,
+}
+
+fn vault_color(m: VaultMode) -> Color {
+    if m == VaultMode::Speed { ORANGE } else { CYAN }
 }
 
 /// One-line lessons, each gone for good once the move has been done.
 /// `{X}` is replaced by the key bound to action X.
-const TIPS: [(&str, &[Trick]); 13] = [
+const TIPS: [(&str, &[Trick]); 14] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
     ("Hold {Charge} and press {UpMovement} at a roof edge: long jump", &[Trick::LongJump]),
     ("Away from an edge, {Charge} + {UpMovement} is a high jump", &[Trick::HighJump]),
-    ("Run at a low wall to vault it. Tap {UpMovement} as you do for a dash vault", &[Trick::Vault, Trick::SpeedVault, Trick::DashVault]),
+    ("Run at a low wall to vault it. Hold {UpMovement} as you do to hop high off the top", &[Trick::MonkeyHop]),
+    ("Press {VaultSwap} for speed vaults: low, fast, and they turn where you look", &[Trick::SpeedVault, Trick::DropdownDash, Trick::CoilVaultDash]),
     ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
     ("The moment you grab a wall, flick away, look up and tap {UpMovement}: climb boost. Faster is higher", &[Trick::Wcb, Trick::DoubleWcb]),
     ("Jump along a wall and keep {UpMovement} held to wallrun. Press it again to kick off", &[Trick::Wallrun]),
@@ -297,7 +306,7 @@ pub fn setup(mut commands: Commands) {
                 Item::Telemetry,
                 Node {
                     right: px(54),
-                    bottom: px(228),
+                    bottom: px(262),
                     width: px(330),
                     padding: UiRect::axes(px(14), px(10)),
                     flex_direction: FlexDirection::Column,
@@ -341,6 +350,13 @@ pub fn setup(mut commands: Commands) {
                 });
             // Speed and flow.
             p.spawn(Node { right: px(54), bottom: px(44), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
+                p.spawn((
+                    Item::Vault,
+                    Text::default(),
+                    text(20.0, 700, CYAN),
+                    Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), ..default() },
+                    BackgroundColor(TRACK),
+                ));
                 p.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(8), ..default() }).with_children(|p| {
                     p.spawn((Item::Speed, Text::default(), text(84.0, 700, PALE)));
                     p.spawn((Text::new("m/s"), text(25.0, 500, DIM)));
@@ -486,11 +502,15 @@ pub fn update(
     if let Some(d) = &mut feed.denied {
         d.1 += dt;
     }
+    if let Some(v) = &mut feed.vault {
+        v.1 += dt;
+    }
     for e in &player.events {
         match e {
             MoveEvent::Trick(t) => feed.moves.push((*t, 0.0)),
             MoveEvent::Boost(b) => feed.boost = Some((*b, 0.0)),
             MoveEvent::Denied(d) => feed.denied = Some((*d, 0.0)),
+            MoveEvent::VaultMode(m) => feed.vault = Some((*m, 0.0)),
             _ => {}
         }
     }
@@ -620,7 +640,12 @@ pub fn update(
             }
             Item::Notice => {
                 let refused = feed.denied.filter(|d| d.1 < 1.7);
+                let switched = feed.vault.filter(|v| v.1 < 1.4);
                 let (s, c) = match (refused, feed.boost) {
+                    _ if switched.is_some() => {
+                        let (m, age) = switched.unwrap_or_default();
+                        (format!("VAULT: {}", m.label().to_uppercase()), vault_color(m).with_alpha(fade(age, 0.6)))
+                    }
                     (Some((d, age)), b) if b.is_none_or(|b| b.1 >= age) => {
                         let s = match d {
                             Denied::Arm(0) => "Left arm used until you land",
@@ -634,6 +659,15 @@ pub fn update(
                     _ => (String::new(), Color::NONE),
                 };
                 back(bg, c.alpha());
+                set(text, s);
+                paint(color, c);
+            }
+            Item::Vault => {
+                let key = settings.binds.short(Action::VaultSwap);
+                let (s, c) = match p.vault_control {
+                    VaultControl::Toggle => (format!("[{key}]  VAULT: {}", p.vault_mode.label().to_uppercase()), vault_color(p.vault_mode)),
+                    VaultControl::Auto => ("VAULT: AUTO".to_string(), PALE),
+                };
                 set(text, s);
                 paint(color, c);
             }

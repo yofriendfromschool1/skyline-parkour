@@ -355,11 +355,13 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         // Into the wall of the shaft, then away and up.
         "wcb" => (Vec3::new(265.35, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.10, 0.13), (UpMovement, 0.165, 0.25)]),
         "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(MoveForward, 0.0, 9.0), (Charge, 0.2, 0.6), (Crouch, 0.3, 0.6)]),
+        // One press of the vault key.
+        "vault" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(VaultSwap, 0.2, 0.3)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         _ => return vec![],
     };
     focus.game = true;
-    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash");
+    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash" | "vault");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
     if (looping && last > k) || (!looping && last < 0.0) {

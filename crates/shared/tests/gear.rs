@@ -213,6 +213,7 @@ fn rail_hangs_for_as_long_as_it_is_held() {
 fn mag_vault_dash() {
     let course = [runway(200.0), slab([1.4, 0.0, -30.0], [5.0, 40.0, 8.0]), slab([-20.0, 0.0, -45.4], [20.0, 0.9, -45.0])];
     let mut l = Lab::full_speed(&course);
+    l.p.vault_mode = VaultMode::Speed;
     wearing(&mut l, LeftGear::MagRail);
     l.until(3.0, |p| p.pos.z < -20.0);
     l.p.pos.x = 0.8;

@@ -17,7 +17,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
-use shared::movement::DownshiftMode;
+use shared::movement::{DownshiftMode, VaultControl};
 use shared::protocol::{MAX_NAME, format_ms};
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,7 @@ enum Act {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Knob {
     Downshift,
+    Vault,
     Telemetry,
     Sensitivity,
     InvertY,
@@ -134,6 +135,10 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
     let [w, h] = s.graphics.resolution;
     match k {
         Knob::Downshift => s.gameplay.downshift_mode.label().into(),
+        Knob::Vault => match s.gameplay.vault_control {
+            VaultControl::Toggle => format!("{} Toggle", s.binds.short(Action::VaultSwap)),
+            VaultControl::Auto => "Auto".into(),
+        },
         Knob::Telemetry => onoff(s.gameplay.telemetry),
         Knob::Sensitivity => format!("{:.1}", s.controls.sensitivity),
         Knob::InvertY => onoff(s.controls.invert_y),
@@ -166,6 +171,7 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
     let step = |v: &mut f32, by: f32| *v = ((*v / by).round() + d) * by;
     match k {
         Knob::Downshift => s.gameplay.downshift_mode = cycle(&DownshiftMode::ALL, s.gameplay.downshift_mode, d),
+        Knob::Vault => s.gameplay.vault_control = cycle(&VaultControl::ALL, s.gameplay.vault_control, d),
         Knob::Telemetry => s.gameplay.telemetry = !s.gameplay.telemetry,
         Knob::Sensitivity => step(&mut s.controls.sensitivity, 0.5),
         Knob::InvertY => s.controls.invert_y = !s.controls.invert_y,
@@ -224,7 +230,8 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             back,
         ],
         Page::Gameplay => vec![
-            k(Knob::Downshift, "Downshift"),
+            k(Knob::Vault, "Vault control"),
+            k(Knob::Downshift, "Downshift mode"),
             k(Knob::Quickturn, "Quickturn"),
             k(Knob::Telemetry, "Debug telemetry"),
             k(Knob::Time, "Time of day"),
@@ -375,7 +382,7 @@ pub fn build(
                             p.spawn((Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }, Pickable::IGNORE)).with_children(|p| {
                                 for (d, sign) in [(-1.0, "-"), (1.0, "+")] {
                                     if d > 0.0 {
-                                        p.spawn((Node { width: px(170), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
+                                        p.spawn((Node { width: px(290), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
                                             .with_child((Text::new(&row.values[0]), text(25.0, 500, CYAN), Pickable::IGNORE));
                                     }
                                     p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), button(38.0), BackgroundColor(glass)))
@@ -416,6 +423,10 @@ pub fn build(
                 Some(Act::Adjust(Knob::Downshift)) => Some(match settings.gameplay.downshift_mode {
                     DownshiftMode::Legacy => "Legacy: no gear needed. Coil first for a downslam",
                     DownshiftMode::New => "New: needs Shock Boots. Can be steered, and faster off cables",
+                }),
+                Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
+                    VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on)",
+                    VaultControl::Auto => "Hold jump for Monkey, tap it at speed for Speed",
                 }),
                 Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
                 _ => None,

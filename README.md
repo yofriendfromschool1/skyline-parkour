@@ -107,10 +107,10 @@ Speeds are measured by the test suite. A plain run is 9.8 m/s.
 | **High jump** | `Shift` then `Space` | 2.5 m up, against 1.5 m |
 | **Long jump** | The same within a step or two of an edge | 15 m/s forward at once, even from standing |
 | **Coil** | `Ctrl` in the air, once per jump | Lifts your feet 0.6 m over an edge |
-| **Vault** | Run into anything waist high | Keeps your speed, also out of a slide |
-| **Speed vault** | Reach the vault at 9 m/s or more | Out faster; tap `Ctrl` for a slide that always kicks |
-| **Dash vault** | Press `Space` during a vault | A burst of speed and some height |
-| **Springboard** | Keep `Space` held into something low | A high arc off the top of it. Tap `Shift` on the way for a dash |
+| **Monkey vault** | Run or press `Space` into anything waist high | Over it with a small nudge |
+| **Monkey hop** | The same with `Space` held | Off the top at 9.6 m/s: 3.4 m up from a metre-high rail |
+| **Speed vault** | `G` first, then the same | Stays low, adds 2.4 m/s, and turns all your momentum to where you look |
+| **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
 | **Wall climb** | `Space` facing a wall, from the ground or while rising | 3.4 m up. Never while falling |
 | **Climb boost (WCB)** | The moment you grab on: flick away, look up, tap `Space` | 4.9 m bare-handed, 8.7 m with the best gloves |
 | **Double WCB** | Boost into the opposite wall and do it again | Two boosts per airtime |
@@ -129,6 +129,12 @@ Speeds are measured by the test suite. A plain run is 9.8 m/s.
 **Every airtime has a budget:** one wallrun on the left arm, one on the right, and
 two climb boosts. Only ground or a springboard gives them back; another wall does
 not. The ticks beside the crosshair turn red when an arm is spent.
+
+**Vaults** come in two kinds, shown at the bottom right. *Monkey* is for height, *Speed*
+for pace: for a moment after a speed vault your momentum follows the camera, so look
+where you want to go and press `Shift` to slide or `Space` to jump. `G` switches. Under
+*Settings, Gameplay*, *Vault control: Auto* picks by how you press instead: hold `Space`
+for Monkey, tap it at speed for Speed.
 
 **Boost timing** is counted from the moment you grab the wall and shown as
 `WCB 64ms`. Up to 140 ms is crisp (green), up to 220 ms still good (amber). After

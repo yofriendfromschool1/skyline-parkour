@@ -6,9 +6,11 @@
 
 mod drops;
 mod gear;
+mod vaults;
 mod walls;
 pub use drops::{DownshiftMode, FallRisk};
 pub use gear::Senses;
+pub use vaults::{VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Denied, boost_height};
 
 use crate::loadout::{LeftGear, Loadout, Perks};
@@ -95,6 +97,8 @@ pub enum MoveEvent {
     Jump,
     /// A climb boost, with its timing.
     Boost(Boost),
+    /// The vault key was pressed: what vaults are now.
+    VaultMode(VaultMode),
     /// Asked for more than this airtime has left.
     Denied(Denied),
     /// A combo ended and its points are safe: score and number of moves.
@@ -130,6 +134,8 @@ pub struct MoveInput {
     /// Primes a high or long jump, a wall jump or a downshift. Nothing else.
     pub charge: bool,
     pub walk: bool,
+    /// Switch between Monkey and Speed vaults.
+    pub swap: bool,
     /// Left-arm gear.
     pub left: bool,
     /// Back or leg gear.
@@ -195,7 +201,14 @@ pub struct Tuning {
     /// How much of the fall into a wallrun a dash turns into speed.
     pub drop_convert: f32,
     pub coil_gain: f32,
+    /// Vaults: speed a monkey vault nudges, take-off speed of a hop off the top,
+    /// speed a speed vault adds, and how fast and how long it turns momentum
+    /// toward the view.
+    pub monkey_bump: f32,
+    pub monkey_vy: f32,
     pub speed_vault: f32,
+    pub vault_turn: f32,
+    pub vault_turn_time: f32,
     pub slide_boost: f32,
     pub slide_friction: f32,
     pub slide_steer: f32,
@@ -288,7 +301,11 @@ impl Default for Tuning {
             dash_vy: 3.8,
             drop_convert: 0.30,
             coil_gain: 1.8,
-            speed_vault: 1.8,
+            monkey_bump: 0.9,
+            monkey_vy: 9.6,
+            speed_vault: 2.4,
+            vault_turn: 5.5,
+            vault_turn_time: 0.45,
             slide_boost: 2.6,
             slide_friction: 3.4,
             slide_steer: 2.6,
@@ -382,8 +399,18 @@ struct Path {
     next: usize,
     speed: [f32; 3],
     exit: Vec3,
-    /// A foot on an obstacle instead of a hand: no dash vault out of it.
-    spring: bool,
+    kind: PathKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PathKind {
+    /// Up onto a ledge.
+    Pull,
+    /// Over an edge and down.
+    Drop,
+    /// One foot on an obstacle.
+    Spring,
+    Vault(vaults::Vaulting),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -441,6 +468,11 @@ pub struct PlayerSim {
     /// Which rules downshifts follow. A setting, not something that wears off.
     pub downshift_mode: DownshiftMode,
     dive: Option<drops::Dive>,
+    /// How vaults are done, and how that is chosen. Settings, like the above.
+    pub vault_mode: VaultMode,
+    pub vault_control: VaultControl,
+    /// Time left in which momentum follows the view after a speed vault.
+    redirecting: f32,
     /// Each arm has one wallrun per airtime.
     pub left_wallrun_used: bool,
     pub right_wallrun_used: bool,
@@ -494,6 +526,7 @@ pub struct PlayerSim {
     charge_was: bool,
     left_was: bool,
     back_was: bool,
+    swap_was: bool,
 }
 
 const LONG_AGO: f32 = 100.0;
@@ -526,6 +559,7 @@ enum T {
     Coil,
     /// A long jump taken straight out of a coil.
     CoilJump,
+    CoilDash,
     Slj,
     Dropdown,
     SpeedVault,
@@ -613,6 +647,9 @@ impl PlayerSim {
             zaps: 0,
             downshift_mode: DownshiftMode::default(),
             dive: None,
+            vault_mode: VaultMode::default(),
+            vault_control: VaultControl::default(),
+            redirecting: 0.0,
             left_wallrun_used: false,
             right_wallrun_used: false,
             wcb_charges: MAX_WCB,
@@ -653,6 +690,7 @@ impl PlayerSim {
             charge_was: false,
             left_was: false,
             back_was: false,
+            swap_was: false,
         }
     }
 
@@ -677,10 +715,10 @@ impl PlayerSim {
 
     /// Move the player somewhere else with a clean slate.
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
-        let (loadout, mode, events, lock) = (self.loadout, self.downshift_mode, std::mem::take(&mut self.events), self.lock_safe);
-        *self = Self::new(pos, yaw);
+        let (loadout, events, lock) = (self.loadout, std::mem::take(&mut self.events), self.lock_safe);
+        let (downshift_mode, vault_mode, vault_control) = (self.downshift_mode, self.vault_mode, self.vault_control);
+        *self = Self { downshift_mode, vault_mode, vault_control, ..Self::new(pos, yaw) };
         self.loadout = loadout;
-        self.downshift_mode = mode;
         self.perks = loadout.perks();
         self.events = events;
         self.lock_safe = lock;
@@ -754,6 +792,11 @@ impl PlayerSim {
         self.jump_was = input.jump;
         self.down_was = input.down;
         self.crouch_was = input.crouch;
+        if input.swap && !self.swap_was && self.vault_control == VaultControl::Toggle {
+            self.vault_mode = if self.vault_mode == VaultMode::Monkey { VaultMode::Speed } else { VaultMode::Monkey };
+            self.events.push(MoveEvent::VaultMode(self.vault_mode));
+        }
+        self.swap_was = input.swap;
 
         if self.state == MoveState::Dead {
             if self.state_t > 1.1 {
@@ -783,9 +826,10 @@ impl PlayerSim {
         self.wish = wish;
 
         self.step_gear(input, world, tune, dt);
+        self.redirect(tune, dt);
 
         match self.state {
-            _ if self.path.is_some() => self.step_path(world, dt),
+            _ if self.path.is_some() => self.step_path(input, world, tune, dt),
             MoveState::Zipline => self.step_zip(world, features, tune, dt),
             MoveState::Swing => self.step_swing(input, wish, world, tune, dt),
             MoveState::WallClimb => self.step_climb(input, world, tune, dt),
@@ -960,47 +1004,27 @@ impl PlayerSim {
         Some(Ledge { top, normal, gap: hit.dist, thin })
     }
 
-    /// Start a vault or a ledge pull if there is room for the body.
-    fn start_path(&mut self, world: &impl CollisionWorld, l: Ledge, kick: Option<f32>, min_speed: f32) -> bool {
+    /// Start a ledge pull if there is room for the body.
+    fn pull_up(&mut self, world: &impl CollisionWorld, l: Ledge, min_speed: f32) -> bool {
         if self.cap == COILED {
             self.uncoil(world);
         }
-        let entry = self.speed();
+        // Straight in: platforms can be narrow.
         let into = -l.normal;
-        let height = l.top - self.pos.y;
-        // Hold the body just off the face so rising along it is a clean motion.
-        let base = self.pos + Vec3::Y * 0.02 + l.normal * (0.05 - l.gap).max(0.0);
-        let up = Vec3::new(base.x, l.top + 0.05, base.z);
-        // Travel along the player's own heading so vaults never yank the aim.
-        // Pull-ups go straight in: platforms can be narrow.
-        let heading = flat(self.vel).try_normalize().filter(|h| kick.is_some() && h.dot(into) > 0.5).unwrap_or(into);
-        let across = (l.gap + self.cap.radius * 2.0 + l.thin.unwrap_or(0.15)) / heading.dot(into).max(0.5);
-        let over = up + heading * across;
-        // The world is static, so checking both legs once is enough: after this
-        // the motion cannot be interrupted halfway up a wall.
-        if world.cast_capsule(LOW, base, Vec3::Y, (height + 0.05).max(0.01)).is_some()
-            || world.cast_capsule(LOW, up, heading, across).is_some()
-        {
+        let Some([up, over]) = self.way_over(world, &l, into, false) else {
             return false;
-        }
-        let vault = kick.is_some();
-        let exit_speed = (entry + kick.unwrap_or(0.0)).max(min_speed);
-        self.path = Some(Path {
-            points: [up, over, over],
-            next: 0,
-            speed: if vault { [(entry * 0.9).max(9.0), exit_speed, exit_speed] } else { [6.6, 6.0, 6.0] },
-            exit: heading * exit_speed,
-            spring: false,
-        });
+        };
+        let exit = into * self.speed().max(min_speed);
+        self.path = Some(Path { points: [up, over, over], next: 0, speed: [6.6, 6.0, 6.0], exit, kind: PathKind::Pull });
         self.cap = LOW;
         self.grounded = false;
-        self.vel = heading * exit_speed;
+        self.vel = exit;
         self.fall_peak = 0.0;
-        self.enter(if vault { MoveState::Vault } else { MoveState::Mantle });
+        self.enter(MoveState::Mantle);
         true
     }
 
-    fn step_path(&mut self, world: &impl CollisionWorld, dt: f32) {
+    fn step_path(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         let Some(mut path) = self.path else { return };
         let mut budget = dt;
         while budget > 0.0 && path.next < path.points.len() {
@@ -1015,13 +1039,8 @@ impl PlayerSim {
                 path.next += 1;
             }
         }
-        // Pressing jump at any point in a vault turns it into a dash vault.
-        if self.state == MoveState::Vault && !path.spring && self.ago(T::JumpPress) < dt * 1.5 {
-            let v = path.exit.length();
-            path.exit = path.exit.normalize_or_zero() * (v + soft_gain(v, 2.4)) + Vec3::Y * 4.6;
-            self.vault_slide = false;
-            self.forget(T::JumpPress);
-            self.trick(Trick::DashVault);
+        if self.steer_vault(&mut path, input, world, tune) {
+            return;
         }
         if path.next < path.points.len() {
             self.path = Some(path);
@@ -1030,21 +1049,26 @@ impl PlayerSim {
         self.vel = path.exit;
         self.path = None;
         self.set_stance(world, false);
-        if self.state == MoveState::Dropdown {
-            // From here it is a descent close to the wall.
-            self.state_t = 0.0;
-            self.mark(T::Dropdown);
-            return;
+        match path.kind {
+            PathKind::Drop => {
+                // From here it is a descent close to the wall.
+                self.state_t = 0.0;
+                self.mark(T::Dropdown);
+            }
+            PathKind::Spring => {
+                self.refill();
+                self.leave_ground();
+            }
+            PathKind::Pull | PathKind::Vault(_) => {
+                if self.state == MoveState::Vault && self.ago(T::SpeedVault) < 1.0 {
+                    self.redirecting = tune.vault_turn_time;
+                }
+                self.mark(T::Vault);
+                self.mark(T::Ground);
+                self.climb_ready = true;
+                self.enter(MoveState::Air);
+            }
         }
-        if path.spring {
-            self.refill();
-            self.leave_ground();
-            return;
-        }
-        self.mark(T::Vault);
-        self.mark(T::Ground);
-        self.climb_ready = true;
-        self.enter(MoveState::Air);
     }
 
     // --- ground ----------------------------------------------------------------
@@ -1165,8 +1189,11 @@ impl PlayerSim {
                     _ => self.run_cap(tune),
                 } * wish.length();
                 if wish.length() < 0.05 {
-                    speed = (speed - 32.0 * dt).max(0.0);
-                    v = v.normalize_or_zero() * speed;
+                    // No keys means stop, except while a speed vault carries on.
+                    if self.redirecting <= 0.0 {
+                        speed = (speed - 32.0 * dt).max(0.0);
+                        v = v.normalize_or_zero() * speed;
+                    }
                 } else {
                     let dir = wish.normalize();
                     if speed > 0.5 {
@@ -1175,7 +1202,9 @@ impl PlayerSim {
                             // Carve: redirect speed instead of losing it.
                             let turned = rotate_toward(cur, dir, (13.0 - speed * 0.35).max(5.5) * dt);
                             let angle = cur.dot(turned).clamp(-1.0, 1.0).acos();
-                            speed *= 1.0 - 0.22 * angle;
+                            if self.redirecting <= 0.0 {
+                                speed *= 1.0 - 0.22 * angle;
+                            }
                             v = turned * speed;
                         } else {
                             v *= (1.0 - 11.0 * dt).max(0.0);
@@ -1191,7 +1220,12 @@ impl PlayerSim {
                         v = if speed > 0.5 { v / speed * (speed + add).min(cap) } else { v + dir * add };
                     } else {
                         // Above the cap, bleed slowly: momentum is the reward.
-                        let bleed = if self.state == MoveState::Crouch || input.walk { 24.0 } else { 2.2 };
+                        let bleed = match self.state {
+                            MoveState::Crouch => 24.0,
+                            _ if input.walk => 24.0,
+                            _ if self.redirecting > 0.0 => 0.0,
+                            _ => 2.2,
+                        };
                         v = v / speed * (speed - bleed * dt).max(cap);
                     }
                 }
@@ -1240,23 +1274,27 @@ impl PlayerSim {
         }
     }
 
+    /// Nothing held, or pushing the way the view points: free to use whatever is
+    /// ahead. Holding another way means that way.
+    fn onward(&self) -> bool {
+        self.wish.length() < 0.1 || self.wish.dot(look_flat(self.yaw)) > 0.3
+    }
+
     fn try_jump(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let speed = self.speed();
         let facing = look_flat(self.yaw);
-        // Against a wall, jump becomes a ledge grab or a wall climb.
-        if wish.dot(facing) > 0.3 && !input.down && !input.crouch {
+        // Facing something, Up goes over it or up it, with or without a direction held.
+        if self.onward() && !input.down && !input.crouch {
             if let Some(l) = self.probe_ledge(world, facing, 0.55, 2.35)
                 && l.top - self.pos.y > 0.4
             {
                 let h = l.top - self.pos.y;
-                let ok = if h <= 1.4 {
-                    self.start_path(world, l, Some(2.8), 10.5)
-                } else {
-                    self.start_path(world, l, None, 5.0)
-                };
-                if ok {
+                if h <= 1.4 && self.vault(world, l, tune) {
+                    return true;
+                }
+                if h > 1.4 && self.pull_up(world, l, 5.0) {
                     self.forget(T::JumpPress);
-                    self.trick(if h <= 1.4 { Trick::DashVault } else { Trick::Ledge });
+                    self.trick(Trick::Ledge);
                     return true;
                 }
             }
@@ -1323,88 +1361,6 @@ impl PlayerSim {
         self.ground_normal = Vec3::Y;
         self.fall_peak = 0.0;
         self.enter(MoveState::Air);
-    }
-
-    fn auto_vault(&mut self, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, input: &MoveInput) -> bool {
-        let speed = self.speed();
-        if speed < 3.6 || wish.length() < 0.3 {
-            return false;
-        }
-        let dir = flat(self.vel) / speed;
-        if dir.dot(wish) < 0.4 {
-            return false;
-        }
-        let reach = 0.12 + speed * 0.045;
-        let Some(l) = self.probe_ledge(world, dir, reach, 1.4) else {
-            return false;
-        };
-        let min_h = if self.grounded { STEP } else { 0.08 };
-        if l.top - self.pos.y <= min_h {
-            return false;
-        }
-        let button = self.ago(T::JumpPress) < 0.22;
-        // Still holding the jump that led here: a foot goes on it, not a hand.
-        if !button && input.jump && !self.grounded && self.dive.is_none() {
-            return self.spring_off(world, l, tune);
-        }
-        // Fast approaches flow over; slow ones clamber.
-        let fast = !button && speed >= 9.0;
-        // Dropdown, run the wall, vault, slide: the longest chain there is.
-        let mag = fast && self.ago(T::Mag).min(self.ago(T::MagDash)) < 1.8;
-        let chain = fast && !mag && self.ago(T::Dropdown) < 7.0 && self.ago(T::Kick) < 3.5;
-        let ok = if button {
-            self.start_path(world, l, Some(soft_gain(speed, 2.8)), tune.run_speed + 0.8)
-        } else if fast {
-            self.start_path(world, l, Some(soft_gain(speed, tune.speed_vault + if mag { 3.2 } else if chain { 2.6 } else { 0.0 })), 8.4)
-        } else {
-            self.start_path(world, l, Some(0.9), 7.0)
-        };
-        if ok {
-            if button {
-                self.forget(T::JumpPress);
-                if let Some(p) = &mut self.path
-                    && l.thin.is_some()
-                {
-                    p.exit.y = 4.6;
-                }
-            }
-            if fast {
-                self.mark(T::SpeedVault);
-                self.vault_slide = true;
-            }
-            if chain {
-                self.forget(T::Dropdown);
-            }
-            self.trick(match (button, fast, chain) {
-                (true, ..) => Trick::DashVault,
-                _ if mag => Trick::MagVaultDash,
-                (_, _, true) => Trick::DropdownDash,
-                (_, true, _) => Trick::SpeedVault,
-                _ => Trick::Vault,
-            });
-        }
-        ok
-    }
-
-    /// Kick off the top of something low: a high arc, or a flat fast one if charge
-    /// was tapped on the way.
-    fn spring_off(&mut self, world: &impl CollisionWorld, l: Ledge, tune: &Tuning) -> bool {
-        let speed = self.speed();
-        if !self.start_path(world, l, Some(0.0), 0.0) {
-            return false;
-        }
-        // A tap of charge on the way in; simply sprinting there keeps it high.
-        let dash = self.ago(T::ChargePress) < 0.5;
-        if let Some(p) = &mut self.path {
-            // One foot on the edge is enough, wherever the far side is.
-            p.points[1] = p.points[0] + (p.points[1] - p.points[0]).clamp_length_max(l.gap + self.cap.radius * 2.0);
-            p.points[2] = p.points[1];
-            p.spring = true;
-            p.exit = p.exit.normalize_or_zero() * if dash { speed + soft_gain(speed, 5.5) } else { speed * 0.95 };
-            p.exit.y = tune.spring_vy * if dash { 0.55 } else { 1.0 };
-        }
-        self.trick(if dash { Trick::SpringboardDash } else { Trick::Springboard });
-        true
     }
 
     // --- air -------------------------------------------------------------------
@@ -1517,7 +1473,7 @@ impl PlayerSim {
                     && let Some(l) = self.probe_ledge(world, facing, 0.38, 2.3)
                     && (input.jump || self.vel.y < 1.0)
                     && l.top - self.pos.y > 0.3
-                    && self.start_path(world, l, None, 5.0)
+                    && self.pull_up(world, l, 5.0)
                 {
                     self.trick(Trick::Ledge);
                     return;

@@ -327,6 +327,8 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 BoostGrade::Fail => out(Sfx::Miss, 0.45, 1.1),
             },
             MoveEvent::Denied(_) => out(Sfx::Miss, 0.3, 0.7),
+            // A quiet tick: higher for Speed, lower for Monkey.
+            MoveEvent::VaultMode(m) => out(Sfx::Click, 0.45, if *m == VaultMode::Speed { 1.35 } else { 0.95 }),
             MoveEvent::Banked { chain, .. } if *chain >= 6 => out(Sfx::Start, 0.45, 1.2),
             MoveEvent::Banked { .. } => {}
             MoveEvent::Trick(t) => match t {
@@ -337,11 +339,11 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::Wcb | Trick::DoubleWcb => out(Sfx::Boost, 0.85, 1.05 + player.sim.flow.tier as f32 * 0.05),
                 Trick::Vault => out(Sfx::Vault, 0.6, vary),
                 Trick::SpeedVault => out(Sfx::Vault, 0.7, vary * 1.12),
-                Trick::DashVault => {
+                Trick::MonkeyHop => {
                     out(Sfx::Vault, 0.7, vary);
-                    out(Sfx::Boost, 0.45, 1.2);
+                    out(Sfx::Jump, 0.6, 1.25);
                 }
-                Trick::WallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash => {
+                Trick::WallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash | Trick::CoilVaultDash => {
                     out(Sfx::Kick, 0.6, 1.1);
                     out(Sfx::Dash, 0.8, 0.95 + player.sim.flow.tier as f32 * 0.04);
                 }
@@ -359,7 +361,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                     out(Sfx::Mag, 0.7, 1.25);
                     out(Sfx::Dash, 0.7, 1.05);
                 }
-                Trick::GrappleDash | Trick::GrappleWallDash | Trick::Downshift => out(Sfx::Dash, 0.8, 0.9),
+                Trick::GrappleDash | Trick::GrappleWallDash | Trick::GrappleVaultDash | Trick::Downshift => out(Sfx::Dash, 0.8, 0.9),
                 Trick::Downslam => out(Sfx::Dash, 0.95, 0.7),
                 Trick::GrappleHigh | Trick::StimHop => out(Sfx::Boost, 0.8, 1.15),
                 Trick::RailHang | Trick::Clamp => out(Sfx::Grab, 0.8, 0.7),

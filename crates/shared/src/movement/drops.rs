@@ -148,7 +148,7 @@ impl PlayerSim {
         };
         let rail = self.loadout.left == LeftGear::MagRail;
         let fall = if rail { tune.dropdown_vy * 2.0 } else { tune.dropdown_vy };
-        self.path = Some(Path { points, next: 0, speed: [pace, pace, if rail { 15.0 } else { 11.0 }], exit: along - Vec3::Y * fall, spring: false });
+        self.path = Some(Path { points, next: 0, speed: [pace, pace, if rail { 15.0 } else { 11.0 }], exit: along - Vec3::Y * fall, kind: PathKind::Drop });
         self.refill();
         self.cap = LOW;
         self.grounded = false;

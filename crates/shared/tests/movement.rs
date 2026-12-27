@@ -141,25 +141,16 @@ fn air_strafe_turns_without_losing_speed() {
 fn vault_keeps_momentum() {
     for height in [0.6, 0.9, 1.2] {
         let ledge = slab([-5.0, 0.0, -20.6], [5.0, height, -20.0]);
-        let mut l = Lab::full_speed(&[runway(200.0), ledge]);
-        let before = l.p.speed();
-        let t = l.until(3.0, |p| p.pos.z < -22.0);
-        assert!(l.did(Trick::SpeedVault), "no vault at {height}: {:?}", l.log);
-        assert!(l.p.speed() >= before * 0.97, "h={height}: {before} -> {}", l.p.speed());
-        assert!(t < 2.4, "h={height}: vault stalled, {t}s");
+        for (mode, name) in [(VaultMode::Monkey, Trick::Vault), (VaultMode::Speed, Trick::SpeedVault)] {
+            let mut l = Lab::full_speed(&[runway(200.0), ledge]);
+            l.p.vault_mode = mode;
+            let before = l.p.speed();
+            let t = l.until(3.0, |p| p.pos.z < -22.0);
+            assert!(l.did(name), "no vault at {height}: {:?}", l.log);
+            assert!(l.p.speed() >= before * 0.97, "h={height}: {before} -> {}", l.p.speed());
+            assert!(t < 2.4, "h={height}: vault stalled, {t}s");
+        }
     }
-}
-
-#[test]
-fn dash_vault_is_faster_than_auto_vault() {
-    let ledge = slab([-5.0, 0.0, -20.6], [5.0, 1.0, -20.0]);
-    let mut l = Lab::full_speed(&[runway(200.0), ledge]);
-    l.until(3.0, |p| p.state == MoveState::Vault);
-    l.tap_jump();
-    l.until(1.0, |p| p.state != MoveState::Vault);
-    assert!(l.did(Trick::DashVault));
-    assert!(l.p.speed() > 12.0, "{}", l.p.speed());
-    assert!(l.p.vel.y > 3.0);
 }
 
 #[test]
@@ -449,7 +440,7 @@ fn flow_rewards_variety_and_decays() {
     l.input.jump = true;
     l.tick();
     l.input = MoveInput { wish: Vec2::Y, ..Default::default() };
-    assert!(l.did(Trick::SlideJump) && l.did(Trick::SpeedVault) && l.did(Trick::Slide));
+    assert!(l.did(Trick::SlideJump) && l.did(Trick::Vault) && l.did(Trick::Slide));
     assert!(l.p.flow.meter > 30.0 && l.p.flow.chain >= 3);
     l.until(18.0, |p| p.flow.chain == 0);
     assert_eq!(l.p.flow.chain, 0);
@@ -729,9 +720,10 @@ fn landing_frees_both_wallrun_sides() {
 }
 
 #[test]
-fn speed_vault_kicks_into_a_slide_and_slow_vaults_do_not() {
+fn speed_vault_kicks_into_a_slide() {
     let rail = slab([-5.0, 0.0, -20.4], [5.0, 0.9, -20.0]);
     let mut l = Lab::full_speed(&[runway(200.0), rail]);
+    l.p.vault_mode = VaultMode::Speed;
     let before = l.p.speed();
     l.until(3.0, |p| p.state == MoveState::Vault);
     l.input.down = true;
@@ -739,10 +731,6 @@ fn speed_vault_kicks_into_a_slide_and_slow_vaults_do_not() {
     println!("speed vault into slide {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::SpeedVault) && l.did(Trick::Slide));
     assert!(l.p.speed() > before + 3.5);
-
-    let mut l = Lab::new(&[runway(200.0), rail], Vec3::new(0.0, 0.05, -18.9));
-    l.forward().until(2.0, |p| p.state == MoveState::Vault);
-    assert!(l.did(Trick::Vault) && !l.did(Trick::SpeedVault), "{:?} at {}", l.tricks(), l.p.speed());
 }
 
 #[test]
@@ -754,6 +742,7 @@ fn dash_chains_are_never_clamped() {
         solids.push(slab([-5.0, 0.0, z - 0.3], [5.0, 0.9, z]));
     }
     let mut l = Lab::full_speed(&solids);
+    l.p.vault_mode = VaultMode::Speed;
     let mut peak = 0f32;
     let mut at_vaults = vec![];
     let mut last = MoveState::Idle;

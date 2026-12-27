@@ -104,6 +104,7 @@ struct Taps {
     down: bool,
     crouch: bool,
     charge: bool,
+    swap: bool,
     left: bool,
     back: bool,
     quickturn: bool,
@@ -195,6 +196,7 @@ pub fn look(
     taps.down |= hit(Action::DownMovement);
     taps.crouch |= hit(Action::Crouch);
     taps.charge |= hit(Action::Charge);
+    taps.swap |= hit(Action::VaultSwap);
     taps.left |= hit(Action::UseLeftArmGear);
     taps.back |= hit(Action::UseBackGear);
     // Number keys swap the left arm without opening the loadout.
@@ -239,6 +241,7 @@ pub fn simulate(
         down: held(Action::DownMovement) || taps.down,
         crouch: held(Action::Crouch) || taps.crouch,
         charge: held(Action::Charge) || taps.charge,
+        swap: held(Action::VaultSwap) || taps.swap,
         walk: held(Action::Walk),
         left: held(Action::UseLeftArmGear) || taps.left,
         back: held(Action::UseBackGear) || taps.back,
@@ -247,6 +250,7 @@ pub fn simulate(
     p.loadout = profile.data.loadout;
     p.sim.loadout = p.loadout;
     p.sim.downshift_mode = settings.gameplay.downshift_mode;
+    p.sim.vault_control = settings.gameplay.vault_control;
     p.sim.even = trials.active.is_some();
     p.level = profile.data.level();
 
@@ -328,7 +332,7 @@ pub fn camera(
                 p.cam.dip_v -= 2.2;
                 p.cam.punch = 0.6;
             }
-            MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::Slj | Trick::Springboard | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
+            MoveEvent::Trick(Trick::LongJump | Trick::HighJump | Trick::Slj | Trick::Springboard | Trick::MonkeyHop | Trick::Wcb | Trick::DoubleWcb) => p.cam.dip_v += 1.1,
             MoveEvent::Trick(Trick::WallKick) => p.cam.dip_v += 0.7,
             _ => {}
         }
@@ -473,5 +477,31 @@ mod tests {
         let yaw = g.player().yaw;
         g.tap(KeyCode::KeyQ);
         assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);
+    }
+
+    #[test]
+    fn the_vault_key_switches_modes_on_the_hud() {
+        let mut g = Game::playing();
+        assert!(g.sees("VAULT: MONKEY") && !g.sees("VAULT: SPEED"));
+        for (key, mode, words) in [(KeyCode::KeyG, VaultMode::Speed, "VAULT: SPEED"), (KeyCode::KeyJ, VaultMode::Monkey, "VAULT: MONKEY")] {
+            g.tap(key);
+            assert_eq!(g.player().sim.vault_mode, mode);
+            // In the corner for good, and in the middle for a moment.
+            let shown = |g: &mut Game| g.texts().iter().filter(|t| t.1.contains(words)).count();
+            assert_eq!(shown(&mut g), 2, "{words}");
+            g.frames(150);
+            assert_eq!(shown(&mut g), 1, "{words}");
+        }
+        // Wherever the key is moved to, the HUD names it.
+        g.app.world_mut().resource_mut::<Settings>().binds.set(Action::VaultSwap, 0, crate::binds::Bind::Mouse(MouseButton::Forward));
+        g.tap_mouse(MouseButton::Forward);
+        assert!(g.player().sim.vault_mode == VaultMode::Speed && g.sees("[MouseForward]"));
+        // On automatic there is nothing to switch.
+        g.app.world_mut().resource_mut::<Settings>().gameplay.vault_control = VaultControl::Auto;
+        g.frames(2);
+        assert!(g.sees("VAULT: AUTO"));
+        g.tap_mouse(MouseButton::Forward);
+        assert_eq!(g.player().sim.vault_mode, VaultMode::Speed);
+        assert!(g.sees("[Tab] Gear & Gloves"));
     }
 }

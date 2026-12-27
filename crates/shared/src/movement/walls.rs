@@ -207,7 +207,7 @@ impl PlayerSim {
         let toward = -wall.normal;
         if self.state_t > 0.04
             && let Some(l) = self.probe_ledge(world, toward, 0.5, 2.25)
-            && self.start_path(world, l, None, 5.4)
+            && self.pull_up(world, l, 5.4)
         {
             self.trick(Trick::Ledge);
             return;
@@ -473,7 +473,7 @@ impl PlayerSim {
         if self.wish.dot(along) > 0.3
             && let Some(l) = self.probe_ledge(world, along, 0.4, 2.3)
             && l.top - self.pos.y > 0.3
-            && self.start_path(world, l, None, 6.0)
+            && self.pull_up(world, l, 6.0)
         {
             self.wall = None;
             self.trick(Trick::Ledge);
@@ -585,14 +585,16 @@ impl PlayerSim {
         let dir = (facing + normal * (0.28 - away).max(0.0)).normalize();
         self.vel = dir * (speed + soft_gain(speed, gain)) + Vec3::Y * tune.dash_vy;
         self.forget(T::CoilJump);
-        self.trick(if hooked {
+        let name = if hooked {
             Trick::GrappleWallDash
         } else if dropped {
             Trick::DropDash
         } else if coiled {
+            self.mark(T::CoilDash);
             Trick::CoilDash
         } else {
             Trick::WallrunDash
-        });
+        };
+        self.trick(name);
     }
 }

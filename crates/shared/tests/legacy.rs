@@ -873,6 +873,7 @@ fn a_rail_drops_faster_and_further() {
 #[test]
 fn dropdown_slj_double_wallrun_speed_vault_slide() {
     let mut l = Lab::new(&roof(true), Vec3::new(-0.85, 20.05, 0.0));
+    l.p.vault_mode = VaultMode::Speed;
     // Standing at the edge, looking along it.
     press_down(&mut l);
     l.input.down = false;
@@ -1191,6 +1192,7 @@ fn slide_jumps_go_higher_and_further_with_speed() {
 fn vaulting_out_of_a_slide_keeps_the_speed() {
     let rail = slab([-5.0, 0.0, -30.4], [5.0, 0.9, -30.0]);
     let mut l = Lab::full_speed(&[runway(300.0), rail]);
+    l.p.vault_mode = VaultMode::Speed;
     l.until(3.0, |p| p.pos.z < -18.0);
     l.p.vel = Vec3::NEG_Z * 17.0;
     l.input.down = true;

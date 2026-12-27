@@ -10,6 +10,7 @@ use crate::profile::Profile;
 use crate::session::Screen;
 use crate::settings::Settings;
 use crate::sky::Skies;
+use crate::trials::Trials;
 use avian3d::prelude::*;
 use bevy::app::PluginGroupBuilder;
 use bevy::input::ButtonState;
@@ -70,6 +71,8 @@ impl Game {
                 Transform::from_translation(s.center).with_rotation(s.rot),
             ));
         }
+        // No times on record, whatever is on this computer.
+        app.world_mut().resource_mut::<Trials>().best = city.courses.iter().map(|_| default()).collect();
         app.insert_resource(CityRes { city });
         app.world_mut().spawn((MainCamera, Camera3d::default()));
         // The player's own hands, dressed the way the game does it.

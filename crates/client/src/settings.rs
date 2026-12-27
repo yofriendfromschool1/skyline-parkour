@@ -3,7 +3,7 @@
 use crate::binds::Binds;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use shared::movement::DownshiftMode;
+use shared::movement::{DownshiftMode, VaultControl};
 use shared::protocol::{MAX_NAME, clean};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,16 +45,25 @@ pub struct Profile {
 #[serde(default)]
 pub struct Gameplay {
     /// `"legacy"` or `"new"`.
-    #[serde(deserialize_with = "forgiving")]
+    #[serde(deserialize_with = "downshift")]
     pub downshift_mode: DownshiftMode,
+    /// `"toggle"` (a key switches) or `"auto"` (by how Up is pressed).
+    #[serde(deserialize_with = "vault")]
+    pub vault_control: VaultControl,
     /// The compact movement readout in the corner.
     pub telemetry: bool,
 }
 
 /// One misspelt word must not cost someone the rest of their settings.
-fn forgiving<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DownshiftMode, D::Error> {
+fn forgiving<'de, D: serde::Deserializer<'de>, T: Copy + Default>(d: D, all: &[T], name: fn(T) -> &'static str) -> Result<T, D::Error> {
     let word = String::deserialize(d)?;
-    Ok(DownshiftMode::ALL.into_iter().find(|m| m.label().eq_ignore_ascii_case(word.trim())).unwrap_or_default())
+    Ok(all.iter().copied().find(|m| name(*m).eq_ignore_ascii_case(word.trim())).unwrap_or_default())
+}
+fn downshift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DownshiftMode, D::Error> {
+    forgiving(d, &DownshiftMode::ALL, DownshiftMode::label)
+}
+fn vault<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VaultControl, D::Error> {
+    forgiving(d, &VaultControl::ALL, VaultControl::label)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -324,10 +333,22 @@ mod tests {
     }
 
     #[test]
+    fn vault_control_is_kept_as_a_plain_word() {
+        assert_eq!(Settings::default().gameplay.vault_control, VaultControl::Toggle);
+        for (c, line) in [(VaultControl::Toggle, "vault_control = \"toggle\""), (VaultControl::Auto, "vault_control = \"auto\"")] {
+            let s = Settings { gameplay: Gameplay { vault_control: c, ..default() }, ..default() };
+            assert!(s.to_toml().contains(line), "{}", s.to_toml());
+            assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+        }
+        assert_eq!(Settings::parse("[gameplay]\nvault_control = \"AUTO\"\n").unwrap().gameplay.vault_control, VaultControl::Auto);
+        assert_eq!(Settings::parse("[gameplay]\nvault_control = \"what\"\n").unwrap().gameplay, Gameplay::default());
+    }
+
+    #[test]
     fn downshift_rules_are_kept_as_a_plain_word() {
         assert_eq!(Settings::default().gameplay.downshift_mode, DownshiftMode::Legacy);
         for (mode, line) in [(DownshiftMode::Legacy, "downshift_mode = \"legacy\""), (DownshiftMode::New, "downshift_mode = \"new\"")] {
-            let s = Settings { gameplay: Gameplay { downshift_mode: mode, telemetry: true }, ..default() };
+            let s = Settings { gameplay: Gameplay { downshift_mode: mode, telemetry: true, ..default() }, ..default() };
             let text = s.to_toml();
             assert!(text.contains("[gameplay]") && text.contains(line), "{text}");
             assert_eq!(Settings::parse(&text).unwrap().gameplay, s.gameplay);
