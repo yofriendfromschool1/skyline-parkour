@@ -382,9 +382,10 @@ fn boost_height_depends_on_timing() {
     }
     for (ms, g) in &gains {
         if *ms <= 140.0 {
-            assert!((4.5..=5.5).contains(g), "crisp boost at {ms} ms gave {g:.2} m");
+            assert!((5.5..=6.3).contains(g), "crisp boost at {ms} ms gave {g:.2} m");
         }
     }
+    assert!(gains[..6].windows(2).all(|w| w[1].1 < w[0].1), "faster has to be higher: {gains:.2?}");
     let at = |ms: f32| gains.iter().find(|g| g.0 == ms).unwrap().1;
     assert!(at(200.0) < at(66.0) - 0.3, "hesitating has to cost something");
     assert!(at(250.0) < at(66.0) * 0.65, "a failboost is a small kick: {:.2}", at(250.0));
@@ -396,18 +397,6 @@ fn boost_height_depends_on_looking_up() {
     println!("pitch -23, 0, 20, 34, 52, 74 degrees: {gains:.2?} m");
     assert!(gains.windows(2).all(|w| w[1] >= w[0] - 0.02), "{gains:.2?}");
     assert!(gains[4] > gains[1] * 1.7, "looking up is what makes it high: {gains:.2?}");
-    // What a level view loses in height it gets back in distance.
-    let out = |pitch: f32| {
-        let mut l = Lab::new(&[runway(200.0), slab([-20.0, 0.0, -14.0], [20.0, 90.0, -10.0])], Vec3::new(0.0, 0.05, -9.5));
-        l.input = MoveInput { wish: Vec2::Y, jump: true, ..Default::default() };
-        l.tick();
-        l.input.jump = false;
-        l.run(0.05);
-        l.input.pitch = pitch;
-        l.kick(PI);
-        l.p.speed()
-    };
-    assert!(out(0.0) > out(1.0) + 1.5);
 }
 
 #[test]
@@ -415,7 +404,7 @@ fn boost_height_depends_on_gloves() {
     let gains: Vec<f32> = Glove::ALL.iter().map(|g| wcb(0.066, LOOK_UP, *g).1).collect();
     println!("crisp boost by glove tier: {gains:.2?} m");
     assert!(gains.windows(2).all(|w| w[1] > w[0] + 0.5), "{gains:.2?}");
-    assert!((4.5..=5.5).contains(&gains[0]) && (8.0..=10.5).contains(&gains[4]), "{gains:.2?}");
+    assert!((5.5..=6.3).contains(&gains[0]) && (9.5..=11.5).contains(&gains[4]), "{gains:.2?}");
 }
 
 #[test]

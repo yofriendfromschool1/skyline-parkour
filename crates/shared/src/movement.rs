@@ -170,9 +170,9 @@ pub struct Tuning {
     pub wcb_min: f32,
     pub wcb_crisp: f32,
     pub wcb_fail: f32,
-    /// Outward speed looking level, and looking up.
+    /// Push off the wall, and how fast strafing through one moves along it.
     pub wcb_out: f32,
-    pub wcb_out_high: f32,
+    pub wcb_steer: f32,
     pub fail_height: f32,
     pub fail_out: f32,
     pub wallrun_time: f32,
@@ -275,14 +275,14 @@ impl Default for Tuning {
             long_vy: 6.7,
             climb_vy: 7.4,
             climb_time: 0.70,
-            wcb_height: 4.6,
+            wcb_height: 5.8,
             wcb_min: 0.030,
             wcb_crisp: 0.140,
             wcb_fail: 0.220,
-            wcb_out: 8.4,
-            wcb_out_high: 6.4,
+            wcb_out: 3.0,
+            wcb_steer: 5.0,
             fail_height: 1.0,
-            fail_out: 4.4,
+            fail_out: 3.0,
             wallrun_time: 1.35,
             wallrun_gravity: 4.2,
             wallrun_min: 9.6,
@@ -483,14 +483,18 @@ pub struct PlayerSim {
     /// One climb and one wall jump each time the ground, an arm or a boost is used.
     climb_ready: bool,
     slj_ready: bool,
-    /// Upward speed beyond what the current climb makes itself.
+    /// Upward speed beyond what the current climb makes itself, what is left of the
+    /// upward speed brought into it, and how far the body still is from its wall.
     climb_extra: f32,
+    climb_lift: f32,
+    climb_gap: f32,
     /// Speed held back by a dropdown for the next move.
     carry: f32,
     /// Metres of the current fall that will not hurt.
     cushion: f32,
-    /// World-space movement input of this tick.
+    /// World-space movement input of this tick, and the strafing part by itself.
     wish: Vec3,
+    strafe: Vec3,
     pub zip: Option<ZipRide>,
     /// Where a respawn puts the player.
     pub safe_pos: Vec3,
@@ -540,6 +544,8 @@ enum T {
     Grab,
     /// The last climb, whatever came of it.
     Climbed,
+    /// The last push off one, good or bad.
+    Pushed,
     /// Running on a wall, whatever came of it.
     LastRun,
     Coiled,
@@ -657,9 +663,12 @@ impl PlayerSim {
             climb_ready: true,
             slj_ready: true,
             climb_extra: 0.0,
+            climb_lift: 0.0,
+            climb_gap: 0.0,
             carry: 0.0,
             cushion: 0.0,
             wish: Vec3::ZERO,
+            strafe: Vec3::ZERO,
             zip: None,
             safe_pos: pos,
             safe_yaw: yaw,
@@ -815,15 +824,17 @@ impl PlayerSim {
             self.pos += fix.clamp_length_max(0.6);
         }
 
-        let mut wish = {
+        let (mut wish, strafe) = {
             let w = input.wish.clamp_length_max(1.0);
             let f = look_flat(self.yaw);
-            f * w.y + Vec3::new(-f.z, 0.0, f.x) * w.x
+            let side = Vec3::new(-f.z, 0.0, f.x) * w.x;
+            (f * w.y + side, side)
         };
         if self.state == MoveState::Stagger {
             wish *= 0.2;
         }
         self.wish = wish;
+        self.strafe = strafe;
 
         self.step_gear(input, world, tune, dt);
         self.redirect(tune, dt);
@@ -1423,6 +1434,9 @@ impl PlayerSim {
             wish -= w.normal * wish.dot(w.normal).max(0.0);
             self.vel -= w.normal * (self.vel.dot(w.normal) + 1.0);
         }
+        if self.ago(T::Pushed) < 0.6 {
+            wish = self.settle(wish);
+        }
         // A dive goes where it was going; under the newer rules it can be led.
         if let Some(d) = self.dive {
             let speed = self.speed();
@@ -1439,7 +1453,7 @@ impl PlayerSim {
         if wish.length() > 0.05 {
             let dir = wish.normalize();
             let speed = self.speed();
-            let cap = if speed < 6.0 { 6.0 } else { tune.air_wish };
+            let cap = if speed < 6.0 { 6.0 } else { tune.air_wish } * wish.length().min(1.0);
             let add = (cap - self.vel.dot(dir)).clamp(0.0, tune.air_accel * dt);
             let mut v = flat(self.vel) + dir * add;
             let limit = speed.max(tune.air_soft_cap);
@@ -1460,9 +1474,10 @@ impl PlayerSim {
         let forward = self.wish.dot(facing) > 0.3;
         // Nothing grabs an edge by itself while it is being dropped from.
         let fresh = self.ago(T::JumpPress) < 0.2;
-        if forward && self.dive.is_none() {
-            // Ledge first, then climb, then wallrun: whichever fits.
-            if self.ago(T::Kick) > 0.12 && (hug.is_none() || fresh) {
+        if self.onward() && self.dive.is_none() {
+            // Ledge first, then climb, then wallrun: whichever fits. Without a
+            // direction held it takes Up to say so.
+            if self.ago(T::Kick) > 0.12 && (hug.is_none() || fresh) && (forward || input.jump) {
                 // A foot can go on something at any point of a jump, hands only
                 // once it slows down.
                 let low = self.vel.y < 5.5;
@@ -1514,7 +1529,7 @@ impl PlayerSim {
             return self.climb_jump(w, tune);
         }
         // Turned round after a run: that is for the other arm, not a kick.
-        if self.ago(T::LastRun) < 0.9 && !self.arm_used(1 - self.run_side) && self.wish.dot(look_flat(self.yaw)) > 0.3 && self.try_wallrun(world, tune) {
+        if self.ago(T::LastRun) < 0.9 && !self.arm_used(1 - self.run_side) && self.onward() && self.try_wallrun(world, tune) {
             return true;
         }
         if self.try_slj(world, tune) {

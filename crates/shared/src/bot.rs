@@ -182,7 +182,9 @@ impl Bot {
                 jump = face && !self.held;
             }
             Leg::Chimney => {
-                jump = true;
+                // Flying at the exit, let go once it is at hip height, or it turns
+                // into a springboard off the edge.
+                jump = p.state == MoveState::WallClimb || wp.pos.y - p.pos.y > if p.vel.dot(to) > 0.0 { 1.5 } else { 0.0 };
                 match p.wall_normal() {
                     Some(n) if p.state == MoveState::WallClimb => {
                         self.yaw = yaw_of(-n);
@@ -202,6 +204,8 @@ impl Bot {
                             self.yaw = yaw_of(v);
                         }
                     }
+                    // Over the exit: drop onto it, no more steering about.
+                    _ if !p.grounded && dist < 0.8 => input.wish = Vec2::ZERO,
                     _ => {}
                 }
             }

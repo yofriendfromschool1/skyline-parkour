@@ -53,6 +53,11 @@ pub enum Denied {
     Downshift,
 }
 
+/// The view has to have turned this far off the wall for a boost: about sixty
+/// degrees.
+const AWAY: f32 = -0.5;
+/// How far the hands stretch back to a wall just boosted off.
+const REGRAB: f32 = 1.7;
 /// How long a wall jump waits for the view to finish turning.
 const TURN_GRACE: f32 = 0.08;
 
@@ -60,10 +65,11 @@ const TURN_GRACE: f32 = 0.08;
 pub fn boost_height(tune: &Tuning, held: f32, pitch: f32, climb_perk: f32) -> f32 {
     let time = if held <= tune.wcb_crisp {
         let k = ((held - tune.wcb_min) / (tune.wcb_crisp - tune.wcb_min)).clamp(0.0, 1.0);
-        1.0 - 0.07 * k
+        // Steep enough that hanging on costs more than the climb meanwhile gains.
+        1.0 - 0.20 * k
     } else {
         let k = ((held - tune.wcb_crisp) / (tune.wcb_fail - tune.wcb_crisp)).clamp(0.0, 1.0);
-        0.93 - 0.33 * k
+        0.80 - 0.30 * k
     };
     tune.wcb_height * time * (0.45 + 0.55 * look_up(pitch)) * climb_perk.powf(1.8)
 }
@@ -145,7 +151,7 @@ impl PlayerSim {
 
     pub(super) fn try_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let facing = look_flat(self.yaw);
-        if input.down || input.crouch || !self.climb_ready || self.wish.dot(facing) < 0.3 {
+        if input.down || input.crouch || !self.climb_ready || !self.onward() {
             return false;
         }
         // Only from the ground or on the way up. Hands with a clamp hold anyway.
@@ -153,7 +159,11 @@ impl PlayerSim {
         if !rising && self.loadout.left != LeftGear::Clamp {
             return false;
         }
-        let Some(hit) = self.wall_ahead(world, facing, 0.45) else {
+        // Just boosted off this very wall: turning back to it is enough, a stretch
+        // away or not. That is how two boosts follow each other hands-free.
+        let near = self.wall_ahead(world, facing, 0.45);
+        let again = || self.last_climb.filter(|_| self.ago(T::Pushed) < 1.0).and_then(|w| self.wall_ahead(world, facing, REGRAB).filter(|h| Wall::new(h).same_as(&w)));
+        let Some(hit) = near.or_else(again) else {
             return false;
         };
         let wall = Wall::new(&hit);
@@ -161,11 +171,13 @@ impl PlayerSim {
             return false;
         }
         // The face must continue above head height, otherwise it is a ledge.
-        if world.cast_ray(self.pos + Vec3::Y * 2.0, -wall.normal, self.cap.radius + 0.8).is_none() {
+        let gap = ((self.pos - hit.point).dot(wall.normal) - self.cap.radius).max(0.0);
+        if world.cast_ray(self.pos + Vec3::Y * 2.0, -wall.normal, self.cap.radius + gap + 0.8).is_none() {
             return false;
         }
         let first = self.ago(T::Climbed) > 4.0;
         self.start_climb(wall, tune);
+        self.climb_gap = gap;
         if first {
             self.trick(Trick::WallClimb);
         }
@@ -176,9 +188,11 @@ impl PlayerSim {
         self.wall = Some(wall);
         self.last_climb = Some(wall);
         self.climb_ready = false;
+        self.climb_gap = 0.0;
         let base = tune.climb_vy * self.climb_power();
         // Coming in faster than a climb goes keeps its extra lift.
         self.climb_extra = (self.vel.y - base).max(0.0);
+        self.climb_lift = self.vel.y.max(0.0);
         self.vel = Vec3::Y * (base + self.climb_extra);
         self.leave_ground();
         for t in [T::Grab, T::Climb, T::Climbed] {
@@ -213,10 +227,14 @@ impl PlayerSim {
             return;
         }
         let k = (self.state_t / time).min(1.0);
-        self.climb_extra = (self.climb_extra - tune.gravity_up * dt).max(0.0);
-        self.vel = Vec3::Y * (tune.climb_vy * self.climb_power() * (1.0 - 0.72 * k) + self.climb_extra) + toward * 1.2;
+        for v in [&mut self.climb_extra, &mut self.climb_lift] {
+            *v = (*v - tune.gravity_up * dt).max(0.0);
+        }
+        self.vel = Vec3::Y * (tune.climb_vy * self.climb_power() * (1.0 - 0.72 * k) + self.climb_extra) + toward * (self.climb_gap * 12.0).max(1.2);
         self.slide_move(world, dt);
-        let on_wall = world.cast_ray(self.pos + Vec3::Y * 0.9, toward, self.cap.radius + 0.5).is_some();
+        let hold = world.cast_ray(self.pos + Vec3::Y * 0.9, toward, self.cap.radius + self.climb_gap + 0.5);
+        let on_wall = hold.is_some();
+        self.climb_gap = hold.map_or(0.0, |h| (h.dist - self.cap.radius).max(0.0));
         // Looking away to line up a boost must not drop the climb.
         let holding = input.jump || self.wish.dot(facing) > 0.3 || self.state_t < 0.15;
         if self.state_t >= time || !on_wall || !holding || self.vel.y < 0.5 || input.down || input.crouch {
@@ -232,7 +250,7 @@ impl PlayerSim {
         if held < tune.wcb_min {
             return false;
         }
-        if look_flat(self.yaw).dot(wall.normal) > -0.25 {
+        if look_flat(self.yaw).dot(wall.normal) > AWAY {
             self.boost(wall, held, tune);
             return true;
         }
@@ -240,22 +258,21 @@ impl PlayerSim {
             return false;
         }
         // Still facing the wall: a small hop back, nothing gained.
-        self.vel = wall.normal * 4.6 + Vec3::Y * 6.2;
+        self.vel = wall.normal * 3.4 + Vec3::Y * 6.2;
         self.events.push(MoveEvent::Jump);
         self.kicked_off();
         true
     }
 
     /// Kick away from a climb. The sooner after grabbing on and the further up
-    /// the view points, the higher it goes.
+    /// the view points, the higher it goes. Nearly all of it goes up: only a small
+    /// push leaves the wall, and only strafing moves along it, so wherever the
+    /// view swings the wall is still there for what comes next.
     pub(super) fn boost(&mut self, wall: Wall, held: f32, tune: &Tuning) {
-        let facing = look_flat(self.yaw);
-        let away = facing.dot(wall.normal);
-        // Always a little outward, even looking along the wall.
-        let dir = (facing + wall.normal * (0.22 - away).max(0.0)).normalize_or(wall.normal);
+        let along = self.strafe - wall.normal * self.strafe.dot(wall.normal);
         if self.wcb_charges == 0 {
             // Both are gone: no more than a push off the wall.
-            self.vel = dir * tune.fail_out + Vec3::Y * 4.5;
+            self.vel = wall.normal * tune.fail_out + along * tune.wcb_steer * 0.5 + Vec3::Y * 4.5;
             self.events.push(MoveEvent::Denied(Denied::Boost));
             self.events.push(MoveEvent::Jump);
             self.kicked_off();
@@ -267,11 +284,9 @@ impl PlayerSim {
         self.slj_ready = true;
         let grade = BoostGrade::of(held, tune);
         let height = if grade == BoostGrade::Fail { tune.fail_height } else { boost_height(tune, held, self.pitch, self.perks.climb) };
-        let out = if grade == BoostGrade::Fail { tune.fail_out } else { tune.wcb_out + (tune.wcb_out_high - tune.wcb_out) * look_up(self.pitch) };
-        // Lift brought along into the climb is added on top, not swallowed.
-        let base = tune.climb_vy * self.climb_power();
-        let spare = if self.climb_extra > 0.0 { (base + self.climb_extra).powi(2) - base * base } else { 0.0 };
-        self.vel = dir * out + Vec3::Y * (2.0 * tune.gravity_up * height + spare).sqrt();
+        let out = if grade == BoostGrade::Fail { tune.fail_out } else { tune.wcb_out };
+        // The lift brought into the climb is added on top, not swallowed.
+        self.vel = wall.normal * out + along * tune.wcb_steer + Vec3::Y * (2.0 * tune.gravity_up * height + self.climb_lift.powi(2)).sqrt();
         let boost = Boost { ms: held * 1000.0, grade, height };
         self.last_boost = Some(boost);
         self.events.push(MoveEvent::Boost(boost));
@@ -290,8 +305,22 @@ impl PlayerSim {
         self.forget(T::Grab);
         self.forget(T::Climb);
         self.mark(T::Kick);
+        self.mark(T::Pushed);
         self.wall = None;
         self.leave_ground();
+    }
+
+    /// The moment after a push off a climb: strafing and going back to the wall
+    /// work at once. Forward held while the view swings round does not, or it would
+    /// carry the body away from the wall it is about to use again.
+    pub(super) fn settle(&self, wish: Vec3) -> Vec3 {
+        let Some(wall) = self.last_climb else { return wish };
+        let t = self.ago(T::Pushed);
+        let ramp = |from: f32, to: f32| ((t - from) / (to - from)).clamp(0.0, 1.0);
+        let ahead = wish - self.strafe;
+        let out = wall.normal * ahead.dot(wall.normal);
+        let along = ahead - out;
+        self.strafe + out * if ahead.dot(wall.normal) > 0.0 { ramp(0.15, 0.30) } else { 1.0 } + along * ramp(0.40, 0.60)
     }
 
     // --- static long jump --------------------------------------------------------
@@ -528,7 +557,7 @@ impl PlayerSim {
         if self.state_t > time
             || attached.is_none()
             || forward < -0.1
-            || (forward < 0.2 && self.state_t > 0.25)
+            || (forward < 0.2 && self.state_t > 0.25 && self.wish.length() > 0.1)
             || flat(self.vel).dot(along) < 3.5
             || input.down
             || input.crouch

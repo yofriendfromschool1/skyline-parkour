@@ -111,11 +111,11 @@ Speeds are measured by the test suite. A plain run is 9.8 m/s.
 | **Monkey hop** | The same with `Space` held | Off the top at 9.6 m/s: 3.4 m up from a metre-high rail |
 | **Speed vault** | `G` first, then the same | Stays low, adds 2.4 m/s, and turns all your momentum to where you look |
 | **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
-| **Wall climb** | `Space` facing a wall, from the ground or while rising | 3.4 m up. Never while falling |
-| **Climb boost (WCB)** | The moment you grab on: flick away, look up, tap `Space` | 4.9 m bare-handed, 8.7 m with the best gloves |
-| **Double WCB** | Boost into the opposite wall and do it again | Two boosts per airtime |
+| **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
+| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | 5.8 m straight up bare-handed, 10.4 m with the best gloves |
+| **Double WCB** | Turn back to the wall, `Space`, and do it again | 11 m up a bare wall, 20 m with the best gloves |
 | **Static long jump (SLJ)** | `Shift` then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
-| **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 14 m up a bare wall, 21 m with the best gloves |
+| **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 18 m up a bare wall, 28 m with the best gloves |
 | **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 12 m, once per arm |
 | **Double wallrun** | Turn round on the wall, or kick off and turn: `Space` again | Back along the same wall with the other arm |
 | **Wall kick** | `Space` late in a wallrun | Launches you where you look |
@@ -139,7 +139,8 @@ for Monkey, tap it at speed for Speed.
 **Boost timing** is counted from the moment you grab the wall and shown as
 `WCB 64ms`. Up to 140 ms is crisp (green), up to 220 ms still good (amber). After
 that it is a failboost (red): a small kick that uses a boost but leaves the next
-climb open. Looking up at least 50 degrees gives full height.
+climb open. Looking up at least 50 degrees gives full height. A boost only pushes you 3 m/s off
+the wall, whichever way you turned, so the wall stays in reach; `A` and `D` steer along it.
 
 **Downshift rules** can be switched under *Settings, Gameplay*. *Legacy* needs no
 gear. *New* needs Shock Boots, has no downslam, can be steered a little, and
