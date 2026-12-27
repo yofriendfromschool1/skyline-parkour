@@ -64,6 +64,10 @@ pub enum Item {
     FlowBar,
     HealthBar,
     HealthTrack,
+    /// Charge: the bar, what it says, and the frame that lights up while it is on.
+    ChargeBar,
+    ChargeText,
+    ChargeFrame,
     /// One slot of the move feed, counted from the newest.
     Feed(u8),
     Arrow(u8),
@@ -174,7 +178,7 @@ fn vault_color(m: VaultMode) -> Color {
 /// `{X}` is replaced by the key bound to action X.
 const TIPS: [(&str, &[Trick]); 14] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
-    ("Hold {Charge} and press {UpMovement} at a roof edge: long jump", &[Trick::LongJump]),
+    ("{Charge}, then {UpMovement} at a roof edge: long jump. Charge lasts half a second", &[Trick::LongJump]),
     ("Away from an edge, {Charge} + {UpMovement} is a high jump", &[Trick::HighJump]),
     ("Run at a low wall to vault it. Hold {UpMovement} as you do to hop high off the top", &[Trick::MonkeyHop]),
     ("Press {VaultSwap} for speed vaults: low, fast, and they turn where you look", &[Trick::SpeedVault, Trick::DropdownDash, Trick::CoilVaultDash]),
@@ -184,7 +188,7 @@ const TIPS: [(&str, &[Trick]); 14] = [
     ("Tap {DownMovement} just before a hard landing to roll", &[Trick::Roll]),
     ("In midair with a wall behind you, {Charge} + {UpMovement} kicks off it. No WASD goes straight up", &[Trick::Slj]),
     ("Tap {DownMovement} in midair to coil your legs over an edge", &[Trick::Coil]),
-    ("Press {UpMovement} again right after catching a wall: wallrun dash. The sooner the faster, WASD steers it", &[Trick::WallrunDash, Trick::DoubleWallrunDash, Trick::CoilDash, Trick::DropDash]),
+    ("Press {UpMovement} right after catching a wall: wallrun dash. Out of a charged jump or a downshift it is much faster", &[Trick::ChargedDash, Trick::DownshiftDash, Trick::WallrunDash, Trick::DoubleWallrunDash, Trick::CoilDash, Trick::DropDash]),
     ("Near a roof edge, press {DownMovement} to drop down the wall and land softer", &[Trick::Dropdown]),
     ("In midair, {Charge} then {Crouch} slams you down at full speed. Hold {DownMovement} to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
 ];
@@ -347,12 +351,23 @@ pub fn setup(mut commands: Commands) {
                     BackgroundColor(Color::NONE),
                 ));
             // Health, just under the action.
-            p.spawn(Node { width: percent(100), bottom: px(104), justify_content: JustifyContent::Center, ..abs() })
+            p.spawn(Node { width: percent(100), bottom: px(112), justify_content: JustifyContent::Center, ..abs() })
                 .with_children(|p| {
                     let bar = Node { height: px(7), border_radius: BorderRadius::MAX, ..default() };
                     p.spawn((Item::HealthTrack, Node { width: px(300), ..bar.clone() }, BackgroundColor(TRACK)))
                         .with_child((Item::HealthBar, Node { width: percent(100), ..bar }, BackgroundColor(Color::srgb(1.0, 0.24, 0.20))));
                 });
+            // Charge: green while it can be used, amber while it comes back.
+            p.spawn(Node { width: percent(100), bottom: px(56), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4), ..abs() }).with_children(|p| {
+                p.spawn((Item::ChargeText, Text::default(), text(16.0, 700, DIM)));
+                p.spawn((
+                    Item::ChargeFrame,
+                    Node { width: px(300), height: px(14), padding: UiRect::all(px(2)), border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                    BorderColor::all(Color::NONE),
+                    BackgroundColor(TRACK),
+                ))
+                .with_child((Item::ChargeBar, Node { width: percent(100), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(PALE)));
+            });
             // Speed and flow.
             p.spawn(Node { right: px(54), bottom: px(44), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
                 p.spawn((
@@ -584,6 +599,31 @@ pub fn update(
             }
             Item::HealthBar => width(node, p.health / 100.0),
             Item::HealthTrack => show(vis, p.health < 99.5),
+            Item::ChargeBar => {
+                let (left, back) = p.charge_bar(&player.tune);
+                width(node, if left > 0.0 { left } else { back });
+                if let Some(mut b) = bg {
+                    b.0 = if left > 0.0 { GREEN } else if back < 1.0 { AMBER.with_alpha(0.75) } else { PALE.with_alpha(0.55) };
+                }
+            }
+            Item::ChargeText => {
+                let (left, back) = p.charge_bar(&player.tune);
+                let wait = player.tune.charge_cooldown * (1.0 - back);
+                let (s, c) = match (left > 0.0, back < 1.0) {
+                    (true, _) => ("CHARGED".to_string(), GREEN),
+                    (_, true) => (format!("{wait:.1} s"), AMBER.with_alpha(0.85)),
+                    _ => (format!("CHARGE  [{}]", settings.binds.short(Action::Charge)), DIM.with_alpha(0.55)),
+                };
+                set(text, s);
+                paint(color, c);
+            }
+            Item::ChargeFrame => {
+                let on = p.charge_bar(&player.tune).0 > 0.0;
+                let early = matches!(feed.denied, Some((Denied::Charge, age)) if age < 0.25);
+                if let Some(mut b) = border {
+                    b.set_if_neq(BorderColor::all(if on { GREEN } else if early { RED } else { Color::NONE }));
+                }
+            }
             Item::Hurt => {
                 if let Some(mut b) = bg {
                     let k = if p.state == MoveState::Dead { 0.55 } else { (1.0 - p.health / 100.0) * 0.28 };
@@ -629,7 +669,7 @@ pub fn update(
                     Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
                     Tele::Boosts => (format!("{}/{MAX_WCB}", p.wcb_charges), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
                     Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
-                    Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  x{:.2}  {:.1} m/s", d.ms, d.to / d.from, d.to), ORANGE)),
+                    Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), if d.charged { GREEN } else { ORANGE })),
                     Tele::Power => {
                         let k = p.powers();
                         (format!("{:.0}% / {:.0}%", k.climb * 100.0, k.wallrun * 100.0), CYAN)
@@ -655,7 +695,7 @@ pub fn update(
                 paint(color, c);
             }
             Item::Notice => {
-                let refused = feed.denied.filter(|d| d.1 < 1.7);
+                let refused = feed.denied.filter(|d| d.1 < 1.7 && d.0 != Denied::Charge);
                 let switched = feed.vault.filter(|v| v.1 < 1.4);
                 let (s, c) = match (refused, feed.boost) {
                     _ if switched.is_some() => {
@@ -667,13 +707,14 @@ pub fn update(
                             Denied::Arm(0) => "Left arm used until you land",
                             Denied::Arm(_) => "Right arm used until you land",
                             Denied::Boost => "Both climb boosts used until you land",
+                            Denied::Charge => "",
                             Denied::Downshift => "Downshift is set to need Shock Boots",
                         };
                         (s.to_string(), PALE.with_alpha(0.85 * fade(age, 0.9)))
                     }
                     (_, b) if feed.dash.is_some_and(|d| d.1 < 1.6 && b.is_none_or(|b| b.1 >= d.1)) => {
                         let (d, age) = feed.dash.expect("just checked");
-                        (format!("DASH {:.0}ms  x{:.2}", d.ms, d.to / d.from), ORANGE.with_alpha(fade(age, 0.8)))
+                        (format!("{} {:.0}ms  +{:.1}", if d.charged { "CHARGED DASH" } else { "DASH" }, d.ms, d.to - d.from), if d.charged { GREEN } else { ORANGE }.with_alpha(fade(age, 0.8)))
                     }
                     (_, Some((b, age))) if age < 1.9 => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),

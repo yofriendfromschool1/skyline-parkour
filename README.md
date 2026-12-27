@@ -147,27 +147,33 @@ wall while you are falling.
 **Downshifts** come in two kinds as well, under *Settings, Gameplay*, and neither needs
 gear. *Legacy (Straight Down)* changes nothing but your fall. *New (Forward Boost)* drops
 at 18 m/s and adds up to 7 m/s toward your keys or your view, can be led a little, and
-multiplies your speed off a cable by 1.35 first. It has no downslam. *Downshift needs
+multiplies your speed off a cable by 1.35 first. It runs straight on into a wallrun, a
+vault or a roll. It has no downslam. *Downshift needs
 boots* brings back the later rule that only Shock Boots can do it.
 
-**Dashes.** Press `Space` again right after catching a wall and all your speed is
-multiplied: by 1.85 at once (15 ms), 1.65 after 180 ms, and less until 0.45 s, when it
-becomes an ordinary kick. It goes where `W A S D` point, or where you look if you hold
-none, and the HUD shows `DASH 64ms x1.79`. What came before decides the rest.
+**Charge** (middle mouse button) is good for half a second, then takes 1.35 s to come
+back. The bar at the bottom shows both: green while you can use it, amber while it
+refills. A high, long or wall jump or a downshift uses it up.
 
-| Dash | Set-up | Speed |
+**Dashes.** Press `Space` right after catching a wall, within 0.45 s, the sooner the
+better. It goes where `W A S D` point, or where you look if you hold none. A wall by
+itself only gives a push: what makes a dash fast is what you feed into it.
+
+| Dash | Set-up, from a run at 10.7 m/s | Speed out |
 |---|---|---|
-| **Wallrun dash** | Just the wallrun | 10.7 to 19.4 m/s |
-| **Double wallrun dash** | Wallrun, quickturn, dash with the other arm | 12.0 to 22.7 m/s |
-| **Coil dash** | Coil, wall jump or long jump, wallrun | 12.2 to 24.2 m/s |
-| **Drop dash** | Wall jump, fall, then the wall just before it is too late | 12.2 to 25.6 m/s |
-| **Mag dash** | Mag bounce, then `Space` at once | 11.0 to 19.2 m/s |
-| **Grapple dash** | Hook, then `Space` at once | 10.7 to 24.0 m/s |
-| **Springboard dash** | Run into a launch pad with Charge held | 10.7 to 18.3 m/s |
+| **Wallrun dash** | Just the wall | 14.3 m/s |
+| **Charged dash** | Charged wall jump onto the next wall | 18.2 m/s |
+| | Charged long jump onto the wall | 19.6 m/s |
+| **Coil dash** | Coil, charged wall jump, wall | 19.5 m/s |
+| **Drop dash** | Charged wall jump, fall, wall just before it is too late | 20.4 m/s |
+| **Downshift dash** | New downshift onto the wall | 21.5 m/s |
+| **Mag dash** | Mag bounce, then `Space` at once | 21.8 m/s |
+| **Grapple dash** | Hook, then `Space` at once | 22.8 m/s |
+| **Double wallrun dash** | Quickturn on the wall, dash with the other arm | 1 m/s more than the first |
 
-Any of them into a **speed vault** (`G`) and a **slide** (`Shift`) keeps every bit of
-that and adds 2 to 4 m/s more, whichever way you turn. Dashes stack: two in a row take
-10.7 m/s to 29. Above 14 m/s each adds a little less, and nothing dashes past 45.
+Any of them into a **speed vault** (`G`) and a **slide** (`Shift`) keeps all of that and
+adds 2 to 4 m/s, whichever way you turn. The faster you already are, the less each step
+adds.
 
 **Falling.** Up to about 4.5 m is free. Past that you need a roll, or you
 stagger and get hurt; past about 18 m without one you are out and restart from

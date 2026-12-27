@@ -42,29 +42,30 @@ pub struct Boost {
     pub height: f32,
 }
 
-/// One wallrun dash: how long the wall was held, and the speed before and after.
+/// One wallrun dash: how long the wall was held, the speed before and after, and
+/// whether something charged led into it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dash {
     pub ms: f32,
     pub from: f32,
     pub to: f32,
+    pub charged: bool,
 }
 
-/// What a dash this many seconds into a wallrun multiplies speed by.
-pub fn dash_factor(tune: &Tuning, held: f32) -> f32 {
+/// How much of a dash is left this many seconds into a wallrun, 1 to 0.
+pub fn dash_fade(tune: &Tuning, held: f32) -> f32 {
     let mix = |a: f32, b: f32, from: f32, to: f32| a + (b - a) * ((held - from) / (to - from)).clamp(0.0, 1.0);
     if held <= tune.dash_crisp_time {
-        mix(tune.dash_peak, tune.dash_crisp, tune.wallrun_hold, tune.dash_crisp_time)
+        mix(1.0, tune.dash_crisp, tune.dash_fresh, tune.dash_crisp_time)
     } else {
         mix(tune.dash_crisp, tune.dash_late, tune.dash_crisp_time, tune.dash_close)
     }
 }
 
-/// Speed after a dash. All of the factor up to a brisk pace; above that every dash
-/// still adds, only less and less, so a chain never runs into a wall.
-pub fn dash_speed(tune: &Tuning, speed: f32, factor: f32) -> f32 {
-    let gain = speed * (factor - 1.0).max(0.0) / (1.0 + (speed - tune.dash_knee).max(0.0) / tune.dash_ease);
-    (speed + gain).min(tune.dash_cap.max(speed))
+/// Speed after a dash worth `gain`. All of it at running pace, ever less above:
+/// what makes a chain fast is what it starts with, not the last step repeated.
+pub fn kick(tune: &Tuning, speed: f32, gain: f32) -> f32 {
+    speed + gain / (1.0 + (speed - tune.dash_knee).max(0.0) / tune.dash_ease)
 }
 
 /// Something asked for that the rules do not allow right now.
@@ -76,6 +77,8 @@ pub enum Denied {
     Boost,
     /// Downshifts are set to need boots, and there are none.
     Downshift,
+    /// Charge is still coming back.
+    Charge,
 }
 
 /// The view has to have turned this far off the wall for a boost: about sixty
@@ -137,11 +140,6 @@ impl PlayerSim {
         }
         self.climb_ready = true;
         self.slj_ready = true;
-    }
-
-    /// Charge is held, or was tapped a moment ago: `Charge` then something.
-    pub(super) fn primed(&self) -> bool {
-        self.charging || self.ago(T::ChargePress) < PRIME
     }
 
     /// Outward normal of the wall being used, if any.
@@ -396,6 +394,8 @@ impl PlayerSim {
             self.vel = dir * (speed + soft_gain(speed, 1.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
         }
         self.carry = 0.0;
+        self.spend_charge(tune);
+        self.mark(T::Charged);
         self.mark(T::Slj);
         self.trick(Trick::Slj);
         // Straight out of a coil it sets up a coil dash.
@@ -416,7 +416,8 @@ impl PlayerSim {
     pub(super) fn try_wallrun(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let moving = self.speed();
         let speed = moving.max(self.carry);
-        if speed < 5.0 || self.ago(T::Jump) < 0.06 || self.vel.y < -15.0 {
+        // A dive is a fall on purpose: the wall takes it.
+        if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.vel.y < -15.0 && self.dive.is_none()) {
             return false;
         }
         // A run levels a steep climb off, so only a press starts one from that.
@@ -483,7 +484,8 @@ impl PlayerSim {
         self.run_wall = Some(wall);
         self.run_side = side;
         self.run_gap = gap;
-        self.run_fall = (-self.vel.y).max(0.0);
+        self.run_fall = if self.dive.take().is_some() { 0.0 } else { (-self.vel.y).max(0.0) };
+        self.fall_peak = 0.0;
         self.run_held = 0.0;
         self.run_double = false;
         self.run_entry = speed.max(tune.wallrun_min);
@@ -636,26 +638,29 @@ impl PlayerSim {
         self.leave_ground();
     }
 
-    /// Out of a wallrun while it is fresh: all the speed, multiplied, goes where
+    /// Out of a wallrun while it is fresh: all the speed and a push on top go where
     /// the keys say, or where the view points if none is held. What came before the
     /// run decides how much, and what it is called.
     fn wallrun_dash(&mut self, normal: Vec3, speed: f32, held: f32, tune: &Tuning) {
         let coiled = self.ago(T::CoilJump) < 3.0;
         let dropped = self.run_fall >= 8.0;
         let hooked = self.ago(T::Hook) < 2.2;
-        let mut factor = dash_factor(tune, held);
+        let dove = self.ago(T::Dive) < 2.5;
+        // By itself the wall gives a push. The speed is in what led up to it.
+        let charged = self.ago(T::Charged) < 2.5;
+        let mut gain = if charged { tune.dash_charged } else { tune.dash_bare };
         for (did, extra) in [(self.run_double, tune.dash_double), (coiled, tune.dash_coil), (hooked, tune.dash_hooked)] {
-            factor += if did { extra } else { 0.0 };
+            gain += if did { extra } else { 0.0 };
         }
-        let mut to = dash_speed(tune, speed, factor);
         if dropped {
-            to += (self.run_fall * tune.drop_convert).min(4.5);
+            gain += (self.run_fall * tune.drop_convert).min(3.0);
         }
+        let to = kick(tune, speed, gain * dash_fade(tune, held));
         let want = self.wish.try_normalize().unwrap_or(look_flat(self.yaw));
         // Never into the wall: always a little off it.
         let dir = (want + normal * (0.25 - want.dot(normal)).max(0.0)).normalize_or(normal);
         self.vel = dir * to + Vec3::Y * tune.dash_vy;
-        self.last_dash = Some(Dash { ms: held * 1000.0, from: speed, to });
+        self.last_dash = Some(Dash { ms: held * 1000.0, from: speed, to, charged });
         self.forget(T::CoilJump);
         let name = if hooked {
             Trick::GrappleWallDash
@@ -666,6 +671,10 @@ impl PlayerSim {
             Trick::CoilDash
         } else if self.run_double {
             Trick::DoubleWallrunDash
+        } else if dove {
+            Trick::DownshiftDash
+        } else if charged {
+            Trick::ChargedDash
         } else {
             Trick::WallrunDash
         };

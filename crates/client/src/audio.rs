@@ -326,6 +326,8 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 BoostGrade::Good => out(Sfx::Clean, 0.35, 0.8),
                 BoostGrade::Fail => out(Sfx::Miss, 0.45, 1.1),
             },
+            MoveEvent::Charged => out(Sfx::Click, 0.5, 1.7),
+            MoveEvent::Denied(Denied::Charge) => out(Sfx::Click, 0.25, 0.6),
             MoveEvent::Denied(_) => out(Sfx::Miss, 0.3, 0.7),
             // A quiet tick: higher for Speed, lower for Monkey.
             MoveEvent::VaultMode(m) => out(Sfx::Click, 0.45, if *m == VaultMode::Speed { 1.35 } else { 0.95 }),
@@ -343,7 +345,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                     out(Sfx::Vault, 0.7, vary);
                     out(Sfx::Jump, 0.6, 1.25);
                 }
-                Trick::WallrunDash | Trick::DoubleWallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash | Trick::CoilVaultDash => {
+                Trick::WallrunDash | Trick::ChargedDash | Trick::DownshiftDash | Trick::DoubleWallrunDash | Trick::CoilDash | Trick::DropDash | Trick::SpringboardDash | Trick::DropdownDash | Trick::CoilVaultDash => {
                     out(Sfx::Kick, 0.6, 1.1);
                     out(Sfx::Dash, 0.8, 0.95 + player.sim.flow.tier as f32 * 0.04);
                 }

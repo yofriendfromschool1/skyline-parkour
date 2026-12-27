@@ -11,7 +11,7 @@ mod walls;
 pub use drops::{DownshiftMode, FallRisk};
 pub use gear::Senses;
 pub use vaults::{VaultControl, VaultMode};
-pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_factor, dash_speed};
+pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
 use crate::loadout::{LeftGear, Loadout, Perks};
 pub use crate::tricks::{Flow, Grade, MAX_TIER, Trick};
@@ -94,6 +94,8 @@ impl MoveState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MoveEvent {
     Trick(Trick),
+    /// Charge was pressed and is ready to be used.
+    Charged,
     Jump,
     /// A climb boost, with its timing.
     Boost(Boost),
@@ -192,22 +194,27 @@ pub struct Tuning {
     pub slj_fall: f32,
     /// Take-off speed of a high jump.
     pub high_vy: f32,
-    /// What a wallrun dash multiplies speed by: the instant it is allowed, at the
-    /// end of the crisp window, and when it stops being one. Times in seconds.
-    pub dash_peak: f32,
-    pub dash_crisp: f32,
-    pub dash_crisp_time: f32,
-    pub dash_late: f32,
-    pub dash_close: f32,
+    /// Charge: how long a press is good for, and how long until the next.
+    pub charge_window: f32,
+    pub charge_cooldown: f32,
+    /// Speed a wallrun dash adds by itself, and straight out of something charged.
+    pub dash_bare: f32,
+    pub dash_charged: f32,
     /// Added to that for a second arm, a coil or a hook just before.
     pub dash_double: f32,
     pub dash_coil: f32,
     pub dash_hooked: f32,
-    /// Above this speed dashes gain ever less, halved every so much further, and
-    /// nothing beyond the cap.
+    /// Worth all of it until here, this much of it at the end of the crisp window,
+    /// and this much when it stops being a dash. Times in seconds.
+    pub dash_fresh: f32,
+    pub dash_crisp_time: f32,
+    pub dash_crisp: f32,
+    pub dash_close: f32,
+    pub dash_late: f32,
+    /// Dashes add their full speed up to the knee, then ever less: half as much
+    /// this far above it.
     pub dash_knee: f32,
     pub dash_ease: f32,
-    pub dash_cap: f32,
     pub dash_vy: f32,
     /// How much of the fall into a wallrun a dash turns into speed.
     pub drop_convert: f32,
@@ -309,19 +316,22 @@ impl Default for Tuning {
             slj_height: 2.75,
             slj_fall: 20.0,
             high_vy: 9.9,
-            dash_peak: 1.85,
-            dash_crisp: 1.65,
+            charge_window: 0.5,
+            charge_cooldown: 1.35,
+            dash_bare: 3.6,
+            dash_charged: 7.0,
+            dash_double: 1.2,
+            dash_coil: 1.5,
+            dash_hooked: 1.5,
+            dash_fresh: 0.06,
             dash_crisp_time: 0.18,
-            dash_late: 1.15,
+            dash_crisp: 0.85,
             dash_close: 0.45,
-            dash_double: 0.10,
-            dash_coil: 0.20,
-            dash_hooked: 0.15,
-            dash_knee: 14.0,
-            dash_ease: 10.0,
-            dash_cap: 45.0,
+            dash_late: 0.35,
+            dash_knee: 11.0,
+            dash_ease: 8.0,
             dash_vy: 3.8,
-            drop_convert: 0.30,
+            drop_convert: 0.20,
             monkey_bump: 0.9,
             monkey_vy: 9.6,
             speed_vault: 2.4,
@@ -342,10 +352,10 @@ impl Default for Tuning {
             hook_range: 42.0,
             hook_speed: 23.0,
             hook_pull: 46.0,
-            hook_dash: 1.7,
+            hook_dash: 12.0,
             hook_high: 13.0,
             mag_vy: 9.4,
-            mag_dash: 1.75,
+            mag_dash: 10.8,
             mag_cd: 0.5,
             mag_link: 0.32,
             glide_time: 9.0,
@@ -382,8 +392,6 @@ const STEP: f32 = 0.46;
 const WALKABLE: f32 = 0.66;
 /// Climb boosts per airtime.
 pub const MAX_WCB: u8 = 2;
-/// How long after a tap `Charge` still counts as "first Charge, then...".
-const PRIME: f32 = 0.25;
 /// Downward speed that still counts as "not falling": about a fortieth of a
 /// second past the top of a jump.
 const APEX: f32 = 0.5;
@@ -541,7 +549,9 @@ pub struct PlayerSim {
     run_held: f32,
     run_double: bool,
     coil_spent: bool,
-    charging: bool,
+    /// Left of the charge under way, and of the wait for the next one.
+    charge_left: f32,
+    charge_wait: f32,
     /// A speed vault flows into a slide on touchdown.
     vault_slide: bool,
     path: Option<Path>,
@@ -586,7 +596,9 @@ enum T {
     JumpPress,
     DownPress,
     CrouchPress,
-    ChargePress,
+    /// Charge was put into something: a jump off an edge or a wall, a downshift.
+    Charged,
+    Dive,
     Zip,
     Pad,
     Hurt,
@@ -715,7 +727,8 @@ impl PlayerSim {
             run_held: 0.0,
             run_double: false,
             coil_spent: false,
-            charging: false,
+            charge_left: 0.0,
+            charge_wait: 0.0,
             vault_slide: false,
             path: None,
             clock: [LONG_AGO; T::Count as usize],
@@ -831,11 +844,8 @@ impl PlayerSim {
         if input.crouch && !self.crouch_was {
             self.mark(T::CrouchPress);
         }
-        if input.charge && !self.charge_was {
-            self.mark(T::ChargePress);
-        }
+        self.step_charge(input.charge && !self.charge_was, tune, dt);
         self.charge_was = input.charge;
-        self.charging = input.charge;
         self.jump_was = input.jump;
         self.down_was = input.down;
         self.crouch_was = input.crouch;
@@ -890,12 +900,50 @@ impl PlayerSim {
         }
 
         self.late_landing(tune);
-        self.check_pads(features);
+        self.check_pads(features, tune);
         self.heal(dt);
         if let Some((score, chain)) = self.flow.tick(dt, self.vel.length()) {
             self.events.push(MoveEvent::Banked { score, chain });
         }
         self.track_safe(world, dt);
+    }
+
+    // --- charge ------------------------------------------------------------------
+
+    /// One press is good for a moment, then it takes a while to come back.
+    fn step_charge(&mut self, press: bool, tune: &Tuning, dt: f32) {
+        self.charge_wait = (self.charge_wait - dt).max(0.0);
+        if self.charge_left > 0.0 {
+            self.charge_left -= dt;
+            if self.charge_left <= 0.0 {
+                self.spend_charge(tune);
+            }
+        }
+        if press && self.charge_left <= 0.0 {
+            if self.charge_wait <= 0.0 {
+                self.charge_left = tune.charge_window;
+                self.events.push(MoveEvent::Charged);
+            } else {
+                self.events.push(MoveEvent::Denied(Denied::Charge));
+            }
+        }
+    }
+
+    /// `Charge`, then something: whether the something may use it now.
+    fn primed(&self) -> bool {
+        self.charge_left > 0.0
+    }
+
+    /// Used or run out: the wait begins.
+    fn spend_charge(&mut self, tune: &Tuning) {
+        self.charge_left = 0.0;
+        self.charge_wait = tune.charge_cooldown;
+    }
+
+    /// For the bar: what is left of an active charge, 1 to 0, and how far the next
+    /// one has come back, 0 to 1.
+    pub fn charge_bar(&self, tune: &Tuning) -> (f32, f32) {
+        ((self.charge_left / tune.charge_window).clamp(0.0, 1.0), 1.0 - (self.charge_wait / tune.charge_cooldown).clamp(0.0, 1.0))
     }
 
     // --- shared motion helpers -------------------------------------------------
@@ -1366,6 +1414,8 @@ impl PlayerSim {
             let target = (speed + soft_gain(speed, tune.long_add + coil_add)).max(tune.long_min + coil_add);
             self.vel = heading * target + Vec3::Y * (tune.long_vy + ramp);
             self.trick(Trick::LongJump);
+            self.spend_charge(tune);
+            self.mark(T::Charged);
             if coiled {
                 self.mark(T::CoilJump);
                 self.forget(T::Coil);
@@ -1374,6 +1424,7 @@ impl PlayerSim {
             // Anywhere else it goes up instead.
             self.vel.y = tune.high_vy + ramp;
             self.trick(Trick::HighJump);
+            self.spend_charge(tune);
         } else if sliding {
             // Speed becomes height, and the longer flight becomes distance.
             let extra = ((speed - 5.0) * tune.slide_jump).clamp(0.6, tune.slide_jump_max);
@@ -1517,7 +1568,15 @@ impl PlayerSim {
         let forward = self.wish.dot(facing) > 0.3;
         // Nothing grabs an edge by itself while it is being dropped from.
         let fresh = self.ago(T::JumpPress) < 0.2;
-        if self.onward() && self.dive.is_none() {
+        if self.dive.is_some() && self.onward() {
+            // A dive runs into walls and over rails without losing its push.
+            if forward && self.auto_vault(self.wish, world, tune, input) {
+                return;
+            }
+            if (input.jump || fresh) && self.try_wallrun(world, tune) {
+                return;
+            }
+        } else if self.onward() {
             // Ledge first, then climb, then wallrun: whichever fits. Without a
             // direction held it takes Up to say so.
             if self.ago(T::Kick) > 0.12 && (hug.is_none() || fresh) && (forward || input.jump) {
@@ -1708,16 +1767,17 @@ impl PlayerSim {
 
     // --- pads, cables, gear ------------------------------------------------------
 
-    fn check_pads(&mut self, features: &Features) {
+    fn check_pads(&mut self, features: &Features, tune: &Tuning) {
         if self.ago(T::Pad) < 0.3 || self.vel.y > 1.0 || matches!(self.state, MoveState::Dead | MoveState::Zipline) {
             return;
         }
         let Some(pad) = features.pad_at(self.pos) else { return };
         let push = flat(pad.launch);
         self.pos.y = self.pos.y.max(pad.pos.y + 0.03);
-        let dash = self.charging;
+        let dash = self.primed();
         if dash {
             // Charging into a pad bends the launch forward.
+            self.spend_charge(tune);
             let v = self.speed().max(push.length());
             self.vel = look_flat(self.yaw) * (v + soft_gain(v, pad.launch.y * 0.42)) + Vec3::Y * pad.launch.y * 0.55;
         } else if push.length() > 0.5 {

@@ -39,7 +39,7 @@ pub struct PanelText;
 type Field = (&'static str, f32, fn(&mut Tuning) -> &mut f32);
 
 /// The handful of numbers worth playing with live: name, step, accessor.
-const FIELDS: [Field; 14] = [
+const FIELDS: [Field; 15] = [
     ("run speed", 0.2, |t| &mut t.run_speed),
     ("jump velocity", 0.2, |t| &mut t.jump_vy),
     ("gravity up", 0.5, |t| &mut t.gravity_up),
@@ -50,7 +50,8 @@ const FIELDS: [Field; 14] = [
     ("climb boost limit", 0.01, |t| &mut t.wcb_fail),
     ("wallrun time", 0.1, |t| &mut t.wallrun_time),
     ("wallrun gravity", 0.2, |t| &mut t.wallrun_gravity),
-    ("dash factor", 0.05, |t| &mut t.dash_peak),
+    ("bare dash", 0.2, |t| &mut t.dash_bare),
+    ("charged dash", 0.2, |t| &mut t.dash_charged),
     ("speed vault kick", 0.2, |t| &mut t.speed_vault),
     ("wall kick out", 0.2, |t| &mut t.kick_out),
     ("roll window", 0.05, |t| &mut t.roll_window),
@@ -354,6 +355,8 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "stash" => (Vec3::new(70.2, 24.75, 251.0), Vec3::ZERO, FRAC_PI_2, -0.22, &[(MoveForward, 0.0, 9.0)]),
         // From the edge of a roof of the default city, looking along it.
         "dropdown" => (Vec3::new(-556.0, 23.25, 561.03), Vec3::ZERO, 0.0, -0.10, &[(DownMovement, 0.35, 0.45)]),
+        // Charge pressed again and again, for pictures of its bar.
+        "charge" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(Charge, 0.2, 0.3)]),
         // Onto the wall, and off it again at once.
         "dash" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.7, 3.0, 0.0), -0.12, -0.04, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.0, 0.22), (UpMovement, 0.30, 0.4)]),
         // Into the wall of the shaft, then away and up.

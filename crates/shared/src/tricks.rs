@@ -66,7 +66,10 @@ tricks! {
     /// Turned round on one wall: the other arm runs back along it.
     DoubleWallrun, "DOUBLE WALLRUN", 34.0, Link;
     SpeedVault, "SPEED VAULT", 30.0, Dash;
-    WallrunDash, "WALLRUN DASH", 40.0, Dash;
+    WallrunDash, "WALLRUN DASH", 32.0, Dash;
+    /// Out of a charged jump, or a forward downshift, onto the wall and off again.
+    ChargedDash, "CHARGED DASH", 46.0, Dash;
+    DownshiftDash, "DOWNSHIFT DASH", 48.0, Dash;
     DoubleWallrunDash, "DOUBLE WALLRUN DASH", 46.0, Dash;
     CoilDash, "COIL DASH", 50.0, Dash;
     DropDash, "DROP DASH", 52.0, Dash;

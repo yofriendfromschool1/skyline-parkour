@@ -99,6 +99,7 @@ impl PlayerSim {
         let pace = entry.max(7.0);
         let mut path = Path { points: [up, over, over], next: 0, speed: [entry.max(9.0), pace, pace], exit: heading * pace, kind: PathKind::Vault(Vaulting { entry, heading, chosen: None }) };
         self.grounded = false;
+        self.dive = None;
         self.cap = LOW;
         self.vel = heading * pace;
         self.fall_peak = 0.0;
@@ -230,7 +231,10 @@ impl PlayerSim {
         };
         // One foot on the edge is enough, wherever the far side is.
         let on = up + (over - up).clamp_length_max(l.gap + self.cap.radius * 2.0);
-        let dash = self.ago(T::ChargePress) < 0.5;
+        let dash = self.primed();
+        if dash {
+            self.spend_charge(tune);
+        }
         let out = if dash { speed + soft_gain(speed, 5.5) } else { speed * 0.95 };
         let pace = speed.max(4.0);
         self.path = Some(Path {

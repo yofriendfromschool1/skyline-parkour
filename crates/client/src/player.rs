@@ -476,8 +476,11 @@ mod tests {
         g.frames(2);
         g.tap(KeyCode::Space);
         assert!(g.player().sim.vel.y > 8.0, "{}", g.player().sim.vel);
-        // In the air, the wheel button and then Control slams down.
+        // Off a jump, the wheel button and then Control slams down.
+        let mut g = Game::playing();
+        g.tap(KeyCode::Space);
         g.frames(4);
+        g.press_mouse(MouseButton::Middle);
         g.press(KeyCode::ControlLeft);
         assert_eq!(g.player().sim.state, MoveState::Downshift, "{}", g.player().sim.vel);
         assert!(g.player().sim.vel.y < -20.0);
@@ -485,6 +488,19 @@ mod tests {
         let yaw = g.player().yaw;
         g.tap(KeyCode::KeyQ);
         assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);
+    }
+
+    #[test]
+    fn the_charge_bar_shows_the_window_and_the_wait() {
+        let mut g = Game::playing();
+        assert!(g.sees("CHARGE  [MouseMiddle]"));
+        g.press_mouse(MouseButton::Middle);
+        g.frames(2);
+        assert!(g.sees("CHARGED"));
+        g.frames(40);
+        assert!(!g.sees("CHARGE"), "the wait shows its seconds instead");
+        g.frames(90);
+        assert!(g.sees("CHARGE  [MouseMiddle]"));
     }
 
     #[test]

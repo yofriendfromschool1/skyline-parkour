@@ -216,6 +216,14 @@ impl PlayerSim {
             }
         };
         self.coil_spent = true;
+        if self.primed() {
+            self.spend_charge(tune);
+        }
+        // Only the forward one brings speed worth feeding into a dash.
+        if mode == DownshiftMode::New {
+            self.mark(T::Charged);
+            self.mark(T::Dive);
+        }
         self.forget(T::CrouchPress);
         self.enter(MoveState::Downshift);
         self.trick(if slam { Trick::Downslam } else { Trick::Downshift });

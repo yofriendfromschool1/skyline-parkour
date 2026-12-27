@@ -129,7 +129,7 @@ impl PlayerSim {
         }
         // Too much fall for the coils, unless charged on time.
         let fall = -self.vel.y;
-        if fall > tune.lethal_impact && self.ago(T::ChargePress) > 0.30 {
+        if fall > tune.lethal_impact && !self.primed() {
             self.events.push(MoveEvent::GearDenied);
             return;
         }
@@ -221,7 +221,7 @@ impl PlayerSim {
         let away = facing.dot(wall.normal);
         let dir = (facing + wall.normal * (0.22 - away).max(0.0)).normalize_or(wall.normal);
         let speed = before.max(8.5);
-        self.vel = dir * dash_speed(tune, speed, tune.mag_dash) + Vec3::Y * 3.4;
+        self.vel = dir * kick(tune, speed, tune.mag_dash) + Vec3::Y * 3.4;
         self.forget(T::JumpPress);
         self.mark(T::MagDash);
         self.zaps = self.zaps.wrapping_add(1);
@@ -383,7 +383,7 @@ impl PlayerSim {
             // Right at the pull: all of it goes forward.
             let ahead = flat(radial).normalize_or(look_flat(self.yaw));
             let speed = self.speed().max(self.mag_from.0).max(8.0);
-            self.vel = ahead * dash_speed(tune, speed, tune.hook_dash) + Vec3::Y * (radial.y * 7.0).clamp(2.6, 6.5);
+            self.vel = ahead * kick(tune, speed, tune.hook_dash) + Vec3::Y * (radial.y * 7.0).clamp(2.6, 6.5);
             self.unhook(Trick::GrappleDash);
             return;
         }

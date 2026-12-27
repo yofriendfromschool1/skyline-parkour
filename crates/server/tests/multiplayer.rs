@@ -245,7 +245,7 @@ fn every_new_move_is_seen_by_others() {
             i.charge = (0.1..0.4).contains(&t);
             i.crouch = (0.2..0.4).contains(&t);
         }),
-        ("wallrun dash", wall, Vec3::new(10.7, 3.0, 0.0), east - 0.12, &[MoveState::WallrunR], 17.0, |_, t, i| {
+        ("wallrun dash", wall, Vec3::new(10.7, 3.0, 0.0), east - 0.12, &[MoveState::WallrunR], 13.8, |_, t, i| {
             i.wish.y = 1.0;
             i.jump = (0.0..0.22).contains(&t) || (0.26..0.4).contains(&t);
         }),

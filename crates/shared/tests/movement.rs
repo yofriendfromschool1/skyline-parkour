@@ -562,11 +562,11 @@ fn a_wallrun_dash_needs_the_window_and_nothing_else() {
     // Turned out a little, or looking straight along the wall.
     for away in [0.45, 0.0] {
         let (l, before, after) = dash_after(0.06, away, |_| ());
-        println!("wallrun dash {before:.1} -> {after:.1} m/s, x{:.2}", after / before);
+        println!("wallrun dash {before:.1} -> {after:.1} m/s");
         assert!(l.did(Trick::WallrunDash) && !l.did(Trick::WallKick));
-        assert!((1.6..=2.0).contains(&(after / before)), "{before} -> {after}");
+        assert!((2.5..=4.0).contains(&(after - before)), "{before} -> {after}");
         assert!(l.p.vel.y < 4.5, "a dash is flat, not a jump");
-        assert!(l.p.vel.x < -4.0, "must leave the wall");
+        assert!(l.p.vel.x < -3.0, "must leave the wall");
     }
     // Too late: an ordinary kick, up and off.
     let (l, before, after) = dash_after(0.95, 0.45, |_| ());
@@ -645,7 +645,7 @@ fn coil_dash_beats_a_plain_dash() {
     l.kick(0.45);
     println!("coil dash {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::CoilDash), "{:?}", l.tricks());
-    assert!(l.p.speed() > 26.0);
+    assert!(l.p.speed() > 20.0);
 }
 
 #[test]
@@ -653,7 +653,7 @@ fn springboard_dash_trades_height_for_distance() {
     let run = |charge: bool| {
         let pad = Pad { pos: Vec3::new(0.0, 0.0, -5.0), radius: 1.2, launch: Vec3::new(0.0, 18.0, 0.0) };
         let mut l = Lab::with(&[runway(200.0)], Features::new(vec![pad], vec![], vec![]), Vec3::new(0.0, 0.05, 5.0));
-        l.forward();
+        l.forward().until(3.0, |p| p.pos.z < -1.0);
         l.input.charge = charge;
         l.until(3.0, |p| p.vel.y > 6.0);
         l

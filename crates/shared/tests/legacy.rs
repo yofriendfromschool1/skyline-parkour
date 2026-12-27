@@ -235,7 +235,7 @@ fn a_dash_registers_after_fifteen_milliseconds() {
     let held = l.t - start;
     println!("dash after {:.1} ms, {before:.1} -> {:.1} m/s", held * 1000.0, l.p.speed());
     assert!((0.015..0.026).contains(&held), "{held}");
-    assert!(l.p.speed() > before + 4.0);
+    assert!(l.p.speed() > before + 2.5);
 }
 
 #[test]
@@ -902,7 +902,7 @@ fn legacy_downshift_needs_no_gear_and_keeps_every_bit_of_speed() {
     l.input.charge = true;
     l.tick();
     l.input.charge = false;
-    l.run(0.35);
+    l.run(0.55);
     press_crouch(&mut l);
     assert!(l.tricks().is_empty(), "{:?}", l.tricks());
     // Already falling faster: nothing slows down.
