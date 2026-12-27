@@ -59,6 +59,7 @@ enum Act {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Knob {
     Downshift,
+    Boots,
     Vault,
     Telemetry,
     Sensitivity,
@@ -134,7 +135,12 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
     let onoff = |b: bool| if b { "On" } else { "Off" }.to_string();
     let [w, h] = s.graphics.resolution;
     match k {
-        Knob::Downshift => s.gameplay.downshift_mode.label().into(),
+        Knob::Downshift => match s.gameplay.downshift_mode {
+            DownshiftMode::Legacy => "Legacy (Straight Down)",
+            DownshiftMode::New => "New (Forward Boost)",
+        }
+        .into(),
+        Knob::Boots => onoff(s.gameplay.downshift_requires_boots),
         Knob::Vault => match s.gameplay.vault_control {
             VaultControl::Toggle => format!("{} Toggle", s.binds.short(Action::VaultSwap)),
             VaultControl::Auto => "Auto".into(),
@@ -171,6 +177,7 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
     let step = |v: &mut f32, by: f32| *v = ((*v / by).round() + d) * by;
     match k {
         Knob::Downshift => s.gameplay.downshift_mode = cycle(&DownshiftMode::ALL, s.gameplay.downshift_mode, d),
+        Knob::Boots => s.gameplay.downshift_requires_boots = !s.gameplay.downshift_requires_boots,
         Knob::Vault => s.gameplay.vault_control = cycle(&VaultControl::ALL, s.gameplay.vault_control, d),
         Knob::Telemetry => s.gameplay.telemetry = !s.gameplay.telemetry,
         Knob::Sensitivity => step(&mut s.controls.sensitivity, 0.5),
@@ -232,6 +239,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         Page::Gameplay => vec![
             k(Knob::Vault, "Vault control"),
             k(Knob::Downshift, "Downshift mode"),
+            k(Knob::Boots, "Downshift needs boots"),
             k(Knob::Quickturn, "Quickturn"),
             k(Knob::Telemetry, "Debug telemetry"),
             k(Knob::Time, "Time of day"),
@@ -421,9 +429,10 @@ pub fn build(
             // What the choice under the cursor means, where a name is not enough.
             let about = match menu.rows.get(menu.selected).map(|r| r.act) {
                 Some(Act::Adjust(Knob::Downshift)) => Some(match settings.gameplay.downshift_mode {
-                    DownshiftMode::Legacy => "Legacy: no gear needed. Coil first for a downslam",
-                    DownshiftMode::New => "New: needs Shock Boots. Can be steered, and faster off cables",
+                    DownshiftMode::Legacy => "Straight down, speed untouched. Coil first for a downslam on the spot",
+                    DownshiftMode::New => "Down with a burst toward your keys or view. Faster still off cables",
                 }),
+                Some(Act::Adjust(Knob::Boots)) => Some("Off: anyone can downshift. On: only with Shock Boots, like later versions"),
                 Some(Act::Adjust(Knob::Vault)) => Some(match settings.gameplay.vault_control {
                     VaultControl::Toggle => "A key switches between Monkey (up) and Speed (on)",
                     VaultControl::Auto => "Hold jump for Monkey, tap it at speed for Speed",
@@ -852,6 +861,31 @@ mod tests {
                 assert!(g.sees(b.name()), "{} is not shown for {a:?}", b.name());
             }
         }
+    }
+
+    #[test]
+    fn the_gameplay_page_changes_the_rules_live() {
+        let mut g = Game::playing();
+        g.tap(KeyCode::Escape);
+        g.click("Settings");
+        g.click("Gameplay");
+        assert!(["Vault control", "G Toggle", "Downshift mode", "Legacy (Straight Down)", "Downshift needs boots"].iter().all(|t| g.sees(t)));
+        // The plus beside a row, by its place on screen.
+        let turn = |g: &mut Game, label: &str| {
+            let y = g.find(label).center().y;
+            let plus = g.texts().into_iter().find(|t| t.1 == "+" && (t.2.center().y - y).abs() < 12.0).expect("no + on that row");
+            g.click_at(plus.2.center(), MouseButton::Left);
+        };
+        turn(&mut g, "Downshift mode");
+        turn(&mut g, "Vault control");
+        turn(&mut g, "Downshift needs boots");
+        assert!(g.sees("New (Forward Boost)") && g.sees("Auto"));
+        let s = &g.settings().gameplay;
+        assert_eq!((s.downshift_mode, s.vault_control, s.downshift_requires_boots), (DownshiftMode::New, VaultControl::Auto, true));
+        let p = &g.player().sim;
+        assert_eq!((p.downshift_mode, p.vault_control, p.downshift_boots), (DownshiftMode::New, VaultControl::Auto, true));
+        turn(&mut g, "Downshift mode");
+        assert!(g.sees("Legacy (Straight Down)"));
     }
 
     #[test]

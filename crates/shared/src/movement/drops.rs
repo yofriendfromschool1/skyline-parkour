@@ -4,14 +4,16 @@ use super::*;
 use crate::loadout::BackGear;
 use std::f32::consts::TAU;
 
-/// Which rules downshifts follow.
+/// Which way a downshift goes. Neither needs gear unless a setting says so.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DownshiftMode {
-    /// Anyone can, and coiling first makes it a downslam.
+    /// Straight down with nothing added or lost. Coiling first makes it a downslam:
+    /// harder, and nearly on the spot.
     #[default]
     Legacy,
-    /// Needs boots; can be steered, and multiplies speed off a cable.
+    /// Down and forward: a burst toward the keys or the view, which can be led a
+    /// little and multiplies speed off a cable.
     New,
 }
 
@@ -184,15 +186,15 @@ impl PlayerSim {
         self.ago(T::CrouchPress) < 0.012 && self.primed()
     }
 
-    /// Straight down, without giving up a metre per second of forward speed.
-    /// `off_cable` when it comes from a zipline.
+    /// Slam down, straight or forward as the mode has it. `off_cable` when it comes
+    /// from a zipline.
     pub(super) fn try_dive(&mut self, world: &impl CollisionWorld, tune: &Tuning, off_cable: bool) -> bool {
         let boots = self.loadout.back == BackGear::ShockBoots;
         let mode = self.downshift_mode;
         if self.grounded || self.dive.is_some() {
             return false;
         }
-        if mode == DownshiftMode::New && !boots {
+        if self.downshift_boots && !boots {
             self.events.push(MoveEvent::Denied(Denied::Downshift));
             return false;
         }
@@ -203,14 +205,16 @@ impl PlayerSim {
             return false;
         }
         self.dive = Some(Dive { mode, from: (self.pos.y, self.vel.y), boots });
-        if slam {
-            self.vel = flat(self.vel) * tune.downslam_keep + Vec3::Y * self.vel.y.min(-tune.downslam);
-        } else {
-            if mode == DownshiftMode::New && off_cable {
-                self.vel *= Vec3::new(tune.cable_dive, 1.0, tune.cable_dive);
+        let level = flat(self.vel);
+        self.vel = match mode {
+            DownshiftMode::Legacy if slam => level * tune.downslam_keep + Vec3::Y * self.vel.y.min(-tune.downslam),
+            DownshiftMode::Legacy => level + Vec3::Y * self.vel.y.min(-tune.downshift),
+            DownshiftMode::New => {
+                let level = level * if off_cable { tune.cable_dive } else { 1.0 };
+                let dir = self.wish.try_normalize().unwrap_or(look_flat(self.yaw));
+                level + dir * soft_gain(level.length(), tune.downshift_burst) + Vec3::Y * self.vel.y.min(-tune.downshift_new)
             }
-            self.vel.y = self.vel.y.min(-tune.downshift);
-        }
+        };
         self.coil_spent = true;
         self.forget(T::CrouchPress);
         self.enter(MoveState::Downshift);

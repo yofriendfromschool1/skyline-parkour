@@ -630,7 +630,7 @@ pub fn update(
                     Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  x{:.2}  {:.1} m/s", d.ms, d.to / d.from, d.to), ORANGE)),
                     Tele::State => (format!("{}  {:.2} s", p.state.label(), p.state_t), PALE),
                     Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
-                    Tele::Downshift => (p.downshift_mode.label().to_uppercase(), PALE),
+                    Tele::Downshift => (format!("{}{}", p.downshift_mode.label().to_uppercase(), if p.downshift_boots { " + BOOTS" } else { "" }), PALE),
                     Tele::Arms => continue,
                 };
                 set(text, s);
@@ -661,7 +661,7 @@ pub fn update(
                             Denied::Arm(0) => "Left arm used until you land",
                             Denied::Arm(_) => "Right arm used until you land",
                             Denied::Boost => "Both climb boosts used until you land",
-                            Denied::Downshift => "New downshift needs Shock Boots",
+                            Denied::Downshift => "Downshift is set to need Shock Boots",
                         };
                         (s.to_string(), PALE.with_alpha(0.85 * fade(age, 0.9)))
                     }

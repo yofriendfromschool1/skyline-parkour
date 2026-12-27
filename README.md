@@ -104,9 +104,9 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 
 | Move | How | Worth |
 |---|---|---|
-| **High jump** | `Shift` then `Space` | 2.5 m up, against 1.5 m |
+| **High jump** | Charge then `Space` | 2.5 m up, against 1.5 m |
 | **Long jump** | The same within a step or two of an edge | 15 m/s forward at once, even from standing |
-| **Coil** | `Ctrl` in the air, once per jump | Lifts your feet 0.6 m over an edge |
+| **Coil** | `Shift` in the air, once per jump | Lifts your feet 0.6 m over an edge |
 | **Monkey vault** | Run or press `Space` into anything waist high | Over it with a small nudge |
 | **Monkey hop** | The same with `Space` held | Off the top at 9.6 m/s: 3.4 m up from a metre-high rail |
 | **Speed vault** | `G` first, then the same | Stays low, adds 2.4 m/s, and turns all your momentum to where you look |
@@ -114,17 +114,17 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
 | **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | 5.8 m straight up bare-handed, 10.4 m with the best gloves |
 | **Double WCB** | Turn back to the wall, `Space`, and do it again | 11 m up a bare wall, 20 m with the best gloves |
-| **Static long jump (SLJ)** | `Shift` then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
+| **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
 | **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 18 m up a bare wall, 28 m with the best gloves |
 | **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. Your speed comes along and fades slowly |
 | **Double wallrun** | Turn round on the wall, or kick off and turn: `Space` again | Back along the same wall with the other arm |
 | **Wall kick** | `Space` more than 0.45 s into a wallrun | Launches you where you look |
-| **Dropdown** | `Ctrl` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven |
-| **Downshift** | `Shift` then `Ctrl` in the air | 23 m/s straight down, no forward speed lost |
-| **Downslam** | Coil, then downshift | 31 m/s down and nearly on the spot |
-| **Slide** | `Ctrl` at speed, or held through a roll | Under pipes, faster downhill |
+| **Dropdown** | `Shift` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven |
+| **Downshift** | Charge then `Ctrl` in the air | 24 m/s straight down, no forward speed lost |
+| **Downslam** | Downshift out of a coil | 32 m/s down and nearly on the spot |
+| **Slide** | `Shift` at speed, or held through a roll | Under pipes, faster downhill |
 | **Slide jump** | `Space` in a slide | The faster the slide, the higher and further |
-| **Roll** | Tap `Shift` just before landing, or hold `Ctrl` out of a downshift | No damage, no lost speed |
+| **Roll** | Tap `Shift` just before landing, or hold it out of a downshift | No damage, no lost speed |
 
 **Every airtime has a budget:** one wallrun on the left arm, one on the right, and
 two climb boosts. Only ground or a springboard gives them back; another wall does
@@ -142,9 +142,11 @@ that it is a failboost (red): a small kick that uses a boost but leaves the next
 climb open. Looking up at least 50 degrees gives full height. A boost only pushes you 3 m/s off
 the wall, whichever way you turned, so the wall stays in reach; `A` and `D` steer along it.
 
-**Downshift rules** can be switched under *Settings, Gameplay*. *Legacy* needs no
-gear. *New* needs Shock Boots, has no downslam, can be steered a little, and
-multiplies your speed off a cable by 1.35.
+**Downshifts** come in two kinds as well, under *Settings, Gameplay*, and neither needs
+gear. *Legacy (Straight Down)* changes nothing but your fall. *New (Forward Boost)* drops
+at 18 m/s and adds up to 7 m/s toward your keys or your view, can be led a little, and
+multiplies your speed off a cable by 1.35 first. It has no downslam. *Downshift needs
+boots* brings back the later rule that only Shock Boots can do it.
 
 **Dashes.** Press `Space` again right after catching a wall and all your speed is
 multiplied: by 1.85 at once (15 ms), 1.65 after 180 ms, and less until 0.45 s, when it

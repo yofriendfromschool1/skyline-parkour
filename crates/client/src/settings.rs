@@ -44,9 +44,11 @@ pub struct Profile {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gameplay {
-    /// `"legacy"` or `"new"`.
+    /// `"legacy"` (straight down) or `"new"` (down and forward).
     #[serde(deserialize_with = "downshift")]
     pub downshift_mode: DownshiftMode,
+    /// Only with Shock Boots on, as later versions had it.
+    pub downshift_requires_boots: bool,
     /// `"toggle"` (a key switches) or `"auto"` (by how Up is pressed).
     #[serde(deserialize_with = "vault")]
     pub vault_control: VaultControl,
@@ -358,6 +360,10 @@ mod tests {
         let odd = Settings::parse("[gameplay]\ndownshift_mode = \"nwe\"\n[view]\nfov = 80\n").unwrap();
         assert_eq!((odd.gameplay.downshift_mode, odd.view.fov), (DownshiftMode::Legacy, 80.0));
         assert_eq!(Settings::parse("[view]\nfov = 80\n").unwrap().gameplay, Gameplay::default());
+        // No gear needed unless asked for.
+        assert!(!Settings::default().gameplay.downshift_requires_boots);
+        assert!(Settings::default().to_toml().contains("downshift_requires_boots = false"));
+        assert!(Settings::parse("[gameplay]\ndownshift_requires_boots = true\n").unwrap().gameplay.downshift_requires_boots);
     }
 
     /// The setting must reach the controller, not just the file.

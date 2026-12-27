@@ -74,7 +74,7 @@ pub enum Denied {
     Arm(u8),
     /// Both climb boosts are used.
     Boost,
-    /// The newer downshift rules need boots.
+    /// Downshifts are set to need boots, and there are none.
     Downshift,
 }
 

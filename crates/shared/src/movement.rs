@@ -247,11 +247,15 @@ pub struct Tuning {
     pub glide_sink: f32,
     pub overdrive_time: f32,
     pub overdrive_cd: f32,
+    /// Downward speed of a straight downshift, a forward one and a downslam, and
+    /// what the forward one adds along the way it points.
     pub downshift: f32,
+    pub downshift_new: f32,
+    pub downshift_burst: f32,
     pub downslam: f32,
     /// Share of forward speed a downslam keeps.
     pub downslam_keep: f32,
-    /// Speed multiplier for downshifting off a cable under the newer rules.
+    /// Speed multiplier for a forward downshift off a cable.
     pub cable_dive: f32,
     /// Dropdown: how near an edge has to be, how deep the drop beyond it, how
     /// long the controlled part lasts and how fast it begins.
@@ -348,8 +352,10 @@ impl Default for Tuning {
             glide_sink: 2.3,
             overdrive_time: 4.0,
             overdrive_cd: 14.0,
-            downshift: 23.0,
-            downslam: 31.0,
+            downshift: 24.0,
+            downshift_new: 18.0,
+            downshift_burst: 7.0,
+            downslam: 32.0,
             downslam_keep: 0.3,
             cable_dive: 1.35,
             dropdown_reach: 1.15,
@@ -484,6 +490,8 @@ pub struct PlayerSim {
     zaps: u8,
     /// Which rules downshifts follow. A setting, not something that wears off.
     pub downshift_mode: DownshiftMode,
+    /// Downshifts only with Shock Boots on.
+    pub downshift_boots: bool,
     dive: Option<drops::Dive>,
     /// How vaults are done, and how that is chosen. Settings, like the above.
     pub vault_mode: VaultMode,
@@ -673,6 +681,7 @@ impl PlayerSim {
             dash_ready: false,
             zaps: 0,
             downshift_mode: DownshiftMode::default(),
+            downshift_boots: false,
             dive: None,
             vault_mode: VaultMode::default(),
             vault_control: VaultControl::default(),
@@ -749,8 +758,8 @@ impl PlayerSim {
     /// Move the player somewhere else with a clean slate.
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
         let (loadout, events, lock) = (self.loadout, std::mem::take(&mut self.events), self.lock_safe);
-        let (downshift_mode, vault_mode, vault_control) = (self.downshift_mode, self.vault_mode, self.vault_control);
-        *self = Self { downshift_mode, vault_mode, vault_control, ..Self::new(pos, yaw) };
+        let (downshift_mode, downshift_boots, vault_mode, vault_control) = (self.downshift_mode, self.downshift_boots, self.vault_mode, self.vault_control);
+        *self = Self { downshift_mode, downshift_boots, vault_mode, vault_control, ..Self::new(pos, yaw) };
         self.loadout = loadout;
         self.perks = loadout.perks();
         self.events = events;
@@ -1461,7 +1470,7 @@ impl PlayerSim {
         if self.ago(T::Pushed) < 0.6 {
             wish = self.settle(wish);
         }
-        // A dive goes where it was going; under the newer rules it can be led.
+        // A dive goes where it was going; a forward one can be led a little.
         if let Some(d) = self.dive {
             let speed = self.speed();
             if d.mode == DownshiftMode::New && speed > 1.0 && wish.length() > 0.1 {

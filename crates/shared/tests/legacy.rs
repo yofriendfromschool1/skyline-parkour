@@ -898,7 +898,7 @@ fn legacy_downshift_needs_no_gear_and_keeps_every_bit_of_speed() {
         let before = speed_xz(&l);
         press_crouch(&mut l);
         assert_eq!(l.p.state, MoveState::Downshift, "tap {tap}, gap {gap}");
-        assert!((l.p.vel.y + 23.0).abs() < 0.3, "{}", l.p.vel.y);
+        assert!((l.p.vel.y + 24.0).abs() < 0.3, "{}", l.p.vel.y);
         assert_eq!(speed_xz(&l), before, "forward speed must not change at all");
         l.input.crouch = false;
         l.run(0.2);
@@ -972,36 +972,92 @@ fn legacy_downslam_out_of_a_coil_drops_on_the_spot() {
     press_crouch(&mut l);
     println!("downslam {:.1} down, 14.0 -> {:.1} m/s forward", l.p.vel.y, l.p.speed());
     assert!(l.did(Trick::Downslam) && !l.did(Trick::Downshift));
-    assert!((l.p.vel.y + 31.0).abs() < 0.3);
+    assert!((l.p.vel.y + 32.0).abs() < 0.3);
     assert!((l.p.speed() / 14.0 - 0.3).abs() < 0.03, "{}", l.p.speed());
 }
 
+/// Charge, then Crouch, high up, with these keys held.
+fn dive(mode: DownshiftMode, back: BackGear, coil: bool, vel: Vec3, keys: Vec2, yaw: f32) -> Lab {
+    let mut l = high(30.0, vel);
+    l.p.downshift_mode = mode;
+    l.p.loadout.back = back;
+    (l.input.wish, l.input.yaw) = (Vec2::ZERO, yaw);
+    if coil {
+        l.input.down = true;
+        l.run(0.1);
+        l.input.down = false;
+    }
+    l.input.charge = true;
+    l.run(0.02);
+    l.input.wish = keys;
+    press_crouch(&mut l);
+    l
+}
+
 #[test]
-fn new_downshift_needs_boots_and_has_no_downslam() {
-    let dive = |back: BackGear, coil: bool| {
-        let mut l = high(30.0, Vec3::new(0.0, 2.0, -14.0));
-        l.p.downshift_mode = DownshiftMode::New;
-        l.p.loadout.back = back;
-        if coil {
-            l.input.down = true;
-            l.run(0.1);
-            l.input.down = false;
+fn both_downshifts_work_without_gear_unless_boots_are_asked_for() {
+    let v = Vec3::new(0.0, 2.0, -14.0);
+    for mode in DownshiftMode::ALL {
+        let l = dive(mode, BackGear::None, false, v, Vec2::Y, 0.0);
+        assert!(!l.p.downshift_boots, "gearless is the default");
+        assert!(l.did(Trick::Downshift) && l.p.vel.y < -17.0, "{mode:?}: {:?}", l.tricks());
+        // With the stricter rule on, only boots will do.
+        for (back, works) in [(BackGear::None, false), (BackGear::Glider, false), (BackGear::ShockBoots, true)] {
+            let mut l = high(30.0, v);
+            (l.p.downshift_mode, l.p.downshift_boots, l.p.loadout.back) = (mode, true, back);
+            l.input.charge = true;
+            press_crouch(&mut l);
+            assert_eq!((l.did(Trick::Downshift), denied(&l, Denied::Downshift)), (works, !works), "{mode:?} {back:?}");
+            // Settings outlive a respawn.
+            l.p.respawn();
+            assert!(l.p.downshift_boots && l.p.downshift_mode == mode);
         }
+    }
+}
+
+#[test]
+fn a_legacy_downshift_adds_nothing_and_a_new_one_bursts_forward() {
+    let v = Vec3::new(0.0, 2.0, -11.0);
+    let legacy = dive(DownshiftMode::Legacy, BackGear::None, false, v, Vec2::Y, 0.0);
+    let new = dive(DownshiftMode::New, BackGear::None, false, v, Vec2::Y, 0.0);
+    println!("downshift at 11.0 m/s: legacy {:.1} on, {:.1} down; new {:.1} on, {:.1} down", legacy.p.speed(), legacy.p.vel.y, new.p.speed(), new.p.vel.y);
+    assert!((legacy.p.speed() - 11.0).abs() < 0.05 && (legacy.p.vel.y + 24.0).abs() < 0.3, "straight down");
+    assert!(new.p.speed() > 11.0 + 5.5 && (-19.0..-17.0).contains(&new.p.vel.y), "down and forward");
+    // From a hover: all of it is the burst.
+    let new = dive(DownshiftMode::New, BackGear::None, false, Vec3::ZERO, Vec2::ZERO, 0.0);
+    assert!(new.p.vel.z < -6.0 && new.p.vel.x.abs() < 0.01, "{}", new.p.vel);
+    let legacy = dive(DownshiftMode::Legacy, BackGear::None, false, Vec3::ZERO, Vec2::Y, 0.0);
+    assert!(legacy.p.speed() < 0.5, "{}", legacy.p.vel);
+    // It goes where the keys say, or else where the view points.
+    for (keys, yaw, dir) in [(Vec2::X, 0.0, Vec3::X), (Vec2::NEG_X, 0.0, Vec3::NEG_X), (Vec2::ZERO, FRAC_PI_2, Vec3::NEG_X), (Vec2::Y, -FRAC_PI_2, Vec3::X)] {
+        let l = dive(DownshiftMode::New, BackGear::None, false, Vec3::ZERO, keys, yaw);
+        assert!(l.p.vel.dot(dir) > 6.0, "{keys} looking {yaw} went {}", l.p.vel);
+    }
+    // No downslam in the new way, coiled or not.
+    let l = dive(DownshiftMode::New, BackGear::None, true, v, Vec2::Y, 0.0);
+    assert!(l.did(Trick::Downshift) && !l.did(Trick::Downslam) && l.p.speed() > 16.0, "{:?}", l.tricks());
+}
+
+#[test]
+fn a_new_downshift_launches_into_a_roll_and_a_fast_slide() {
+    let end = |mode| {
+        let mut l = high(9.0, Vec3::new(0.0, 0.0, -12.0));
+        l.p.downshift_mode = mode;
+        l.input.wish = Vec2::Y;
         l.input.charge = true;
-        l.run(0.02);
         press_crouch(&mut l);
-        l
+        (l.input.charge, l.input.crouch) = (false, false);
+        l.run(0.1);
+        l.input.down = true;
+        l.until(1.0, |p| p.grounded);
+        assert_eq!(l.p.state, MoveState::Roll);
+        l.until(0.4, |p| p.state == MoveState::Slide);
+        assert_eq!(l.p.health, 100.0);
+        l.p.speed()
     };
-    let l = dive(BackGear::None, false);
-    assert!(!l.did(Trick::Downshift) && denied(&l, Denied::Downshift) && l.p.vel.y > -5.0);
-    let l = dive(BackGear::ShockBoots, false);
-    assert!(l.did(Trick::Downshift) && l.p.vel.y < -22.5 && (l.p.speed() - 14.0).abs() < 0.01);
-    let l = dive(BackGear::ShockBoots, true);
-    assert!(l.did(Trick::Downshift) && !l.did(Trick::Downslam) && l.p.speed() > 13.9, "{:?}", l.tricks());
-    // The setting outlives a respawn.
-    let mut l = dive(BackGear::None, false);
-    l.p.respawn();
-    assert_eq!(l.p.downshift_mode, DownshiftMode::New);
+    let (legacy, new) = (end(DownshiftMode::Legacy), end(DownshiftMode::New));
+    println!("12.0 m/s, downshift, roll, slide: legacy {legacy:.1}, new {new:.1} m/s");
+    assert!(legacy > 12.0 && new > legacy + 3.0);
 }
 
 #[test]
@@ -1009,12 +1065,12 @@ fn only_the_new_downshift_can_be_steered() {
     let turned = |mode: DownshiftMode| {
         let mut l = high(20.0, Vec3::new(0.0, 0.0, -14.0));
         l.p.downshift_mode = mode;
-        l.p.loadout.back = BackGear::ShockBoots;
         l.input.charge = true;
         press_crouch(&mut l);
+        let speed = l.p.speed();
         l.input.wish = Vec2::X;
         l.run(0.3);
-        assert!((l.p.speed() - 14.0).abs() < 0.05, "{}", l.p.speed());
+        assert!((l.p.speed() - speed).abs() < 0.05, "{}", l.p.speed());
         l.p.vel.x.atan2(-l.p.vel.z)
     };
     assert_eq!(turned(DownshiftMode::Legacy), 0.0);
@@ -1023,14 +1079,13 @@ fn only_the_new_downshift_can_be_steered() {
 }
 
 #[test]
-fn downshifting_off_a_cable_multiplies_speed_in_new_mode() {
+fn a_new_downshift_off_a_cable_multiplies_speed() {
     let zip = Zipline { a: Vec3::new(0.0, 32.0, 0.0), b: Vec3::new(0.0, 22.0, -120.0) };
     let ride = |mode: DownshiftMode, hop: bool| {
         let mut l = Lab::with(&[runway(900.0)], Features::new(vec![], vec![], vec![zip]), Vec3::new(0.0, 0.05, 0.0));
         l.p = PlayerSim::new(Vec3::new(0.0, 29.0, -8.0), 0.0);
         l.p.vel = Vec3::new(0.0, 0.0, -12.0);
         l.p.downshift_mode = mode;
-        l.p.loadout.back = BackGear::ShockBoots;
         l.until(1.0, |p| p.state == MoveState::Zipline);
         l.run(1.0);
         if hop {
@@ -1042,12 +1097,13 @@ fn downshifting_off_a_cable_multiplies_speed_in_new_mode() {
         l.input.charge = true;
         press_crouch(&mut l);
         assert!(l.did(Trick::Downshift), "{mode:?} {:?}", l.tricks());
-        l.p.speed() / before
+        (before, l.p.speed())
     };
     for hop in [false, true] {
         let (legacy, new) = (ride(DownshiftMode::Legacy, hop), ride(DownshiftMode::New, hop));
-        println!("off a cable: legacy x{legacy:.2}, new x{new:.2}");
-        assert!((legacy - 1.0).abs() < 0.02 && (new - 1.35).abs() < 0.03);
+        println!("off a cable: legacy {:.1} -> {:.1}, new {:.1} -> {:.1} m/s", legacy.0, legacy.1, new.0, new.1);
+        assert!((legacy.1 / legacy.0 - 1.0).abs() < 0.02);
+        assert!(new.1 > new.0 * 1.35 + 2.0, "the multiplier and the burst: {new:?}");
     }
 }
 

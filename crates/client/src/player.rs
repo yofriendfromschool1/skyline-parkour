@@ -250,6 +250,7 @@ pub fn simulate(
     p.loadout = profile.data.loadout;
     p.sim.loadout = p.loadout;
     p.sim.downshift_mode = settings.gameplay.downshift_mode;
+    p.sim.downshift_boots = settings.gameplay.downshift_requires_boots;
     p.sim.vault_control = settings.gameplay.vault_control;
     p.sim.even = trials.active.is_some();
     p.level = profile.data.level();
@@ -444,10 +445,11 @@ mod tests {
 
         // The downshift setting reaches the controller on the next tick, and the
         // telemetry key flips its setting.
-        assert_eq!(g.player().sim.downshift_mode, DownshiftMode::Legacy);
-        g.app.world_mut().resource_mut::<Settings>().gameplay.downshift_mode = DownshiftMode::New;
+        assert_eq!((g.player().sim.downshift_mode, g.player().sim.downshift_boots), (DownshiftMode::Legacy, false));
+        let mut s = g.app.world_mut().resource_mut::<Settings>();
+        (s.gameplay.downshift_mode, s.gameplay.downshift_requires_boots) = (DownshiftMode::New, true);
         g.tap(KeyCode::NumpadAdd);
-        assert_eq!(g.player().sim.downshift_mode, DownshiftMode::New);
+        assert_eq!((g.player().sim.downshift_mode, g.player().sim.downshift_boots), (DownshiftMode::New, true));
         assert!(g.settings().gameplay.telemetry);
     }
 
@@ -474,6 +476,12 @@ mod tests {
         g.frames(2);
         g.tap(KeyCode::Space);
         assert!(g.player().sim.vel.y > 8.0, "{}", g.player().sim.vel);
+        // In the air, the wheel button and then Control slams down.
+        g.frames(4);
+        g.press(KeyCode::ControlLeft);
+        assert_eq!(g.player().sim.state, MoveState::Downshift, "{}", g.player().sim.vel);
+        assert!(g.player().sim.vel.y < -20.0);
+        let mut g = Game::playing();
         let yaw = g.player().yaw;
         g.tap(KeyCode::KeyQ);
         assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);

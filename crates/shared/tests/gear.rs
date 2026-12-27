@@ -503,7 +503,7 @@ fn downshift_slams_down_and_slides_on() {
     let (l, v, vy) = fall(BackGear::ShockBoots);
     println!("downshift at {vy:.0} m/s, slide {v:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::Downshift) && !l.did(Trick::Coil));
-    assert!((vy + 23.0).abs() < 0.5);
+    assert!((vy + 24.0).abs() < 0.5);
     assert_eq!((l.p.state, l.p.health), (MoveState::Slide, 100.0));
     assert!(l.p.speed() > v + 4.0, "{v} -> {}", l.p.speed());
     // The boots skip the roll and kick harder than bare feet do.
