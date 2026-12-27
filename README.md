@@ -203,15 +203,15 @@ back gear have to come off for time trials, and the server checks; gloves may st
 | Left arm (`E`) | Level | |
 |---|---|---|
 | Gearless | 1 | +20% flow and XP |
-| Winch Grappler | 4 | Pulls you to anything within 42 m. Gives no charges back. `Space` early to dash, late to go high |
-| Mag Rail | 5 | Tap at a wall to bounce off it, then `Space` at once to **mag dash**, which takes that arm's wallrun. Out of a climb boost it goes high, out of a static jump it goes far. Hold on a left wall to hang. Rides cables uphill |
-| Clamp Gauntlet | 8 | Climb while falling, cling to walls, slide down slowly |
+| Winch Grappler | 4 | One hard yank in a straight line toward whatever you aim at, or nearly aim at, within 36 m (50 m at speed). `Space` at once dashes, `Space` under something throws you up. Caught in a deadly fall, yank onto a wall and run it: **grapple cancel** |
+| Mag Rail | 5 | Tap at a wall to bounce off it: straight out if you look along it, a climbing arc if you look up. `Space` at once **mag dashes**, taking that arm's wallrun. Out of a climb boost it goes higher, out of a wall jump further. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Rides cables uphill |
+| Clamp Gauntlet | 8 | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. Slower, longer dropdowns. `E` in the air holds on |
 
 | Back and legs (`R`) | Level | |
 |---|---|---|
 | Shock Boots | 3 | Land from higher; downshift with `R`, without a roll and with a stronger slide |
 | Aero Glider | 6 | Four metres forward per metre down. After a mag bounce it opens even at deadly speed |
-| Overdrive Belt | 9 | Four seconds of extra sprint and jump |
+| Overdrive Stim | 9 | `R` puts it in: 30% faster at everything, instant acceleration, falls that would not kill hurt a quarter. `R` pulls it out. Early means a wait of up to 26 s, late as little as 5, the last second almost none. Left in for 15 s it kills. Pull it and jump at once for a **stim hop** |
 
 ## XP, levels and stash bags
 

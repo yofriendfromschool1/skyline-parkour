@@ -62,13 +62,13 @@ fn stats(p: Pick) -> String {
         }
         Pick::Left(left) => match left {
             LeftGear::None => "Flow and XP 120%".into(),
-            LeftGear::Grappler => format!("Range {:.0} m", tune.hook_range),
+            LeftGear::Grappler => format!("Range {:.0} m, up to {:.0} at speed", tune.hook_range, tune.hook_range_max),
             LeftGear::MagRail | LeftGear::Clamp => format!("Wallrun time {}", pct(Loadout { left, ..default() }.perks().wallrun)),
         },
         Pick::Back(back) => match back {
             BackGear::None => "No extras".into(),
             BackGear::Glider => format!("{:.0} s of glide", tune.glide_time),
-            BackGear::Overdrive => format!("{:.0} s on, ready again after {:.0} s", tune.overdrive_time, tune.overdrive_cd),
+            BackGear::Overdrive => format!("Up to {:.0} s in, wait {:.0} to {:.0} s", tune.overdrive_time, tune.overdrive_cd_min, tune.overdrive_cd),
             BackGear::ShockBoots => format!("Safe landings {}", pct((tune.safe_impact + Loadout { back, ..default() }.perks().landing) / tune.safe_impact)),
         },
         _ => String::new(),

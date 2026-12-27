@@ -9,7 +9,7 @@ mod gear;
 mod vaults;
 mod walls;
 pub use drops::{DownshiftMode, FallRisk};
-pub use gear::Senses;
+pub use gear::{Senses, mag_spin};
 pub use vaults::{VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
@@ -115,7 +115,12 @@ pub enum MoveEvent {
     Spark(Vec3),
     /// Gear refused: nothing in reach, too fast, or not recharged.
     GearDenied,
-    Overdrive,
+    /// The stim went in; came out, and the wait it earned; or was left in too long.
+    StimIn,
+    StimOut(f32),
+    Overdose,
+    /// The clamp's climbing hold on wallruns was switched.
+    Powergrip(bool),
     HookFired(Vec3),
     HookMissed,
     HookReleased,
@@ -240,20 +245,48 @@ pub struct Tuning {
     pub lethal_impact: f32,
     pub roll_max_impact: f32,
     pub zip_speed: f32,
+    /// The winch: reach at a standstill, what speed adds to it and at most, how far
+    /// off the aim it still finds something (radians), the speed of its yank and
+    /// how long that lasts, and when a jump is still a dash.
     pub hook_range: f32,
+    pub hook_range_speed: f32,
+    pub hook_range_max: f32,
+    pub hook_snap: f32,
     pub hook_speed: f32,
-    pub hook_pull: f32,
+    pub hook_time: f32,
+    pub hook_window: f32,
     pub hook_dash: f32,
     pub hook_high: f32,
+    /// The rail: how fast a bounce goes out and up, looking along the wall and
+    /// looking up; how long its speed holds; and the fall it stops working at,
+    /// which a wallrun straight after can still stretch to `mag_rescue` times.
+    pub mag_out: f32,
+    pub mag_out_up: f32,
     pub mag_vy: f32,
+    pub mag_vy_up: f32,
+    pub mag_hold: f32,
+    pub mag_limit: f32,
+    pub mag_rescue: f32,
     pub mag_dash: f32,
     pub mag_cd: f32,
     /// How soon after a bounce a jump turns it into a dash.
     pub mag_link: f32,
+    /// Climbing and descending a wallrun with the clamp, looking all the way.
+    pub grip_up: f32,
+    pub grip_down: f32,
     pub glide_time: f32,
     pub glide_sink: f32,
+    /// The stim: how long until an overdose, what it multiplies speed by, the wait
+    /// after pulling it at once and at the last moment, and what of the gauge
+    /// has to be gone for a perfect pull and its even shorter wait.
     pub overdrive_time: f32,
+    pub overdrive_speed: f32,
     pub overdrive_cd: f32,
+    pub overdrive_cd_min: f32,
+    pub overdrive_perfect: f32,
+    pub overdrive_reset: f32,
+    /// Share of a fall that still hurts with it in, if the fall would not kill.
+    pub overdrive_hurt: f32,
     /// Downward speed of a straight downshift, a forward one and a downslam, and
     /// what the forward one adds along the way it points.
     pub downshift: f32,
@@ -349,19 +382,37 @@ impl Default for Tuning {
             lethal_impact: 29.0,
             roll_max_impact: 47.0,
             zip_speed: 21.0,
-            hook_range: 42.0,
-            hook_speed: 23.0,
-            hook_pull: 46.0,
+            hook_range: 36.0,
+            hook_range_speed: 0.6,
+            hook_range_max: 50.0,
+            hook_snap: 0.13,
+            hook_speed: 25.0,
+            hook_time: 0.55,
+            hook_window: 0.28,
             hook_dash: 12.0,
             hook_high: 13.0,
-            mag_vy: 9.4,
+            mag_out: 9.0,
+            mag_out_up: 4.5,
+            mag_vy: 7.8,
+            mag_vy_up: 13.0,
+            mag_hold: 0.35,
+            mag_limit: 31.5,
+            // Twice the height is the root of two in speed.
+            mag_rescue: std::f32::consts::SQRT_2,
             mag_dash: 10.8,
-            mag_cd: 0.5,
+            mag_cd: 1.5,
             mag_link: 0.32,
+            grip_up: 6.5,
+            grip_down: 10.0,
             glide_time: 9.0,
             glide_sink: 2.3,
-            overdrive_time: 4.0,
-            overdrive_cd: 14.0,
+            overdrive_time: 15.0,
+            overdrive_speed: 1.3,
+            overdrive_cd: 26.0,
+            overdrive_cd_min: 5.0,
+            overdrive_perfect: 0.92,
+            overdrive_reset: 2.0,
+            overdrive_hurt: 0.25,
             downshift: 24.0,
             downshift_new: 18.0,
             downshift_burst: 7.0,
@@ -455,7 +506,6 @@ pub struct ZipRide {
 #[derive(Clone, Copy, Debug)]
 pub struct Hook {
     pub anchor: Vec3,
-    pub len: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -486,10 +536,15 @@ pub struct PlayerSim {
     pub even: bool,
     perks: Perks,
     pub hook: Option<Hook>,
+    /// Waits, and how long each was to begin with.
     left_cd: f32,
+    left_cd_from: f32,
     back_cd: f32,
-    /// Seconds of overdrive left.
+    back_cd_from: f32,
+    /// Seconds until the stim turns deadly; 0 while it is out.
     pub overdrive: f32,
+    /// The clamp takes wallruns up and down where the player looks.
+    pub powergrip: bool,
     glide_fuel: f32,
     grip: Option<gear::Grip>,
     /// Speed, wall and side at the last discharge, for the dash that may follow.
@@ -548,6 +603,8 @@ pub struct PlayerSim {
     /// How long it lasted so far, and whether it was the second arm's.
     run_held: f32,
     run_double: bool,
+    /// Its own pace, which going up or down a wall borrows from without spending.
+    run_pace: f32,
     coil_spent: bool,
     /// Left of the charge under way, and of the wait for the next one.
     charge_left: f32,
@@ -614,6 +671,11 @@ enum T {
     LeftPress,
     Mag,
     MagTry,
+    /// Blocked by too fast a fall, though a wallrun may still save it.
+    MagBlocked,
+    StimOut,
+    /// Hooked while already falling hard.
+    HookFall,
     MagDash,
     Hook,
     Count,
@@ -685,8 +747,11 @@ impl PlayerSim {
             perks: Loadout::default().perks(),
             hook: None,
             left_cd: 0.0,
+            left_cd_from: 1.0,
             back_cd: 0.0,
+            back_cd_from: 1.0,
             overdrive: 0.0,
+            powergrip: true,
             glide_fuel: 1.0,
             grip: None,
             mag_from: (0.0, Wall { normal: Vec3::X, offset: 0.0 }, 0.0),
@@ -726,6 +791,7 @@ impl PlayerSim {
             run_gap: 0.0,
             run_held: 0.0,
             run_double: false,
+            run_pace: 0.0,
             coil_spent: false,
             charge_left: 0.0,
             charge_wait: 0.0,
@@ -813,8 +879,13 @@ impl PlayerSim {
         self.events.push(MoveEvent::Trick(t));
     }
 
+    /// What the stim multiplies speed by right now.
+    fn stim(&self, tune: &Tuning) -> f32 {
+        if self.overdrive > 0.0 { tune.overdrive_speed } else { 1.0 }
+    }
+
     fn run_cap(&self, tune: &Tuning) -> f32 {
-        tune.run_speed + tune.flow_speed * self.flow.tier as f32 + if self.overdrive > 0.0 { 2.6 } else { 0.0 }
+        (tune.run_speed + tune.flow_speed * self.flow.tier as f32) * self.stim(tune)
     }
 
     /// Advance one fixed tick.
@@ -884,13 +955,16 @@ impl PlayerSim {
         self.wish = wish;
         self.strafe = strafe;
 
-        self.step_gear(input, world, tune, dt);
+        self.step_gear(input, world, features, tune, dt);
+        if self.state == MoveState::Dead {
+            return;
+        }
         self.redirect(tune, dt);
 
         match self.state {
             _ if self.path.is_some() => self.step_path(input, world, tune, dt),
             MoveState::Zipline => self.step_zip(world, features, tune, dt),
-            MoveState::Swing => self.step_swing(input, wish, world, tune, dt),
+            MoveState::Swing => self.step_yank(input, world, features, tune, dt),
             MoveState::WallClimb => self.step_climb(input, world, tune, dt),
             MoveState::WallrunL | MoveState::WallrunR => self.step_wallrun(input, world, tune, dt),
             MoveState::MagHang | MoveState::WallSlide => self.step_grip(input, world, tune, dt),
@@ -1312,7 +1386,7 @@ impl PlayerSim {
                     if speed < cap {
                         // Punchy off the line, then a smooth build to top speed.
                         let k = ((speed - 5.0) / (cap - 5.0).max(0.5)).clamp(0.0, 1.0);
-                        let accel = 48.0 + (7.0 - 48.0) * k.powf(0.7);
+                        let accel = if self.overdrive > 0.0 { 160.0 } else { 48.0 + (7.0 - 48.0) * k.powf(0.7) };
                         let add = accel * dt;
                         v = if speed > 0.5 { v / speed * (speed + add).min(cap) } else { v + dir * add };
                     } else {
@@ -1434,7 +1508,7 @@ impl PlayerSim {
             self.vel.y = tune.jump_vy + ramp + if self.overdrive > 0.0 { 1.1 } else { 0.0 };
             self.events.push(MoveEvent::Jump);
         }
-        self.stim_hop();
+        self.stim_hop(tune);
         self.leave_ground();
         true
     }
@@ -1444,11 +1518,12 @@ impl PlayerSim {
         (0..=5).any(|k| world.cast_ray(self.pos + dir * (reach * k as f32 / 5.0) + Vec3::Y * 0.5, Vec3::NEG_Y, 1.7).is_none())
     }
 
-    /// Overdrive rewards jumping again the instant the feet touch.
-    fn stim_hop(&mut self) {
+    /// Tossing the stim aside and jumping in the same breath.
+    fn stim_hop(&mut self, tune: &Tuning) {
         let speed = self.speed();
-        if self.overdrive > 0.0 && self.ago(T::Land) < 0.16 && speed > 5.0 {
-            self.vel += flat(self.vel) / speed * soft_gain(speed, 2.0);
+        if self.ago(T::StimOut) < 0.25 && speed > 5.0 {
+            self.forget(T::StimOut);
+            self.vel = flat(self.vel) / speed * kick(tune, speed, 5.0) + Vec3::Y * (self.vel.y + 2.0);
             self.trick(Trick::StimHop);
         }
     }
@@ -1547,10 +1622,11 @@ impl PlayerSim {
         if wish.length() > 0.05 {
             let dir = wish.normalize();
             let speed = self.speed();
-            let cap = if speed < 6.0 { 6.0 } else { tune.air_wish } * wish.length().min(1.0);
-            let add = (cap - self.vel.dot(dir)).clamp(0.0, tune.air_accel * dt);
+            let stim = self.stim(tune);
+            let cap = if speed < 6.0 { 6.0 } else { tune.air_wish } * stim * wish.length().min(1.0);
+            let add = (cap - self.vel.dot(dir)).clamp(0.0, tune.air_accel * stim * dt);
             let mut v = flat(self.vel) + dir * add;
-            let limit = speed.max(tune.air_soft_cap);
+            let limit = speed.max(tune.air_soft_cap * stim);
             if v.length() > limit {
                 v = v.normalize() * limit;
             }
@@ -1602,7 +1678,13 @@ impl PlayerSim {
         }
 
         // Gravity, integrated with the midpoint rule for accurate arcs.
-        let g = if self.vel.y > 0.0 { tune.gravity_up } else { tune.gravity_down } * if hug.is_some() { 0.45 } else { 1.0 };
+        let g = if self.vel.y > 0.0 { tune.gravity_up } else { tune.gravity_down } * match hug {
+            Some(_) if self.loadout.left == LeftGear::Clamp => 0.2,
+            Some(_) => 0.45,
+            // A bounce hangs in the air for a moment, speed and all.
+            None if self.ago(T::Mag) < tune.mag_hold && self.vel.y < 6.0 => 0.35,
+            None => 1.0,
+        };
         let vy = (self.vel.y - g * dt).max(-tune.terminal);
         self.vel.y = (self.vel.y + vy) * 0.5;
         let fall_before = -vy;
@@ -1738,7 +1820,10 @@ impl PlayerSim {
             self.trick(Trick::Roll);
         } else if self.state_t >= tune.roll_late {
             self.pending = None;
-            let damage = (impact - self.perks.landing - tune.safe_impact) / (tune.lethal_impact - tune.safe_impact) * 100.0;
+            let mut damage = (impact - self.perks.landing - tune.safe_impact) / (tune.lethal_impact - tune.safe_impact) * 100.0;
+            if self.overdrive > 0.0 && damage < 100.0 {
+                damage *= tune.overdrive_hurt;
+            }
             self.health -= damage;
             self.mark(T::Hurt);
             self.vel = vel * 0.22;
@@ -1878,8 +1963,9 @@ impl PlayerSim {
     // --- upkeep ----------------------------------------------------------------
 
     fn heal(&mut self, dt: f32) {
-        if self.ago(T::Hurt) > 2.5 {
-            self.health = (self.health + 22.0 * dt).min(100.0);
+        let stim = self.overdrive > 0.0;
+        if stim || self.ago(T::Hurt) > 2.5 {
+            self.health = (self.health + if stim { 40.0 } else { 22.0 } * dt).min(100.0);
         }
     }
 

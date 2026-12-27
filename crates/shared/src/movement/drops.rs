@@ -71,7 +71,12 @@ impl PlayerSim {
 
     /// How far a dropdown still counts as one: longer with a rail to hold on by.
     fn drop_time(&self, tune: &Tuning) -> f32 {
-        if self.loadout.left == LeftGear::MagRail { tune.dropdown_time * 1.6 } else { tune.dropdown_time }
+        match self.loadout.left {
+            LeftGear::MagRail => tune.dropdown_time * 1.6,
+            // Fingers in the wall: half as fast, and more than twice as long.
+            LeftGear::Clamp => tune.dropdown_time * 2.2,
+            _ => tune.dropdown_time,
+        }
     }
 
     /// Nearest edge with a real drop beyond it: outward normal, a point on the
@@ -149,7 +154,11 @@ impl PlayerSim {
             return false;
         };
         let rail = self.loadout.left == LeftGear::MagRail;
-        let fall = if rail { tune.dropdown_vy * 2.0 } else { tune.dropdown_vy };
+        let fall = match self.loadout.left {
+            LeftGear::MagRail => tune.dropdown_vy * 2.0,
+            LeftGear::Clamp => tune.dropdown_vy * 0.5,
+            _ => tune.dropdown_vy,
+        };
         self.path = Some(Path { points, next: 0, speed: [pace, pace, if rail { 15.0 } else { 11.0 }], exit: along - Vec3::Y * fall, kind: PathKind::Drop });
         self.refill();
         self.cap = LOW;

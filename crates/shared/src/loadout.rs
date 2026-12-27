@@ -41,9 +41,9 @@ slot! {
     /// Left arm: active tools.
     LeftGear = None {
         None, "Gearless", 1, "Nothing but skill. +20% flow and XP.";
-        MagRail, "Mag Rail", 5, "Bounce and dash off any wall. Longer wallruns, hang on left walls, ride cables both ways.";
-        Grappler, "Winch Grappler", 4, "Reel yourself to anything in range. Jump early to dash, late to go high.";
-        Clamp, "Clamp Gauntlet", 8, "Climb even while falling, hold on to walls, come down as slowly as you like.";
+        MagRail, "Mag Rail", 5, "Bounce off any wall the way you look, then dash. Longer wallruns, hang on left walls, ride cables both ways.";
+        Grappler, "Winch Grappler", 4, "One hard yank toward anything in range. Jump at once to dash, under something to go high.";
+        Clamp, "Clamp Gauntlet", 8, "Climb even while falling, and run up or down walls wherever you look. The arm key switches that hold.";
     }
 }
 
@@ -52,7 +52,7 @@ slot! {
     BackGear = None {
         None, "Nothing", 1, "Travel light.";
         Glider, "Aero Glider", 6, "Glide between districts. Opens after a mag bounce even at deadly speed.";
-        Overdrive, "Overdrive Belt", 9, "Four seconds of extra sprint and jump, and speed for hopping without a pause.";
+        Overdrive, "Overdrive Stim", 9, "A third faster at everything while it is in. Pull it late for a short wait; forget it and it kills you.";
         ShockBoots, "Shock Boots", 3, "Land from higher, and slam down without losing speed.";
     }
 }

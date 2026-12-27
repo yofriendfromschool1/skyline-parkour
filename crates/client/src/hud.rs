@@ -57,6 +57,25 @@ fn grade_color(g: Grade) -> Color {
 #[derive(Component)]
 pub struct HudRoot;
 
+/// Edges of the view, closing in with a racing heart.
+#[derive(Component)]
+pub struct Vignette;
+
+pub fn vignette(player: Res<Player>, pulse: Res<crate::audio::Pulse>, mut q: Query<(&mut BackgroundGradient, &mut Visibility), With<Vignette>>) {
+    let used = player.sim.stim_used(&player.tune);
+    for (mut g, mut v) in &mut q {
+        v.set_if_neq(if used.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        let Some(used) = used else { continue };
+        let beat = (-pulse.0 * 7.0).exp();
+        let c = Color::srgb(0.10, 0.95, 0.75).mix(&Color::srgb(1.0, 0.05, 0.10), (used * 1.15).min(1.0));
+        *g = edge_glow(c, 0.10 + 0.14 * used + beat * (0.10 + 0.18 * used));
+    }
+}
+
+fn edge_glow(c: Color, a: f32) -> BackgroundGradient {
+    RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::percent(c.with_alpha(0.0), 60.0), ColorStop::percent(c.with_alpha(a * 0.30), 82.0), ColorStop::percent(c.with_alpha(a), 100.0)]).into()
+}
+
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Speed,
@@ -168,6 +187,8 @@ pub struct Feed {
     /// The vault mode just switched to, and the last wallrun dash, with their age.
     vault: Option<(VaultMode, f32)>,
     dash: Option<(Dash, f32)>,
+    /// Something the gear just did, in words.
+    note: Option<(String, Color, f32)>,
 }
 
 fn vault_color(m: VaultMode) -> Color {
@@ -263,6 +284,7 @@ pub fn setup(mut commands: Commands) {
     commands
         .spawn((HudRoot, Node { width: percent(100), height: percent(100), ..abs() }, Visibility::Hidden, Pickable::IGNORE))
         .with_children(|p| {
+            p.spawn((Vignette, Node { width: percent(100), height: percent(100), ..abs() }, edge_glow(Color::NONE, 0.0), Visibility::Hidden, Pickable::IGNORE));
             p.spawn((Item::Hurt, Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::NONE)));
             for i in 0..LABELS {
                 p.spawn((
@@ -510,7 +532,7 @@ pub fn update(
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
-    let near = p.senses(&world, &player.tune);
+    let near = p.senses(&world, &city.city.features, &player.tune);
     let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
     let feed = &mut *feed;
     for f in &mut feed.moves {
@@ -528,6 +550,9 @@ pub fn update(
     if let Some(d) = &mut feed.dash {
         d.1 += dt;
     }
+    if let Some(n) = &mut feed.note {
+        n.2 += dt;
+    }
     if let Some(d) = p.last_dash.filter(|d| feed.dash.is_none_or(|f| f.0 != *d)) {
         feed.dash = Some((d, 0.0));
     }
@@ -537,6 +562,10 @@ pub fn update(
             MoveEvent::Boost(b) => feed.boost = Some((*b, 0.0)),
             MoveEvent::Denied(d) => feed.denied = Some((*d, 0.0)),
             MoveEvent::VaultMode(m) => feed.vault = Some((*m, 0.0)),
+            MoveEvent::Powergrip(on) => feed.note = Some(if *on { ("POWERGRIP ON: look up or down to climb".into(), GREEN, 0.0) } else { ("POWERGRIP OFF".into(), PALE, 0.0) }),
+            MoveEvent::StimIn => feed.note = Some(("STIM IN: pull it before it runs out".into(), GREEN, 0.0)),
+            MoveEvent::StimOut(w) => feed.note = Some((format!("STIM OUT: ready again in {w:.0} s"), if *w < 10.0 { GREEN } else { AMBER }, 0.0)),
+            MoveEvent::Overdose => feed.note = Some(("OVERDOSE".into(), RED, 0.0)),
             _ => {}
         }
     }
@@ -698,6 +727,10 @@ pub fn update(
                 let refused = feed.denied.filter(|d| d.1 < 1.7 && d.0 != Denied::Charge);
                 let switched = feed.vault.filter(|v| v.1 < 1.4);
                 let (s, c) = match (refused, feed.boost) {
+                    _ if feed.note.as_ref().is_some_and(|n| n.2 < 1.8) => {
+                        let (s, c, age) = feed.note.clone().expect("just checked");
+                        (s, c.with_alpha(fade(age, 1.0)))
+                    }
                     _ if switched.is_some() => {
                         let (m, age) = switched.unwrap_or_default();
                         (format!("VAULT: {}", m.label().to_uppercase()), vault_color(m).with_alpha(fade(age, 0.6)))
@@ -771,7 +804,7 @@ pub fn update(
             Item::Slot(i) => {
                 if let Some(mut b) = bg {
                     let live = match i {
-                        1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing),
+                        1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing) || (p.state.is_wallrun() && p.powergrip && p.loadout.left == LeftGear::Clamp),
                         2 => p.state == MoveState::Glide || p.overdrive > 0.0,
                         _ => false,
                     };
@@ -785,6 +818,7 @@ pub fn update(
                     1 if l.left == LeftGear::None => "Gearless +20%".to_string(),
                     1 => format!("{}  {}", settings.binds.short(Action::UseLeftArmGear), l.left.name()),
                     _ if l.back == BackGear::None => "No back gear".to_string(),
+                    _ if p.overdrive > 0.0 => format!("{}  PULL OUT  {:.0} s", settings.binds.short(Action::UseBackGear), p.overdrive.ceil()),
                     _ => format!("{}  {}", settings.binds.short(Action::UseBackGear), l.back.name()),
                 };
                 set(text, name);

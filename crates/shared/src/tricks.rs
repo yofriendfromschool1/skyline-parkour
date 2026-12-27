@@ -85,15 +85,21 @@ tricks! {
     MagJump, "MAG JUMP", 42.0, Gear;
     MagVaultDash, "MAG VAULT DASH", 50.0, Gear;
     GrappleVaultDash, "GRAPPLE VAULT DASH", 50.0, Gear;
+    /// A wallrun straight after the rail caught a fall it could not stop.
+    MagFallCancel, "MAG FALL CANCEL", 60.0, Gear;
     RailHang, "RAIL HANG", 12.0, Gear;
     Clamp, "CLAMP", 12.0, Gear;
     Grapple, "GRAPPLE", 22.0, Gear;
     GrappleDash, "GRAPPLE DASH", 40.0, Gear;
+    /// Hooked out of a hard fall and onto a wall.
+    GrappleCancel, "GRAPPLE CANCEL", 46.0, Gear;
     GrappleHigh, "GRAPPLE HIGH JUMP", 36.0, Gear;
     GrappleWallDash, "GRAPPLE WALLRUN DASH", 52.0, Gear;
     Glide, "GLIDE", 14.0, Gear;
     FallCancel, "FALL CANCEL", 20.0, Gear;
     StimHop, "STIM HOP", 24.0, Gear;
+    /// Pulled at the last moment.
+    StimReset, "STIM RESET", 30.0, Gear;
 }
 
 pub const MAX_TIER: u8 = 5;

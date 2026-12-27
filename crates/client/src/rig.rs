@@ -69,6 +69,8 @@ pub struct RigInput {
     pub yaw: f32,
     pub pitch: f32,
     pub since: f32,
+    /// Extra turn of the whole body, on top of where it faces.
+    pub spin: f32,
 }
 
 /// Latest input for a rig; systems elsewhere fill this in.
@@ -77,7 +79,7 @@ pub struct Drive(pub RigInput);
 
 impl Default for Drive {
     fn default() -> Self {
-        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0 })
+        Self(RigInput { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0 })
     }
 }
 
@@ -488,7 +490,14 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
         rig.last_yaw = d.yaw;
         let want = (turn / dt.max(1e-3) * 0.05).clamp(-0.35, 0.35) * (speed / 8.0).min(1.0);
         rig.lean += (want - rig.lean) * (1.0 - (-7.0 * dt).exp());
-        let goal = target(&d, rig.phase, rig.lean);
+        let mut goal = target(&d, rig.phase, rig.lean);
+        if d.spin != 0.0 {
+            // Whipped off a wall: arms and legs drawn in, one arm still thrown out.
+            let k = (d.spin.abs() / TAU * std::f32::consts::PI).sin();
+            for (j, r) in [(Joint::ArmL, Vec3::new(0.5, 0.0, -1.5)), (Joint::ArmR, Vec3::new(1.2, 0.0, -0.3)), (Joint::ThighL, Vec3::new(1.4, 0.0, 0.0)), (Joint::ShinL, Vec3::new(-1.7, 0.0, 0.0)), (Joint::ThighR, Vec3::new(0.5, 0.0, 0.0)), (Joint::ShinR, Vec3::new(-1.0, 0.0, 0.0))] {
+                goal.rot[j as usize] = goal.rot[j as usize].lerp(r, k);
+            }
+        }
         let quick = matches!(d.state, MoveState::Vault | MoveState::Roll | MoveState::Mantle | MoveState::Slide | MoveState::Coil | MoveState::Dropdown | MoveState::Boost | MoveState::Downshift);
         let k = 1.0 - (-(if quick { 26.0 } else { 16.0 }) * dt).exp();
         rig.pose.hips = rig.pose.hips.lerp(goal.hips, k);
@@ -496,7 +505,7 @@ pub fn animate(mut rigs: Query<(&mut Rig, &Drive, &mut Transform)>, mut joints: 
             rig.pose.rot[j] = rig.pose.rot[j].lerp(goal.rot[j], k);
         }
         // Face the way the body travels on walls, otherwise where it looks.
-        root.rotation = Quat::from_rotation_y(d.yaw);
+        root.rotation = Quat::from_rotation_y(d.yaw + d.spin);
         for j in 0..JOINTS {
             let Ok(mut t) = joints.get_mut(rig.joints[j]) else { continue };
             let r = rig.pose.rot[j];

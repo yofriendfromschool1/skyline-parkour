@@ -417,7 +417,7 @@ impl PlayerSim {
         let moving = self.speed();
         let speed = moving.max(self.carry);
         // A dive is a fall on purpose: the wall takes it.
-        if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.vel.y < -15.0 && self.dive.is_none()) {
+        if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.vel.y < -15.0 && !self.catches_falls(tune)) {
             return false;
         }
         // A run levels a steep climb off, so only a press starts one from that.
@@ -478,16 +478,34 @@ impl PlayerSim {
         false
     }
 
+    /// Falling too fast for bare hands, but on purpose, or with gear that has only
+    /// just taken hold: the run catches it.
+    fn catches_falls(&self, tune: &Tuning) -> bool {
+        let rail = self.ago(T::Mag).min(self.ago(T::MagBlocked)) < 0.45 && -self.vel.y < tune.mag_limit * tune.mag_rescue;
+        self.dive.is_some() || rail || self.ago(T::Hook) < 0.7
+    }
+
     fn begin_run(&mut self, side: usize, wall: Wall, ahead: Vec3, speed: f32, gap: f32, tune: &Tuning) {
         self.use_arm(side);
         self.wall = Some(wall);
         self.run_wall = Some(wall);
         self.run_side = side;
         self.run_gap = gap;
+        // A deadly fall ends here, if the gear got a hold of it in time.
+        if self.ago(T::MagBlocked) < 0.45 {
+            self.forget(T::MagBlocked);
+            self.trick(Trick::MagFallCancel);
+        } else if self.ago(T::HookFall) < 1.2 {
+            self.forget(T::HookFall);
+            self.trick(Trick::GrappleCancel);
+        }
         self.run_fall = if self.dive.take().is_some() { 0.0 } else { (-self.vel.y).max(0.0) };
         self.fall_peak = 0.0;
         self.run_held = 0.0;
         self.run_double = false;
+        // With the stim in, a run is faster than the legs brought.
+        let speed = if self.overdrive > 0.0 { speed.max((speed * tune.overdrive_speed).min(tune.run_speed * tune.overdrive_speed)) } else { speed };
+        self.run_pace = speed;
         self.run_entry = speed.max(tune.wallrun_min);
         self.carry = 0.0;
         // Fresh off an edge there is no wall above to rise along.
@@ -556,13 +574,19 @@ impl PlayerSim {
         } else {
             speed - self.run_entry * tune.wallrun_bleed * 2.0 * (self.state_t / time) / time * dt
         };
-        // The rail carries part of the weight on its own side.
-        let rail = self.loadout.left == LeftGear::MagRail && self.state == MoveState::WallrunL;
-        let vy = self.vel.y - tune.wallrun_gravity / self.perks.wallrun.max(0.5) * if rail { 0.6 } else { 1.0 } * dt;
-        let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
-        self.vel = along * speed - wall.normal * press + Vec3::Y * vy;
+        if self.loadout.left == LeftGear::Clamp && self.powergrip {
+            if self.climb_the_run(wall, along, world, tune, dt) {
+                return;
+            }
+        } else {
+            // The rail carries part of the weight on its own side.
+            let rail = self.loadout.left == LeftGear::MagRail && self.state == MoveState::WallrunL;
+            let vy = self.vel.y - tune.wallrun_gravity / self.perks.wallrun.max(0.5) * if rail { 0.6 } else { 1.0 } * dt;
+            let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
+            self.vel = along * speed - wall.normal * press + Vec3::Y * vy;
+            self.slide_move(world, dt);
+        }
         self.fall_peak = 0.0;
-        self.slide_move(world, dt);
         self.step_dist += speed * dt;
         if self.step_dist > 1.9 {
             self.step_dist = 0.0;
@@ -600,7 +624,7 @@ impl PlayerSim {
             // Keys that point elsewhere first get the chance to aim a dash.
             || (forward < -0.1 && self.state_t > 0.25)
             || (forward < 0.2 && self.state_t > 0.25 && self.wish.length() > 0.1)
-            || flat(self.vel).dot(along) < 3.5
+            || (flat(self.vel).dot(along) < 3.5 && !(self.loadout.left == LeftGear::Clamp && self.powergrip && self.run_pace > 3.5))
             || input.down
             || input.crouch
         {
@@ -612,12 +636,40 @@ impl PlayerSim {
         }
     }
 
+    /// With the clamp's hold on, a wallrun goes where the view does: up the wall,
+    /// down it, or level without sinking. True when it ended over the top.
+    fn climb_the_run(&mut self, wall: Wall, along: Vec3, world: &impl CollisionWorld, tune: &Tuning, dt: f32) -> bool {
+        // A few degrees either way are just looking about.
+        let lean = ((self.pitch.abs() - 0.14) / 0.85).clamp(0.0, 1.0) * self.pitch.signum();
+        let want = lean * if lean > 0.0 { tune.grip_up } else { tune.grip_down };
+        let vy = self.vel.y + (want - self.vel.y) * (1.0 - (-9.0 * dt).exp());
+        let time = tune.wallrun_time * self.perks.wallrun;
+        self.run_pace -= self.run_entry * tune.wallrun_bleed * 2.0 * (self.state_t / time) / time * dt;
+        let pace = self.run_pace * (1.0 - 0.55 * lean.abs());
+        let press = (self.run_gap * 9.0).clamp(3.0, 13.0);
+        self.vel = along * pace - wall.normal * press + Vec3::Y * vy;
+        self.slide_move(world, dt);
+        // Something in the way takes the pace for real.
+        self.run_pace = self.run_pace.min(self.vel.dot(along).max(0.0) + self.run_pace * 0.56);
+        // The top of the wall: over it.
+        if lean > 0.2
+            && let Some(l) = self.probe_ledge(world, -wall.normal, 0.6, 2.3)
+            && self.pull_up(world, l, 5.4)
+        {
+            self.wall = None;
+            self.trick(Trick::Ledge);
+            return true;
+        }
+        false
+    }
+
     /// Kick off a wallrun, or a moment after it: a dash early on, an ordinary kick
     /// later.
     pub(super) fn run_exit(&mut self, wall: Wall, tune: &Tuning) {
         let facing = look_flat(self.yaw);
         let along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
-        let speed = along.length().max(tune.wallrun_min * 0.8);
+        // Going up or down the wall borrowed some of the pace; it comes back here.
+        let speed = along.length().max(tune.wallrun_min * 0.8).max(if self.loadout.left == LeftGear::Clamp && self.powergrip { self.run_pace } else { 0.0 });
         let away = facing.dot(wall.normal);
         let held = self.run_held + if self.state.is_wallrun() { 0.0 } else { self.ago(T::Wallrun) };
         if (tune.wallrun_hold..=tune.dash_close).contains(&held) {

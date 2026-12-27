@@ -464,6 +464,14 @@ pub fn animate(
         let base = Quat::from_rotation_arc(Vec3::NEG_Z, d) * Quat::from_rotation_x(-FRAC_PI_2);
         let roll = if a.side < 0.0 { -0.28 } else { 0.22 };
         *t = Transform::from_translation(a.hand - d * (0.20 - a.kick)).with_rotation(base * Quat::from_rotation_y(roll));
+        // Off a wall the whole body whips round: the arms are flung with it.
+        let spin = p.spin();
+        if spin != 0.0 {
+            let k = (spin.abs() / TAU * PI).sin() * spin.signum();
+            let fling = Quat::from_rotation_y(k * 1.15) * Quat::from_rotation_z(k * 0.55);
+            t.translation = fling * t.translation + Vec3::new(0.0, 0.07 * k.abs(), 0.0);
+            t.rotation = fling * t.rotation;
+        }
     }
     let want = if holding { 1.0 } else { 0.0 };
     *grab += (want - *grab) * (1.0 - (-18.0 * dt).exp());
@@ -502,7 +510,7 @@ pub fn body(
             _ => 0.24,
         };
         t.translation = feet - back * set;
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: 0.0, since: p.state_t };
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: 0.0, since: p.state_t, spin: p.spin() };
         v.set_if_neq(if hidden || p.state == MoveState::Dead { Visibility::Hidden } else { Visibility::Inherited });
     }
     if let Ok((mut t, mut v)) = wing.single_mut() {

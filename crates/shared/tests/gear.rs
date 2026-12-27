@@ -32,19 +32,35 @@ fn tap_left(l: &mut Lab) {
 }
 
 #[test]
-fn mag_bounce_launches_off_walls() {
-    // Looking along the wall: angled off it. Looking away: straight out.
-    let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -3.0, -10.0));
+fn a_mag_bounce_goes_where_the_view_points() {
+    // Running along the wall at 10 m/s, looking along it, up, and away from it.
+    let bounce = |yaw: f32, pitch: f32| {
+        let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -3.0, -10.0));
+        (l.input.yaw, l.input.pitch) = (yaw, pitch);
+        tap_left(&mut l);
+        assert!(l.did(Trick::MagBounce), "{:?}", l.log);
+        l
+    };
+    let (level, up, away) = (bounce(0.0, 0.0), bounce(0.0, 0.8), bounce(PI * 0.5, 0.0));
+    println!("mag bounce looking along {:.1}, up {:.1}, away {:.1}", level.p.vel, up.p.vel, away.p.vel);
+    assert!(level.p.vel.x < -8.0, "along the wall: hard out from it");
+    assert!(up.p.vel.y > level.p.vel.y + 4.0 && up.p.vel.x > level.p.vel.x + 3.0, "up: a climbing arc instead");
+    assert!(level.p.vel.z < -9.5 && up.p.vel.z < -9.5, "the run along the wall goes on");
+    assert!(away.p.vel.x < -12.0 && away.p.vel.z.abs() < 1.0, "away: straight there");
+    assert!(level.log.iter().any(|e| matches!(e, MoveEvent::Spark(_))));
+    // The arc hangs for a moment without losing pace.
+    let mut l = level;
+    let before = l.p.speed();
+    l.run(0.3);
+    assert!(l.p.speed() > before * 0.98 && l.p.vel.y > 3.5, "{}", l.p.vel);
+    // And then the rail needs a second and a half.
+    l.p.pos.x = 0.7;
     tap_left(&mut l);
-    println!("mag bounce along {:.1}", l.p.vel);
-    assert!(l.did(Trick::MagBounce));
-    assert!(l.p.vel.x < -3.0 && l.p.vel.z < -5.0 && l.p.vel.y > 8.5, "{}", l.p.vel);
-    assert!(l.log.iter().any(|e| matches!(e, MoveEvent::Spark(_))));
-
-    let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -3.0, -10.0));
-    l.input.yaw = PI * 0.5; // look -X, away from the wall
+    assert_eq!(l.tricks().iter().filter(|t| **t == Trick::MagBounce).count(), 1);
+    l.run(1.3);
+    (l.p.pos.x, l.p.vel.y) = (0.7, -2.0);
     tap_left(&mut l);
-    assert!(l.p.vel.x < -8.0 && l.p.vel.z.abs() < 3.0, "{}", l.p.vel);
+    assert_eq!(l.tricks().iter().filter(|t| **t == Trick::MagBounce).count(), 2);
 }
 
 #[test]
@@ -59,33 +75,43 @@ fn mag_bounce_needs_a_wall_and_the_rail() {
 }
 
 #[test]
-fn lethal_falls_block_the_bounce_unless_charged() {
-    let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -33.0, -6.0));
-    tap_left(&mut l);
-    assert!(!l.did(Trick::MagBounce) && l.log.contains(&MoveEvent::GearDenied));
-    // Charge pressed just before: caught.
-    let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -33.0, -6.0));
-    l.input.charge = true;
-    l.run(0.1);
-    tap_left(&mut l);
-    assert!(l.did(Trick::MagBounce) && l.p.vel.y > 8.0, "{:?} {}", l.tricks(), l.p.vel);
-}
-
-#[test]
-fn infinite_mag_bounce_climbs_a_single_wall() {
-    // Bounce out, steer back in, bounce again: always possible, never free.
-    let mut l = air_by_wall(LeftGear::MagRail, Vec3::ZERO);
-    let start = l.p.pos.y;
-    let mut bounces = 0;
-    for _ in 0..(12.0 / shared::SIM_DT) as usize {
-        l.input.wish = Vec2::Y;
-        l.input.yaw = -PI * 0.5; // face the wall
-        l.input.left = l.p.pos.x > 0.4 && l.p.vel.y < 1.0 && l.p.left_cooldown() == 0.0 && !l.input.left;
+fn hard_falls_need_down_and_too_hard_ones_a_wallrun() {
+    let attempt = |fall: f32, down: bool| {
+        let mut l = air_by_wall(LeftGear::MagRail, Vec3::new(0.0, -fall, -9.0));
+        l.input.down = down;
         l.tick();
-        bounces = l.tricks().iter().filter(|t| **t == Trick::MagBounce).count();
-    }
-    println!("{bounces} bounces, {:.1} m up", l.p.pos.y - start);
-    assert!(bounces >= 6 && l.p.pos.y > start, "{bounces} bounces, {}", l.p.pos.y - start);
+        l.input.down = false;
+        l.run(0.05);
+        tap_left(&mut l);
+        (l.did(Trick::MagBounce), l)
+    };
+    assert!(attempt(8.0, false).0, "an ordinary fall is nothing");
+    assert!(!attempt(22.0, false).0 && attempt(22.0, true).0, "a hard one has to be timed with Down");
+    assert!(attempt(28.0, true).0);
+    assert!(!attempt(33.0, true).0, "past 31.5 m/s the coils give up");
+    // Unless a wallrun comes straight after: up to twice the height that kills.
+    let wall = slab([1.6, -60.0, -90.0], [6.0, 90.0, 90.0]);
+    let cancel = |fall: f32, wait: f32| {
+        let mut l = midair(&[wall], Vec3::new(0.8, 40.0, 0.0), Vec3::new(0.0, -fall, -9.0));
+        wearing(&mut l, LeftGear::MagRail);
+        tap_left(&mut l);
+        assert!(!l.did(Trick::MagBounce));
+        l.run(wait);
+        (l.input.wish, l.input.yaw, l.input.jump) = (Vec2::Y, -0.1, true);
+        l.run(0.1);
+        l
+    };
+    let l = cancel(36.0, 0.0);
+    assert!(l.did(Trick::MagFallCancel) && l.p.state.is_wallrun() && l.p.vel.y > -1.0, "{:?} {}", l.tricks(), l.p.vel);
+    assert!(!cancel(36.0, 0.6).did(Trick::MagFallCancel), "too late");
+    assert!(!cancel(47.0, 0.0).did(Trick::MagFallCancel), "nothing helps against this");
+    let bare = {
+        let mut l = midair(&[wall], Vec3::new(0.8, 40.0, 0.0), Vec3::new(0.0, -36.0, -9.0));
+        (l.input.wish, l.input.yaw, l.input.jump) = (Vec2::Y, -0.1, true);
+        l.run(0.15);
+        l
+    };
+    assert!(!bare.p.state.is_wallrun(), "bare hands never catch that");
 }
 
 #[test]
@@ -99,7 +125,7 @@ fn mag_dash_is_the_fast_way_off_a_wall() {
     l.tick();
     println!("mag dash 11.0 -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::MagDash));
-    assert!(l.p.speed() > 17.5 && l.p.vel.y < 5.0, "{}", l.p.vel);
+    assert!((21.0..=25.0).contains(&l.p.speed()) && l.p.vel.y < 5.0, "{}", l.p.vel);
     // It used up the wallrun on that side.
     l.p.pos.x = 0.9;
     l.input.yaw = -0.1;
@@ -256,7 +282,7 @@ fn rail_rides_cables_both_ways() {
 // --- winch grappler --------------------------------------------------------------
 
 fn grapple_lab() -> Lab {
-    let beam = slab([-10.0, 18.0, -40.0], [10.0, 26.0, -34.0]);
+    let beam = slab([-10.0, 14.0, -34.0], [10.0, 24.0, -28.0]);
     let course = [slab([-5.0, -2.0, -8.0], [5.0, 0.0, 10.0]), beam, slab([-50.0, -42.0, -200.0], [50.0, -40.0, 50.0])];
     let mut l = Lab::new(&course, Vec3::new(0.0, 0.05, 6.0));
     wearing(&mut l, LeftGear::Grappler);
@@ -268,24 +294,88 @@ fn grapple_lab() -> Lab {
 }
 
 #[test]
-fn grappler_pulls_and_releases() {
+fn the_winch_yanks_in_a_straight_line_and_never_swings() {
     let mut l = grapple_lab();
-    let y = l.p.pos.y;
     l.input.left = true;
     l.tick();
     assert_eq!(l.p.state, MoveState::Swing, "{:?}", l.log);
-    l.run(0.7);
-    assert!(l.p.vel.length() > 16.0 && l.p.pos.y > y + 3.0, "{} {}", l.p.pos, l.p.vel);
-    l.input.left = false;
-    l.run(0.05);
-    assert_eq!(l.p.state, MoveState::Air);
-    assert!(l.p.hook.is_none());
-    // Nothing in range: refused.
+    let anchor = l.p.hook.unwrap().anchor;
+    // A twentieth of a second in, it is already going there, and stays on the line.
+    l.run(0.1);
+    let (from, body) = (l.p.pos, Vec3::Y * 1.2);
+    let line = (anchor - from - body).normalize();
+    let mut worst = 0f32;
+    let mut t = 0.0;
+    while l.p.state == MoveState::Swing {
+        assert!(l.p.vel.normalize().dot(line) > 0.99, "not toward the hook: {} against {line}", l.p.vel);
+        assert!(l.p.vel.length() > 21.0, "no yank: {}", l.p.vel);
+        worst = worst.max((l.p.pos - from).reject_from(line).length());
+        l.tick();
+        t += shared::SIM_DT;
+        assert!(t < 0.6, "it has to let go by itself");
+    }
+    println!("yanked {:.1} m in {t:.2} s, {:.0} mm off the line", (l.p.pos - from).length(), worst * 1000.0);
+    assert!(worst < 0.15, "that is an arc: {worst}");
+    assert!(l.p.vel.length() > 20.0 && l.p.hook.is_none(), "the speed stays");
+    // Nothing anywhere near the aim: refused.
     let mut l = grapple_lab();
-    l.input.pitch = -0.2;
+    l.input.pitch = 0.9;
+    l.input.yaw = PI * 0.5;
     l.input.left = true;
     l.tick();
-    assert!(l.log.contains(&MoveEvent::HookMissed));
+    assert!(l.log.contains(&MoveEvent::HookMissed), "{:?}", l.log);
+}
+
+#[test]
+fn the_hook_finds_what_was_nearly_aimed_at() {
+    // Off the edge of the beam by a few degrees, and by too many.
+    let fire = |yaw: f32, pitch: f32, features: Features| {
+        let mut l = grapple_lab();
+        l.features = features;
+        (l.input.yaw, l.input.pitch) = (yaw, pitch);
+        l.input.left = true;
+        l.tick();
+        l
+    };
+    let edge = (10.0f32 / 20.0).atan();
+    assert!(fire(edge + 0.06, 0.55, Features::default()).p.hook.is_some(), "a near miss counts");
+    assert!(fire(edge + 0.35, 0.55, Features::default()).p.hook.is_none(), "a wild one does not");
+    // A cable out to the side, thinner than anything one could hit.
+    let zip = Zipline { a: Vec3::new(-24.0, 9.0, -30.0), b: Vec3::new(-24.0, 5.0, 30.0) };
+    let l = fire(PI * 0.5 - 0.35, 0.24, Features::new(vec![], vec![], vec![zip]));
+    let hook = l.p.hook.expect("cables count too").anchor;
+    assert!((hook.x + 24.0).abs() < 0.1, "{hook}");
+    // Speed stretches the reach.
+    let reach = |speed: f32| {
+        let wall = slab([-60.0, -60.0, -48.0], [60.0, 60.0, -44.0]);
+        let mut l = midair(&[wall], Vec3::ZERO, Vec3::NEG_Z * speed);
+        wearing(&mut l, LeftGear::Grappler);
+        l.p.aim_hook(&l.world, &l.features, &l.tune).is_some()
+    };
+    assert!(!reach(5.0) && reach(20.0));
+}
+
+#[test]
+fn a_grapple_and_a_wallrun_cancel_a_deadly_fall() {
+    let wall = slab([1.6, -60.0, -90.0], [6.0, 60.0, 90.0]);
+    let fall = |hook: bool| {
+        let mut l = midair(&[wall], Vec3::new(0.6, 30.0, 0.0), Vec3::new(0.0, -34.0, -9.0));
+        wearing(&mut l, LeftGear::Grappler);
+        l.input.wish = Vec2::Y;
+        if hook {
+            // A little down and ahead, onto the same wall.
+            (l.input.yaw, l.input.pitch) = (-0.12, -0.25);
+            l.input.left = true;
+            l.run(0.14);
+            l.input.left = false;
+        }
+        (l.input.yaw, l.input.pitch, l.input.jump) = (-0.1, 0.0, true);
+        l.run(0.15);
+        l
+    };
+    let l = fall(true);
+    assert!(l.did(Trick::GrappleCancel) && l.p.state.is_wallrun() && l.p.vel.y > -1.0, "{:?} {}", l.tricks(), l.p.vel);
+    assert!(!fall(false).p.state.is_wallrun());
 }
 
 #[test]
@@ -298,7 +388,7 @@ fn grapple_dash_early_and_high_jump_late() {
     l.tick();
     println!("grapple dash {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::GrappleDash));
-    assert!(l.p.speed() > before + 6.0);
+    assert!((22.0..=26.0).contains(&l.p.speed()), "{before} -> {}", l.p.speed());
 
     // Hook something overhead and ride it for a moment.
     let roof = slab([-20.0, 20.0, -40.0], [20.0, 22.0, 20.0]);
@@ -311,7 +401,7 @@ fn grapple_dash_early_and_high_jump_late() {
     l.tick();
     println!("grapple high jump {:.1} m/s up", l.p.vel.y);
     assert!(l.did(Trick::GrappleHigh), "{:?}", l.tricks());
-    assert!(l.p.vel.y > 13.0);
+    assert!((13.0..21.0).contains(&l.p.vel.y));
 }
 
 #[test]
@@ -375,6 +465,79 @@ fn clamping_again_and_again_is_not_a_ladder() {
     }
     println!("clamping up a wall: {:.1} m", peak - start);
     assert!(peak - start < 6.0, "{}", peak - start);
+}
+
+/// On the right-hand wall with the clamp on, looking up or down by `pitch`.
+fn grip_run(pitch: f32, secs: f32, left: LeftGear) -> (Lab, f32) {
+    let wall = slab([1.6, -60.0, -90.0], [6.0, 60.0, 90.0]);
+    let mut l = midair(&[wall], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -10.7));
+    wearing(&mut l, left);
+    assert!(reach_for(&mut l, 1.0, 0.0, 0.4));
+    let y = l.p.pos.y;
+    l.input.pitch = pitch;
+    l.run(secs);
+    let rise = l.p.pos.y - y;
+    (l, rise)
+}
+
+#[test]
+fn the_clamp_runs_up_and_down_walls() {
+    let rise = |pitch: f32| grip_run(pitch, 1.2, LeftGear::Clamp).1;
+    let all: Vec<f32> = [-1.2, -0.5, 0.0, 0.5, 1.2].map(rise).to_vec();
+    println!("1.2 s of wallrun looking down hard, down, level, up, up hard: {all:.1?} m");
+    assert!(all.windows(2).all(|w| w[1] > w[0] + 0.8), "smooth and in order: {all:.1?}");
+    assert!(all[0] < -7.0 && all[4] > 5.5 && all[2].abs() < 1.2);
+    // Without the clamp the view changes nothing.
+    let bare = |p: f32| grip_run(p, 0.8, LeftGear::None).1;
+    assert!((bare(1.2) - bare(-1.2)).abs() < 1e-3);
+    // Going up costs pace only while going up: a dash still has all of it.
+    let (mut l, _) = grip_run(1.2, 0.2, LeftGear::Clamp);
+    assert!(l.p.speed() < 7.0, "{}", l.p.speed());
+    l.input.pitch = 0.0;
+    l.tap_jump();
+    assert!(l.did(Trick::WallrunDash) && l.p.speed() > 13.0, "{:?} {}", l.tricks(), l.p.speed());
+}
+
+#[test]
+fn the_clamps_climbing_hold_switches_off_and_on() {
+    let (mut l, _) = grip_run(0.0, 0.1, LeftGear::Clamp);
+    assert!(l.p.powergrip, "on to begin with");
+    tap_left(&mut l);
+    assert!(!l.p.powergrip && l.p.state.is_wallrun() && l.log.contains(&MoveEvent::Powergrip(false)));
+    let y = l.p.pos.y;
+    l.input.pitch = 1.2;
+    l.run(0.8);
+    assert!(l.p.pos.y < y + 2.0, "it is an ordinary run now");
+    tap_left(&mut l);
+    assert!(l.p.powergrip);
+}
+
+#[test]
+fn the_clamp_runs_over_the_top_of_a_wall() {
+    // A wall whose top is a few metres up.
+    let wall = slab([1.6, -60.0, -90.0], [9.0, 5.0, 90.0]);
+    let mut l = midair(&[wall], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -10.7));
+    wearing(&mut l, LeftGear::Clamp);
+    assert!(reach_for(&mut l, 1.0, 0.0, 0.4));
+    l.input.pitch = 1.2;
+    l.until(1.9, |p| p.grounded);
+    assert!((l.p.pos.y - 205.0).abs() < 0.2, "{}", l.p.pos);
+}
+
+#[test]
+fn the_clamp_slows_and_stretches_a_dropdown() {
+    let drop = |left: LeftGear| {
+        let mut l = Lab::new(&[slab([-14.0, -100.0, -80.0], [0.0, 20.0, 80.0])], Vec3::new(-0.6, 20.05, 0.0));
+        wearing(&mut l, left);
+        l.input.down = true;
+        l.tick();
+        l.input.down = false;
+        l.run(0.6);
+        (20.0 - l.p.pos.y, 0.6 + l.until(4.0, |p| p.state != MoveState::Dropdown))
+    };
+    let (bare, clamp) = (drop(LeftGear::None), drop(LeftGear::Clamp));
+    println!("dropdown after 0.6 s: {:.1} m, clamp {:.1} m; lasts {:.2} and {:.2} s", bare.0, clamp.0, bare.1, clamp.1);
+    assert!(clamp.0 < bare.0 - 0.6 && clamp.1 > bare.1 * 1.7);
 }
 
 #[test]
@@ -448,24 +611,94 @@ fn fall_cancel_takes_a_bounce_and_the_combo() {
     assert_eq!((l.p.flow.tier, l.p.flow.chain), (0, 1), "the combo is the price");
 }
 
-#[test]
-fn overdrive_runs_faster_and_hops() {
-    let mut l = Lab::full_speed(&[runway(600.0)]);
+/// Running with the stim in for `secs`.
+fn stimmed(secs: f32) -> Lab {
+    // A long way, in pieces no bigger than the city's.
+    let floor: Vec<Solid> = (0..12).map(|k| slab([-30.0, -2.0, -40.0 * (k + 1) as f32], [30.0, 0.0, 10.0 - 40.0 * k as f32])).collect();
+    let mut l = Lab::full_speed(&floor);
     l.p.loadout.back = BackGear::Overdrive;
-    let before = l.p.speed();
     tap_back(&mut l);
-    l.run(1.0);
-    assert!(l.p.speed() > before + 2.3, "{}", l.p.speed());
-    l.input.jump = true;
-    l.tick();
-    l.input.jump = false;
-    l.until(2.0, |p| p.grounded);
-    let v = l.p.speed();
-    l.tap_jump();
-    assert!(l.did(Trick::StimHop) && l.p.speed() > v + 1.0, "{:?} {v} -> {}", l.tricks(), l.p.speed());
-    l.run(4.0);
+    assert!(l.log.contains(&MoveEvent::StimIn) && l.p.overdrive > 14.0);
+    l.run(secs);
+    l
+}
+
+#[test]
+fn the_stim_stays_in_until_it_is_pulled() {
+    let mut l = stimmed(0.0);
+    let base = l.tune.run_speed;
+    // A third faster within a few steps, and for as long as it is in.
+    l.run(0.4);
+    assert!((l.p.speed() / base - 1.3).abs() < 0.02, "{}", l.p.speed());
+    l.run(11.6);
+    assert!(l.p.overdrive > 0.0 && (l.p.speed() / base - 1.3).abs() < 0.02, "still in after twelve seconds");
     tap_back(&mut l);
-    assert!(l.log.contains(&MoveEvent::GearDenied), "still cooling down");
+    assert!(l.p.overdrive == 0.0);
+    l.run(3.0);
+    assert!(l.p.speed() < base + 0.3);
+}
+
+#[test]
+fn pulling_the_stim_late_is_the_reward_and_too_late_kills() {
+    let wait = |secs: f32| {
+        let mut l = stimmed(secs);
+        l.log.clear();
+        tap_back(&mut l);
+        let w = l.log.iter().find_map(|e| if let MoveEvent::StimOut(w) = e { Some(*w) } else { None });
+        (w.expect("it did not come out"), l.did(Trick::StimReset), l)
+    };
+    let waits: Vec<f32> = [0.2, 4.0, 8.0, 12.0].iter().map(|s| wait(*s).0).collect();
+    println!("pulled after 0.2, 4, 8, 12 s: ready again in {waits:.1?} s");
+    assert!(waits.windows(2).all(|w| w[1] < w[0] - 4.0) && waits[0] > 25.0 && waits[3] < 10.0);
+    let (perfect, reset, mut l) = wait(14.2);
+    assert!(reset && perfect < 3.0, "the last second is a reset: {perfect}");
+    // Not before the wait is over, then again.
+    tap_back(&mut l);
+    assert!(l.p.overdrive == 0.0 && l.log.contains(&MoveEvent::GearDenied));
+    l.run(perfect);
+    tap_back(&mut l);
+    assert!(l.p.overdrive > 0.0);
+    // Left in: dead, and back on the last safe roof with it out.
+    let mut l = stimmed(15.1);
+    assert!(l.log.contains(&MoveEvent::Overdose) && l.p.state == MoveState::Dead);
+    l.run(1.5);
+    assert!(l.log.contains(&MoveEvent::Respawned) && l.p.overdrive == 0.0 && l.p.health == 100.0);
+}
+
+#[test]
+fn the_stim_takes_most_of_a_fall_and_none_of_a_deadly_one() {
+    let fall = |height: f32, stim: bool| {
+        let course = [slab([-5.0, -5.0, -10.0], [5.0, height, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
+        let mut l = Lab::new(&course, Vec3::new(0.0, height + 0.05, 8.0));
+        l.p.loadout.back = BackGear::Overdrive;
+        if stim {
+            tap_back(&mut l);
+        }
+        l.forward().until(4.0, |p| !p.grounded);
+        l.until(6.0, |p| p.grounded);
+        l.until(1.0, |p| p.health < 100.0);
+        l.p.health
+    };
+    let (plain, soft) = (fall(12.0, false), fall(12.0, true));
+    println!("12 m without a roll: {plain:.0} health left, {soft:.0} with the stim");
+    assert!(((100.0 - soft) / (100.0 - plain) - 0.25).abs() < 0.06);
+    assert!(fall(26.0, true) <= 0.0, "it does not save anyone from a deadly fall");
+}
+
+#[test]
+fn tossing_the_stim_into_a_jump_hops() {
+    let hop = |gap: f32| {
+        let mut l = stimmed(1.0);
+        tap_back(&mut l);
+        l.run(gap);
+        let v = l.p.speed();
+        l.tap_jump();
+        (l.did(Trick::StimHop), l.p.speed() - v, l.p.vel.y)
+    };
+    let (did, gain, vy) = hop(0.05);
+    println!("stim hop: +{gain:.1} m/s, {vy:.1} up");
+    assert!(did && gain > 2.5 && vy > 9.0);
+    assert!(!hop(0.4).0);
 }
 
 #[test]

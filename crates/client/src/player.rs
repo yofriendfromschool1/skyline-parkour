@@ -371,10 +371,13 @@ pub fn camera(
         MoveState::WallrunR => 12.0,
         MoveState::Glide => -p.sim.vel.dot(right) * 1.1,
         MoveState::Slide => 2.5,
-        MoveState::Swing | MoveState::Zipline => -p.sim.vel.dot(right) * 0.5,
+        MoveState::Zipline => -p.sim.vel.dot(right) * 0.5,
         _ => -p.sim.vel.dot(right) * 0.22,
     };
-    c.roll += (lean.to_radians() * lean_k - c.roll) * ease(if wall { 11.0 } else { 8.0 });
+    // The view does not spin with the body off a wall, but it feels it.
+    let spin = p.sim.spin();
+    let whip = (spin.abs() / TAU * PI).sin() * spin.signum() * 0.20;
+    c.roll += (lean.to_radians() * lean_k + whip * lean_k - c.roll) * ease(if wall { 11.0 } else if spin != 0.0 { 20.0 } else { 8.0 });
 
     // Rolling tips the view forward and back instead of spinning it.
     let tuck = if p.sim.state == MoveState::Roll {

@@ -40,6 +40,8 @@ pub struct Remote {
     state: MoveState,
     since: f32,
     pub outfit: Outfit,
+    /// Time since it was last thrown off a wall by a rail, and which way round.
+    pub spin: (f32, f32),
 }
 
 /// Lines for the chat box: text, colour, age in seconds.
@@ -286,6 +288,7 @@ pub fn receive(
                     trail: VecDeque::new(),
                     state: MoveState::Idle,
                     since: 0.0,
+                    spin: (10.0, 1.0),
                     outfit: Outfit::default(),
                 };
                 if let Some(old) = s.remotes.insert(id, r) {
@@ -355,6 +358,7 @@ pub fn present(
             r.since = 0.0;
         }
         r.since += dt;
+        r.spin.0 += dt;
         // New clothes, or a mag discharge?
         let o = Outfit::unpack(st.outfit);
         if o != r.outfit {
@@ -364,6 +368,9 @@ pub fn present(
             if o.active.zaps != r.outfit.active.zaps {
                 let glow = shared::loadout::skin(o.loadout.left_skin).glow;
                 sparks.write(crate::fx::SparkAt { pos: st.pos + Vec3::Y * 1.1, color: glow });
+                // Thrown off a wall: turn away from it, which is the way it flies.
+                let right = Vec3::new(st.yaw.cos(), 0.0, -st.yaw.sin());
+                r.spin = (0.0, if st.vel.dot(right) < 0.0 { 1.0 } else { -1.0 });
             }
             r.outfit = o;
         }
@@ -371,7 +378,7 @@ pub fn present(
         if let Ok((mut tf, mut vis, mut drive)) = rigs.get_mut(r.root) {
             tf.translation = st.pos;
             *vis = Visibility::Inherited;
-            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since };
+            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1 };
         }
         if let Ok((mut tf, mut vis)) = others.get_mut(r.rope) {
             *vis = place_rope(&mut tf, st.pos + Vec3::Y * 1.75, st.hook);

@@ -25,11 +25,28 @@ pub struct Senses {
     pub grip: bool,
 }
 
+/// How far round the body is, `since` seconds after a discharge threw it off a
+/// wall: one full turn, fast at first, over in under half a second.
+pub fn mag_spin(since: f32) -> f32 {
+    let k = (since / 0.45).clamp(0.0, 1.0);
+    if k < 1.0 { (1.0 - (1.0 - k).powi(3)) * std::f32::consts::TAU } else { 0.0 }
+}
+
 fn right_of(f: Vec3) -> Vec3 {
     Vec3::new(-f.z, 0.0, f.x)
 }
 
 impl PlayerSim {
+    /// The body's own turn off a wall right now, away from it. The view stays put.
+    pub fn spin(&self) -> f32 {
+        mag_spin(self.ago(T::Mag)) * if self.mag_from.2 > 0.0 { 1.0 } else { -1.0 }
+    }
+
+    /// Share of the stim's gauge that is gone, while it is in.
+    pub fn stim_used(&self, tune: &Tuning) -> Option<f32> {
+        (self.overdrive > 0.0).then(|| 1.0 - self.overdrive / tune.overdrive_time)
+    }
+
     /// Loadout and live effects, for other players and the viewmodel.
     pub fn outfit(&self, level: u32) -> Outfit {
         Outfit {
@@ -41,7 +58,14 @@ impl PlayerSim {
 
     /// 0 ready, 1 just used: for the gear indicators.
     pub fn left_cooldown(&self) -> f32 {
-        (self.left_cd / 0.9).clamp(0.0, 1.0)
+        (self.left_cd / self.left_cd_from).clamp(0.0, 1.0)
+    }
+
+    fn wait_left(&mut self, secs: f32) {
+        (self.left_cd, self.left_cd_from) = (secs, secs);
+    }
+    fn wait_back(&mut self, secs: f32) {
+        (self.back_cd, self.back_cd_from) = (secs, secs);
     }
 
     /// Charge left in the back gear, 0 to 1.
@@ -49,19 +73,18 @@ impl PlayerSim {
         match self.loadout.back {
             BackGear::Glider => self.glide_fuel,
             BackGear::Overdrive if self.overdrive > 0.0 => self.overdrive / tune.overdrive_time,
-            BackGear::Overdrive => 1.0 - self.back_cd / tune.overdrive_cd,
+            BackGear::Overdrive => 1.0 - self.back_cd / self.back_cd_from,
             _ => 1.0,
         }
     }
 
-    pub(super) fn step_gear(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
+    pub(super) fn step_gear(&mut self, input: &MoveInput, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
         let left_press = input.left && !self.left_was;
         let back_press = input.back && !self.back_was;
         self.left_was = input.left;
         self.back_was = input.back;
         self.left_cd = (self.left_cd - dt).max(0.0);
         self.back_cd = (self.back_cd - dt).max(0.0);
-        self.overdrive = (self.overdrive - dt).max(0.0);
         if self.grounded {
             self.glide_fuel = (self.glide_fuel + 0.3 * dt).min(1.0);
         }
@@ -70,7 +93,12 @@ impl PlayerSim {
             match self.loadout.left {
                 LeftGear::None => {}
                 LeftGear::MagRail => self.use_mag(input, world, tune),
-                LeftGear::Grappler => self.fire_hook(world, tune),
+                LeftGear::Grappler => self.fire_hook(world, features, tune),
+                // On a wallrun it switches how the hold works; elsewhere it holds.
+                LeftGear::Clamp if self.state.is_wallrun() => {
+                    self.powergrip = !self.powergrip;
+                    self.events.push(MoveEvent::Powergrip(self.powergrip));
+                }
                 LeftGear::Clamp => self.use_clamp(world),
             }
         }
@@ -78,17 +106,12 @@ impl PlayerSim {
         if self.dash_ready && self.ago(T::JumpPress) < tune.buffer && self.ago(T::Mag) < tune.mag_link && self.state.is_air() {
             self.mag_dash(tune, false);
         }
+        if self.loadout.back != BackGear::Overdrive {
+            self.overdrive = 0.0;
+        }
         match self.loadout.back {
             BackGear::Glider if back_press => self.toggle_glider(tune),
-            BackGear::Overdrive if back_press => {
-                if self.back_cd <= 0.0 {
-                    self.overdrive = tune.overdrive_time;
-                    self.back_cd = tune.overdrive_cd;
-                    self.events.push(MoveEvent::Overdrive);
-                } else {
-                    self.events.push(MoveEvent::GearDenied);
-                }
-            }
+            BackGear::Overdrive => self.step_stim(back_press, tune, dt),
             // The boots have a button of their own for it, whatever the rules.
             BackGear::ShockBoots if back_press && self.state.is_air() && self.ago(T::Jump) > 0.05 => {
                 self.try_dive(world, tune, self.ago(T::Zip) < 0.6);
@@ -127,40 +150,46 @@ impl PlayerSim {
             self.trick(Trick::RailHang);
             return;
         }
-        // Too much fall for the coils, unless charged on time.
+        // A hard fall has to be timed with Down. Past the limit the coils give up,
+        // unless a wallrun follows at once.
         let fall = -self.vel.y;
-        if fall > tune.lethal_impact && !self.primed() {
+        if fall > tune.mag_limit || (fall > tune.safe_impact && self.ago(T::DownPress) > 0.35) {
+            if fall > tune.mag_limit {
+                self.mark(T::MagBlocked);
+            }
             self.events.push(MoveEvent::GearDenied);
             return;
         }
         let facing = look_flat(self.yaw);
         let n = wall.normal;
         let away = facing.dot(n);
-        let out = if away > 0.12 {
-            facing + n * 0.3
-        } else if away > -0.75 {
-            // Looking along the wall: angle off it.
-            (facing - n * away).normalize_or(n) + n * 0.75
-        } else {
-            n
-        }
-        .normalize();
         let speed = self.speed();
-        let (mut flat_speed, mut vy) = ((speed * 0.6 + 4.6).max(8.8), tune.mag_vy);
+        // Level and along the wall: hard out from it. The further up the view, the
+        // more of it goes there. Whatever ran along the wall keeps running.
+        let up = (self.pitch / 50f32.to_radians()).clamp(0.0, 1.0);
+        let push = tune.mag_out + (tune.mag_out_up - tune.mag_out) * up;
+        let level = if away > 0.5 {
+            facing * (push + speed * 0.4)
+        } else if away > -0.75 {
+            (facing - n * away).normalize_or_zero() * speed.max(8.0) + n * push
+        } else {
+            n * push
+        };
+        let (mut level, mut vy) = (level, tune.mag_vy + (tune.mag_vy_up - tune.mag_vy) * up);
         let trick = if self.ago(T::Wcb) < 0.8 {
             vy += 4.0;
             Trick::MagBoost
         } else if self.ago(T::Slj) < 0.8 {
-            flat_speed += 5.0;
+            level += level.normalize_or_zero() * 5.0;
             vy += 0.8;
             Trick::MagJump
         } else {
             Trick::MagBounce
         };
         self.mag_from = (speed, wall, side);
-        self.vel = out * flat_speed + Vec3::Y * vy;
+        self.vel = level + Vec3::Y * vy;
         self.off_wall();
-        self.left_cd = tune.mag_cd;
+        self.wait_left(tune.mag_cd);
         self.dash_ready = true;
         self.mark(T::Mag);
         self.zaps = self.zaps.wrapping_add(1);
@@ -169,7 +198,7 @@ impl PlayerSim {
     }
 
     /// What is in reach right now, for the crosshair.
-    pub fn senses(&self, world: &impl CollisionWorld, tune: &Tuning) -> Senses {
+    pub fn senses(&self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) -> Senses {
         let f = look_flat(self.yaw);
         let r = right_of(f);
         let mut s = Senses::default();
@@ -181,8 +210,7 @@ impl PlayerSim {
         s.ledge = self.probe_ledge(world, f, 1.1, 2.3).is_some_and(|l| l.top - self.pos.y > 0.4);
         match self.loadout.left {
             LeftGear::Grappler => {
-                let eye = self.anchor() + Vec3::Y * self.eye_height();
-                s.target = world.cast_ray(eye, look_dir(self.yaw, self.pitch), tune.hook_range).map(|h| h.dist).filter(|d| *d > 3.0);
+                s.target = self.aim_hook(world, features, tune).map(|p| p.distance(self.anchor() + Vec3::Y * self.eye_height()));
             }
             LeftGear::MagRail => s.grip = !self.grounded && self.left_cd <= 0.0 && self.grip_wall(world, 1.25).is_some(),
             LeftGear::Clamp => s.grip = !self.grounded && self.grip_wall(world, 0.95).is_some(),
@@ -225,7 +253,7 @@ impl PlayerSim {
         self.forget(T::JumpPress);
         self.mark(T::MagDash);
         self.zaps = self.zaps.wrapping_add(1);
-        self.left_cd = tune.mag_cd;
+        self.wait_left(tune.mag_cd);
         self.events.push(MoveEvent::Spark(self.pos + Vec3::Y - wall.normal * self.cap.radius));
         self.trick(Trick::MagDash);
     }
@@ -338,79 +366,115 @@ impl PlayerSim {
 
     // --- winch grappler -----------------------------------------------------------
 
-    fn fire_hook(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
+    /// What the cable would hold on to: whatever is straight ahead, or else the
+    /// nearest thing to it, walls, props and cables alike. Speed stretches the reach.
+    pub fn aim_hook(&self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) -> Option<Vec3> {
+        let eye = self.anchor() + Vec3::Y * self.eye_height();
+        let ahead = look_dir(self.yaw, self.pitch);
+        let range = (tune.hook_range + tune.hook_range_speed * self.speed()).min(tune.hook_range_max);
+        let cast = |d: Vec3| world.cast_ray(eye, d, range).filter(|h| h.dist > 3.0).map(|h| h.point);
+        if let Some(p) = cast(ahead) {
+            return Some(p);
+        }
+        // A cable close to the line of sight.
+        let mut best: Option<(f32, Vec3)> = None;
+        for z in &features.zips {
+            for k in 0..=24 {
+                let p = z.a.lerp(z.b, k as f32 / 24.0);
+                let to = p - eye;
+                let angle = to.angle_between(ahead);
+                if (3.0..range).contains(&to.length()) && angle < tune.hook_snap && best.is_none_or(|b| angle < b.0) && world.cast_ray(eye, to.normalize(), to.length() - 0.2).is_none() {
+                    best = Some((angle, p));
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            return Some(p);
+        }
+        // Then rings of rays, the tightest first.
+        let side = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+        let over = side.cross(ahead);
+        (1..=3).find_map(|ring| {
+            let r = tune.hook_snap * ring as f32 / 3.0;
+            (0..8).filter_map(|k| {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                cast((ahead + (side * c + over * s) * r).normalize())
+            })
+            .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)))
+        })
+    }
+
+    fn fire_hook(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) {
         if self.left_cd > 0.0 || self.hook.is_some() || self.path.is_some() || self.state == MoveState::Dead {
             return;
         }
-        let eye = self.anchor() + Vec3::Y * self.eye_height();
-        let dir = look_dir(self.yaw, self.pitch);
-        match world.cast_ray(eye, dir, tune.hook_range) {
-            Some(h) if h.dist > 3.0 => {
-                self.hook = Some(Hook { anchor: h.point, len: h.dist });
-                self.zip = None;
-                self.wall = None;
-                self.dive = None;
-                self.climb_ready = true;
-                self.grounded = false;
-                self.pos.y += 0.03;
-                self.vel.y = self.vel.y.max(3.0);
-                self.mag_from.0 = self.speed();
-                self.mark(T::Hook);
-                self.enter(MoveState::Swing);
-                self.events.push(MoveEvent::HookFired(h.point));
-                self.trick(Trick::Grapple);
-            }
-            _ => {
-                self.left_cd = 0.3;
-                self.events.push(MoveEvent::HookMissed);
-            }
+        let Some(anchor) = self.aim_hook(world, features, tune) else {
+            self.wait_left(0.3);
+            self.events.push(MoveEvent::HookMissed);
+            return;
+        };
+        if -self.vel.y > tune.safe_impact {
+            self.mark(T::HookFall);
         }
+        self.hook = Some(Hook { anchor });
+        self.zip = None;
+        self.wall = None;
+        self.dive = None;
+        self.climb_ready = true;
+        self.grounded = false;
+        self.pos.y += 0.03;
+        // What a dash out of this starts from.
+        self.mag_from.0 = self.speed();
+        self.mark(T::Hook);
+        self.enter(MoveState::Swing);
+        self.events.push(MoveEvent::HookFired(anchor));
+        self.trick(Trick::Grapple);
     }
 
-    pub(super) fn step_swing(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
-        let Some(mut hook) = self.hook else {
+    /// The winch pulls in a straight line, hard and at once. No rope, no arc: the
+    /// cable is taut the whole time and lets go by itself.
+    pub(super) fn step_yank(&mut self, input: &MoveInput, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
+        let Some(hook) = self.hook else {
             self.enter(MoveState::Air);
             return;
         };
         self.fall_peak = 0.0;
         self.mark(T::Hook);
-        let body = self.pos + Vec3::Y * 1.2;
-        let to = hook.anchor - body;
-        let dist = to.length().max(0.01);
-        let radial = to / dist;
-        let jump = self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.03;
-        if jump && self.state_t < 0.38 {
-            // Right at the pull: all of it goes forward.
-            let ahead = flat(radial).normalize_or(look_flat(self.yaw));
-            let speed = self.speed().max(self.mag_from.0).max(8.0);
-            self.vel = ahead * kick(tune, speed, tune.hook_dash) + Vec3::Y * (radial.y * 7.0).clamp(2.6, 6.5);
-            self.unhook(Trick::GrappleDash);
-            return;
+        if self.cap == COILED {
+            self.uncoil(world);
         }
-        if jump && radial.y > 0.55 {
-            // Late, with the anchor overhead: straight up.
-            self.vel = flat(self.vel) * 0.7 + Vec3::Y * (self.vel.y.max(0.0) * 0.4 + tune.hook_high);
+        let to = hook.anchor - (self.pos + Vec3::Y * 1.2);
+        let dist = to.length().max(0.01);
+        let line = to / dist;
+        let jump = self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.02;
+        // Something overhead throws upward; anything else, right at the yank, ahead.
+        if jump && (line.y > 0.8 || (line.y > 0.5 && self.state_t > tune.hook_window)) {
+            self.vel = flat(self.vel) * 0.7 + Vec3::Y * (self.vel.y.max(0.0) * 0.25 + tune.hook_high);
             self.unhook(Trick::GrappleHigh);
             return;
         }
-        self.vel.y -= tune.gravity_up * 0.55 * dt;
-        self.vel += wish * 9.0 * dt;
-        // The winch pulls toward the anchor up to its line speed.
-        let toward = self.vel.dot(radial);
-        self.vel += radial * (tune.hook_speed - toward).clamp(0.0, tune.hook_pull * dt);
-        hook.len = hook.len.min(dist);
-        if dist > hook.len + 0.05 {
-            let out = -self.vel.dot(radial);
-            if out > 0.0 {
-                self.vel += radial * out;
-            }
+        if jump && self.state_t < tune.hook_window {
+            let ahead = flat(line).normalize_or(look_flat(self.yaw));
+            self.vel = ahead * kick(tune, self.mag_from.0.max(8.5), tune.hook_dash) + Vec3::Y * (line.y * 7.0).clamp(2.6, 6.5);
+            self.unhook(Trick::GrappleDash);
+            return;
         }
+        // Straight along the line, whatever the body was doing.
+        let pull = line * tune.hook_speed.max(self.mag_from.0 + 3.0);
+        self.vel += (pull - self.vel) * (1.0 - (-20.0 * dt).exp());
+        let before = self.pos;
         self.slide_move(world, dt);
-        self.hook = Some(hook);
-        if (!input.left && self.state_t > 0.12) || jump || dist < 2.6 {
+        let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(8.0) * dt * 0.3;
+        if self.try_zip(features) {
             self.hook = None;
-            self.left_cd = 0.7;
-            self.vel = self.vel * 1.02 + Vec3::Y * 2.5;
+            self.wait_left(0.7);
+            self.events.push(MoveEvent::HookReleased);
+            return;
+        }
+        if jump || dist < 2.6 || blocked || self.state_t > tune.hook_time || (!input.left && self.state_t > 0.12) {
+            self.hook = None;
+            self.wait_left(0.7);
+            self.vel.y += if jump { 5.0 } else { 1.5 };
             self.events.push(MoveEvent::HookReleased);
             self.leave_ground();
         }
@@ -418,11 +482,44 @@ impl PlayerSim {
 
     fn unhook(&mut self, t: Trick) {
         self.hook = None;
-        self.left_cd = 0.7;
+        self.wait_left(0.7);
         self.events.push(MoveEvent::HookReleased);
         self.trick(t);
         self.mark(T::Kick);
         self.leave_ground();
+    }
+
+    // --- stim -------------------------------------------------------------------------
+
+    /// In with one press, out with the next. The nearer to empty it is pulled, the
+    /// sooner it is ready again; left in to the end it kills.
+    fn step_stim(&mut self, press: bool, tune: &Tuning, dt: f32) {
+        if self.overdrive > 0.0 {
+            self.overdrive -= dt;
+            if self.overdrive <= 0.0 {
+                self.wait_back(tune.overdrive_cd);
+                self.events.push(MoveEvent::Overdose);
+                self.die();
+            } else if press {
+                let used = 1.0 - self.overdrive / tune.overdrive_time;
+                let perfect = used >= tune.overdrive_perfect;
+                let wait = if perfect { tune.overdrive_reset } else { tune.overdrive_cd + (tune.overdrive_cd_min - tune.overdrive_cd) * used };
+                self.overdrive = 0.0;
+                self.wait_back(wait);
+                self.mark(T::StimOut);
+                self.events.push(MoveEvent::StimOut(wait));
+                if perfect {
+                    self.trick(Trick::StimReset);
+                }
+            }
+        } else if press {
+            if self.back_cd <= 0.0 {
+                self.overdrive = tune.overdrive_time;
+                self.events.push(MoveEvent::StimIn);
+            } else {
+                self.events.push(MoveEvent::GearDenied);
+            }
+        }
     }
 
     // --- back and legs ---------------------------------------------------------------

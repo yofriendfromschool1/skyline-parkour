@@ -138,6 +138,7 @@ fn interface(app: &mut App) {
         .init_resource::<debug::Overlay>()
         .init_resource::<debug::ShotIndex>()
         .init_resource::<stash::Nearest>()
+        .init_resource::<audio::Pulse>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
         .add_systems(Startup, (hud::setup, debug::setup).chain())
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
@@ -147,7 +148,7 @@ fn interface(app: &mut App) {
             Update,
             (
                 (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, (hud::update, hud::labels).run_if(in_state(Screen::Playing)), menu::build, loadout_ui::build).in_set(Phase::Show),
+                (hud::visibility, (hud::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), menu::build, loadout_ui::build).in_set(Phase::Show),
                 player::clear_events.in_set(Phase::End),
             ),
         );

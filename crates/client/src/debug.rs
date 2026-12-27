@@ -346,6 +346,9 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
     let (at, vel, yaw, pitch, held): (Vec3, Vec3, f32, f32, Held) = match scene {
         "wallrun" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.0, 3.0, 0.0), -0.12, -0.04, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.0, 0.3)]),
         "bounce" => (Vec3::new(152.0, 67.6, -298.0), Vec3::new(9.0, 1.0, 0.0), 0.35, 0.0, &[(MoveForward, 0.0, 9.0), (UseLeftArmGear, 0.10, 0.2)]),
+        // Up the wall with the clamp, and a stim going in.
+        "grip" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.7, 3.0, 0.0), -0.12, 0.75, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.0, 0.3)]),
+        "stim" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(UseBackGear, 0.2, 0.3)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(UseLeftArmGear, 0.1, 1.2)]),
@@ -370,7 +373,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         _ => return vec![],
     };
     focus.game = true;
-    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash" | "vault");
+    let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash" | "vault" | "stim");
     let k = if looping { t.rem_euclid(LOOP) } else { t };
     let last = if looping { (t - 0.03).rem_euclid(LOOP) } else { t - 0.03 };
     if (looping && last > k) || (!looping && last < 0.0) {

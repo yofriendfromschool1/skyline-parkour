@@ -217,7 +217,7 @@ pub fn own_body(
     let feet = player.smooth_pos(fixed.overstep_fraction());
     if let Ok((mut t, mut d)) = shadow.single_mut() {
         t.translation = feet;
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t };
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t, spin: p.spin() };
     }
     if let (Ok((mut t, mut v)), Ok(cam)) = (rope.single_mut(), cam.single()) {
         let hand = cam.transform_point(Vec3::new(-0.16, -0.12, -0.55));

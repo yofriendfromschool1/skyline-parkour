@@ -84,14 +84,18 @@ pub enum Sfx {
     Bag,
     Respawn,
     Click,
+    /// Two dull beats.
+    Heart,
+    /// Needle in, needle out.
+    Stim,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 26] = {
+    const ALL: [Sfx; 28] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Jump, Boost, Dash, Clean, Vault, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click,
+            Finish, Bag, Respawn, Click, Heart, Stim,
         ]
     };
 }
@@ -222,7 +226,9 @@ fn synth(s: Sfx) -> Pcm {
                 // Buzzing discharge over a low thump.
                 let buzz = ((p * TAU * 3.0).sin() * 3.0).tanh() * env(t, 0.001, 0.06) * 0.5;
                 let crackle = h.next(7000.0) * env(t, 0.001, 0.09) * (0.5 + 0.5 * tone(t, 73.0)).powi(3) * 1.1;
-                (p * TAU).sin() * env(t, 0.002, 0.12) * 0.9 + buzz + crackle
+                // A struck rail ringing behind it.
+                let ring = (tone(t, 1870.0) + 0.7 * tone(t, 2903.0) + 0.5 * tone(t, 4211.0)) * env(t, 0.001, 0.10) * 0.16;
+                (p * TAU).sin() * env(t, 0.002, 0.12) * 0.9 + buzz + crackle + ring
             })
         }
         Sfx::Wing => render(0.5, move |t| {
@@ -260,6 +266,11 @@ fn synth(s: Sfx) -> Pcm {
                 (p * TAU).sin() * env(t, 0.05, 0.12) * 0.3 + h.next(2600.0) * env(t, 0.09, 0.09) * 0.25
             })
         }
+        Sfx::Heart => render(0.42, move |t| {
+            let beat = |u: f32, f: f32| if u < 0.0 { 0.0 } else { tone(u, f - 60.0 * u) * env(u, 0.006, 0.045) };
+            (beat(t, 58.0) + beat(t - 0.17, 50.0) * 0.75) * 1.1
+        }),
+        Sfx::Stim => render(0.34, move |t| h.next(6500.0) * env(t, 0.004, 0.07) * 0.9 + tone(t, 900.0 - 1500.0 * t) * env(t, 0.003, 0.03) * 0.25),
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }
 }
@@ -316,7 +327,13 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::Respawned => out(Sfx::Respawn, 0.7, 1.0),
             MoveEvent::Spark(_) => {}
             MoveEvent::GearDenied => out(Sfx::Miss, 0.5, 0.85),
-            MoveEvent::Overdrive => out(Sfx::Pad, 0.6, 1.4),
+            MoveEvent::StimIn => {
+                out(Sfx::Stim, 0.8, 1.0);
+                out(Sfx::Pad, 0.4, 1.4);
+            }
+            MoveEvent::StimOut(_) => out(Sfx::Stim, 0.7, 0.75),
+            MoveEvent::Overdose => out(Sfx::Heart, 1.0, 0.6),
+            MoveEvent::Powergrip(on) => out(Sfx::Grab, 0.6, if *on { 1.3 } else { 0.8 }),
             MoveEvent::HookFired(_) => out(Sfx::Hook, 0.7, vary),
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
@@ -359,13 +376,13 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 Trick::Springboard => out(Sfx::Pad, 0.75, 1.0),
                 Trick::Zipline => out(Sfx::Zip, 0.7, 1.0),
                 Trick::MagBounce | Trick::MagBoost | Trick::MagJump => out(Sfx::Mag, 0.8, vary),
-                Trick::MagDash | Trick::MagVaultDash => {
+                Trick::MagDash | Trick::MagVaultDash | Trick::MagFallCancel => {
                     out(Sfx::Mag, 0.7, 1.25);
                     out(Sfx::Dash, 0.7, 1.05);
                 }
                 Trick::GrappleDash | Trick::GrappleWallDash | Trick::GrappleVaultDash | Trick::Downshift => out(Sfx::Dash, 0.8, 0.9),
                 Trick::Downslam => out(Sfx::Dash, 0.95, 0.7),
-                Trick::GrappleHigh | Trick::StimHop => out(Sfx::Boost, 0.8, 1.15),
+                Trick::GrappleHigh | Trick::GrappleCancel | Trick::StimHop | Trick::StimReset => out(Sfx::Boost, 0.8, 1.15),
                 Trick::RailHang | Trick::Clamp => out(Sfx::Grab, 0.8, 0.7),
                 Trick::Glide | Trick::FallCancel => out(Sfx::Wing, 0.75, vary),
                 // The shot itself makes the noise.
@@ -379,6 +396,26 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             Cue::Split(d) => out(Sfx::Ring, 0.8, if d.is_some_and(|d| d < 0.0) { 1.12 } else { 1.0 }),
             Cue::Finish { best } => out(Sfx::Finish, 0.9, if best { 1.0 } else { 0.84 }),
         }
+    }
+}
+
+/// The heart under a stim: how long since its last beat, for whatever pulses along.
+#[derive(Resource)]
+pub struct Pulse(pub f32);
+impl Default for Pulse {
+    fn default() -> Self {
+        Self(10.0)
+    }
+}
+
+/// It beats faster and louder the emptier the gauge gets.
+pub fn heartbeat(mut commands: Commands, player: Res<Player>, mut pulse: ResMut<Pulse>, sounds: Res<Sounds>, settings: Res<Settings>, time: Res<Time>) {
+    pulse.0 += time.delta_secs();
+    let Some(used) = player.sim.stim_used(&player.tune) else { return };
+    let rate = 1.2 + 2.0 * used * used;
+    if pulse.0 > 1.0 / rate {
+        pulse.0 = 0.0;
+        play(&mut commands, &sounds, Sfx::Heart, settings.audio.master * settings.audio.sfx * (0.35 + 0.65 * used), 1.0 + 0.25 * used);
     }
 }
 
