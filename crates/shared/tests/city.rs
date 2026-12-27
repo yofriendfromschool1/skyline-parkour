@@ -361,7 +361,7 @@ fn dropdowns_work_along_every_roof_edge() {
                     continue;
                 }
                 tried += 1;
-                input.crouch = true;
+                input.down = true;
                 p1.step(&input, w, &c.features, &tune, SIM_DT);
                 if p1.state != MoveState::Dropdown {
                     bad.push(format!("building {i} side {side} at {p:.2}: {:?}", p1.state));

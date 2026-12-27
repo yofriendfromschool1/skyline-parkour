@@ -147,7 +147,7 @@ fn preset(i: usize) -> TimeOfDay {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Skies {
     images: Vec<Handle<Image>>,
     /// Clouds, stars and city glow alone, for behind the atmosphere.

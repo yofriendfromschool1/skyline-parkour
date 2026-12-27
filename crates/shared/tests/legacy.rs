@@ -649,7 +649,7 @@ fn wall_slj_needs_charge_air_and_a_wall_behind() {
 
 #[test]
 fn a_stray_tap_after_a_boost_does_not_waste_it() {
-    // Sprinting (charge held) with W down, and Up tapped once too often.
+    // Charge still held with W down, and Up tapped once too often.
     let mut l = Lab::new(&[runway(200.0), slab([-20.0, 0.0, -14.0], [20.0, 90.0, -10.0])], Vec3::new(0.0, 0.05, -9.5));
     l.input = MoveInput { wish: Vec2::Y, charge: true, ..Default::default() };
     assert!(climb_and_boost(&mut l, 0.0, 0.06));
@@ -738,7 +738,7 @@ fn roof(kerb: bool) -> Vec<Solid> {
 }
 
 fn press_down(l: &mut Lab) {
-    l.input.crouch = true;
+    l.input.down = true;
     l.tick();
 }
 
@@ -759,7 +759,7 @@ fn dropdown_from_standing_still_works_everywhere_near_the_edge() {
                 l.log.clear();
                 press_down(&mut l);
                 assert_eq!(l.p.state, MoveState::Dropdown, "kerb {kerb}, {back} m from the edge, looking {yaw}");
-                l.input.crouch = false;
+                l.input.down = false;
                 l.run(0.45);
                 // Over the edge, down the wall, still beside it, never caught on it.
                 assert!(l.p.pos.y < 19.0 && l.p.pos.x > 0.3 && l.p.pos.x < 0.9, "{} after {back} m", l.p.pos);
@@ -775,7 +775,7 @@ fn dropdown_from_standing_still_works_everywhere_near_the_edge() {
         press_down(&mut l);
         l.run(0.2);
         assert!(!l.did(Trick::Dropdown), "dropped from {x}");
-        assert_eq!(l.p.state, MoveState::Crouch);
+        assert_eq!(l.p.state, MoveState::Idle);
     }
 }
 
@@ -789,7 +789,7 @@ fn moving_dropdowns_keep_three_quarters_of_the_speed() {
         let before = l.p.speed();
         press_down(&mut l);
         assert_eq!(l.p.state, MoveState::Dropdown, "angle {angle}, kerb {kerb}");
-        l.input.crouch = false;
+        l.input.down = false;
         l.run(0.4);
         let after = l.p.speed();
         println!("dropdown at {:.0} degrees: {before:.1} -> {after:.1} m/s", angle.to_degrees());
@@ -804,7 +804,7 @@ fn moving_dropdowns_keep_three_quarters_of_the_speed() {
     l.run(0.1);
     assert_eq!(l.p.state, MoveState::Slide);
     l.until(1.0, |p| p.pos.x > -1.6);
-    l.input.crouch = false;
+    l.input.down = false;
     l.tick();
     press_down(&mut l);
     l.until(0.2, |p| p.state == MoveState::Dropdown);
@@ -819,7 +819,7 @@ fn a_dropdown_straight_off_the_edge_gives_its_speed_back() {
     l.forward().until(3.0, |p| p.pos.x > -1.0);
     let before = l.p.speed();
     press_down(&mut l);
-    l.input.crouch = false;
+    l.input.down = false;
     assert_eq!(l.p.state, MoveState::Dropdown);
     l.run(0.2);
     assert!(l.p.pos.x < 0.8, "flew off the wall: {}", l.p.pos);
@@ -859,7 +859,7 @@ fn a_rail_drops_faster_and_further() {
         let mut l = Lab::new(&[slab([-14.0, -100.0, -80.0], [0.0, 20.0, 80.0])], Vec3::new(-0.6, 20.05, 0.0));
         l.p.loadout.left = left;
         press_down(&mut l);
-        l.input.crouch = false;
+        l.input.down = false;
         l.run(0.5);
         let early = 20.0 - l.p.pos.y;
         let time = 0.5 + l.until(3.0, |p| p.state != MoveState::Dropdown);
@@ -875,7 +875,7 @@ fn dropdown_slj_double_wallrun_speed_vault_slide() {
     let mut l = Lab::new(&roof(true), Vec3::new(-0.85, 20.05, 0.0));
     // Standing at the edge, looking along it.
     press_down(&mut l);
-    l.input.crouch = false;
+    l.input.down = false;
     l.run(0.25);
     assert_eq!(l.p.state, MoveState::Dropdown);
     // The wall is at the side: charge, Up, along it toward -Z.
@@ -903,11 +903,11 @@ fn dropdown_slj_double_wallrun_speed_vault_slide() {
     assert!(l.did(Trick::WallrunDash), "{:?}", l.tricks());
     l.input.yaw = PI;
     l.until(3.0, |p| p.vel.y < -19.0);
-    l.input.charge = true;
+    l.input.down = true;
     l.until(3.0, |p| p.grounded);
-    l.input.charge = false;
+    l.input.down = false;
     l.until(3.0, |p| p.state == MoveState::Vault);
-    l.input.crouch = true;
+    l.input.down = true;
     l.until(2.0, |p| p.state == MoveState::Slide);
     println!("{:?}\ndash {dash:.1}, slide {:.1} m/s", l.tricks(), l.p.speed());
     for t in [Trick::Dropdown, Trick::Slj, Trick::Wallrun, Trick::DoubleWallrun, Trick::Roll, Trick::DropdownDash, Trick::Slide] {
@@ -928,6 +928,11 @@ fn high(height: f32, vel: Vec3) -> Lab {
     l
 }
 
+fn press_crouch(l: &mut Lab) {
+    l.input.crouch = true;
+    l.tick();
+}
+
 fn speed_xz(l: &Lab) -> (f32, f32) {
     (l.p.vel.x, l.p.vel.z)
 }
@@ -943,7 +948,7 @@ fn legacy_downshift_needs_no_gear_and_keeps_every_bit_of_speed() {
         l.input.charge = !tap;
         l.run(gap);
         let before = speed_xz(&l);
-        press_down(&mut l);
+        press_crouch(&mut l);
         assert_eq!(l.p.state, MoveState::Downshift, "tap {tap}, gap {gap}");
         assert!((l.p.vel.y + 23.0).abs() < 0.3, "{}", l.p.vel.y);
         assert_eq!(speed_xz(&l), before, "forward speed must not change at all");
@@ -952,18 +957,18 @@ fn legacy_downshift_needs_no_gear_and_keeps_every_bit_of_speed() {
         assert_eq!(speed_xz(&l), before);
         assert!(l.did(Trick::Downshift) && !l.did(Trick::Coil));
     }
-    // Too long after the tap, Down is a coil again.
+    // Too long after the tap, Crouch is nothing in the air.
     let mut l = high(12.0, Vec3::new(0.0, 3.0, -15.0));
     l.input.charge = true;
     l.tick();
     l.input.charge = false;
     l.run(0.35);
-    press_down(&mut l);
-    assert!(l.did(Trick::Coil) && !l.did(Trick::Downshift));
+    press_crouch(&mut l);
+    assert!(l.tricks().is_empty(), "{:?}", l.tricks());
     // Already falling faster: nothing slows down.
     let mut l = high(60.0, Vec3::new(0.0, -28.0, -9.0));
     l.input.charge = true;
-    press_down(&mut l);
+    press_crouch(&mut l);
     assert!(l.did(Trick::Downshift) && l.p.vel.y <= -28.0);
 }
 
@@ -972,8 +977,10 @@ fn downshift_rolls_into_a_slide_with_nothing_lost() {
     let mut l = high(9.0, Vec3::new(0.0, 0.0, -17.0));
     l.input.wish = Vec2::Y;
     l.input.charge = true;
-    press_down(&mut l);
+    press_crouch(&mut l);
     l.input.charge = false;
+    l.input.crouch = false;
+    l.input.down = true;
     l.until(1.0, |p| p.grounded);
     assert_eq!(l.p.state, MoveState::Roll, "holding Down through the impact");
     assert!(l.p.speed() >= 17.0);
@@ -988,9 +995,10 @@ fn a_downshift_is_judged_by_the_fall_it_replaced() {
         let mut l = high(height, Vec3::new(0.0, 0.0, -12.0));
         l.input.wish = Vec2::Y;
         l.input.charge = true;
-        press_down(&mut l);
+        press_crouch(&mut l);
         l.input.charge = false;
-        l.input.crouch = hold;
+        l.input.crouch = false;
+        l.input.down = hold;
         l.until(2.0, |p| p.grounded || p.state == MoveState::Dead);
         l.run(0.3);
         (l.p.health, l.p.speed())
@@ -1007,13 +1015,13 @@ fn a_downshift_is_judged_by_the_fall_it_replaced() {
 #[test]
 fn legacy_downslam_out_of_a_coil_drops_on_the_spot() {
     let mut l = high(30.0, Vec3::new(0.0, 2.0, -14.0));
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(0.1);
     assert_eq!(l.p.state, MoveState::Coil);
-    l.input.crouch = false;
+    l.input.down = false;
     l.input.charge = true;
     l.run(0.05);
-    press_down(&mut l);
+    press_crouch(&mut l);
     println!("downslam {:.1} down, 14.0 -> {:.1} m/s forward", l.p.vel.y, l.p.speed());
     assert!(l.did(Trick::Downslam) && !l.did(Trick::Downshift));
     assert!((l.p.vel.y + 31.0).abs() < 0.3);
@@ -1027,18 +1035,17 @@ fn new_downshift_needs_boots_and_has_no_downslam() {
         l.p.downshift_mode = DownshiftMode::New;
         l.p.loadout.back = back;
         if coil {
-            l.input.crouch = true;
+            l.input.down = true;
             l.run(0.1);
-            l.input.crouch = false;
+            l.input.down = false;
         }
         l.input.charge = true;
         l.run(0.02);
-        press_down(&mut l);
+        press_crouch(&mut l);
         l
     };
     let l = dive(BackGear::None, false);
     assert!(!l.did(Trick::Downshift) && denied(&l, Denied::Downshift) && l.p.vel.y > -5.0);
-    assert!(l.did(Trick::Coil), "the key falls back to its other meaning");
     let l = dive(BackGear::ShockBoots, false);
     assert!(l.did(Trick::Downshift) && l.p.vel.y < -22.5 && (l.p.speed() - 14.0).abs() < 0.01);
     let l = dive(BackGear::ShockBoots, true);
@@ -1056,7 +1063,7 @@ fn only_the_new_downshift_can_be_steered() {
         l.p.downshift_mode = mode;
         l.p.loadout.back = BackGear::ShockBoots;
         l.input.charge = true;
-        press_down(&mut l);
+        press_crouch(&mut l);
         l.input.wish = Vec2::X;
         l.run(0.3);
         assert!((l.p.speed() - 14.0).abs() < 0.05, "{}", l.p.speed());
@@ -1085,7 +1092,7 @@ fn downshifting_off_a_cable_multiplies_speed_in_new_mode() {
         }
         let before = l.p.speed();
         l.input.charge = true;
-        press_down(&mut l);
+        press_crouch(&mut l);
         assert!(l.did(Trick::Downshift), "{mode:?} {:?}", l.tricks());
         l.p.speed() / before
     };
@@ -1140,11 +1147,7 @@ fn rolls_turn_into_full_speed_slides() {
     l.forward().until(4.0, |p| !p.grounded);
     let before = l.p.speed();
     l.until(3.0, |p| p.pos.y < 2.5);
-    l.input.charge = true;
-    l.tick();
-    l.input.charge = false;
-    l.run(0.08);
-    l.input.crouch = true;
+    l.input.down = true;
     l.until(1.0, |p| p.grounded);
     assert_eq!(l.p.state, MoveState::Roll, "{:?}", l.tricks());
     l.until(0.4, |p| p.state == MoveState::Slide);
@@ -1163,7 +1166,7 @@ fn slide_jumps_go_higher_and_further_with_speed() {
         let mut l = Lab::full_speed(&[runway(900.0)]);
         l.p.vel = Vec3::NEG_Z * speed;
         if slide {
-            l.input.crouch = true;
+            l.input.down = true;
             l.run(0.1);
             assert_eq!(l.p.state, MoveState::Slide);
         }
@@ -1190,7 +1193,7 @@ fn vaulting_out_of_a_slide_keeps_the_speed() {
     let mut l = Lab::full_speed(&[runway(300.0), rail]);
     l.until(3.0, |p| p.pos.z < -18.0);
     l.p.vel = Vec3::NEG_Z * 17.0;
-    l.input.crouch = true;
+    l.input.down = true;
     l.tick();
     let mut entry = 0.0;
     l.until(2.0, |p| {

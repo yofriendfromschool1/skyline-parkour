@@ -15,10 +15,10 @@ fn sprint_ramps_up_smoothly_and_stops_quickly() {
     l.forward();
     let to_six = l.until(2.0, |p| p.speed() > 6.0);
     assert!(to_six < 0.25, "sluggish start: {to_six}");
-    let to_top = l.until(3.0, |p| p.speed() > 9.7);
+    let to_top = l.until(3.0, |p| p.speed() > 10.6);
     assert!((0.2..1.2).contains(&to_top), "ramp took {to_top}");
     l.run(1.0);
-    assert!((l.p.speed() - 9.8).abs() < 0.05, "{}", l.p.speed());
+    assert!((l.p.speed() - 10.7).abs() < 0.05, "{}", l.p.speed());
     l.input.wish = Vec2::ZERO;
     assert!(l.until(1.0, |p| p.speed() < 0.1) < 0.4);
     assert_eq!(l.p.state, MoveState::Idle);
@@ -305,7 +305,7 @@ fn slide_goes_under_pipes_and_speeds_up_downhill() {
     let pipe = slab([-5.0, 1.05, -22.0], [5.0, 3.0, -20.0]);
     let mut l = Lab::full_speed(&[runway(200.0), pipe]);
     l.until(3.0, |p| p.pos.z < -17.0);
-    l.input.crouch = true;
+    l.input.down = true;
     l.until(2.0, |p| p.pos.z < -23.0);
     assert!(l.did(Trick::Slide));
 
@@ -313,9 +313,9 @@ fn slide_goes_under_pipes_and_speeds_up_downhill() {
     let low = slab([-5.0, 1.05, -80.0], [5.0, 3.0, -20.0]);
     let mut l = Lab::full_speed(&[runway(200.0), low]);
     l.until(3.0, |p| p.pos.z < -17.0);
-    l.input.crouch = true;
+    l.input.down = true;
     l.until(2.0, |p| p.pos.z < -21.0);
-    l.input.crouch = false;
+    l.input.down = false;
     l.run(0.5);
     assert!(l.p.capsule().height < 1.0);
 
@@ -326,13 +326,13 @@ fn slide_goes_under_pipes_and_speeds_up_downhill() {
     let mut l = Lab::new(&[ramp], Vec3::new(0.0, -10.0 + 1.0 / a.cos() + 28.0 * a.tan() + 0.1, -2.0));
     l.forward().run(0.9);
     let v0 = l.p.vel.length();
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(1.0);
     assert_eq!(l.p.state, MoveState::Slide);
     assert!(l.p.vel.length() > v0 + 3.0, "{v0} -> {}", l.p.vel.length());
 }
 
-/// Run off a ledge of height `h`; optionally press charge `lead` seconds before impact.
+/// Run off a ledge of height `h`; optionally press Down `lead` seconds before impact.
 fn drop_from(h: f32, lead: Option<f32>, mat: bool) -> (Lab, f32) {
     let course = [slab([-5.0, -5.0, -10.0], [5.0, h, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
     let mats = if mat { vec![LandingMat { pos: Vec3::new(0.0, 0.0, -40.0), half: Vec2::new(20.0, 30.0) }] } else { vec![] };
@@ -345,7 +345,7 @@ fn drop_from(h: f32, lead: Option<f32>, mat: bool) -> (Lab, f32) {
         p.grounded || lead.is_some_and(|lead| left / -p.vel.y.min(-0.1) < lead && tune.lethal_impact > 0.0)
     });
     if lead.is_some() {
-        l.input.charge = true;
+        l.input.down = true;
         l.until(1.0, |p| p.grounded);
     }
     l.run(0.15);
@@ -372,20 +372,20 @@ fn missed_roll_staggers() {
 fn roll_pressed_just_after_touchdown_still_counts() {
     let (mut l, _) = drop_from(12.0, None, false);
     assert!(!l.did(Trick::Roll));
-    // Same drop, charge 50 ms after impact.
+    // Same drop, Down 50 ms after impact.
     let course = [slab([-5.0, -20.0, -10.0], [5.0, 0.0, 10.0]), slab([-50.0, -20.0, -200.0], [50.0, -12.0, -10.0])];
     l = Lab::new(&course, Vec3::new(0.0, 0.05, 8.0));
     l.forward().until(4.0, |p| !p.grounded);
     l.until(3.0, |p| p.grounded);
     l.run(0.05);
-    l.input.charge = true;
+    l.input.down = true;
     l.run(0.1);
     assert!(l.did(Trick::Roll));
     assert_eq!(l.p.health, 100.0);
 }
 
 #[test]
-fn holding_charge_all_the_way_down_is_not_a_roll() {
+fn holding_down_all_the_way_is_not_a_roll() {
     let (l, _) = drop_from(16.0, Some(0.9), false);
     assert!(!l.did(Trick::Roll));
     assert!(l.p.health < 100.0);
@@ -442,8 +442,8 @@ fn zipline_carries_and_releases() {
 fn flow_rewards_variety_and_decays() {
     let solids = [runway(900.0), slab([-5.0, 0.0, -20.6], [5.0, 1.0, -20.0]), slab([-5.0, 0.0, -60.6], [5.0, 1.0, -60.0])];
     let mut l = Lab::full_speed(&solids);
-    l.until(3.0, |p| p.pos.z < -24.0);
-    l.input.crouch = true;
+    l.until(3.0, |p| p.pos.z < -22.0 && p.grounded);
+    l.input.down = true;
     l.tick();
     l.run(0.3);
     l.input.jump = true;
@@ -480,7 +480,8 @@ fn no_wall_clipping_at_any_speed_or_angle() {
                 yaw: rng.range(-PI, PI),
                 pitch: 0.2,
                 jump: rng.chance(0.6),
-                crouch: rng.chance(0.3),
+                down: rng.chance(0.3),
+                crouch: rng.chance(0.1),
                 ..Default::default()
             };
             if rng.chance(0.15) {
@@ -519,7 +520,7 @@ fn coil_lifts_the_feet_without_moving_the_head() {
         let mut l = Lab::full_speed(&[runway(200.0)]);
         l.tap_jump();
         l.run(0.15);
-        l.input.crouch = coil;
+        l.input.down = coil;
         let (mut feet, mut head) = (0f32, 0f32);
         while !l.p.grounded {
             l.tick();
@@ -543,9 +544,9 @@ fn coil_is_once_per_jump_and_cannot_unfold_into_a_floor() {
     let mut l = Lab::full_speed(&[runway(200.0)]);
     l.tap_jump();
     for _ in 0..4 {
-        l.input.crouch = true;
+        l.input.down = true;
         l.run(0.05);
-        l.input.crouch = false;
+        l.input.down = false;
         l.run(0.05);
     }
     l.until(1.0, |p| p.grounded);
@@ -633,9 +634,9 @@ fn coil_dash_beats_a_plain_dash() {
     l.forward().run(2.0);
     l.tap_jump();
     l.run(0.3);
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(0.1);
-    l.input.crouch = false;
+    l.input.down = false;
     l.until(1.0, |p| p.grounded);
     assert!(l.did(Trick::Coil));
     l.until(3.0, |p| p.pos.z < -4.6);
@@ -676,7 +677,7 @@ fn crouching_away_from_edges_never_drops_down() {
     // Backing toward an edge without Down pressed near it does nothing either.
     let mut l = Lab::new(&[slab([-12.0, 0.0, -80.0], [0.0, 20.0, 80.0])], Vec3::new(-6.0, 20.05, 0.0));
     l.input.yaw = FRAC_PI_2;
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(0.4);
     l.input.wish = Vec2::new(0.0, -1.0);
     l.until(4.0, |p| !p.grounded);
@@ -733,7 +734,7 @@ fn speed_vault_kicks_into_a_slide_and_slow_vaults_do_not() {
     let mut l = Lab::full_speed(&[runway(200.0), rail]);
     let before = l.p.speed();
     l.until(3.0, |p| p.state == MoveState::Vault);
-    l.input.crouch = true;
+    l.input.down = true;
     l.until(1.0, |p| p.state == MoveState::Slide);
     println!("speed vault into slide {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::SpeedVault) && l.did(Trick::Slide));
@@ -757,7 +758,7 @@ fn dash_chains_are_never_clamped() {
     let mut at_vaults = vec![];
     let mut last = MoveState::Idle;
     while l.p.pos.z > -150.0 {
-        l.input.crouch = l.p.state == MoveState::Vault || (l.p.state == MoveState::Slide && l.p.state_t < 0.3);
+        l.input.down = l.p.state == MoveState::Vault || (l.p.state == MoveState::Slide && l.p.state_t < 0.3);
         l.tick();
         peak = peak.max(l.p.speed());
         if l.p.state == MoveState::Vault && last != MoveState::Vault {
@@ -773,7 +774,7 @@ fn dash_chains_are_never_clamped() {
     // And a very fast slide is not cut down to size.
     let mut l = Lab::full_speed(&[runway(400.0)]);
     l.p.vel = Vec3::NEG_Z * 34.0;
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(0.3);
     assert!(l.p.speed() > 32.0, "{}", l.p.speed());
 }
@@ -790,12 +791,69 @@ fn repeating_charged_jumps_is_not_a_speed_exploit() {
 }
 
 #[test]
-fn charge_raises_top_speed_at_a_stamina_cost() {
-    let mut l = Lab::full_speed(&[runway(600.0)]);
-    l.input.charge = true;
-    l.run(2.0);
-    assert!((l.p.speed() - 10.7).abs() < 0.1, "{}", l.p.speed());
-    assert!(l.p.stamina < 0.95);
+fn sprint_is_always_on_and_charge_changes_nothing_about_running() {
+    let top = |f: fn(&mut MoveInput)| {
+        let mut l = Lab::full_speed(&[runway(900.0)]);
+        f(&mut l.input);
+        l.run(2.0);
+        l.p.speed()
+    };
+    let plain = top(|_| ());
+    assert!((plain - Tuning::default().run_speed).abs() < 0.05, "{plain}");
+    assert_eq!(top(|i| i.charge = true), plain, "Charge is not a sprint key");
+    assert!((top(|i| i.walk = true) - 3.4).abs() < 0.05);
+}
+
+/// Each key does its own job and none of the others'.
+#[test]
+fn down_crouch_and_charge_never_share_a_job() {
+    // Falling 12 m: only Down rolls.
+    let land = |f: fn(&mut MoveInput)| {
+        let course = [slab([-5.0, -5.0, -10.0], [5.0, 12.0, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
+        let mut l = Lab::new(&course, Vec3::new(0.0, 12.05, 8.0));
+        l.forward().until(4.0, |p| !p.grounded);
+        l.until(4.0, |p| p.pos.y < 2.0);
+        f(&mut l.input);
+        l.until(1.0, |p| p.grounded);
+        l.run(0.2);
+        (l.did(Trick::Roll), l.did(Trick::Coil), l.p.health == 100.0)
+    };
+    assert_eq!(land(|i| i.down = true), (true, false, true), "a roll, and not a coil on the way");
+    assert_eq!(land(|i| i.crouch = true), (false, false, false));
+    assert_eq!(land(|i| i.charge = true), (false, false, false));
+    // In the air: only Down coils. Crouch alone is nothing.
+    let air = |f: fn(&mut MoveInput)| {
+        let mut l = Lab::full_speed(&[runway(200.0)]);
+        l.tap_jump();
+        l.run(0.1);
+        f(&mut l.input);
+        l.tick();
+        l.p.state
+    };
+    assert_eq!(air(|i| i.down = true), MoveState::Coil);
+    assert_eq!(air(|i| i.crouch = true), MoveState::Air);
+    assert_eq!(air(|i| i.charge = true), MoveState::Air);
+    // Running: Down slides, Crouch crouches and slows to a crawl, Charge runs on.
+    let run = |f: fn(&mut MoveInput)| {
+        let mut l = Lab::full_speed(&[runway(200.0)]);
+        f(&mut l.input);
+        l.run(0.5);
+        (l.p.state, l.p.speed())
+    };
+    let (slide, crouch, charge) = (run(|i| i.down = true), run(|i| i.crouch = true), run(|i| i.charge = true));
+    assert!(slide.0 == MoveState::Slide && slide.1 > 10.0, "{slide:?}");
+    assert!(crouch.0 == MoveState::Crouch && crouch.1 < 4.0, "{crouch:?}");
+    assert!(charge.0 == MoveState::Run && charge.1 > 10.0, "{charge:?}");
+    // Standing at a roof edge: only Down goes over it.
+    let edge = |f: fn(&mut MoveInput)| {
+        let mut l = Lab::new(&[slab([-12.0, 0.0, -80.0], [0.0, 20.0, 80.0])], Vec3::new(-0.6, 20.05, 0.0));
+        f(&mut l.input);
+        l.run(0.1);
+        l.p.state
+    };
+    assert_eq!(edge(|i| i.down = true), MoveState::Dropdown);
+    assert_eq!(edge(|i| i.crouch = true), MoveState::Crouch);
+    assert_eq!(edge(|i| i.charge = true), MoveState::Idle);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! the automation used for screenshots and benchmarks.
 
 use crate::args::Args;
-use crate::binds::Action;
+use crate::binds::{Action, Bind};
 use crate::city_view::CityRes;
 use crate::hud::{ChatBox, HudRoot, Tips, text};
 use crate::menu::{Menu, Page};
@@ -180,7 +180,7 @@ pub fn overlay(
         )
     });
     let mut s = format!(
-        "{:.0} FPS   {:.2} ms   worst {:.1} ms   {:.0} entities\n{net}\n\n{place}   seed {}\n{:.1}  {:.1}  {:.1}\n{}   {:.1} m/s   up {:.1}   stamina {:.0}%\n\n",
+        "{:.0} FPS   {:.2} ms   worst {:.1} ms   {:.0} entities\n{net}\n\n{place}   seed {}\n{:.1}  {:.1}  {:.1}\n{}   {:.1} m/s   up {:.1}\n\n",
         get(&FrameTimeDiagnosticsPlugin::FPS),
         get(&FrameTimeDiagnosticsPlugin::FRAME_TIME),
         *worst * 1000.0,
@@ -192,7 +192,6 @@ pub fn overlay(
         p.state.label(),
         p.speed(),
         p.vel.y,
-        p.stamina * 100.0,
     );
     *worst = 0.0;
     for (i, (name, _, get)) in FIELDS.iter().enumerate() {
@@ -225,7 +224,8 @@ pub fn automate(
     mut frames: Local<Vec<f32>>,
     mut shot: ResMut<ShotIndex>,
     mut laps: ResMut<crate::laps::Laps>,
-    (mut tools, mut menu, mut keys, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<ButtonInput<KeyCode>>, ResMut<Focus>, ResMut<Tips>),
+    (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
+    (mut keys, mut mouse, settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, Res<Settings>),
     mut profile: ResMut<Profile>,
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
@@ -273,7 +273,16 @@ pub fn automate(
     if *stage >= 1
         && let Some(scene) = args.ui.as_deref()
     {
-        play_scene(scene, *clock - 0.6, &mut player, &mut keys, &mut focus);
+        let held = play_scene(scene, *clock - 0.6, &mut player, &mut focus);
+        for (action, down) in held {
+            match (settings.binds.get(action).first(), down) {
+                (Some(Bind::Key(k)), true) => keys.press(*k),
+                (Some(Bind::Key(k)), false) => keys.release(*k),
+                (Some(Bind::Mouse(m)), true) => mouse.press(*m),
+                (Some(Bind::Mouse(m)), false) => mouse.release(*m),
+                (None, _) => {}
+            }
+        }
     }
     if let Some(path) = &args.shot {
         // One picture per view, or a single one of whatever is on screen.
@@ -324,28 +333,30 @@ pub fn automate(
 
 /// Short looping situations for pictures of the hands and gear. All of them
 /// start in Wallrun Alley, which every city has.
-fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<KeyCode>, focus: &mut Focus) {
+/// Returns the actions to hold down or let go of.
+fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Vec<(Action, bool)> {
+    use Action::*;
     use std::f32::consts::FRAC_PI_2;
     const LOOP: f32 = 1.6;
     // Start, velocity, yaw off the alley's direction, pitch, held keys with times.
-    type Held = &'static [(KeyCode, f32, f32)];
+    type Held = &'static [(Action, f32, f32)];
     let (at, vel, yaw, pitch, held): (Vec3, Vec3, f32, f32, Held) = match scene {
-        "wallrun" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.0, 3.0, 0.0), -0.12, -0.04, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::Space, 0.0, 0.3)]),
-        "bounce" => (Vec3::new(152.0, 67.6, -298.0), Vec3::new(9.0, 1.0, 0.0), 0.35, 0.0, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::KeyE, 0.10, 0.2)]),
-        "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(KeyCode::ControlLeft, 0.0, 0.25), (KeyCode::KeyE, 0.05, 99.0)]),
-        "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(KeyCode::KeyW, 0.0, 99.0), (KeyCode::KeyQ, 0.1, 0.2)]),
-        "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(KeyCode::KeyE, 0.1, 1.2)]),
-        "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::ControlLeft, 0.0, 9.0)]),
+        "wallrun" => (Vec3::new(125.0, 66.6, -298.35), Vec3::new(10.0, 3.0, 0.0), -0.12, -0.04, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.0, 0.3)]),
+        "bounce" => (Vec3::new(152.0, 67.6, -298.0), Vec3::new(9.0, 1.0, 0.0), 0.35, 0.0, &[(MoveForward, 0.0, 9.0), (UseLeftArmGear, 0.10, 0.2)]),
+        "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
+        "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
+        "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), 0.45, 0.32, &[(UseLeftArmGear, 0.1, 1.2)]),
+        "slide" => (Vec3::new(205.0, 66.1, -300.0), Vec3::new(12.0, 0.0, 0.0), 0.0, -0.55, &[(MoveForward, 0.0, 9.0), (DownMovement, 0.0, 9.0)]),
         "look" => (Vec3::new(113.0, 66.1, -300.0), Vec3::ZERO, 0.0, -1.0, &[]),
         // Runs into a stash bag of the default city.
-        "stash" => (Vec3::new(70.2, 24.75, 251.0), Vec3::ZERO, FRAC_PI_2, -0.22, &[(KeyCode::KeyW, 0.0, 9.0)]),
+        "stash" => (Vec3::new(70.2, 24.75, 251.0), Vec3::ZERO, FRAC_PI_2, -0.22, &[(MoveForward, 0.0, 9.0)]),
         // From the edge of a roof of the default city, looking along it.
-        "dropdown" => (Vec3::new(-556.0, 23.25, 561.03), Vec3::ZERO, 0.0, -0.10, &[(KeyCode::ControlLeft, 0.35, 0.45)]),
+        "dropdown" => (Vec3::new(-556.0, 23.25, 561.03), Vec3::ZERO, 0.0, -0.10, &[(DownMovement, 0.35, 0.45)]),
         // Into the wall of the shaft, then away and up.
-        "wcb" => (Vec3::new(265.35, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::Space, 0.10, 0.13), (KeyCode::Space, 0.165, 0.25)]),
-        "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(KeyCode::KeyW, 0.0, 9.0), (KeyCode::ShiftLeft, 0.2, 0.6), (KeyCode::ControlLeft, 0.3, 0.6)]),
+        "wcb" => (Vec3::new(265.35, 66.1, -300.0), Vec3::ZERO, 0.0, 0.1, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.10, 0.13), (UpMovement, 0.165, 0.25)]),
+        "downshift" => (Vec3::new(120.0, 100.0, -300.0), Vec3::new(14.0, 3.0, 0.0), 0.0, -0.35, &[(MoveForward, 0.0, 9.0), (Charge, 0.2, 0.6), (Crouch, 0.3, 0.6)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
-        _ => return,
+        _ => return vec![],
     };
     focus.game = true;
     let looping = !matches!(scene, "hang" | "glide" | "look" | "stand" | "stash");
@@ -359,8 +370,5 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, keys: &mut ButtonInput<K
     let (yaw, pitch) = if scene == "wcb" && k > 0.135 { (2.2, 0.95) } else { (yaw, pitch) };
     player.yaw = -FRAC_PI_2 + yaw;
     player.pitch = pitch;
-    let down = |key: KeyCode| held.iter().any(|(h, from, to)| *h == key && (*from..*to).contains(&k));
-    for (key, ..) in held {
-        if down(*key) { keys.press(*key) } else { keys.release(*key) }
-    }
+    held.iter().map(|(a, ..)| (*a, held.iter().any(|(h, from, to)| h == a && (*from..*to).contains(&k)))).collect()
 }

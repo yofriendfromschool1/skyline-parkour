@@ -145,7 +145,7 @@ impl PlayerSim {
 
     pub(super) fn try_climb(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let facing = look_flat(self.yaw);
-        if input.crouch || !self.climb_ready || self.wish.dot(facing) < 0.3 {
+        if input.down || input.crouch || !self.climb_ready || self.wish.dot(facing) < 0.3 {
             return false;
         }
         // Only from the ground or on the way up. Hands with a clamp hold anyway.
@@ -219,7 +219,7 @@ impl PlayerSim {
         let on_wall = world.cast_ray(self.pos + Vec3::Y * 0.9, toward, self.cap.radius + 0.5).is_some();
         // Looking away to line up a boost must not drop the climb.
         let holding = input.jump || self.wish.dot(facing) > 0.3 || self.state_t < 0.15;
-        if self.state_t >= time || !on_wall || !holding || self.vel.y < 0.5 || input.crouch {
+        if self.state_t >= time || !on_wall || !holding || self.vel.y < 0.5 || input.down || input.crouch {
             self.enter(MoveState::Air);
         }
     }
@@ -530,6 +530,7 @@ impl PlayerSim {
             || forward < -0.1
             || (forward < 0.2 && self.state_t > 0.25)
             || flat(self.vel).dot(along) < 3.5
+            || input.down
             || input.crouch
         {
             self.wall = None;

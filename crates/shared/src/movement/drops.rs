@@ -117,7 +117,7 @@ impl PlayerSim {
     /// `DownMovement` near a roof edge: over it and down the wall below, from a
     /// standstill or at a run.
     pub(super) fn try_dropdown(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        if self.ago(T::CrouchPress) > 0.15 || matches!(self.state, MoveState::Stagger) || self.pos.y < 1.5 {
+        if self.ago(T::DownPress) > 0.15 || matches!(self.state, MoveState::Stagger) || self.pos.y < 1.5 {
             return false;
         }
         let Some((n, face, shift)) = self.find_drop(world, tune) else {
@@ -157,7 +157,7 @@ impl PlayerSim {
         self.cushion = if rail { tune.dropdown_cushion * 4.0 / 3.0 } else { tune.dropdown_cushion };
         self.wall = Some(Wall { normal: n, offset: face.dot(n) });
         self.fall_peak = 0.0;
-        for t in [T::JumpPress, T::CrouchPress, T::Ground] {
+        for t in [T::JumpPress, T::DownPress, T::Ground] {
             self.forget(t);
         }
         self.mark(T::Dropdown);
@@ -179,7 +179,7 @@ impl PlayerSim {
 
     // --- downshift ---------------------------------------------------------------
 
-    /// `Charge` then `DownMovement`, just now.
+    /// `Charge` then `Crouch`, just now.
     pub(super) fn dive_pressed(&self) -> bool {
         self.ago(T::CrouchPress) < 0.012 && self.primed()
     }

@@ -96,7 +96,7 @@ impl Sfx {
     };
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Sounds(HashMap<Sfx, Handle<Pcm>>);
 
 #[derive(Component, Clone, Copy, PartialEq)]

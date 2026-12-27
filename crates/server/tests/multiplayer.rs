@@ -225,7 +225,7 @@ fn boosts_dropdowns_and_downshifts_are_seen_by_others() {
         .expect("some building has a clear edge");
 
     let moves: [(&str, Vec3, f32, &[MoveState], Move); 3] = [
-        ("dropdown", edge.0, 0.0, &[MoveState::Dropdown], |_, t, i| i.crouch = (0.2..0.3).contains(&t)),
+        ("dropdown", edge.0, 0.0, &[MoveState::Dropdown], |_, t, i| i.down = (0.2..0.3).contains(&t)),
         ("climb boost", edge.1, std::f32::consts::FRAC_PI_2, &[MoveState::WallClimb, MoveState::Boost], |p, t, i| {
             i.wish.y = 1.0;
             let hold = p.state == MoveState::WallClimb;

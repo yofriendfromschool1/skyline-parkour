@@ -1,4 +1,4 @@
-//! Heads-up display: speed, flow, stamina, move feed, trial clock, chat and
+//! Heads-up display: speed, flow, move feed, trial clock, chat and
 //! labels floating over players and start gates.
 
 use crate::args::Args;
@@ -62,8 +62,6 @@ pub enum Item {
     Speed,
     Tier,
     FlowBar,
-    StaminaBar,
-    StaminaTrack,
     HealthBar,
     HealthTrack,
     /// One slot of the move feed, counted from the newest.
@@ -167,12 +165,12 @@ const TIPS: [(&str, &[Trick]); 13] = [
     ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
     ("The moment you grab a wall, flick away, look up and tap {UpMovement}: climb boost. Faster is higher", &[Trick::Wcb, Trick::DoubleWcb]),
     ("Jump along a wall and keep {UpMovement} held to wallrun. Press it again to kick off", &[Trick::Wallrun]),
-    ("Tap {Charge} just before a hard landing to roll", &[Trick::Roll]),
+    ("Tap {DownMovement} just before a hard landing to roll", &[Trick::Roll]),
     ("In midair with a wall behind you, {Charge} + {UpMovement} kicks off it. No WASD goes straight up", &[Trick::Slj]),
-    ("Tap {Crouch} in midair to coil your legs over an edge", &[Trick::Coil]),
+    ("Tap {DownMovement} in midair to coil your legs over an edge", &[Trick::Coil]),
     ("Early in a wallrun, turn a little away and press {UpMovement}: wallrun dash", &[Trick::WallrunDash, Trick::CoilDash, Trick::DropDash]),
-    ("Near a roof edge, press {Crouch} to drop down the wall and land softer", &[Trick::Dropdown]),
-    ("In midair, {Charge} then {Crouch} slams you down at full speed. Hold {Crouch} to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
+    ("Near a roof edge, press {DownMovement} to drop down the wall and land softer", &[Trick::Dropdown]),
+    ("In midair, {Charge} then {Crouch} slams you down at full speed. Hold {DownMovement} to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
 ];
 
 /// Fill in the player's own keys.
@@ -332,16 +330,12 @@ pub fn setup(mut commands: Commands) {
                     Node { padding: UiRect::axes(px(20), px(10)), border_radius: BorderRadius::all(px(6)), ..default() },
                     BackgroundColor(Color::NONE),
                 ));
-            // Stamina and health, just under the action.
-            p.spawn(Node { width: percent(100), bottom: px(104), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(6), ..abs() })
+            // Health, just under the action.
+            p.spawn(Node { width: percent(100), bottom: px(104), justify_content: JustifyContent::Center, ..abs() })
                 .with_children(|p| {
-                    for (track, bar, color) in [
-                        (Item::HealthTrack, Item::HealthBar, Color::srgb(1.0, 0.24, 0.20)),
-                        (Item::StaminaTrack, Item::StaminaBar, CYAN),
-                    ] {
-                        p.spawn((track, Node { width: px(300), height: px(7), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
-                            .with_child((bar, Node { width: percent(100), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(color)));
-                    }
+                    let bar = Node { height: px(7), border_radius: BorderRadius::MAX, ..default() };
+                    p.spawn((Item::HealthTrack, Node { width: px(300), ..bar.clone() }, BackgroundColor(TRACK)))
+                        .with_child((Item::HealthBar, Node { width: percent(100), ..bar }, BackgroundColor(Color::srgb(1.0, 0.24, 0.20))));
                 });
             // Speed and flow.
             p.spawn(Node { right: px(54), bottom: px(44), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
@@ -548,13 +542,6 @@ pub fn update(
                     b.0 = ORANGE.mix(&CYAN, p.flow.tier as f32 / MAX_TIER as f32);
                 }
             }
-            Item::StaminaBar => {
-                width(node, p.stamina);
-                if let Some(mut b) = bg {
-                    b.0 = if p.stamina < 0.22 { Color::srgb(1.0, 0.35, 0.2) } else { CYAN };
-                }
-            }
-            Item::StaminaTrack => show(vis, p.stamina < 0.995),
             Item::HealthBar => width(node, p.health / 100.0),
             Item::HealthTrack => show(vis, p.health < 99.5),
             Item::Hurt => {
@@ -644,7 +631,7 @@ pub fn update(
             Item::Hint => {
                 let s = match p.state {
                     MoveState::Dead => "Too far without a roll or a mat".to_string(),
-                    MoveState::Stagger => with_keys("Tap {Charge} just before landing to roll", &settings.binds),
+                    MoveState::Stagger => with_keys("Tap {DownMovement} just before landing to roll", &settings.binds),
                     _ if trials.active.is_none() => with_keys(tip, &settings.binds),
                     _ => String::new(),
                 };

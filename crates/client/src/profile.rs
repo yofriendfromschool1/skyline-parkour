@@ -119,7 +119,7 @@ pub fn autosave(mut profile: ResMut<Profile>, args: Res<Args>, time: Res<Time>, 
     if profile.wait > 1.5 || leaving {
         profile.wait = 0.0;
         profile.dirty = false;
-        if !args.automated() {
+        if !args.automated() && !cfg!(test) {
             profile.write();
         }
     }

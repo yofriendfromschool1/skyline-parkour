@@ -101,8 +101,9 @@ impl Player {
 #[derive(Clone, Copy, Default)]
 struct Taps {
     jump: bool,
-    charge: bool,
+    down: bool,
     crouch: bool,
+    charge: bool,
     left: bool,
     back: bool,
     quickturn: bool,
@@ -191,8 +192,9 @@ pub fn look(
     }
     let taps = &mut player.taps;
     taps.jump |= hit(Action::UpMovement);
-    taps.charge |= hit(Action::Charge);
+    taps.down |= hit(Action::DownMovement);
     taps.crouch |= hit(Action::Crouch);
+    taps.charge |= hit(Action::Charge);
     taps.left |= hit(Action::UseLeftArmGear);
     taps.back |= hit(Action::UseBackGear);
     // Number keys swap the left arm without opening the loadout.
@@ -234,8 +236,9 @@ pub fn simulate(
         yaw: p.yaw,
         pitch: p.pitch,
         jump: held(Action::UpMovement) || taps.jump,
-        charge: held(Action::Charge) || taps.charge,
+        down: held(Action::DownMovement) || taps.down,
         crouch: held(Action::Crouch) || taps.crouch,
+        charge: held(Action::Charge) || taps.charge,
         walk: held(Action::Walk),
         left: held(Action::UseLeftArmGear) || taps.left,
         back: held(Action::UseBackGear) || taps.back,
@@ -409,76 +412,66 @@ pub fn clear_events(mut player: ResMut<Player>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use avian3d::prelude::*;
-    use shared::city::{City, District};
+    use crate::harness::Game;
+    use shared::city::District;
 
-    /// Keyboard in, movement out, through the same systems the game runs.
+    /// Keyboard and mouse in, movement out, through the systems the game runs.
     #[test]
     fn keys_drive_the_player() {
-        let city = City::generate(shared::DEFAULT_SEED);
-        let spawn = city.spawn(District::Starter);
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, TransformPlugin, AssetPlugin::default(), bevy::mesh::MeshPlugin, PhysicsPlugins::default()));
-        // Just the roof underfoot: enough world for this.
-        for s in city.solids.iter().filter(|s| s.collides() && s.center.distance(spawn.pos) < 60.0) {
-            app.world_mut().spawn((
-                RigidBody::Static,
-                Collider::cuboid(s.half.x * 2.0, s.half.y * 2.0, s.half.z * 2.0),
-                Transform::from_translation(s.center).with_rotation(s.rot),
-            ));
-        }
-        app.insert_resource(CityRes { city })
-            .insert_resource(Player::new(spawn.pos, spawn.yaw))
-            .insert_resource(Settings::default())
-            .insert_resource(Focus { game: true })
-            .init_resource::<Profile>()
-            .init_resource::<Trials>()
-            .init_resource::<crate::debug::Overlay>()
-            // Automated: nothing here may touch a real settings file.
-            .insert_resource(Args { bench: Some(1.0), ..default() })
-            .init_resource::<AccumulatedMouseMotion>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .add_systems(Update, (look, simulate).chain());
-        app.finish();
-        app.cleanup();
-        for _ in 0..40 {
-            app.update();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        let start = app.world().resource::<Player>().sim.pos;
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
-        for _ in 0..50 {
-            app.update();
-        }
-        let p = app.world().resource::<Player>();
-        let ahead = (p.sim.pos - start).dot(look_flat(spawn.yaw));
+        let mut g = Game::playing();
+        let start = g.player().sim.pos;
+        let yaw = g.app.world().resource::<CityRes>().city.spawn(District::Starter).yaw;
+        g.press(KeyCode::KeyW);
+        g.frames(50);
+        let p = g.player();
+        let ahead = (p.sim.pos - start).dot(look_flat(yaw));
         assert!(ahead > 1.5 && p.sim.speed() > 7.0, "W moved {ahead} m, now {} m/s", p.sim.speed());
 
-        // A tap that is already released again when the tick runs still jumps.
-        {
-            let mut p = app.world_mut().resource_mut::<Player>();
-            p.taps.jump = true;
-            p.events.clear();
-        }
-        app.update();
-        let p = app.world().resource::<Player>();
-        assert!(p.events.contains(&MoveEvent::Jump) || p.sim.vel.y > 4.0, "tap was lost: {:?}", p.events);
+        // Down and up again between two frames still jumps.
+        g.quick_tap(KeyCode::Space);
+        g.frames(2);
+        assert!(g.player().sim.vel.y > 4.0, "tap was lost: {}", g.player().sim.vel);
 
         // Mouse right turns right.
-        let yaw = p.yaw;
-        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(40.0, 0.0);
-        app.update();
-        let turned = shared::interp::lerp_angle(yaw, app.world().resource::<Player>().yaw, 1.0) - yaw;
+        let yaw = g.player().yaw;
+        g.look(Vec2::new(40.0, 0.0));
+        let turned = shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw;
         assert!(turned < -0.01, "{turned}");
 
         // The downshift setting reaches the controller on the next tick, and the
         // telemetry key flips its setting.
-        assert_eq!(app.world().resource::<Player>().sim.downshift_mode, DownshiftMode::Legacy);
-        app.world_mut().resource_mut::<Settings>().gameplay.downshift_mode = DownshiftMode::New;
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::NumpadAdd);
-        app.update();
-        assert_eq!(app.world().resource::<Player>().sim.downshift_mode, DownshiftMode::New);
-        assert!(app.world().resource::<Settings>().gameplay.telemetry);
+        assert_eq!(g.player().sim.downshift_mode, DownshiftMode::Legacy);
+        g.app.world_mut().resource_mut::<Settings>().gameplay.downshift_mode = DownshiftMode::New;
+        g.tap(KeyCode::NumpadAdd);
+        assert_eq!(g.player().sim.downshift_mode, DownshiftMode::New);
+        assert!(g.settings().gameplay.telemetry);
+    }
+
+    /// Every action's own key does its own job, straight from the hardware event.
+    #[test]
+    fn each_default_key_reaches_the_controller() {
+        let states = |key: KeyCode, run: bool| {
+            let mut g = Game::playing();
+            if run {
+                g.press(KeyCode::KeyW);
+                g.frames(60);
+            }
+            g.press(key);
+            g.frames(8);
+            g.player().sim.state
+        };
+        assert_eq!(states(KeyCode::ShiftLeft, true), MoveState::Slide);
+        assert_eq!(states(KeyCode::ControlLeft, true), MoveState::Crouch);
+        assert_eq!(states(KeyCode::KeyC, false), MoveState::Crouch);
+        assert_eq!(states(KeyCode::ShiftLeft, false), MoveState::Idle);
+        // The wheel button and Space together are a high jump; Q turns round.
+        let mut g = Game::playing();
+        g.press_mouse(MouseButton::Middle);
+        g.frames(2);
+        g.tap(KeyCode::Space);
+        assert!(g.player().sim.vel.y > 8.0, "{}", g.player().sim.vel);
+        let yaw = g.player().yaw;
+        g.tap(KeyCode::KeyQ);
+        assert!((shared::interp::lerp_angle(yaw, g.player().yaw, 1.0) - yaw).abs() > 3.0);
     }
 }

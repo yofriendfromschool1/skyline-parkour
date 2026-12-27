@@ -36,8 +36,8 @@ fn main() {
         k += 1;
         if bot.next >= from && (p.state != last || k % every == 0 || !p.events.is_empty()) {
             println!(
-                "{t:6.2} leg{:<2} {:<10} pos {:.2} vel {:.2} st {:.2} yaw {:.2} j{} c{} {:?}",
-                bot.next, p.state.label(), p.pos, p.vel, p.stamina, i.yaw, i.jump as u8, i.crouch as u8, p.events
+                "{t:6.2} leg{:<2} {:<10} pos {:.2} vel {:.2} yaw {:.2} j{} d{} {:?}",
+                bot.next, p.state.label(), p.pos, p.vel, i.yaw, i.jump as u8, i.down as u8, p.events
             );
             last = p.state;
         }

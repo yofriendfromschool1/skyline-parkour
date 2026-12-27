@@ -70,28 +70,33 @@ of the game. The server keeps leaderboards in `skyline-leaderboard.tsv`.
 
 ## Controls
 
-Every key can be changed under *Settings, Keybinds*, with two inputs per action.
+Every key can be changed under *Settings, Keybinds*: click a slot, then press a key
+or a mouse button. Two inputs per action. *Reset to Legacy Defaults* brings back
+this table. You always sprint; there is no key for it.
 
 | Key | Action |
 |---|---|
 | `W A S D`, mouse | Run and look |
-| `Space` | Jump; hold at a wall to climb or wallrun |
-| `Shift` | Charge: a faster sprint that costs stamina; tap just before landing to roll |
-| `Shift` then `Space` | High jump. At a roof edge: long jump. In midair with a wall behind you: static long jump |
-| `Ctrl` or `C` | Crouch, slide; beside a roof edge, dropdown; in the air, coil your legs up |
-| `Shift` then `Ctrl` in the air | Downshift |
+| `Space` | Up: jump, wallclimb, wallrun, vault |
+| `Shift` | Down: slide at speed, dropdown beside a roof edge, coil in the air, roll just before landing |
+| `Ctrl` or `C` | Crouch and crawl; after Charge in the air, downshift |
+| Middle mouse button | Charge: then `Space` for a high jump, a long jump at an edge or a static long jump off a wall behind you; then `Ctrl` in the air for a downshift |
+| `G` or `J` | Switch vaults between Monkey and Speed |
+| `Q` or mouse back | Quickturn |
 | `E` | Left-arm gear |
-| `Q` | Back or leg gear |
-| `R` or mouse back | Quickturn |
-| `Tab` | Loadout |
+| `R` | Back or leg gear |
+| `Tab` | Gear & Gloves |
+| `Alt` | Walk |
 | `Backspace` | Respawn at the last safe spot, or the last ring |
 | `F4` | Restart the current or nearest time trial |
-| `Alt` | Walk |
 | `T` | Chat |
 | `F1` | Tools: FPS, ping, position, live tuning, teleports |
 | `F2` | Day, Sunset, Neon Night |
 | `=` or numpad `+` | Debug telemetry: speed, arms, boosts, state, fall risk |
 | `Esc` | Menu |
+
+Settings from an older version are carried over: keys you had changed stay put, the
+rest move to this table.
 
 ## Moves
 

@@ -38,7 +38,7 @@ pub fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
 ) {
-    if settings.binds.just_pressed(Action::GearLoadout, &keys, &mouse) {
+    if settings.binds.just_pressed(Action::Loadout, &keys, &mouse) {
         if focus.game {
             menu.open(Page::Loadout);
         } else if menu.page == Page::Loadout {
@@ -104,7 +104,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
             root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|r| {
                     r.spawn((Text::new("LOADOUT"), text(78.0, 700, Color::WHITE)));
-                    r.spawn((Text::new(format!("{} or Escape closes", settings.binds.short(Action::GearLoadout))), text(19.0, 500, faint)));
+                    r.spawn((Text::new(format!("{} or Escape closes", settings.binds.short(Action::Loadout))), text(19.0, 500, faint)));
                 });
                 r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(9), ..default() }).with_children(|r| {
                     r.spawn((Text::new(format!("{}   Level {level}", settings.player.name)), text(31.0, 700, Color::WHITE)));

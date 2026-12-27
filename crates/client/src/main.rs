@@ -10,6 +10,8 @@ mod collision;
 mod debug;
 mod fx;
 mod graphics;
+#[cfg(test)]
+mod harness;
 mod hud;
 mod laps;
 mod life;
@@ -52,6 +54,10 @@ fn main() {
     let args = args::parse();
     let mut settings = Settings::load();
     settings.gameplay.telemetry |= args.telemetry;
+    if args.automated() {
+        // Pictures and measurements should not depend on somebody's own keys.
+        settings.binds = default();
+    }
     let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
     let spawn = city.spawn(District::Starter);
 
@@ -71,7 +77,7 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
         .add_plugins(PhysicsPlugins::default())
-        .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin))
+        .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
         .insert_resource(GlobalAmbientLight::NONE)
@@ -79,22 +85,10 @@ fn main() {
         .insert_resource(player)
         .insert_resource(args)
         .insert_resource(settings)
-        .init_state::<Screen>()
-        .init_resource::<Session>()
-        .init_resource::<player::Focus>()
-        .init_resource::<trials::Trials>()
-        .init_resource::<hud::Feed>()
-        .init_resource::<hud::ChatBox>()
-        .init_resource::<hud::Tips>()
-        .init_resource::<menu::Menu>()
         .insert_resource(profile::Profile::load())
-        .init_resource::<loadout_ui::Screen>()
         .add_message::<fx::SparkAt>()
         .init_resource::<stash::Nearest>()
         .init_resource::<CityMaterials>()
-        .init_resource::<debug::Overlay>()
-        .init_resource::<debug::ShotIndex>()
-        .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
         .add_systems(
             Startup,
             (
@@ -104,16 +98,11 @@ fn main() {
             )
                 .chain(),
         )
-        .add_systems(OnEnter(Screen::Menu), (session::leave, menu::enter_menu))
-        .add_systems(OnEnter(Screen::Playing), menu::enter_game)
-        .add_systems(
-            FixedUpdate,
-            (city_view::rest_physics, (player::simulate, trials::tick).chain().run_if(in_state(Screen::Playing))),
-        )
+        .add_systems(OnEnter(Screen::Menu), session::leave)
+        .add_systems(FixedUpdate, (city_view::rest_physics, trials::tick.after(player::simulate).run_if(in_state(Screen::Playing))))
         .add_systems(
             Update,
             (
-                (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
                 (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply).chain(), sky::settle, menu::window).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
@@ -124,18 +113,44 @@ fn main() {
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::wings).chain(),
                     (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
-                    hud::visibility,
                     (hud::update, hud::labels).run_if(in_state(Screen::Playing)),
-                    (menu::build, loadout_ui::build, (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain()),
+                    (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     audio::react,
                     audio::loops,
                 )
                     .in_set(Phase::Show),
-                player::clear_events.in_set(Phase::End),
             ),
         )
         .add_systems(Last, menu::limit)
         .run();
+}
+
+/// Everything between the player's hands and the game: menus, who owns the mouse,
+/// looking round, and the controller itself. The tests run exactly this.
+fn interface(app: &mut App) {
+    app.init_state::<Screen>()
+        .init_resource::<Session>()
+        .init_resource::<player::Focus>()
+        .init_resource::<trials::Trials>()
+        .init_resource::<hud::Feed>()
+        .init_resource::<hud::ChatBox>()
+        .init_resource::<hud::Tips>()
+        .init_resource::<menu::Menu>()
+        .init_resource::<loadout_ui::Screen>()
+        .init_resource::<debug::Overlay>()
+        .init_resource::<debug::ShotIndex>()
+        .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
+        .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
+        .add_systems(OnEnter(Screen::Playing), menu::enter_game)
+        .add_systems(FixedUpdate, player::simulate.run_if(in_state(Screen::Playing)))
+        .add_systems(
+            Update,
+            (
+                (hud::scale, menu::input, loadout_ui::toggle, loadout_ui::input, hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::visibility, menu::build, loadout_ui::build).in_set(Phase::Show),
+                player::clear_events.in_set(Phase::End),
+            ),
+        );
 }
 
 fn build_city(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<CityMaterials>, city: Res<CityRes>) {

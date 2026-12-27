@@ -192,11 +192,11 @@ fn rail_hangs_for_as_long_as_it_is_held() {
     assert_eq!(l.p.state, MoveState::MagHang);
     assert!((l.p.pos.y - y).abs() < 0.02, "slipped {}", y - l.p.pos.y);
     // Crouch slides down, letting go resumes the run, jump dashes off.
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(0.6);
     assert_eq!(l.p.state, MoveState::WallSlide);
     assert!(y - l.p.pos.y > 3.0);
-    l.input.crouch = false;
+    l.input.down = false;
     l.run(0.3);
     l.input.left = false;
     l.tick();
@@ -347,11 +347,11 @@ fn clamp_catches_falls_and_descends_slowly() {
     l.run(0.5);
     assert_eq!(l.p.state, MoveState::WallSlide);
     assert!((l.p.vel.y + 1.4).abs() < 0.1, "{}", l.p.vel);
-    l.input.crouch = true;
+    l.input.down = true;
     l.run(0.5);
     assert!((l.p.vel.y + 5.0).abs() < 0.2);
     // Turn away and jump: a normal climb boost.
-    l.input.crouch = false;
+    l.input.down = false;
     l.kick(PI * 0.5);
     assert!(l.did(Trick::Wcb), "{:?}", l.tricks());
 }
@@ -492,6 +492,8 @@ fn downshift_slams_down_and_slides_on() {
         l.input.charge = true;
         l.input.crouch = true;
         l.tick();
+        l.input.crouch = false;
+        l.input.down = true;
         let vy = l.p.vel.y;
         l.until(2.0, |p| p.grounded);
         l.run(0.05);
@@ -529,7 +531,7 @@ fn every_glove_tier_climbs_runs_and_slides_further() {
         let run = w.until(6.0, |p| !p.state.is_wallrun());
         let mut s = Lab::full_speed(&[runway(400.0)]);
         s.p.loadout.glove = g;
-        s.input.crouch = true;
+        s.input.down = true;
         s.tick();
         let z = s.p.pos.z;
         s.until(12.0, |p| p.state != MoveState::Slide);

@@ -5,10 +5,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use shared::movement::DownshiftMode;
 use shared::protocol::{MAX_NAME, clean};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Bumped when the meaning of a field changes; see [`Settings::parse`].
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Preset {
@@ -174,7 +175,18 @@ impl Settings {
 
     /// Read a settings file of any version.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        /// Just enough to tell how old it is and what somebody chose.
+        #[derive(Deserialize)]
+        struct Head {
+            version: Option<u32>,
+            #[serde(default)]
+            binds: BTreeMap<String, Vec<String>>,
+        }
         let mut s: Self = toml::from_str(text)?;
+        let head: Head = toml::from_str(text)?;
+        if head.version.is_some_and(|v| v <= 2) {
+            s.binds = Binds::from_v2(&head.binds);
+        }
         s.version = VERSION;
         s.repair();
         Ok(s)
@@ -338,6 +350,28 @@ mod tests {
         std::fs::write(&file, s.to_toml()).unwrap();
         assert_eq!(Settings::parse(&std::fs::read_to_string(&file).unwrap()).unwrap(), s);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A real file from before Charge, Down and Crouch were told apart, with a few
+    /// things already moved by hand.
+    #[test]
+    fn version_2_files_migrate_and_keep_everything_else() {
+        let old = "version = 2\n[player]\nname = \"Kes\"\n[gameplay]\ndownshift_mode = \"new\"\ntelemetry = true\n[view]\nfov = 100.0\n[binds]\n\
+            UpMovement = [\"Space\"]\nCharge = [\"MouseMiddle\"]\nCrouch = [\"LeftControl\", \"C\"]\nUseLeftArmGear = [\"E\"]\nUseBackGear = [\"R\"]\n\
+            Quickturn180 = [\"Q\", \"MouseBack\"]\nGearLoadout = [\"Tab\"]\nWalk = [\"LeftAlt\"]\n";
+        let s = Settings::parse(old).unwrap();
+        assert_eq!(s.binds, Binds::default());
+        assert_eq!((s.version, s.player.name.as_str(), s.view.fov), (VERSION, "Kes", 100.0));
+        assert_eq!((s.gameplay.downshift_mode, s.gameplay.telemetry), (DownshiftMode::New, true));
+        // Written back it is an ordinary version 3 file, which is left alone from then on.
+        let text = s.to_toml();
+        assert!(text.contains("version = 3") && text.contains("DownMovement = [\"LeftShift\"]") && text.contains("Loadout = [\"Tab\"]"), "{text}");
+        assert!(!text.contains("GearLoadout"));
+        assert_eq!(Settings::parse(&text).unwrap(), s);
+        let mut mine = s.clone();
+        mine.binds.set(Action::Charge, 0, Bind::Key(KeyCode::KeyF));
+        mine.binds.set(Action::Quickturn180, 0, Bind::Key(KeyCode::KeyX));
+        assert_eq!(Settings::parse(&mine.to_toml()).unwrap(), mine);
     }
 
     #[test]

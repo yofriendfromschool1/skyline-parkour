@@ -121,10 +121,14 @@ pub struct MoveInput {
     pub wish: Vec2,
     pub yaw: f32,
     pub pitch: f32,
+    /// Up: jump, climb, wallrun, vault.
     pub jump: bool,
-    /// Sprint surge, long-jump primer and roll timing.
-    pub charge: bool,
+    /// Down: roll, coil, slide, dropdown.
+    pub down: bool,
+    /// Crouch and crawl; after `charge` in the air, a downshift. Nothing else.
     pub crouch: bool,
+    /// Primes a high or long jump, a wall jump or a downshift. Nothing else.
+    pub charge: bool,
     pub walk: bool,
     /// Left-arm gear.
     pub left: bool,
@@ -174,8 +178,6 @@ pub struct Tuning {
     pub wallrun_bleed: f32,
     pub kick_out: f32,
     pub kick_vy: f32,
-    /// Extra top speed while charging.
-    pub charge_speed: f32,
     pub slj_speed: f32,
     pub slj_vy: f32,
     /// Height a wall jump adds when no direction is held.
@@ -246,7 +248,7 @@ impl Default for Tuning {
             gravity_up: 20.0,
             gravity_down: 23.0,
             terminal: 62.0,
-            run_speed: 9.8,
+            run_speed: 10.7,
             flow_speed: 0.55,
             walk_speed: 3.4,
             jump_vy: 7.7,
@@ -275,7 +277,6 @@ impl Default for Tuning {
             wallrun_bleed: 0.25,
             kick_out: 6.4,
             kick_vy: 7.7,
-            charge_speed: 0.9,
             slj_speed: 12.2,
             slj_vy: 6.6,
             slj_height: 2.75,
@@ -354,6 +355,8 @@ const SLJ_REACH: f32 = 1.3;
 const SECOND_REACH: f32 = 2.4;
 /// A downshift this soon after coiling is a downslam.
 const COIL_LINGER: f32 = 0.25;
+/// Landing speed from which a roll is worth doing.
+const ROLL_FROM: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug)]
 struct Wall {
@@ -418,7 +421,6 @@ pub struct PlayerSim {
     pub state_t: f32,
     pub grounded: bool,
     pub ground_normal: Vec3,
-    pub stamina: f32,
     pub health: f32,
     pub flow: Flow,
     pub loadout: Loadout,
@@ -487,6 +489,7 @@ pub struct PlayerSim {
     fall_peak: f32,
     pending: Option<(Vec3, f32)>,
     jump_was: bool,
+    down_was: bool,
     crouch_was: bool,
     charge_was: bool,
     left_was: bool,
@@ -513,6 +516,7 @@ enum T {
     Ground,
     Jump,
     JumpPress,
+    DownPress,
     CrouchPress,
     ChargePress,
     Zip,
@@ -593,7 +597,6 @@ impl PlayerSim {
             state_t: 0.0,
             grounded: false,
             ground_normal: Vec3::Y,
-            stamina: 1.0,
             health: 100.0,
             flow: Flow::default(),
             loadout: Loadout::default(),
@@ -645,6 +648,7 @@ impl PlayerSim {
             fall_peak: 0.0,
             pending: None,
             jump_was: false,
+            down_was: false,
             crouch_was: false,
             charge_was: false,
             left_was: false,
@@ -736,6 +740,9 @@ impl PlayerSim {
         if jump_press {
             self.mark(T::JumpPress);
         }
+        if input.down && !self.down_was {
+            self.mark(T::DownPress);
+        }
         if input.crouch && !self.crouch_was {
             self.mark(T::CrouchPress);
         }
@@ -745,6 +752,7 @@ impl PlayerSim {
         self.charge_was = input.charge;
         self.charging = input.charge;
         self.jump_was = input.jump;
+        self.down_was = input.down;
         self.crouch_was = input.crouch;
 
         if self.state == MoveState::Dead {
@@ -790,7 +798,7 @@ impl PlayerSim {
 
         self.late_landing(tune);
         self.check_pads(features);
-        self.regen(dt);
+        self.heal(dt);
         if let Some((score, chain)) = self.flow.tick(dt, self.vel.length()) {
             self.events.push(MoveEvent::Banked { score, chain });
         }
@@ -1047,8 +1055,7 @@ impl PlayerSim {
         self.wall = None;
         self.dive = None;
         let speed = self.speed();
-        let crouch_buf = self.ago(T::CrouchPress) < 0.25;
-        // Before anything else crouch might mean: over the edge, if there is one.
+        // Before anything else Down might mean: over the edge, if there is one.
         if self.try_dropdown(world, tune) {
             return;
         }
@@ -1057,22 +1064,17 @@ impl PlayerSim {
         #[allow(clippy::collapsible_match)] // a guard may not borrow `self` mutably
         match self.state {
             // Held through the roll, it comes out as a slide with nothing lost.
-            MoveState::Roll if input.crouch && self.state_t > 0.24 && speed > 3.4 => self.start_slide(tune),
+            MoveState::Roll if input.down && self.state_t > 0.24 && speed > 3.4 => self.start_slide(tune),
             MoveState::Roll if self.state_t > 0.42 => self.enter(MoveState::Run),
             MoveState::Stagger if self.state_t > 0.75 && self.pending.is_none() => self.enter(MoveState::Run),
             MoveState::Slide => {
-                let up = !input.crouch && self.state_t > 0.22;
+                let up = !input.down && self.state_t > 0.22;
                 if (up && self.set_stance(world, false)) || speed < 3.4 {
                     self.enter(if input.crouch { MoveState::Crouch } else { MoveState::Run });
                 }
             }
-            MoveState::Run | MoveState::Idle if input.crouch => {
-                if speed > 5.2 && crouch_buf {
-                    self.start_slide(tune);
-                } else if speed <= 5.2 || self.state_t > 0.25 {
-                    self.enter(MoveState::Crouch);
-                }
-            }
+            MoveState::Run | MoveState::Idle if input.down && speed > 5.2 && self.ago(T::DownPress) < 0.25 => self.start_slide(tune),
+            MoveState::Run | MoveState::Idle if input.crouch => self.enter(MoveState::Crouch),
             MoveState::Crouch if !input.crouch => {
                 if self.set_stance(world, false) {
                     self.enter(MoveState::Run);
@@ -1152,7 +1154,7 @@ impl PlayerSim {
                     v = rotate_toward(v / speed, wish.normalize(), 2.4 * dt) * speed;
                 }
                 // Not pushing onward digs the heels in: rolls end before edges.
-                if speed > 0.5 && !input.crouch && wish.dot(v / speed) < 0.2 {
+                if speed > 0.5 && !input.down && wish.dot(v / speed) < 0.2 {
                     v *= (speed - 26.0 * dt).max(0.0) / speed;
                 }
             }
@@ -1160,7 +1162,6 @@ impl PlayerSim {
                 let cap = match self.state {
                     MoveState::Crouch => tune.walk_speed,
                     _ if input.walk => tune.walk_speed,
-                    _ if input.charge && self.stamina > 0.02 => self.run_cap(tune) + tune.charge_speed,
                     _ => self.run_cap(tune),
                 } * wish.length();
                 if wish.length() < 0.05 {
@@ -1243,7 +1244,7 @@ impl PlayerSim {
         let speed = self.speed();
         let facing = look_flat(self.yaw);
         // Against a wall, jump becomes a ledge grab or a wall climb.
-        if wish.dot(facing) > 0.3 && !input.crouch {
+        if wish.dot(facing) > 0.3 && !input.down && !input.crouch {
             if let Some(l) = self.probe_ledge(world, facing, 0.55, 2.35)
                 && l.top - self.pos.y > 0.4
             {
@@ -1436,10 +1437,10 @@ impl PlayerSim {
         }
         if self.cap == COILED {
             self.mark(T::Coiled);
-            if !input.crouch || self.ago(T::Coil) > 0.9 {
+            if !input.down || self.ago(T::Coil) > 0.9 {
                 self.uncoil(world);
             }
-        } else if !self.coil_spent && self.dive.is_none() && self.ago(T::CrouchPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 {
+        } else if !self.coil_spent && self.dive.is_none() && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
             self.coil();
         }
         self.enter(if self.cap == COILED {
@@ -1572,6 +1573,12 @@ impl PlayerSim {
         false
     }
 
+    /// Falling onto something within the next moment: Down now means a roll, not
+    /// a coil.
+    fn about_to_land(&self, world: &impl CollisionWorld) -> bool {
+        self.vel.y < -ROLL_FROM && world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 0.3 - self.vel.y * 0.2).is_some()
+    }
+
     fn land(&mut self, normal: Vec3, features: &Features, input: &MoveInput, tune: &Tuning, world: &impl CollisionWorld) {
         let raw = self.fall_peak;
         let impact = self.judged(self.pos.y, raw, tune);
@@ -1610,8 +1617,8 @@ impl PlayerSim {
                 }
                 return;
             }
-            if input.crouch && impact <= tune.roll_max_impact {
-                // Still holding down: roll, then slide, with nothing lost.
+            if (input.down || self.ago(T::DownPress) < tune.roll_window) && impact <= tune.roll_max_impact {
+                // Down on the way in: roll, then slide, with nothing lost.
                 if self.speed() > 3.4 {
                     self.start_roll(flat(self.vel), world);
                 } else {
@@ -1622,13 +1629,13 @@ impl PlayerSim {
             }
         }
         let armour = self.perks.landing;
-        let rolled = self.ago(T::ChargePress) < tune.roll_window && impact > 7.0;
+        let rolled = self.ago(T::DownPress) < tune.roll_window && impact > ROLL_FROM;
         if rolled && impact <= tune.roll_max_impact + armour {
             self.start_roll(flat(self.vel), world);
         } else if impact > tune.safe_impact + armour {
             self.pending = Some((flat(self.vel), impact));
             self.enter(MoveState::Stagger);
-        } else if (input.crouch || (self.vault_slide && self.ago(T::CrouchPress) < 0.75)) && self.speed() > 5.2 {
+        } else if (input.down || (self.vault_slide && self.ago(T::DownPress) < 0.75)) && self.speed() > 5.2 {
             self.start_slide(tune);
         } else {
             self.enter(MoveState::Run);
@@ -1638,7 +1645,7 @@ impl PlayerSim {
     fn start_roll(&mut self, vel: Vec3, world: &impl CollisionWorld) {
         // Horizontal speed survives, plus a touch extra for the timing.
         self.vel = vel + vel.normalize_or_zero() * 0.6;
-        self.forget(T::ChargePress);
+        self.forget(T::DownPress);
         self.set_stance(world, true);
         self.enter(MoveState::Roll);
         self.trick(Trick::Roll);
@@ -1648,10 +1655,10 @@ impl PlayerSim {
     /// touching down still counts.
     fn late_landing(&mut self, tune: &Tuning) {
         let Some((vel, impact)) = self.pending else { return };
-        if self.ago(T::ChargePress) < self.state_t && impact <= tune.roll_max_impact + self.perks.landing {
+        if self.ago(T::DownPress) < self.state_t && impact <= tune.roll_max_impact + self.perks.landing {
             self.pending = None;
             self.vel = vel + vel.normalize_or_zero() * 0.3;
-            self.forget(T::ChargePress);
+            self.forget(T::DownPress);
             self.cap = LOW;
             self.enter(MoveState::Roll);
             self.trick(Trick::Roll);
@@ -1795,16 +1802,7 @@ impl PlayerSim {
 
     // --- upkeep ----------------------------------------------------------------
 
-    fn regen(&mut self, dt: f32) {
-        let rate = match self.state {
-            MoveState::MagHang | MoveState::WallSlide | MoveState::Glide => 0.12,
-            // Sprinting on charge costs a little instead of recovering.
-            _ if self.grounded && self.charging && self.speed() > 8.0 => -0.06,
-            _ if self.grounded => 0.85,
-            MoveState::Zipline => 0.5,
-            _ => 0.0,
-        };
-        self.stamina = (self.stamina + rate * dt).clamp(0.0, 1.0);
+    fn heal(&mut self, dt: f32) {
         if self.ago(T::Hurt) > 2.5 {
             self.health = (self.health + 22.0 * dt).min(100.0);
         }

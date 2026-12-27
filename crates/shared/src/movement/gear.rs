@@ -84,7 +84,6 @@ impl PlayerSim {
                 if self.back_cd <= 0.0 {
                     self.overdrive = tune.overdrive_time;
                     self.back_cd = tune.overdrive_cd;
-                    self.stamina = 1.0;
                     self.events.push(MoveEvent::Overdrive);
                 } else {
                     self.events.push(MoveEvent::GearDenied);
@@ -122,7 +121,7 @@ impl PlayerSim {
         };
         self.mark(T::MagTry);
         // On a left-hand wall the rail can simply hold.
-        if self.state == MoveState::WallrunL || (input.crouch && side < -0.35) {
+        if self.state == MoveState::WallrunL || (input.down && side < -0.35) {
             let run = (self.state == MoveState::WallrunL).then_some((0, self.state_t, self.speed()));
             self.start_grip(wall, run);
             self.trick(Trick::RailHang);
@@ -309,7 +308,7 @@ impl PlayerSim {
             }
             return;
         }
-        let down = match (rail, input.crouch) {
+        let down = match (rail, input.down) {
             (true, false) => 0.0,
             (true, true) => 8.0,
             (false, false) => 1.4,

@@ -325,7 +325,7 @@ pub fn build(
             GlobalZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
-                width: px(820),
+                width: px(900),
                 height: percent(100),
                 padding: UiRect::new(px(96), px(40), px(0), px(0)),
                 flex_direction: FlexDirection::Column,
@@ -344,7 +344,7 @@ pub fn build(
                     Hit(i, Part::Row),
                     Hovered(false),
                     Node {
-                        width: px(660),
+                        width: px(750),
                         height: px(row_h),
                         padding: UiRect::horizontal(px(18)),
                         align_items: AlignItems::Center,
@@ -619,9 +619,9 @@ pub fn input(
     menu.dirty = true;
 }
 
-/// Automated runs must never change a person's settings.
+/// Automated runs and tests must never change a person's settings.
 pub fn save(settings: &Settings, args: &Args) {
-    if !args.automated() {
+    if !args.automated() && !cfg!(test) {
         settings.save();
     }
 }
@@ -713,5 +713,144 @@ pub fn backdrop(mut menu: ResMut<Menu>, mut cam: Query<&mut Transform, With<Main
         // Look past the Spire so it sits to the right of the menu.
         let side = Vec3::new(a.cos(), 0.0, -a.sin()) * -95.0;
         *t = Transform::from_translation(eye).looking_at(side + Vec3::Y * 92.0, Vec3::Y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binds::Binds;
+    use crate::harness::Game;
+    use shared::movement::MoveState;
+
+    fn keybinds() -> Game {
+        let mut g = Game::playing();
+        assert!(!g.pointer_free());
+        g.tap(KeyCode::Escape);
+        assert!(g.page() == Page::Pause && g.pointer_free());
+        g.click("Settings");
+        g.click("Keybinds");
+        assert_eq!(g.page(), Page::Keybinds);
+        g
+    }
+
+    /// Where slot `n` of an action is on screen.
+    fn slot(g: &mut Game, a: Action, n: usize) -> Vec2 {
+        let i = Action::ALL.iter().position(|x| *x == a).unwrap();
+        let mut q = g.app.world_mut().query::<(Entity, &Hit)>();
+        let (e, _) = q.iter(g.app.world()).find(|(_, h)| **h == Hit(i, Part::Slot(n))).expect("no such slot");
+        g.place(e).expect("slot is not on screen").center()
+    }
+
+    #[test]
+    fn every_slot_takes_a_key_or_a_mouse_button() {
+        let mut g = keybinds();
+        g.click("Reset to Legacy Defaults");
+        // Two spare inputs, so nothing here depends on trading keys around.
+        let (key, button) = (KeyCode::F11, MouseButton::Forward);
+        for a in Action::ALL {
+            for n in 0..SLOTS {
+                for mouse in [false, true] {
+                    let before = g.settings().binds.get(*a).len();
+                    let at = slot(&mut g, *a, n);
+                    g.click_at(at, MouseButton::Left);
+                    assert!(g.sees("press..."), "{a:?} slot {n} did not start listening");
+                    if mouse { g.tap_mouse(button) } else { g.tap(key) }
+                    let want = if mouse { Bind::Mouse(button) } else { Bind::Key(key) };
+                    let got = g.settings().binds.get(*a).to_vec();
+                    assert_eq!(got.get(n.min(before)), Some(&want), "{a:?} slot {n}: {got:?}");
+                    assert!(!g.sees("press..."), "still listening after {want:?}");
+                    // Everything else kept its keys.
+                    for o in Action::ALL.iter().filter(|o| *o != a) {
+                        assert_eq!(g.settings().binds.get(*o), Binds::default().get(*o), "{a:?} disturbed {o:?}");
+                    }
+                    g.frames(2);
+                    assert!(g.sees(want.name()), "the menu does not show {}", want.name());
+                    g.app.world_mut().resource_mut::<Settings>().binds = default();
+                    g.frames(3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rebinding_works_in_game_and_reset_brings_everything_back() {
+        let mut g = keybinds();
+        assert!(["Jump / Wallclimb / Wallrun / Vault", "Roll / Coil / Slide / Dropdown", "Crouch / Crawl / Downshift", "Charge", "Switch Vault Mode"].iter().all(|t| g.sees(t)));
+        assert!(!g.sees("Sprint") && !g.sees("sprint"));
+        // Roll onto a mouse button, jump onto F; a taken key trades places.
+        let at = slot(&mut g, Action::DownMovement, 0);
+        g.click_at(at, MouseButton::Left);
+        g.tap_mouse(MouseButton::Right);
+        let at = slot(&mut g, Action::UpMovement, 0);
+        g.click_at(at, MouseButton::Left);
+        g.tap(KeyCode::KeyF);
+        let at = slot(&mut g, Action::Charge, 0);
+        g.click_at(at, MouseButton::Left);
+        g.tap(KeyCode::KeyE);
+        let b = &g.settings().binds;
+        assert_eq!((b.text(Action::DownMovement), b.text(Action::UpMovement)), ("MouseRight".into(), "F".into()));
+        assert_eq!((b.text(Action::Charge), b.text(Action::UseLeftArmGear)), ("E".into(), "MouseMiddle".into()));
+        // Escape while listening changes nothing and stays on the page.
+        let at = slot(&mut g, Action::Walk, 0);
+        g.click_at(at, MouseButton::Left);
+        g.tap(KeyCode::Escape);
+        assert_eq!((g.page(), g.settings().binds.text(Action::Walk)), (Page::Keybinds, "LeftAlt".into()));
+        // Right click clears a slot.
+        let at = slot(&mut g, Action::Crouch, 1);
+        g.click_at(at, MouseButton::Right);
+        assert_eq!(g.settings().binds.text(Action::Crouch), "LeftControl");
+
+        // Out to the game, where the new inputs do the job and the old ones nothing.
+        for _ in 0..3 {
+            g.tap(KeyCode::Escape);
+        }
+        assert!(g.page() == Page::Closed && !g.pointer_free());
+        g.press(KeyCode::KeyW);
+        g.frames(60);
+        g.press(KeyCode::ShiftLeft);
+        g.frames(6);
+        assert_eq!(g.player().sim.state, MoveState::Run);
+        g.press_mouse(MouseButton::Right);
+        g.frames(6);
+        assert_eq!(g.player().sim.state, MoveState::Slide);
+
+        g.tap(KeyCode::Escape);
+        g.click("Settings");
+        g.click("Keybinds");
+        g.click("Reset to Legacy Defaults");
+        assert_eq!(g.settings().binds, Binds::default());
+        g.frames(2);
+        for a in Action::ALL {
+            for b in Binds::default().get(*a) {
+                assert!(g.sees(b.name()), "{} is not shown for {a:?}", b.name());
+            }
+        }
+    }
+
+    #[test]
+    fn every_keybind_row_fits_on_small_and_large_screens() {
+        for size in [UVec2::new(1280, 720), UVec2::new(1600, 900), UVec2::new(3440, 1440)] {
+            let mut g = Game::sized(size);
+            g.tap(KeyCode::Escape);
+            g.click("Settings");
+            g.click("Keybinds");
+            let screen = Rect::from_corners(Vec2::ZERO, size.as_vec2());
+            let mut lines: Vec<(String, Rect)> = g.texts().into_iter().map(|t| (t.1, t.2)).collect();
+            assert!(lines.len() > 45, "{}", lines.len());
+            for (t, r) in &lines {
+                assert!(screen.contains(r.min) && screen.contains(r.max), "\"{t}\" is off a {size} screen: {r:?}");
+                let title = t == "KEYBINDS";
+                assert!(title || r.height() < 32.0 * size.y as f32 / 1080.0, "\"{t}\" wraps at {size}: {r:?}");
+            }
+            // No line runs into the next one.
+            lines.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
+            for (i, a) in lines.iter().enumerate() {
+                for b in &lines[i + 1..] {
+                    let o = a.1.intersect(b.1).size();
+                    assert!(o.x <= 1.0 || o.y <= 3.0, "\"{}\" covers \"{}\" at {size}", a.0, b.0);
+                }
+            }
+        }
     }
 }

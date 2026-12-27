@@ -51,7 +51,16 @@ impl Bind {
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(name.trim())).map(|n| n.1)
+        // Mouse buttons also go by number: 3 is the wheel, 4 and 5 the thumb ones.
+        let name = match name.trim().to_ascii_lowercase().strip_prefix("mousebutton") {
+            Some("1") => "MouseLeft",
+            Some("2") => "MouseRight",
+            Some("3") => "MouseMiddle",
+            Some("4") => "MouseBack",
+            Some("5") => "MouseForward",
+            _ => name.trim(),
+        };
+        NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(name)).map(|n| n.1)
     }
 
     /// Escape always means "back", so it can never be bound; nor can keys we
@@ -91,25 +100,40 @@ actions! {
     MoveBack, "Move back", [K(C::KeyS)];
     MoveLeft, "Move left", [K(C::KeyA)];
     MoveRight, "Move right", [K(C::KeyD)];
-    UpMovement, "Jump / climb / wallrun", [K(C::Space)];
-    Charge, "Charge / sprint / roll", [K(C::ShiftLeft)];
-    Crouch, "Crouch / slide / coil", [K(C::ControlLeft), K(C::KeyC)];
+    UpMovement, "Jump / Wallclimb / Wallrun / Vault", [K(C::Space)];
+    DownMovement, "Roll / Coil / Slide / Dropdown", [K(C::ShiftLeft)];
+    Crouch, "Crouch / Crawl / Downshift", [K(C::ControlLeft), K(C::KeyC)];
+    Charge, "Charge", [M(MouseButton::Middle)];
+    VaultSwap, "Switch Vault Mode (Monkey / Speed)", [K(C::KeyG), K(C::KeyJ)];
+    Quickturn180, "Quickturn 180", [K(C::KeyQ), M(MouseButton::Back)];
     UseLeftArmGear, "Left-arm gear", [K(C::KeyE)];
-    UseBackGear, "Back / leg gear", [K(C::KeyQ)];
-    Quickturn180, "Quickturn 180", [K(C::KeyR), M(MouseButton::Back)];
-    GearLoadout, "Loadout", [K(C::Tab)];
+    UseBackGear, "Back / leg gear", [K(C::KeyR)];
+    Loadout, "Gear & Gloves", [K(C::Tab)];
+    Walk, "Walk", [K(C::AltLeft)];
     DebugOverlay, "Tools overlay", [K(C::F1)];
     LightingCycle, "Time of day", [K(C::F2)];
     VelocityReadout, "Debug telemetry", [K(C::Equal), K(C::NumpadAdd)];
     Chat, "Chat", [K(C::KeyT)];
     Respawn, "Respawn", [K(C::Backspace)];
     RestartTrial, "Restart trial", [K(C::F4)];
-    Walk, "Walk", [K(C::AltLeft)];
 }
 
 impl Action {
     pub fn from_id(id: &str) -> Option<Self> {
+        // Its name in files up to version 2.
+        let id = if id.eq_ignore_ascii_case("GearLoadout") { "Loadout" } else { id };
         Self::ALL.iter().copied().find(|a| a.id().eq_ignore_ascii_case(id))
+    }
+
+    /// What files up to version 2 had for this action unless changed. `Charge` was
+    /// also sprint and roll then, and `Crouch` also slide, coil and dropdown.
+    fn v2_defaults(self) -> &'static [Bind] {
+        match self {
+            Action::Charge => &[K(C::ShiftLeft)],
+            Action::UseBackGear => &[K(C::KeyQ)],
+            Action::Quickturn180 => &[K(C::KeyR), M(MouseButton::Back)],
+            _ => self.defaults(),
+        }
     }
 }
 
@@ -215,6 +239,21 @@ impl Binds {
         })
     }
 
+    /// Bring a version 2 file up to date: keys somebody chose stay where they put
+    /// them, everything else moves to today's defaults.
+    pub fn from_v2(file: &BTreeMap<String, Vec<String>>) -> Self {
+        let kept = file.iter().filter(|(id, names)| {
+            Action::from_id(id).is_some_and(|a| names.iter().filter_map(|n| Bind::parse(n)).ne(a.v2_defaults().iter().copied()))
+        });
+        let mut kept: BTreeMap<String, Vec<String>> = kept.map(|(k, v)| (k.clone(), v.clone())).collect();
+        // Someone crouching on Shift did it to slide and coil, which is Down now.
+        if let Some(keys) = kept.remove("Crouch") {
+            let shift = keys.iter().any(|n| Bind::parse(n) == Some(K(C::ShiftLeft)));
+            kept.insert(if shift { Action::DownMovement } else { Action::Crouch }.id().into(), keys);
+        }
+        Self::from_names(&kept)
+    }
+
     /// Build from a file. Missing actions keep their defaults, unknown names are
     /// skipped, and a key listed twice stays with whoever has it first in the menu.
     fn from_names(file: &BTreeMap<String, Vec<String>>) -> Self {
@@ -233,10 +272,14 @@ impl Binds {
                 out.insert(*a, v);
             }
         }
-        // Defaults for actions the file predates, unless the key is now taken.
+        // Defaults for actions the file predates. If they are all taken, any free key
+        // is better than an action nobody can reach.
         for a in Action::ALL {
             out.entry(*a).or_insert_with(|| {
-                let v: Vec<Bind> = a.defaults().iter().copied().filter(|b| !used.contains(b)).collect();
+                let mut v: Vec<Bind> = a.defaults().iter().copied().filter(|b| !used.contains(b)).collect();
+                if v.is_empty() {
+                    v.extend([C::KeyF, C::KeyX, C::KeyV, C::KeyZ, C::KeyB, C::KeyN].map(K).into_iter().find(|b| !used.contains(b)));
+                }
                 used.extend(&v);
                 v
             });
@@ -262,25 +305,44 @@ impl<'de> Deserialize<'de> for Binds {
 mod tests {
     use super::*;
 
+    /// The whole mapping, exactly as designed.
+    const LEGACY: [(Action, &str); 20] = [
+        (Action::MoveForward, "W"),
+        (Action::MoveBack, "S"),
+        (Action::MoveLeft, "A"),
+        (Action::MoveRight, "D"),
+        (Action::UpMovement, "Space"),
+        (Action::DownMovement, "LeftShift"),
+        (Action::Crouch, "LeftControl / C"),
+        (Action::Charge, "MouseMiddle"),
+        (Action::VaultSwap, "G / J"),
+        (Action::Quickturn180, "Q / MouseBack"),
+        (Action::UseLeftArmGear, "E"),
+        (Action::UseBackGear, "R"),
+        (Action::Loadout, "Tab"),
+        (Action::Walk, "LeftAlt"),
+        (Action::DebugOverlay, "F1"),
+        (Action::LightingCycle, "F2"),
+        (Action::VelocityReadout, "Equal / NumPlus"),
+        (Action::Chat, "T"),
+        (Action::Respawn, "Backspace"),
+        (Action::RestartTrial, "F4"),
+    ];
+
     #[test]
     fn defaults_match_the_design_and_never_clash() {
         let b = Binds::default();
-        for (a, key) in [
-            (Action::MoveForward, "W"),
-            (Action::UpMovement, "Space"),
-            (Action::Charge, "LeftShift"),
-            (Action::Crouch, "LeftControl / C"),
-            (Action::UseLeftArmGear, "E"),
-            (Action::UseBackGear, "Q"),
-            (Action::Quickturn180, "R / MouseBack"),
-            (Action::GearLoadout, "Tab"),
-            (Action::DebugOverlay, "F1"),
-            (Action::LightingCycle, "F2"),
-            (Action::Chat, "T"),
-            (Action::Respawn, "Backspace"),
-        ] {
+        for (a, key) in LEGACY {
             assert_eq!(b.text(a), key);
         }
+        assert!(Action::ALL.iter().all(|a| LEGACY.iter().any(|l| l.0 == *a)), "an action is missing from the list");
+        // Sprint has no key, and each merged label is gone for good.
+        for a in Action::ALL {
+            assert!(!a.label().to_lowercase().contains("sprint"), "{}", a.label());
+        }
+        assert_eq!(Action::Charge.label(), "Charge");
+        assert_eq!(Action::DownMovement.label(), "Roll / Coil / Slide / Dropdown");
+        assert_eq!(Action::Crouch.label(), "Crouch / Crawl / Downshift");
         let mut all: Vec<Bind> = Action::ALL.iter().flat_map(|a| b.get(*a).to_vec()).collect();
         let n = all.len();
         all.sort_by_key(|b| b.name());
@@ -303,7 +365,7 @@ mod tests {
         let e = Bind::Key(KeyCode::KeyE);
         assert_eq!(b.set(Action::UseBackGear, 0, e), Rebind::Swapped(Action::UseLeftArmGear));
         assert_eq!(b.short(Action::UseBackGear), "E");
-        assert_eq!(b.short(Action::UseLeftArmGear), "Q");
+        assert_eq!(b.short(Action::UseLeftArmGear), "R");
         assert_eq!(b.owner(e), Some(Action::UseBackGear));
     }
 
@@ -335,7 +397,7 @@ mod tests {
         mouse.press(MouseButton::Back);
         assert!(b.just_pressed(Action::Quickturn180, &keys, &mouse));
         mouse.release(MouseButton::Back);
-        keys.press(KeyCode::KeyR);
+        keys.press(KeyCode::KeyQ);
         assert!(b.pressed(Action::Quickturn180, &keys, &mouse));
     }
 
@@ -345,7 +407,7 @@ mod tests {
             ("moveforward", vec!["Up", "NoSuchKey"]),
             ("Chat", vec!["E"]),
             ("UseLeftArmGear", vec!["E", "G"]),
-            ("SomethingOld", vec!["Q"]),
+            ("SomethingOld", vec!["R"]),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.into_iter().map(String::from).collect()))
@@ -355,6 +417,51 @@ mod tests {
         // The gear comes first in the menu, so it keeps E.
         assert_eq!(b.text(Action::UseLeftArmGear), "E / G");
         assert_eq!(b.text(Action::Chat), "unbound");
-        assert_eq!(b.text(Action::UseBackGear), "Q", "actions missing from the file get defaults");
+        assert_eq!(b.text(Action::UseBackGear), "R", "actions missing from the file get defaults");
+        assert_eq!(b.text(Action::VaultSwap), "J", "a default gives way to a key somebody chose");
+    }
+
+    fn file(rows: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        rows.iter().map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect())).collect()
+    }
+
+    #[test]
+    fn untouched_version_2_binds_become_the_new_defaults() {
+        let old = file(&[
+            ("MoveForward", &["W"]),
+            ("UpMovement", &["Space"]),
+            ("Charge", &["LeftShift"]),
+            ("Crouch", &["LeftControl", "C"]),
+            ("UseLeftArmGear", &["E"]),
+            ("UseBackGear", &["Q"]),
+            ("Quickturn180", &["R", "MouseBack"]),
+            ("GearLoadout", &["Tab"]),
+            ("Walk", &["LeftAlt"]),
+        ]);
+        assert_eq!(Binds::from_v2(&old), Binds::default());
+    }
+
+    #[test]
+    fn changed_version_2_binds_are_kept() {
+        // Half way there by hand: Charge on the wheel, Q and R swapped.
+        let old = file(&[("Charge", &["MouseMiddle"]), ("Crouch", &["LeftControl", "C"]), ("UseBackGear", &["R"]), ("Quickturn180", &["Q", "MouseBack"]), ("GearLoadout", &["Tab"])]);
+        assert_eq!(Binds::from_v2(&old), Binds::default(), "roll gets its own key back");
+        // Somebody's own choices win, even over a new default.
+        let old = file(&[("Charge", &["F"]), ("Chat", &["G"]), ("GearLoadout", &["B"]), ("Crouch", &["LeftShift"]), ("Respawn", &[])]);
+        let b = Binds::from_v2(&old);
+        assert_eq!((b.text(Action::Charge), b.text(Action::Chat), b.text(Action::Loadout)), ("F".into(), "G".into(), "B".into()));
+        assert_eq!(b.text(Action::VaultSwap), "J");
+        assert_eq!(b.text(Action::Respawn), "unbound", "cleared on purpose stays cleared");
+        assert_eq!((b.text(Action::DownMovement), b.text(Action::Crouch)), ("LeftShift".into(), "LeftControl / C".into()));
+        // Nothing that can be played with is ever left without a key.
+        let b = Binds::from_v2(&file(&[("Walk", &["LeftShift"]), ("Chat", &["MouseMiddle"])]));
+        assert_eq!((b.text(Action::Walk), b.text(Action::DownMovement), b.text(Action::Charge)), ("LeftShift".into(), "F".into(), "X".into()));
+    }
+
+    #[test]
+    fn numbered_mouse_buttons_are_understood() {
+        assert_eq!(Bind::parse("MouseButton3"), Some(Bind::Mouse(MouseButton::Middle)));
+        assert_eq!(Bind::parse("mousebutton4"), Some(Bind::Mouse(MouseButton::Back)));
+        assert_eq!(Bind::parse("MouseButton9"), None);
     }
 }
