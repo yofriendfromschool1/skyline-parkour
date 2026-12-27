@@ -1,5 +1,7 @@
 # Accuracy, gear, character and graphics: second overhaul
 
+Gear, gloves and flow have changed since: see [LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md).
+
 What changed, how it was checked, and what has not been checked. "Before" is the
 branch `backup/pre_accuracy_and_gears_v2`. Speeds and heights come from the test
 suite, at 0.3 m per stud.

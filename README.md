@@ -306,7 +306,8 @@ Four presets under *Settings, Graphics*, changed live.
 | Mirrored sky and skyline in glass, puddles | yes | yes | yes | yes |
 | Cars | 60 | 160 | 280 | 420 |
 
-Frame rates for each are in [OVERHAUL_V2_REPORT.md](OVERHAUL_V2_REPORT.md).
+Frame rates for each are in [LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md), next to
+what every piece of gear is tested for.
 
 ## Files it writes
 
