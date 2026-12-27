@@ -32,6 +32,8 @@ pub enum Kind {
     Upshift,
     /// Something let loose.
     Burst,
+    /// Somebody else's can, thrown this way.
+    Can,
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -250,6 +252,11 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
                     let k = k as f32;
                     wave(&assets.hoop, s.at + Vec3::Y * (k * 0.9), Quat::IDENTITY, flat(0.4, 1.0), flat(2.6 - k * 0.5, 1.0), Vec3::Y * 5.0, (k * 0.04, 0.32, 1.0));
                 }
+            }
+            Kind::Can => {
+                let wave = Wave { age: 0.0, delay: 0.0, life: 1.4, from: Vec3::new(0.11, 0.17, 0.11), to: Vec3::new(0.11, 0.17, 0.11), drift: dir * 9.0 - Vec3::Y * 4.0, color: c, alpha: 0.9 };
+                let mat = mats.add(StandardMaterial { base_color: Color::LinearRgba(c), ..default() });
+                commands.spawn((wave, Mesh3d(assets.disc.clone()), MeshMaterial3d(mat), Transform::from_translation(s.at).with_scale(Vec3::ZERO)));
             }
             Kind::Burst => {
                 for (k, turn) in [Quat::IDENTITY, Quat::from_rotation_x(FRAC_PI_2), Quat::from_rotation_z(FRAC_PI_2)].into_iter().enumerate() {

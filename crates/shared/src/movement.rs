@@ -2313,18 +2313,23 @@ impl PlayerSim {
         self.trick(if dash { Trick::SpringboardDash } else { Trick::Springboard });
     }
 
-    /// Hands on a cable within `reach`: one of the city's, or one somebody set.
-    fn try_zip(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning, reach: f32) -> bool {
-        if self.ago(T::Zip) < 0.7 {
-            return false;
-        }
+    /// The cable nearest to the hands, whether somebody set it, and how far along.
+    fn line_near(&self, features: &Features, reach: f32) -> Option<(Zipline, bool, f32)> {
         let hands = self.pos + Vec3::Y * ZIP_HANG;
         let city = features.zip_near(hands, reach).map(|(i, t, d)| (features.zips[i], false, t, d));
         let placed = self.lines.iter().chain(&self.other_lines).map(|z| {
             let t = (hands - z.a).dot(z.dir()).clamp(0.0, z.length());
             (*z, true, t, hands.distance(z.a + z.dir() * t))
         });
-        let Some((line, placed, t, _)) = placed.filter(|l| l.3 < reach).chain(city).min_by(|a, b| a.3.total_cmp(&b.3)) else {
+        placed.filter(|l| l.3 < reach).chain(city).min_by(|a, b| a.3.total_cmp(&b.3)).map(|l| (l.0, l.1, l.2))
+    }
+
+    /// Hands on a cable within `reach`: one of the city's, or one somebody set.
+    fn try_zip(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning, reach: f32) -> bool {
+        if self.ago(T::Zip) < 0.7 {
+            return false;
+        }
+        let Some((line, placed, t)) = self.line_near(features, reach) else {
             return false;
         };
         // The city's go downhill, unless a mag rail pulls the other way; one that was

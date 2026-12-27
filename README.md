@@ -83,9 +83,11 @@ this table. You always sprint; there is no key for it.
 | Middle mouse button | Charge: then `Space` for a high jump, a long jump at an edge or a static long jump off a wall behind you; then `Ctrl` in the air for a downshift |
 | `G` or `J` | Switch vaults between Monkey and Speed |
 | `Q` or mouse back | Quickturn |
-| `E` | Left-arm gear |
+| `E` | Left-arm gear. First of all: let go of a rope, set the far end of a cable, catch an anchor spot or a cable in reach |
 | `R` | Back gear |
-| `V` or `X` | Leg gear |
+| `V` | Right-leg gear |
+| `X` | Left-leg gear |
+| Mouse wheel | Zoom, while looking through the Range Scope |
 | `Tab` | Gear & Gloves |
 | `Alt` | Walk |
 | `F5` | First person, or a camera behind the runner |
@@ -114,7 +116,7 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Speed vault** | `G` first, then the same | Stays low, adds 2.4 m/s, and turns all your momentum to where you look |
 | **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
-| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with taped hands, 11.1 m with the best gloves |
+| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with the Runner Glove, 11 m with the best |
 | **Double WCB** | Turn back to the wall, `Space`, and do it again | 10 m up one flat wall, 21 m with the best gloves |
 | **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
 | **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 18 m up a bare wall, 28 m with the best gloves |
@@ -130,7 +132,7 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 
 **Every airtime has a budget:** one wallrun on the left arm, one on the right, and
 two climb boosts. Only ground or a springboard gives them back; another wall does
-not. The ticks beside the crosshair turn red when an arm is spent.
+not. The Mastery Glove has a third boost, the Cyber Arm a second run on each side. The ticks beside the crosshair turn red when an arm is spent.
 
 **Vaults** come in two kinds, shown at the bottom right. *Monkey* is for height, *Speed*
 for pace: for a moment after a speed vault your momentum follows the camera, so look
@@ -151,7 +153,7 @@ gear. *Legacy (Straight Down)* changes nothing but your fall. *New (Forward Boos
 at 18 m/s and adds up to 7 m/s toward your keys or your view, can be led a little, and
 multiplies your speed off a cable by 1.35 first. It runs straight on into a wallrun, a
 vault or a roll. It has no downslam. *Downshift needs
-boots* brings back the later rule that only Shock Boots can do it.
+boots* brings back the later rule that only Impact Boots can do it.
 
 **Charge** (middle mouse button) is good for half a second, then takes 1.35 s to come
 back. The bar at the bottom shows both: green while you can use it, amber while it
@@ -179,12 +181,16 @@ adds.
 
 **Falling.** Up to about 4.5 m is free. Past that you need a roll, or you
 stagger and get hurt; past about 18 m without one you are out and restart from
-the last roof. A well-timed roll survives drops of up to about 48 m. Blue mats
-catch anything.
+the last roof. A well-timed roll survives drops of up to about 48 m. Red mats
+catch anything. Past 32 m/s you are **skydiving**: lie flat and the keys carry you across
+at up to 16 m/s, look down to dive at 74. At a speed that would kill, a cable or an
+anchor spot only holds if you press `Shift` just before you catch it.
 
-**Flow.** Different moves in a row fill the meter; repeating one is worth less
-each time. Every tier raises your top speed. When the combo ends, it is banked as
-XP.
+**Flow.** Different moves in a row fill the meter, which raises your top speed;
+repeating one is worth less each time. The longer the combo lasts, the more each move
+scores: from nothing extra to +300% after fifty seconds. Every piece of gear takes its
+share off those 300, shown on its card and as the part of the bar that stays empty.
+Gliding does not end a combo. When it ends, it is banked as XP.
 
 ## Gear
 
@@ -193,36 +199,64 @@ your hands change below the panel as you do. *Sandbox: Unlock All Gear* across t
 opens everything for trying out and does not touch your real progress. Everything but
 gloves has to come off for time trials, and the server checks.
 
-| Right arm | Level | Wallclimb | Wallrun | Slide | Crisp climb boost |
+| Right arm | Level | WCP | WRP | Flow | |
 |---|---|---|---|---|---|
-| Bare Hands | 1 | 76% | 80% | 100% | 4.0 m |
-| Street Wraps | 1 | 100% | 100% | 100% | 5.2 m |
-| Carbon Grips | 3 | 124% | 115% | 100% | 6.4 m |
-| Kinetic Gloves | 7 | 152% | 130% | 120% | 7.8 m |
-| Apex Tech Gloves | 12 | 181% | 150% | 130% | 9.2 m |
-| Vanguard Master Gloves | 20 | 221% | 170% | 140% | 11.1 m |
+| Bare Hands | 1 | 12 | 80 | 0% | |
+| Runner Glove | 1 | 14 | 85 | -5% | What everything is measured by |
+| Obsidian Glove | 3 | 16 | 90 | -10% | |
+| Mastery Glove | 7 | 18 | 94 | -15% | Three climb boosts an airtime. Hides the timing |
+| Pro Custom Glove | 9 | 18 | 94 | -15% | Your accent colour |
+| Habit Glove | 12 | 20 | 99 | -20% | |
+| Prime Glove | 16 | 21 | 101 | -25% | |
+| Twin Star Glove | 20 | 22 | 103 | -30% | Ribbon trail |
+| Artisan Glove | 25 | 23 | 104 | -35% | |
+| Luxe Glove | 30 | 24 | 105 | -40% | |
+| Aegis Glove | 36 | 25 | 106 | -45% | |
+| Radiant, Gilded, Celestial Glove | 42, 46, 50 | 26 | 107 | -50% | Ribbon trail |
+| Adaptive Glove | 5 | 12 to 26 | 80 to 107 | up to -50% | Grows with your level, looks included |
+| Anchor Hook | 6 | 14 | 85 | -20% | Swings from anchor spots 14 m away, 28 m with a Tether Rope |
+| Cyber Arm | 18 | 16 | 90 | -40% | Two wallruns on the same side. Lean back to the wall, or press `Space` again |
+| Vault Hook | 14 | 12 | 81 | -75% | Vaults turn 1.7 times your falling speed into forward speed, reach 0.8 m further, take a press half a second early, and forgive 6 m of the fall after |
 
-| Left arm (`E`) | Level | |
-|---|---|---|
-| Gearless | 1 | +20% flow and XP |
-| Winch Grappler | 4 | One hard yank in a straight line toward whatever you aim at, or nearly aim at, within 36 m (50 m at speed). `Space` at once dashes, `Space` under something throws you up. Caught in a deadly fall, yank onto a wall and run it: **grapple cancel** |
-| Mag Rail | 5 | Tap at a wall to bounce off it: straight out if you look along it, a climbing arc if you look up. `Space` at once **mag dashes**, taking that arm's wallrun. Out of a climb boost it goes higher, out of a wall jump further. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Rides cables uphill |
-| Pulse Gauntlet | 10 | `E` punches the air and throws you 13.5 m/s faster exactly where you look, from the ground or in midair. Two charges, a second each to come back, only one of them before you land |
-| Clamp Gauntlet | 8 | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. Slower, longer dropdowns. `E` in the air holds on |
+WCP is wallclimb power: climb speed and height of a boost, 4.2 m at 12 and 11.3 m at 26.
+WRP is wallrun power: how long a run lasts. Under the gloves sit an accent colour, a glow
+and, from the Twin Star up, a light that runs through all colours.
 
-| Back (`R`) | Level | |
-|---|---|---|
-| Aero Glider | 6 | Ten seconds of gliding, four metres forward per metre down. After a mag bounce or a grapple it opens even at deadly speed. Ends the combo |
-| Spring Pack | 7 | Drops a spring pad where you aim, up to three. They throw anyone 7 m up from any fall, unhurt; with Charge they throw you forward |
-| Overdrive Stim | 9 | `R` puts it in: 30% faster at everything, instant acceleration, falls that would not kill hurt a quarter. `R` pulls it out. Early means a wait of up to 26 s, late as little as 5, the last second almost none. Left in for 15 s it kills. Pull it and jump at once for a **stim hop** |
-| Kinetic Resetter | 11 | In midair, once before you land: both wallruns and both climb boosts back |
-| Apex Wingsuit | 14 | Dive for speed, pull up to turn it back into height. Vaulting something refills it (**wing vault**), opening it out of a dash throws you on (**wing dash**), landings never hurt. Very high speed drains it faster. Ends the combo |
+| Left arm (`E`) | Level | Flow | |
+|---|---|---|---|
+| Gearless | 1 | 0% | |
+| Tether Rope | 2 | -15% | Swing from the mirror balls over the streets, from up to 14 m away. The keys pump, `Shift` lets out rope, `Space` throws you off. `Shift` just before `E` stops any fall |
+| Winch Grappler | 4 | -50% | One hard yank in a straight line toward a wall, ledge, prop or cable, 10.5 m away or up to 18.5 m at speed. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil |
+| Mag Rail | 5 | -60% | Tap at a wall to bounce off it the way you look. `Space` at once **mag dashes**, taking that arm's wallrun. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Rides cables uphill. Wallruns last half again as long |
+| Clamp Gauntlet | 8 | -40% | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. `E` in the air holds on |
+| Pulse Gauntlet | 10 | -50% | Punches the air and throws you 13.5 m/s faster where the chevrons point. Two charges; one comes back in midair once both are gone |
+| Ice Axe | 13 | -35% | Sticks in any upright wall within 9 m, reels you in and holds you there. Three throws an airtime. `Space` leaps off, up or along your keys. *Settings, Gameplay, Tap to Ice Axe* off means holding `E` |
+| Aero Redirector | 17 | -35% | Turns all your speed, falls included, to your keys or your view. Once per airtime |
 
-| Legs (`V` or `X`) | Level | |
-|---|---|---|
-| Impact Boots | 3 | 9 m off every fall; `V` in midair downshifts without a roll and with a stronger slide |
-| Pulse Thrusters | 12 | `Ctrl` + `Space` in midair: a second jump, with the best speed you had since you left the ground |
-| Phase Boots | 16 | Hold `V` to aim a hologram up to 19 m away, let go to be there. Every 4 s |
+| Back (`R`) | Level | Flow | |
+|---|---|---|---|
+| Aero Glider | 6 | -30% | Ten seconds of gliding, view always level. Keeps the speed you open it with, Charge throws it 8 m/s faster, Charge then `Ctrl` slams down out of it |
+| Spring Pack | 7 | -30% | Up to three spring pads, dropped where you aim. They throw anyone 7 m up from any fall |
+| Zipline Pack | 9 | -25% | `R` sets a pole, `E` the far end, up to 60 m away: three cables of your own, for everyone, both ways. Face one and press `R` to take it back |
+| Overdrive Stim | 10 | -50% | `R` puts it in: 30% faster at everything. `R` pulls it out: early means a wait of up to 26 s, late as little as 5, the last second almost none. Left in for 15 s it kills. With `Ctrl` held a long jump goes twice as high |
+| Kinetic Resetter | 11 | -40% | In midair, once before you land: wallruns, climb boosts and all midair gear back |
+| Apex Wingsuit | 14 | -45% | Dive for speed, pull up to turn it back into height. Vaults refill it, dashes throw it on, landings never hurt |
+| Street Deck | 15 | -30% | Ride at 17 m/s, hopping small things by itself; `Space` ollies, `Ctrl` gets off. Pressed in midair, the next landing rolls the fall out forward and leaves you free to jump |
+| Phase Sword | 22 | -60% | Just before the ground: the fall becomes forward speed, from up to twice the deadly height. At a wall: straight through the building with your speed, every 5 s. Held: slips through props by itself above 14 m/s |
+| Uncapper Module | 26 | -100% | Switches the 75 m/s limit off, and with it the shrinking gains of jumps and dashes. Ends the combo |
+
+| Right leg (`V`) | Level | Flow | |
+|---|---|---|---|
+| Range Scope | 2 | 0% | Two to fourteen times closer, with the distance. You walk while it is up |
+| Pocket Radio | 2 | 0% | Four stations, all made by the game |
+| Impact Boots | 3 | -20% | 9 m off every fall; `V` in midair downshifts without a roll |
+| Pulse Thrusters | 12 | -35% | `Ctrl` + `Space` in midair: a second jump with the best speed you had. `Shift` lets go of it |
+| Phase Boots | 16 | -45% | Hold `V` to aim a hologram up to 19 m away, let go to be there. Every 4 s |
+
+| Left leg (`X`) | Level | Flow | |
+|---|---|---|---|
+| Energy Can | 4 | -10% | Tap to drink: 55 health at once and no limping. Hold to throw it, then `Space` with it under your feet for one more jump |
+| Cyber Leg | 24 | -50% | 15 m straight up with your speed turned to your keys, once in midair and free from the ground. Long jumps and downshifts turn with your keys, wallruns lose no speed |
 
 ## XP, levels and stash bags
 
@@ -237,8 +271,10 @@ gloves has to come off for time trials, and the server checks.
 ## The city
 
 Orange, red, cyan and yellow always mean "you can use this": painted roof edges
-mark crossings, rails can be vaulted, glowing discs launch you, yellow cables
-are ziplines.
+mark crossings, rails can be vaulted, glowing discs and green pyramids launch you,
+yellow cables are ziplines. Mirror balls over the streets are anchor spots for ropes and
+light up when yours would reach. Red doors in the access tunnels open at a walk and fly
+off at a run, and cost you nothing either way.
 
 - **Starter Plaza** (south): close, forgiving mid-rise roofs.
 - **Downtown** (north-east): towers, setbacks, climbing shafts, and the Wallrun

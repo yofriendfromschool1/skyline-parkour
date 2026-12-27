@@ -183,7 +183,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                 ..default()
             },
             BorderColor::all(CYAN.with_alpha(0.55)),
-            BackgroundColor(Color::srgba(0.012, 0.028, 0.055, 0.93)),
+            BackgroundColor(Color::srgba(0.012, 0.028, 0.055, 0.972)),
         ))
         .with_children(|root| {
             // Header: title and level.

@@ -441,6 +441,9 @@ pub fn present(
             if a.hip != b.hip && l.hip == HipGear::CyberLeg {
                 show(Kind::Upshift, st.pos, Vec3::Y, [1.0, 0.45, 0.10]);
             }
+            if a.hip != b.hip && l.hip == HipGear::Can && st.state.is_air() {
+                show(Kind::Can, st.pos + Vec3::Y * 0.9, ahead, [0.10, 0.75, 0.30]);
+            }
             if a.right != b.right && l.glove == Glove::VaultHook {
                 show(Kind::Spring, st.pos, along, [0.85, 0.90, 1.0]);
             }

@@ -25,6 +25,8 @@ pub struct Senses {
     pub grip: bool,
     /// An anchor spot a rope would reach.
     pub anchor: Option<Vec3>,
+    /// A cable the arm key would take hold of.
+    pub line: bool,
 }
 
 /// How far round the body is, `since` seconds after a discharge threw it off a
@@ -254,6 +256,7 @@ impl PlayerSim {
             LeftGear::Redirector => s.grip = !self.grounded && self.pierce_ready,
             _ => {}
         }
+        s.line = !self.grounded && (self.state.is_air() || self.flying()) && self.ago(T::Zip) >= 0.7 && self.line_near(features, ZIP_GRAB).is_some();
         s.anchor = if self.rope.is_none() { self.anchor_in_reach(world, features, tune) } else { None };
         s
     }

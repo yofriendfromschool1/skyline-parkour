@@ -830,6 +830,8 @@ pub fn update(
                     }
                 } else if near.anchor.is_some() {
                     (format!("[ATTACH] [{key}]"), CYAN)
+                } else if near.line {
+                    (format!("[GRAB] [{key}]"), CYAN)
                 } else if p.can.is_some() && !p.grounded {
                     (format!("[{}] HOP", settings.binds.short(Action::UpMovement)), GREEN)
                 } else {

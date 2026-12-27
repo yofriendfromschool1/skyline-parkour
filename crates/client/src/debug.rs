@@ -388,7 +388,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "skydive" => (Vec3::new(20.0, 420.0, -300.0), Vec3::new(8.0, -40.0, 0.0), 0.0, -0.45, &[(MoveForward, 0.0, 99.0)]),
         // A pole, then the other end.
         "cable" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.36, &[(UseBackGear, 0.3, 0.4)]),
-        "cableset" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.12, if t < 0.6 { -0.36 } else { -0.10 }, &[(UseBackGear, 0.3, 0.4), (UseLeftArmGear, 1.0, 1.1)]),
+        "cableset" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, if t < 0.6 { -0.36 } else { -0.13 }, &[(UseBackGear, 0.3, 0.4), (UseLeftArmGear, 1.0, 1.1)]),
         // Turning hard under the canopy, one way or the other.
         "glideleft" | "glideright" => (Vec3::new(120.0, 185.0, -300.0), Vec3::new(17.0, 0.0, 0.0), if scene == "glideleft" { 1.3 * t.min(1.5) } else { -1.3 * t.min(1.5) }, -0.10, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         "swing" => (Vec3::new(113.0, 66.1, -300.0), Vec3::new(9.0, 6.0, 0.0), -0.16, 0.26, &[(UseLeftArmGear, 0.1, 1.2)]),
