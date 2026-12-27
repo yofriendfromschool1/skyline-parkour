@@ -3,10 +3,11 @@
 use crate::args::Args;
 use crate::binds::Action;
 use crate::settings::Settings;
-use crate::city_view::{CityMaterials, FacadeMaterial, Look, Scene, cue_color, neon_color};
+use crate::city_view::{CityMaterials, CityRes, FacadeMaterial, Look, Scene, cue_color, neon_color};
 use crate::player::MainCamera;
-use crate::skybox::{SkyLook, Use, sky_cubemap};
+use crate::skybox::{Daylight, Panorama, SkyLook, Use, sky_cubemap};
 use crate::graphics::Quality;
+use crate::rays::RaysUniform;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -14,6 +15,7 @@ use bevy::light::{Atmosphere, EnvironmentMapLight, FogVolume, GeneratedEnvironme
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
+use bevy::camera::Exposure;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
@@ -164,13 +166,43 @@ fn preset(i: usize) -> TimeOfDay {
     }
 }
 
+fn l_rgb(c: Color) -> Vec3 {
+    c.to_linear().to_vec3()
+}
+
 #[derive(Resource, Default)]
 pub struct Skies {
     images: Vec<Handle<Image>>,
     /// Clouds, stars and city glow alone, for behind the atmosphere.
     backdrops: Vec<Handle<Image>>,
     lights: Vec<Handle<Image>>,
+    /// The same without the city, for rays that find the city by themselves.
+    open: Vec<Handle<Image>>,
     pub current: usize,
+}
+
+impl Skies {
+    /// What rays need to know about the time of day: the numbers, the sky as seen, and
+    /// the sky as a light.
+    pub fn for_rays(&self) -> Option<(RaysUniform, Handle<Image>, Handle<Image>)> {
+        let t = preset(self.current);
+        let gain = Exposure::default().exposure();
+        let sun = l_rgb(t.sun_color) * t.sun_lux * gain;
+        let around = t.sky.horizon.lerp(t.sky.zenith, 0.45) * t.env * gain;
+        // Streets see half the sky, and walls the sun has warmed.
+        let ambient = around * 0.42 + sun * t.sky.sun_dir.y.max(0.1) * 0.05 + Vec3::new(1.0, 0.74, 0.46) * t.windows * 0.035;
+        let fog = t.fog.to_linear();
+        let u = RaysUniform {
+            // A little wider than the real one, for softer edges.
+            sun: t.sky.sun_dir.extend(0.999_975),
+            sun_light: sun.extend(gain),
+            sky: Vec4::new(t.sky_brightness, t.env * [1.25, 2.1, 1.5][self.current], 1.7308 / (t.haze * 1.35), 0.0),
+            ambient: ambient.extend(1.0),
+            haze: Vec4::new(fog.red, fog.green, fog.blue, 0.0),
+            ..default()
+        };
+        Some((u, self.images.get(self.current)?.clone(), self.open.get(self.current)?.clone()))
+    }
 }
 
 #[derive(Component)]
@@ -266,18 +298,23 @@ pub fn setup(
     mut mats: ResMut<Assets<StandardMaterial>>,
     args: Res<Args>,
     settings: Res<Settings>,
+    city: Res<CityRes>,
 ) {
+    let around = &Panorama::new(&city.city);
     let mut cubes: Vec<Image> = std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..9).map(|i| s.spawn(move || {
-            let (size, purpose) = [(512, Use::Painted), (512, Use::Backdrop), (256, Use::Light)][i / 3];
-            sky_cubemap(&preset(i % 3).sky, size, purpose)
+        let jobs: Vec<_> = (0..12).map(|i| s.spawn(move || {
+            let (size, purpose) = [(512, Use::Painted), (512, Use::Backdrop), (512, Use::Light), (128, Use::Light)][i / 3];
+            let t = preset(i % 3);
+            let day = Daylight { sun: l_rgb(t.sun_color) * t.sun_lux / (std::f32::consts::PI * t.env), lamps: t.windows * 1000.0 / t.env * 0.55, lit: t.mirror.4 };
+            sky_cubemap(&t.sky, size, purpose, (i / 3 == 2).then_some((around, day)))
         })).collect();
         jobs.into_iter().map(|j| j.join().expect("sky thread")).collect()
     });
+    let open = cubes.split_off(9).into_iter().map(|c| images.add(c)).collect();
     let lights = cubes.split_off(6).into_iter().map(|c| images.add(c)).collect();
     let backdrops = cubes.split_off(3).into_iter().map(|c| images.add(c)).collect();
     let painted = cubes.into_iter().map(|c| images.add(c)).collect();
-    commands.insert_resource(Skies { images: painted, backdrops, lights, current: args.time.unwrap_or(settings.player.time_of_day) });
+    commands.insert_resource(Skies { images: painted, backdrops, lights, open, current: args.time.unwrap_or(settings.player.time_of_day) });
     commands.spawn((
         Sun,
         DirectionalLight { shadow_maps_enabled: true, shadow_depth_bias: 0.04, shadow_normal_bias: 2.4, ..default() },
@@ -408,9 +445,11 @@ pub fn apply(
             Bloom { intensity: t.bloom, ..Bloom::NATURAL },
             ColorGrading {
                 global: ColorGradingGlobal { temperature: t.grade.0, post_saturation: t.grade.1, ..default() },
-                shadows: ColorGradingSection { contrast: t.grade.2, saturation: 1.08, ..default() },
+                // The same for all three: where shadows end Bevy 0.20 mixes in the
+                // highlights by mistake, and any difference draws a hard edge there.
+                shadows: ColorGradingSection { contrast: t.grade.2, ..default() },
                 midtones: ColorGradingSection { contrast: t.grade.2, ..default() },
-                highlights: ColorGradingSection { saturation: 0.94, ..default() },
+                highlights: ColorGradingSection { contrast: t.grade.2, ..default() },
             },
         ));
     }

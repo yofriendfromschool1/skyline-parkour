@@ -56,6 +56,31 @@ impl Latency {
     }
 }
 
+/// Where light comes from once the picture is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lighting {
+    /// Shadow maps, a panorama of the city, and reflections found on screen.
+    #[default]
+    Standard,
+    /// Hardware rays for sunlight, mirrors and one bounce.
+    Traced,
+    /// More of them, three bounces deep.
+    PathTraced,
+}
+
+impl Lighting {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Traced, Self::PathTraced];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard (SSR + PBR)",
+            Self::Traced => "Ray Traced GI (Hardware RT)",
+            Self::PathTraced => "Path Traced (Experimental)",
+        }
+    }
+}
+
 /// How finished frames reach the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -170,6 +195,7 @@ pub struct Audio {
 #[serde(default)]
 pub struct Graphics {
     pub preset: Preset,
+    pub lighting: Lighting,
     pub window: WindowKind,
     pub resolution: [u32; 2],
     pub sync: Sync,
@@ -227,7 +253,7 @@ impl Default for Audio {
 }
 impl Default for Graphics {
     fn default() -> Self {
-        Self { preset: Preset::Ultra, window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
+        Self { preset: Preset::Ultra, lighting: Lighting::default(), window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
     }
 }
 impl Default for Settings {

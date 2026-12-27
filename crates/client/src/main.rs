@@ -22,6 +22,7 @@ mod models;
 mod pace;
 mod player;
 mod profile;
+mod rays;
 mod rig;
 mod sculpt;
 mod session;
@@ -81,11 +82,13 @@ fn main() {
     };
 
     let player = player::Player::new(spawn.pos, spawn.yaw);
+    let measured = args.bench.is_some();
 
-    App::new()
+    let mut app = App::new();
+    app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -112,7 +115,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply).chain(), sky::settle, sky::drift, (menu::window, pace::window)).chain().in_set(Phase::World),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, (graphics::apply, city_view::make_materials, sky::apply, rays::switch).chain(), sky::settle, sky::drift, (menu::window, pace::window)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
@@ -131,8 +134,11 @@ fn main() {
                 )
                     .in_set(Phase::Show),
             ),
-        )
-        .run();
+        );
+    if measured {
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
+    app.run();
 }
 
 /// Everything between the player's hands and the game: menus, who owns the mouse,

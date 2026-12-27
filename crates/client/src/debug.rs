@@ -9,7 +9,7 @@ use crate::menu::{Menu, Page};
 use crate::player::{Focus, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::{Latency, Settings, Sync};
+use crate::settings::{Latency, Lighting, Preset, Settings, Sync};
 use crate::trials::{self, Trials};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -232,7 +232,7 @@ pub fn automate(
     (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
     (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
     mut profile: ResMut<Profile>,
-    mut pace: Option<ResMut<crate::pace::Pace>>,
+    (mut pace, diag): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>),
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
@@ -319,10 +319,12 @@ pub fn automate(
     if args.bench.is_some() && args.ui.as_deref() == Some("modes") && *clock > 5.5 {
         // Every way of queueing and showing frames, one after the other.
         let k = ((*clock - 5.5) / 0.7) as usize;
-        let want = (Sync::ALL[k / 3 % 3], Latency::ALL[k % 3]);
-        if (settings.graphics.sync, settings.graphics.low_latency) != want {
-            (settings.graphics.sync, settings.graphics.low_latency) = want;
-            println!("now {} / {}", want.0.label(), want.1.label());
+        let want = (Sync::ALL[k / 3 % 3], Latency::ALL[k % 3], Lighting::ALL[k / 2 % 3], Preset::ALL[k / 5 % 4]);
+        let g = &settings.graphics;
+        if (g.sync, g.low_latency, g.lighting, g.preset) != want {
+            let g = &mut settings.graphics;
+            (g.sync, g.low_latency, g.lighting, g.preset) = want;
+            println!("now {} / {} / {} / {:?}", want.0.label(), want.1.label(), want.2.label(), want.3);
         }
     }
     if let Some(secs) = args.bench {
@@ -353,6 +355,15 @@ pub fn automate(
                 if *unseen > 0 { format!("  NOT VALID: in the background for {} frames", *unseen) } else { String::new() }
             );
             println!("ms per frame, mean/worst: {}", laps.report());
+            // What the graphics card spent on each part of the picture.
+            let mut parts: Vec<(String, f64)> = diag
+                .iter()
+                .filter(|d| d.path().as_str().ends_with("elapsed_gpu"))
+                .filter_map(|d| Some((d.path().as_str().trim_start_matches("render/").trim_end_matches("/elapsed_gpu").to_string(), d.average()?)))
+                .filter(|p| p.1 > 0.04)
+                .collect();
+            parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+            println!("gpu ms: {}", parts.iter().map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join("   "));
             let hold = pace.as_ref().map_or(0.0, |p| p.hold_ms());
             if let Some(mut d) = pace.map(|mut p| p.take()).filter(|d| !d.is_empty()) {
                 d.sort_by(f32::total_cmp);

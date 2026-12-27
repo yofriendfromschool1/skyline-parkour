@@ -157,6 +157,10 @@ impl MaterialExtension for Rooms {
     fn fragment_shader() -> ShaderRef {
         "embedded://client/facade.wesl".into()
     }
+
+    fn deferred_fragment_shader() -> ShaderRef {
+        "embedded://client/facade.wesl".into()
+    }
 }
 
 pub struct CityMaterialsPlugin;
@@ -507,6 +511,40 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
     }
 }
 
+/// The whole city once more for rays: fewer and bigger pieces, colours in the material
+/// instead of the vertices, and nothing that is only painted light.
+pub fn ray_batches(city: &City) -> Vec<((Look, Vec3), Mesh)> {
+    let mut all: BTreeMap<(i32, i32, Look, [i32; 3]), Batch> = BTreeMap::new();
+    let mut one = BTreeMap::new();
+    for (i, s) in city.solids.iter().enumerate() {
+        emit(&mut one, s, i);
+        for ((_, _, _, look), b) in std::mem::take(&mut one) {
+            const CHUNK: f32 = 300.0;
+            let at = ((s.center.x / CHUNK).floor() as i32, (s.center.z / CHUNK).floor() as i32);
+            let c = b.col[0];
+            let tint = [0, 1, 2].map(|k| (c[k] * 10.0).round() as i32);
+            let into = all.entry((at.0, at.1, look, tint)).or_default();
+            let first = into.pos.len() as u32;
+            into.pos.extend(b.pos);
+            into.nor.extend(b.nor);
+            into.tan.extend(b.tan);
+            into.uv.extend(b.uv);
+            into.idx.extend(b.idx.iter().map(|i| i + first));
+        }
+    }
+    all.into_iter()
+        .map(|((_, _, look, t), b)| {
+            let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, b.pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, b.nor)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, b.uv)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, b.tan)
+                .with_inserted_indices(Indices::U32(b.idx));
+            ((look, Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32) / 10.0), mesh)
+        })
+        .collect()
+}
+
 /// Nothing in the city ever moves, so the solver only has to run long enough to
 /// build the collider trees. After that the trees keep answering queries while
 /// the simulation rests, which saves a pass over 20,000 bodies every tick.
@@ -730,4 +768,29 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
             })
             .collect::<Vec<_>>(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rays_meet_the_same_city() {
+        let city = City::generate(shared::DEFAULT_SEED);
+        let mut drawn = BTreeMap::new();
+        for (i, s) in city.solids.iter().enumerate() {
+            emit(&mut drawn, s, i);
+        }
+        let drawn: usize = drawn.values().map(|b| b.idx.len()).sum();
+        let met = ray_batches(&city);
+        let count: usize = met.iter().map(|(_, m)| m.indices().unwrap().len()).sum();
+        assert_eq!(count, drawn, "every wall once");
+        // One layout only, or rays would silently miss it.
+        for (_, m) in &met {
+            let ids: Vec<_> = m.attributes().map(|a| a.0.id).collect();
+            assert_eq!(ids, [Mesh::ATTRIBUTE_POSITION.id, Mesh::ATTRIBUTE_NORMAL.id, Mesh::ATTRIBUTE_UV_0.id, Mesh::ATTRIBUTE_TANGENT.id]);
+        }
+        println!("{} pieces, {} triangles", met.len(), count / 3);
+        assert!(met.len() < 1500);
+    }
 }

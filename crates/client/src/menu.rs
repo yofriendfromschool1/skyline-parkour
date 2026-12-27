@@ -8,7 +8,7 @@ use crate::hud::{CYAN, ChatBox, ORANGE, text};
 use crate::player::{Focus, MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::{FPS_CAPS, Latency, Preset, RESOLUTIONS, Settings, Sync, WindowKind};
+use crate::settings::{FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, WindowKind};
 use crate::sky::{NAMES, Skies};
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
@@ -80,6 +80,7 @@ enum Knob {
     Resolution,
     Sync,
     LowLatency,
+    Lighting,
     FpsCap,
     Master,
     Wind,
@@ -171,6 +172,7 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::Resolution => if s.graphics.window == WindowKind::Windowed { format!("{w} x {h}") } else { "Native".into() },
         Knob::Sync => s.graphics.sync.label().into(),
         Knob::LowLatency => s.graphics.low_latency.label().into(),
+        Knob::Lighting => s.graphics.lighting.label().into(),
         Knob::FpsCap => if s.graphics.fps_cap == 0 { "None".into() } else { s.graphics.fps_cap.to_string() },
         Knob::Master => pct(s.audio.master),
         Knob::Wind => pct(s.audio.wind),
@@ -215,6 +217,7 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Resolution => s.graphics.resolution = cycle(&RESOLUTIONS, s.graphics.resolution, d),
         Knob::Sync => s.graphics.sync = cycle(&Sync::ALL, s.graphics.sync, d),
         Knob::LowLatency => s.graphics.low_latency = cycle(&Latency::ALL, s.graphics.low_latency, d),
+        Knob::Lighting => s.graphics.lighting = cycle(&Lighting::ALL, s.graphics.lighting, d),
         Knob::FpsCap => s.graphics.fps_cap = cycle(&FPS_CAPS, s.graphics.fps_cap, d),
         Knob::Master => step(&mut s.audio.master, 0.1),
         Knob::Wind => step(&mut s.audio.wind, 0.1),
@@ -287,6 +290,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         ],
         Page::Graphics => vec![
             k(Knob::Preset, "Quality"),
+            k(Knob::Lighting, "Lighting mode"),
             k(Knob::Window, "Window"),
             k(Knob::Resolution, "Resolution"),
             k(Knob::Sync, "Display sync"),
@@ -339,7 +343,9 @@ pub fn build(
     city: Res<CityRes>,
     trials: Res<Trials>,
     skies: Res<Skies>,
+    able: Option<Res<crate::rays::Able>>,
 ) {
+    let able = able.is_some_and(|a| a.0);
     let want = rows(menu.page, &settings, &session, &city, &trials, skies.current);
     if want == menu.rows && !menu.dirty {
         return;
@@ -470,6 +476,12 @@ pub fn build(
                     VaultControl::Auto => "At an obstacle: hold jump for Monkey, tap it at speed for Speed",
                 }),
                 Some(Act::Adjust(Knob::BodyFade | Knob::ArmsFade)) => Some("0% is solid, 100% is gone. Others always see all of you"),
+                Some(Act::Adjust(Knob::Lighting)) => Some(match settings.graphics.lighting {
+                    Lighting::Standard => "Shadow maps, a panorama of the city, and on High and Ultra reflections found on screen",
+                    _ if !able => "This graphics card cannot trace rays: the standard lighting is used",
+                    Lighting::Traced => "Hardware rays for sunlight, reflections and one bounce of light, cleaned of noise",
+                    Lighting::PathTraced => "Twice the rays, three bounces deep. For looking around more than for racing",
+                }),
                 Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
                     Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
                     Latency::On => "One frame in flight. Pairs with Ultra Low Latency in the NVIDIA App",

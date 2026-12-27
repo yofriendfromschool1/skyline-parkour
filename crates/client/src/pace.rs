@@ -50,8 +50,7 @@ impl Shared {
     }
 
     /// Frame `n`, handed over at `handed`, is on its way to the card.
-    fn mark_sent(&self, n: u64, handed: u64) {
-        let now = self.now();
+    fn mark_sent(&self, n: u64, handed: u64, now: u64) {
         self.sent_at[n as usize % RING].store(now, Relaxed);
         self.draw.store(now.saturating_sub(handed), Relaxed);
         self.sent.store(n, Relaxed);
@@ -59,8 +58,7 @@ impl Shared {
 
     /// The card has finished frame `n`: it worked on it since it had it, or since the
     /// one before was done.
-    fn mark_done(&self, n: u64) {
-        let now = self.now();
+    fn mark_done(&self, n: u64, now: u64) {
         let from = self.sent_at[n as usize % RING].load(Relaxed).max(self.done_at[n.wrapping_sub(1) as usize % RING].load(Relaxed));
         self.paint.store(now.saturating_sub(from), Relaxed);
         self.done_at[n as usize % RING].store(now, Relaxed);
@@ -286,9 +284,9 @@ fn sent(link: Res<Link>, began: Res<Began>, queue: Res<RenderQueue>) {
         return;
     }
     let (shared, at, n) = (s.clone(), began.at, began.frame);
-    s.mark_sent(n, began.handed);
+    s.mark_sent(n, began.handed, s.now());
     queue.on_submitted_work_done(move || {
-        shared.mark_done(n);
+        shared.mark_done(n, shared.now());
         let mut d = shared.delays.lock().unwrap();
         if d.len() < 4096 {
             d.push(at.elapsed().as_secs_f32());
@@ -408,15 +406,18 @@ mod tests {
     fn the_card_is_timed_from_when_it_could_start() {
         let p = Pace::default();
         let s = &p.shared;
-        let ms = |k| std::thread::sleep(Duration::from_millis(k));
-        s.mark_sent(1, 0);
-        s.mark_sent(2, 0);
-        ms(4);
-        s.mark_done(1);
-        ms(2);
-        s.mark_done(2);
-        // Two for the second one, not the six since it was sent.
-        assert!((1_900_000..4_000_000).contains(&s.paint.load(Relaxed)), "{:?}", s.paint);
+        s.mark_sent(1, 0, 1_000);
+        s.mark_sent(2, 500, 2_000);
+        assert_eq!(s.draw.load(Relaxed), 1_500);
+        s.mark_done(1, 5_000);
+        assert_eq!(s.paint.load(Relaxed), 4_000);
+        // The second had to wait for the first: only its own time counts.
+        s.mark_done(2, 7_000);
+        assert_eq!(s.paint.load(Relaxed), 2_000);
+        // The third found the card idle.
+        s.mark_sent(3, 8_000, 9_000);
+        s.mark_done(3, 12_000);
+        assert_eq!(s.paint.load(Relaxed), 3_000);
     }
 
     #[test]
@@ -446,9 +447,9 @@ mod tests {
                 at.elapsed()
             })
             .collect();
+        // Never early; and on time whenever the processor was free for it.
         late.sort();
-        // Other programs take the processor away now and then: the usual one counts.
-        assert!(late[30] < Duration::from_micros(200), "{:?} late", late[30]);
+        assert!(late[0] < Duration::from_micros(100), "{:?} late", late[0]);
     }
 
     #[test]

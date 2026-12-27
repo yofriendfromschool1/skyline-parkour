@@ -1,6 +1,6 @@
 //! Command line.
 
-use crate::settings::{Latency, Preset, Sync};
+use crate::settings::{Latency, Lighting, Preset, Sync};
 use bevy::prelude::*;
 use shared::DEFAULT_PORT;
 use std::path::PathBuf;
@@ -31,6 +31,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --after <seconds>       When to take the screenshot
   --quality <low|medium|high|ultra>
   --bench <seconds>       Measure frame rate, print it and quit
+  --lighting <standard|traced|pathtraced>
   --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
                           For --bench and --shot, in place of the settings
   --help";
@@ -66,6 +67,7 @@ pub struct Args {
     pub quality: Option<Preset>,
     pub after: f32,
     pub bench: Option<f32>,
+    pub lighting: Option<Lighting>,
     pub latency: Option<Latency>,
     pub sync: Option<Sync>,
     pub cap: Option<u32>,
@@ -120,6 +122,10 @@ pub fn parse() -> Args {
             "--quality" => {
                 let v = value();
                 a.quality = Some(Preset::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--quality wants low, medium, high or ultra")));
+            }
+            "--lighting" => {
+                let v = value();
+                a.lighting = Some(Lighting::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--lighting wants standard, traced or pathtraced")));
             }
             "--latency" => {
                 let v = value();

@@ -1,13 +1,17 @@
 //! Quality presets: which parts of the renderer run, and how hard.
 
 use crate::args::Args;
+use crate::city_view::FacadeMaterial;
 use crate::player::MainCamera;
-use crate::settings::{Preset, Settings};
+use crate::rays::{Able, lighting};
+use crate::settings::{Lighting, Preset, Settings};
 use crate::sky::{Skies, Sun};
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, VolumetricFog, VolumetricLight};
-use bevy::pbr::{AtmosphereSettings, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao};
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass};
+use bevy::pbr::{AtmosphereSettings, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, ScreenSpaceAmbientOcclusionQualityLevel as Ssao};
 use bevy::prelude::*;
 
 /// Everything a preset decides.
@@ -23,6 +27,9 @@ pub struct Quality {
     pub detail: f32,
     pub ssao: Option<u8>,
     pub taa: bool,
+    /// Reflections marched through the picture itself: steps. They need the deferred
+    /// renderer, and it comes with them.
+    pub ssr: Option<u32>,
     /// Physically based sky and aerial haze instead of the painted one.
     pub atmosphere: bool,
     /// Light shafts and ground haze: ray steps.
@@ -43,6 +50,7 @@ impl Quality {
                 detail: 190.0,
                 ssao: None,
                 taa: false,
+                ssr: None,
                 atmosphere: false,
                 shafts: None,
                 traffic: 60,
@@ -57,6 +65,7 @@ impl Quality {
                 detail: 290.0,
                 ssao: None,
                 taa: false,
+                ssr: None,
                 atmosphere: true,
                 shafts: None,
                 traffic: 160,
@@ -71,6 +80,7 @@ impl Quality {
                 detail: 370.0,
                 ssao: Some(1),
                 taa: true,
+                ssr: Some(12),
                 atmosphere: true,
                 shafts: None,
                 traffic: 280,
@@ -87,8 +97,9 @@ impl Quality {
                 detail: 460.0,
                 ssao: Some(2),
                 taa: true,
+                ssr: Some(18),
                 atmosphere: true,
-                shafts: Some(20),
+                shafts: Some(14),
                 traffic: 420,
                 fans: true,
             },
@@ -111,11 +122,28 @@ pub fn apply(
     fresh: Query<(), Added<MainCamera>>,
     camera: Query<Entity, With<MainCamera>>,
     sun: Query<Entity, With<Sun>>,
+    (mut plain, mut facades): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<FacadeMaterial>>),
+    able: Res<Able>,
+    mut was: Local<bool>,
 ) {
-    let q = Quality::of(wanted(&settings, &args));
-    if *quality == q && fresh.is_empty() {
+    let mode = lighting(&settings, &args, *able);
+    let traced = mode != Lighting::Standard;
+    let mut q = Quality::of(wanted(&settings, &args));
+    if traced {
+        // Rays find reflections and the shade in corners by themselves.
+        (q.taa, q.ssr, q.ssao) = (true, None, None);
+    }
+    if *quality == q && fresh.is_empty() && *was == traced {
         return;
     }
+    let deferred = q.ssr.is_some() || traced;
+    if (quality.ssr.is_some() || *was) != deferred || !fresh.is_empty() {
+        commands.insert_resource(if deferred { DefaultOpaqueRendererMethod::deferred() } else { DefaultOpaqueRendererMethod::forward() });
+        // Materials decide which way they are drawn when they are prepared.
+        plain.iter_mut().for_each(|_| ());
+        facades.iter_mut().for_each(|_| ());
+    }
+    *was = traced;
     *quality = q;
     commands.insert_resource(DirectionalLightShadowMap { size: q.shadow_map });
     for e in &sun {
@@ -137,13 +165,30 @@ pub fn apply(
     }
     for e in &camera {
         let mut c = commands.entity(e);
-        c.remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, AtmosphereSettings)>();
+        c.remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings)>();
         // Both screen-space passes need single-sample buffers.
         c.insert(if q.taa || q.ssao.is_some() || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if q.taa {
-            c.insert(TemporalAntiAliasing::default());
+            // What blending frames softens, sharpening brings back.
+            c.insert((TemporalAntiAliasing::default(), ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false }));
         } else if q.preset == Preset::Low {
             c.insert(Smaa { preset: SmaaPreset::Low });
+        }
+        if traced {
+            c.insert((DeferredPrepass, DepthPrepass, MotionVectorPrepass));
+        }
+        if let Some(steps) = q.ssr {
+            c.insert(ScreenSpaceReflections {
+                // From mirrors on.
+                min_perceptual_roughness: 0.0..0.0,
+                max_perceptual_roughness: 0.42..0.58,
+                linear_steps: steps,
+                linear_march_exponent: 2.0,
+                bisection_steps: 5,
+                use_secant: true,
+                thickness: 0.7,
+                edge_fadeout: 0.0..0.06,
+            });
         }
         if let Some(level) = q.ssao {
             c.insert(ScreenSpaceAmbientOcclusion {
@@ -174,7 +219,7 @@ mod tests {
         for w in q.windows(2) {
             assert!(w[1].texture >= w[0].texture && w[1].shadow_map >= w[0].shadow_map && w[1].cascades >= w[0].cascades);
             assert!(w[1].detail > w[0].detail && w[1].traffic > w[0].traffic && w[1].shadow_range >= w[0].shadow_range);
-            assert!(w[1].ssao >= w[0].ssao && w[1].shafts >= w[0].shafts && w[1].atmosphere >= w[0].atmosphere);
+            assert!(w[1].ssao >= w[0].ssao && w[1].shafts >= w[0].shafts && w[1].ssr >= w[0].ssr && w[1].atmosphere >= w[0].atmosphere);
         }
         assert!(q.iter().all(|q| q.texture.is_power_of_two() && q.shadow_map.is_power_of_two()));
     }

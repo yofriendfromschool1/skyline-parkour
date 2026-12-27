@@ -368,6 +368,18 @@ impl BoxWorld {
         Self { bvh: Bvh::from_leaves(BvhBuildStrategy::Binned, &boxes), shapes }
     }
 
+    /// The first thing along a ray, counted among those given that collide.
+    pub fn pick(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<(usize, Hit)> {
+        let ray = Ray::new(origin, dir);
+        let (i, dist) = self.bvh.cast_ray(&ray, max, |i, best| {
+            let (p, s) = &self.shapes[i as usize];
+            s.cast_ray(p, &ray, best, true)
+        })?;
+        let (p, s) = &self.shapes[i as usize];
+        let hit = s.cast_ray_and_get_normal(p, &ray, max, true)?;
+        Some((i as usize, Hit { dist, normal: hit.normal, point: origin + dir * dist }))
+    }
+
     fn capsule(cap: Capsule) -> ParryCapsule {
         let h = Vec3::Y * cap.segment() * 0.5;
         ParryCapsule::new(-h, h, cap.radius)
@@ -391,14 +403,7 @@ impl BoxWorld {
 
 impl CollisionWorld for BoxWorld {
     fn cast_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<Hit> {
-        let ray = Ray::new(origin, dir);
-        let (i, dist) = self.bvh.cast_ray(&ray, max, |i, best| {
-            let (p, s) = &self.shapes[i as usize];
-            s.cast_ray(p, &ray, best, true)
-        })?;
-        let (p, s) = &self.shapes[i as usize];
-        let hit = s.cast_ray_and_get_normal(p, &ray, max, true)?;
-        Some(Hit { dist, normal: hit.normal, point: origin + dir * dist })
+        self.pick(origin, dir, max).map(|h| h.1)
     }
 
     fn cast_capsule(&self, cap: Capsule, feet: Vec3, dir: Vec3, max: f32) -> Option<Hit> {

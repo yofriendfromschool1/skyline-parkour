@@ -7,11 +7,24 @@
 // tilted a hair its own way. That holds at any distance: far off, rooms become
 // their average colour, but the mirror stays. Roofs get puddles instead.
 
+//
+// Drawn into the G-buffer (High and Ultra) the made-up skyline is left out: there the
+// reflection passes know better.
+
 import bevy_pbr::render::{
     mesh_view_bindings::view,
-    forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::alpha_discard,
+};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{
+    prepass::io::{VertexOutput, FragmentOutput},
+    deferred::functions::deferred_output,
+};
+@else
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 
 struct Rooms {
@@ -173,10 +186,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if pool > 0.0 {
             // A breath of wind on the water.
             let ripple = vec2<f32>(value_noise(w * 9.0) - 0.5, value_noise(w * 9.0 + 41.0) - 0.5) * 0.012;
-            let r = reflect(-pbr.V, normalize(up + vec3<f32>(ripple.x, 0.0, ripple.y)));
+            let wave = normalize(up + vec3<f32>(ripple.x, 0.0, ripple.y));
+@if(PREPASS_PIPELINE) {
+            pbr.N = normalize(mix(pbr.N, wave, pool));
+            pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, 0.04, pool);
+            // Standing water on dark roofing, seen from running height.
+            pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(0.85), pool);
+            pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * (1.0 - 0.45 * pool), pbr.material.base_color.a);
+            pbr.material.metallic *= 1.0 - pool;
+} @else {
+            let r = reflect(-pbr.V, wave);
             // Stronger than real water, or it only reads as a stain at running height.
             let f = 0.10 + 0.90 * pow(1.0 - clamp(dot(up, pbr.V), 0.0, 1.0), 2.6);
             pbr.material.emissive += vec4<f32>(mirrored(r, 1.0) * f * pool * 0.9, 0.0);
+}
         }
     } else {
         let cells = in.uv * CELLS;
@@ -216,17 +239,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // No pane hangs quite true: each mirrors its own bit of the city.
             let loose = 0.030 * (1.0 - smoothstep(0.45, 1.3, grain));
             let pane = normalize(n + (tangent * (hash(id + 23.0) - 0.5) + down * (hash(id + 57.0) - 0.5)) * loose);
-            let r = reflect(ray, pane);
             let mirror = 0.20 + 0.80 * pow(1.0 - clamp(dot(pane, pbr.V), 0.0, 1.0), 4.0);
+@if(PREPASS_PIPELINE) {
+            // The pane itself is a dark mirror; what is behind it glows through.
+            let through = seen * (1.0 - mirror) * 0.95;
+            pbr.material.emissive = vec4<f32>(mix(pbr.material.emissive.rgb, through, glass), pbr.material.emissive.a);
+            pbr.material.base_color = vec4<f32>(mix(pbr.material.base_color.rgb, vec3<f32>(0.020, 0.030, 0.036), glass), pbr.material.base_color.a);
+            pbr.material.metallic *= 1.0 - glass;
+            pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, 0.05, glass);
+            pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(1.0), glass);
+            pbr.N = normalize(mix(pbr.N, pane, glass));
+} @else {
+            let r = reflect(ray, pane);
             let shown = seen * (1.0 - mirror) * 0.95 + mirrored(r, 1.0 - smoothstep(0.05, 0.4, grain)) * mirror;
             pbr.material.emissive = vec4<f32>(mix(pbr.material.emissive.rgb, shown, glass), pbr.material.emissive.a);
             // The mirror above stands in for most of the sky's reflection.
             pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(0.30), glass);
+}
         }
     }
 
+@if(PREPASS_PIPELINE)
+    return deferred_output(in, pbr);
+@if(!PREPASS_PIPELINE) {
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     return out;
+}
 }
