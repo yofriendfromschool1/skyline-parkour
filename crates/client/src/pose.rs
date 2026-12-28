@@ -25,11 +25,13 @@ pub struct RigInput {
     pub riding: bool,
     /// Going over something, how, and since when.
     pub vault: Option<(VaultMode, f32)>,
+    /// Standing still, one hand is held out to be looked at: -1 the left, 1 the right.
+    pub show: f32,
 }
 
 impl Default for RigInput {
     fn default() -> Self {
-        Self { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0, riding: false, vault: None }
+        Self { state: MoveState::Idle, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, since: 0.0, spin: 0.0, riding: false, vault: None, show: 0.0 }
     }
 }
 
@@ -157,6 +159,14 @@ fn standing(p: &mut Pose, d: &RigInput) {
         p.set(pick(s, HandL, HandR), 0.10, -s * 0.10, 0.0);
         p.grip(s, 0.12 + lag * 0.02);
         p.set(pick(s, ClavL, ClavR), 0.0, 0.0, s * (0.022 + breath * 0.016));
+    }
+    if d.show != 0.0 {
+        // Held up before the chest, the back of the hand and what is strapped on to the eye.
+        let s = d.show.signum();
+        p.arm(s, 0.60 + breath * 0.012, 0.26, 1.42 + breath * 0.02);
+        p.set(pick(s, HandL, HandR), 0.16, s * 0.35, 0.0);
+        p.grip(s, 0.20 + 0.06 * (t * 0.7).sin());
+        p.look(0.20, -s * 0.30, 0.0);
     }
     // Feet a little apart, toes out, one a half step ahead.
     p.plant(L, Vec3::new(-0.118, ANKLE, -0.045), Vec3::new(-0.26, 0.0, -1.0), Quat::from_rotation_y(0.24));

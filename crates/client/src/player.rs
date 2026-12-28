@@ -87,11 +87,12 @@ impl Stage {
         let sway = (age * 0.45).sin();
         match slot {
             None => (0.42 + sway * 0.50, 0.93, 4.9),
-            Some(Slot::RightArm) => (-0.82 + sway * 0.22, 1.00, 3.0),
-            Some(Slot::LeftArm) => (0.82 + sway * 0.22, 1.00, 3.0),
-            Some(Slot::Back) => (PI - 0.55 + sway * 0.25, 1.12, 3.4),
-            Some(Slot::RightLeg) => (-0.72 + sway * 0.22, 0.58, 3.2),
-            Some(Slot::LeftLeg) => (0.72 + sway * 0.22, 0.58, 3.2),
+            // Close enough to see the weave of a glove, and what is strapped to the arm.
+            Some(Slot::RightArm) => (-0.50 + sway * 0.20, 1.20, 1.95),
+            Some(Slot::LeftArm) => (0.50 + sway * 0.20, 1.20, 1.95),
+            Some(Slot::Back) => (PI - 0.55 + sway * 0.25, 1.24, 2.7),
+            Some(Slot::RightLeg) => (-0.72 + sway * 0.22, 0.47, 2.5),
+            Some(Slot::LeftLeg) => (0.72 + sway * 0.22, 0.47, 2.5),
         }
     }
 }

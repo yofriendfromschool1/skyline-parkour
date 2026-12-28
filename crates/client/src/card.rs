@@ -14,17 +14,17 @@ use crate::school::School;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::trials::Trials;
-use crate::ui::{AMBER, CYAN, DIM, FAINT, GREEN, HAIR, ORANGE, PALE, RED, SLATE, fill, groove, panel};
+use crate::ui::{AMBER, CYAN, DIM, FAINT, GREEN, HAIR, ONE_LINE, ORANGE, PALE, RED, fill, groove, key_cap, micro, panel, rule};
 use bevy::prelude::*;
-use bevy::text::LineBreak;
 use shared::missions::{Kind, Task};
 use shared::protocol::{Phase, format_ms};
 
-const ONE_LINE: TextLayout = TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
 
 /// The parts that stay, and are only filled anew.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
+    /// Where the clock hangs: beside the gear, or below it where there is no room.
+    Shelf,
     Top,
     Caption,
     Clock,
@@ -49,11 +49,11 @@ fn abs() -> Node {
 pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
     let Ok(root) = root.single() else { return };
     commands.entity(root).with_children(|p| {
-        p.spawn(Node { width: percent(100), top: px(28), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
-            let (node, back, edge) = panel(30.0, 10.0, 0.0);
-            p.spawn((Part::Top, Node { align_items: AlignItems::Center, min_width: px(320), ..node }, back, edge, Visibility::Hidden)).with_children(|p| {
-                p.spawn((Part::Caption, Text::default(), ONE_LINE, text(16.0, 600, DIM)));
-                p.spawn((Part::Clock, Text::default(), ONE_LINE, text(50.0, 600, PALE)));
+        p.spawn((Part::Shelf, Node { width: percent(100), top: px(28), justify_content: JustifyContent::Center, ..abs() })).with_children(|p| {
+            let (node, glass) = panel(34.0, 13.0, 0.0);
+            p.spawn((Part::Top, Node { align_items: AlignItems::Center, min_width: px(330), ..node }, glass, Visibility::Hidden)).with_children(|p| {
+                p.spawn((Part::Caption, Text::default(), micro(14.0, DIM)));
+                p.spawn((Part::Clock, Text::default(), ONE_LINE, text(54.0, 700, PALE)));
                 p.spawn((Part::Delta, Text::default(), ONE_LINE, text(23.0, 600, CYAN)));
                 p.spawn((Part::Goal, Text::default(), ONE_LINE, text(18.0, 500, DIM)));
                 p.spawn((Part::Bar, Node { width: percent(100), margin: UiRect::top(px(7)), ..default() }, Visibility::Hidden)).with_children(|p| {
@@ -221,6 +221,7 @@ pub fn update(
     (session, city, player, room, settings, icons): (Res<Session>, Res<CityRes>, Res<Player>, Res<Room>, Res<Settings>, Res<Icons>),
     mut parts: Query<(Entity, &Part, Option<&mut Text>, Option<&mut TextColor>, Option<&mut Visibility>, &mut Node), Without<Built>>,
     built: Query<(Entity, &Built)>,
+    (windows, ui): (Query<&Window>, Res<UiScale>),
     mut was: Local<Said>,
     mut verdict: Local<Option<(String, String)>>,
 ) {
@@ -249,6 +250,14 @@ pub fn update(
     let said = over.map(|v| (v.title.clone(), v.big.clone()));
     for (e, part, text_, color, vis, mut node) in &mut parts {
         match part {
+            Part::Shelf => {
+                // Half the clock, and the gear at its widest.
+                let wide = windows.single().map_or(1920.0, |w| w.width()) / ui.0;
+                let top = px(if wide * 0.5 > 175.0 + 48.0 + 716.0 { 28 } else { 146 });
+                if node.top != top {
+                    node.top = top;
+                }
+            }
             Part::Top => shown(vis, !now.caption.is_empty() && over.is_none()),
             Part::Caption => set(text_, &now.caption),
             Part::Clock => {
@@ -303,10 +312,10 @@ pub fn update(
                 clear(&mut commands, Part::Verdict);
                 if let Some(v) = over {
                     let kind = match contest.now {
-                        Now::Mission(_) => (Action::MissionBoard, "missions"),
-                        Now::Race(_) => (Action::RaceBoard, "ready for another"),
-                        Now::Free | Now::Trial(..) => (Action::TrialBoard, "time trials"),
-                        Now::Lesson(..) => (Action::MissionBoard, "missions"),
+                        Now::Mission(_) => (Action::MissionBoard, "Missions"),
+                        Now::Race(_) => (Action::RaceBoard, "Ready for another"),
+                        Now::Free | Now::Trial(..) => (Action::TrialBoard, "Time trials"),
+                        Now::Lesson(..) => (Action::MissionBoard, "Missions"),
                     };
                     commands.entity(e).with_children(|p| result(p, v, kind, &icons, &settings.binds));
                 }
@@ -319,9 +328,9 @@ pub fn update(
 }
 
 fn side(p: &mut ChildSpawnerCommands, title: &str, lines: &[Line]) {
-    let (node, back, edge) = panel(16.0, 11.0, 3.0);
-    p.spawn((Built(Part::Side), Node { width: percent(100), ..node }, back, edge)).with_children(|p| {
-        p.spawn((Text::new(title), text(13.0, 700, FAINT), Node { margin: UiRect::bottom(px(3)), ..default() }));
+    let (node, glass) = panel(18.0, 14.0, 4.0);
+    p.spawn((Built(Part::Side), Node { width: percent(100), ..node }, glass)).with_children(|p| {
+        p.spawn((Text::new(title), micro(12.5, FAINT))).insert(Node { margin: UiRect::bottom(px(4)), ..default() });
         for l in lines {
             p.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, column_gap: px(8), ..default() }).with_children(|p| {
                 p.spawn((Text::new(&l.left), ONE_LINE, text(17.0, if l.bright { 700 } else { 500 }, if l.bright { PALE } else { DIM })));
@@ -337,13 +346,13 @@ fn side(p: &mut ChildSpawnerCommands, title: &str, lines: &[Line]) {
 }
 
 fn lesson(p: &mut ChildSpawnerCommands, l: &Words, icons: &Icons, binds: &Binds) {
-    let (node, back, edge) = panel(26.0, 16.0, 8.0);
-    p.spawn((Built(Part::Lesson), Node { width: px(790), ..node }, back, edge)).with_children(|p| {
+    let (node, glass) = panel(28.0, 20.0, 9.0);
+    p.spawn((Built(Part::Lesson), Node { width: px(790), ..node }, glass)).with_children(|p| {
         p.spawn(Node { column_gap: px(14), align_items: AlignItems::Center, ..default() }).with_children(|p| {
             p.spawn(icons.at(Icon::Cap, 34.0, ORANGE));
             p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
-                p.spawn((Text::new(&l.place), ONE_LINE, text(14.0, 700, FAINT)));
-                p.spawn((Text::new(&l.title), ONE_LINE, text(29.0, 600, PALE)));
+                p.spawn((Text::new(&l.place), micro(13.0, FAINT)));
+                p.spawn((Text::new(&l.title), ONE_LINE, text(30.0, 700, PALE)));
             });
         });
         p.spawn((Text::default(), text(20.0, 400, DIM))).with_children(|p| {
@@ -360,28 +369,35 @@ fn lesson(p: &mut ChildSpawnerCommands, l: &Words, icons: &Icons, binds: &Binds)
                 let s = if l.did { "That is it. Now through the ring" } else if l.asks { "Do it, and go through the ring" } else { "Go through the ring" };
                 p.spawn((Text::new(s), ONE_LINE, text(17.0, 600, if l.did { GREEN } else { AMBER })));
             });
-            p.spawn((Text::new(format!("[{}] from the start of this lesson", binds.short(Action::RestartTrial))), ONE_LINE, text(15.0, 500, FAINT)));
+            p.spawn(Node { column_gap: px(9), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                key_cap(p, binds.short(Action::RestartTrial), 13.0, DIM);
+                p.spawn((Text::new("Again from the start"), ONE_LINE, text(15.5, 500, FAINT)));
+            });
         });
     });
 }
 
 fn result(p: &mut ChildSpawnerCommands, v: &crate::contest::Verdict, (board, to): (Action, &str), icons: &Icons, binds: &Binds) {
-    let (node, _, _) = panel(40.0, 22.0, 4.0);
-    let glow = v.medal.map_or(HAIR, |m| metal(m).with_alpha(0.55));
-    p.spawn((Built(Part::Verdict), Node { align_items: AlignItems::Center, min_width: px(470), ..node }, BackgroundColor(SLATE), BorderColor::all(glow))).with_children(|p| {
+    let (node, glass) = panel(48.0, 28.0, 4.0);
+    let glow = v.medal.map_or(HAIR, metal);
+    p.spawn((Built(Part::Verdict), Node { align_items: AlignItems::Center, min_width: px(500), ..node }, glass, Outline { width: px(1.5), offset: px(0), color: glow.with_alpha(0.55) }, BoxShadow::new(glow.with_alpha(if v.medal.is_some() { 0.20 } else { 0.0 }), px(0), px(0), px(4), px(46)))).with_children(|p| {
         if let Some(m) = v.medal {
             p.spawn(icons.at(Icon::Medal, 92.0, metal(m)));
-            p.spawn((Text::new(m.name().to_uppercase()), ONE_LINE, text(18.0, 700, metal(m))));
+            p.spawn((Text::new(m.name().to_uppercase()), micro(18.0, metal(m))));
         }
         p.spawn((Text::new(&v.title), ONE_LINE, text(19.0, 600, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
-        p.spawn((Text::new(&v.big), ONE_LINE, text(54.0, 700, if v.good { PALE } else { RED })));
+        p.spawn((Text::new(&v.big), ONE_LINE, text(60.0, 700, if v.good { PALE } else { RED })));
         p.spawn((Text::new(&v.small), ONE_LINE, text(20.0, 500, DIM)));
         if v.xp > 0 {
             p.spawn((Text::new(format!("+{} XP", v.xp)), ONE_LINE, text(21.0, 700, CYAN), Node { margin: UiRect::top(px(4)), ..default() }));
         }
-        p.spawn(Node { column_gap: px(26), margin: UiRect::top(px(12)), ..default() }).with_children(|p| {
-            for (a, s) in [(Action::RestartTrial, "again"), (board, to)] {
-                p.spawn((Text::new(format!("[{}] {s}", binds.short(a))), ONE_LINE, text(17.0, 600, AMBER)));
+        p.spawn((rule(false), Pickable::IGNORE)).insert(Node { width: percent(100), height: px(1), margin: UiRect::new(px(0), px(0), px(14), px(10)), ..default() });
+        p.spawn(Node { column_gap: px(30), ..default() }).with_children(|p| {
+            for (a, s) in [(Action::RestartTrial, "Again"), (board, to)] {
+                p.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                    key_cap(p, binds.short(a), 15.0, PALE);
+                    p.spawn((Text::new(s), ONE_LINE, text(17.5, 600, DIM)));
+                });
             }
         });
     });

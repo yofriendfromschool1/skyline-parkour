@@ -484,7 +484,7 @@ pub fn present(
         if let Ok((mut tf, mut vis, mut drive)) = rigs.get_mut(r.root) {
             tf.translation = st.pos;
             *vis = Visibility::Inherited;
-            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1, riding: r.outfit.active.gliding && r.outfit.loadout.back == shared::loadout::BackGear::Deck, vault: r.vault_pose(st.state) };
+            drive.0 = RigInput { state: st.state, vel: st.vel, yaw: st.yaw, pitch: st.pitch, since: r.since, spin: shared::movement::mag_spin(r.spin.0) * r.spin.1, riding: r.outfit.active.gliding && r.outfit.loadout.back == shared::loadout::BackGear::Deck, vault: r.vault_pose(st.state), show: 0.0 };
         }
         if let Ok((mut tf, mut vis)) = others.get_mut(r.rope) {
             *vis = place_rope(&mut tf, st.pos + Vec3::Y * 1.75, st.hook);

@@ -587,7 +587,7 @@ mod tests {
         g.frames(3);
         g.click("Beginner Rooftop Sprint");
         g.frames(2);
-        assert!(g.sees("Run it gearless") && g.sees("Bronze") && g.sees("Master"));
+        assert!(g.sees("Run it gearless") && g.sees("BRONZE") && g.sees("MASTER"));
         press(&mut g, Press::Go(false));
         g.frames(4);
         assert_eq!((g.page(), contest(&g).now), (Page::Closed, Now::Trial(0, false)));
@@ -641,7 +641,7 @@ mod tests {
             }
         }
         g.frames(2);
-        assert!(g.sees("SILVER") && g.sees("First time on record") && g.sees("again"), "{:?}", g.texts().iter().map(|t| t.1.clone()).collect::<Vec<_>>());
+        assert!(g.sees("SILVER") && g.sees("First time on record") && g.sees("Again"), "{:?}", g.texts().iter().map(|t| t.1.clone()).collect::<Vec<_>>());
         let seed = shared::DEFAULT_SEED;
         let p = &g.app.world().resource::<Profile>().data;
         assert_eq!(p.medal(&shared::progress::trial_key(seed, "Beginner Rooftop Sprint", false)), Some(Medal::Silver));

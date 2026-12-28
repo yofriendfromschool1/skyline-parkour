@@ -405,6 +405,9 @@ fn eyes(used: Vec3) -> AutoExposureCompensationCurve {
     AutoExposureCompensationCurve::from_curve(LinearSpline::new(line)).unwrap_or_default()
 }
 
+/// How fast the eye gets used to less and to more light, stops a second.
+pub const GETS_USED: (f32, f32) = (2.2, 3.2);
+
 /// Switch the camera between lamps of the old kind and rays.
 pub fn switch(
     mut commands: Commands,
@@ -465,7 +468,7 @@ pub fn switch(
             let h = curve.get_or_insert_with(|| curves.add(AutoExposureCompensationCurve::default())).clone();
             *bent = skies.eyes();
             let _ = curves.insert(&h, eyes(*bent));
-            commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: 2.2, speed_darken: 3.2, compensation_curve: h, ..default() });
+            commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: GETS_USED.0, speed_darken: GETS_USED.1, compensation_curve: h, ..default() });
         }
         let now = Traced { uniform: u, sky_seen: seen, sky_light: light, raw: scale.0.rays };
         if let Ok(mut t) = traced.get_mut(e) {

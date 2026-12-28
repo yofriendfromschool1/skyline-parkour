@@ -11,6 +11,7 @@ use crate::rays::{AlwaysForRays, NotForRays};
 use crate::sculpt::{chamfered, joined, sweep};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::NoAutoAabb;
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
@@ -88,18 +89,24 @@ struct Wardrobe {
     far: HashMap<Part, Cloth>,
     /// Hands, gloves and sleeve for one's own eyes, as a right arm in the hand's frame.
     own: HashMap<Part, Cloth>,
+    /// All of a body in one, drawn in a little: only the sun sees it. Cloth that threw its
+    /// own shadow would be striped by it, and a dozen garments are a dozen to draw.
+    shade: Cloth,
 }
 
 static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     // Tests look at how things hang together, not at how smooth they are.
-    let fine = if cfg!(test) { 3.0 } else { 1.0 };
+    let fine: f32 = if cfg!(test) { 3.0 } else { 1.0 };
     let made = |coarse: f32, which: &dyn Fn(Part) -> bool, worn: bool| {
         let who = Person::new(coarse);
         PARTS.into_iter().filter(|p| which(*p)).map(|p| (p, if worn { p.worn(&p.make(&who, coarse)) } else { p.make(&who, coarse) })).collect::<HashMap<_, _>>()
     };
+    let far = made(2.6 * fine.min(1.6), &|p| !matches!(p, Part::Sleeve | Part::Vest | Part::Zip | Part::Cords | Part::Frame | Part::Outsole | Part::Laces | Part::Sock | Part::Strap | Part::Guard | Part::Grip), true);
+    let shade = [(Part::Jacket, 0.0060), (Part::Trousers, 0.0060), (Part::Face, 0.0040), (Part::Upper, 0.0025), (Part::Midsole, 0.0020), (Part::Hand, 0.0015)].map(|(p, by)| far[&p].clone().shrunk(by));
     Wardrobe {
+        shade: shade.into_iter().reduce(|a, b| a.with(&b)).unwrap_or_default(),
         near: made(1.35 * fine, &|p| p != Part::Sleeve, true),
-        far: made(2.6 * fine.min(1.6), &|p| !matches!(p, Part::Sleeve | Part::Vest | Part::Zip | Part::Cords | Part::Frame | Part::Outsole | Part::Laces | Part::Sock | Part::Strap | Part::Guard | Part::Grip), true),
+        far,
         own: made(1.0 * fine, &|p| p.on_hand() || p == Part::Sleeve, false),
     }
 });
@@ -141,6 +148,7 @@ pub struct RigMeshes {
     own: [HashMap<Part, Handle<Mesh>>; 2],
     /// Doubles for rays: whose bone, what of, and the mesh.
     stiff: Vec<(Bone, Part, Handle<Mesh>)>,
+    shade: Handle<Mesh>,
     binds: Handle<SkinnedMeshInverseBindposes>,
     own_binds: [Handle<SkinnedMeshInverseBindposes>; 2],
     cube: Handle<Mesh>,
@@ -313,6 +321,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         far: w.far.iter().map(|(p, c)| (*p, add(mesh_of(c)))).collect(),
         own: [w.own.iter().map(|(p, c)| (*p, add(mesh_of(c)))).collect(), w.own.iter().map(|(p, c)| (*p, add(mesh_of(&c.mirrored())))).collect()],
         stiff: pieces,
+        shade: add(mesh_of(&w.shade)),
         binds: bind,
         own_binds,
         cube: add(chamfered(0.07)),
@@ -373,10 +382,14 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
         commands.entity(b.parent().map_or(root, |p| joints[p as usize])).add_child(e);
         joints[b as usize] = e;
     }
-    // Ghosts and shadows are outlines: nothing small, nothing under something else.
+    // Whoever is solid has a body for the sun, and so has one's own shadow, which is that.
+    if matches!(skin, Skin::Solid(_) | Skin::Shadow) {
+        wear(commands, root, joints, &m.shade, &m.binds, &m.stuff[&Part::Jacket], Skin::Shadow);
+    }
+    // Ghosts are outlines: nothing small, nothing under something else.
     let outline = matches!(skin, Skin::Ghost | Skin::Shadow);
     let mut skins = Vec::new();
-    for p in PARTS.into_iter().filter(|p| of_the_body(*p)) {
+    for p in PARTS.into_iter().filter(|p| of_the_body(*p) && skin != Skin::Shadow) {
         if outline && !matches!(p, Part::Jacket | Part::Trousers | Part::Upper | Part::Midsole | Part::Gaiter) || (p == Part::Vest && !matches!(skin, Skin::Own(_))) {
             continue;
         }
@@ -413,7 +426,7 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
 
 /// Put a skin on a skeleton.
 fn wear(commands: &mut Commands, root: Entity, joints: [Entity; BONES], mesh: &Handle<Mesh>, binds: &Handle<SkinnedMeshInverseBindposes>, mat: &Handle<StandardMaterial>, skin: Skin) -> Entity {
-    let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), SkinnedMesh { inverse_bindposes: binds.clone(), joints: joints.to_vec() }, Transform::IDENTITY, roomy(), NotForRays));
+    let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), SkinnedMesh { inverse_bindposes: binds.clone(), joints: joints.to_vec() }, Transform::IDENTITY, roomy(), NoAutoAabb, NotForRays));
     match skin {
         Skin::Ghost => {
             e.insert((NotShadowCaster, NotShadowReceiver));
@@ -421,11 +434,10 @@ fn wear(commands: &mut Commands, root: Entity, joints: [Entity; BONES], mesh: &H
         Skin::Shadow => {
             e.insert(RenderLayers::layer(1));
         }
-        // Its shadow is the separate shadow rig.
-        Skin::Own(_) => {
+        // Their shadow is another body's.
+        Skin::Own(_) | Skin::Solid(_) => {
             e.insert(NotShadowCaster);
         }
-        Skin::Solid(_) => {}
     }
     let id = e.id();
     commands.entity(root).add_child(id);

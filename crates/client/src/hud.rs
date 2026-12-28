@@ -19,7 +19,7 @@ use crate::settings::Settings;
 use crate::contest::{Contest, Now};
 use crate::trials::{Ghosts, Trials};
 pub use crate::ui::{CYAN, ORANGE};
-use crate::ui::{AMBER, DIM, FAINT, GREEN, HAIR, PALE, RED, SLATE, chip, fill, groove, panel, rule};
+use crate::ui::{AMBER, DIM, FAINT, GREEN, HAIR, ONE_LINE, PALE, RED, SLATE, chip, fill, groove, micro, panel, rule};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -47,11 +47,8 @@ pub fn text(size: f32, weight: u16, color: Color) -> impl Bundle {
     )
 }
 
-/// Numbers change their width all the time: a line that only just fits must not break.
-const ONE_LINE: TextLayout = TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
-
 /// Width of the panel with the speed.
-const DIAL: f32 = 290.0;
+const DIAL: f32 = 304.0;
 /// Where the bar under the speed is full, metres a second.
 const FAST: f32 = 40.0;
 
@@ -416,8 +413,8 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                 p.spawn((Item::Boost, Text::default(), ONE_LINE, text(33.0, 600, PALE), chip(16.0, 3.0)));
                 p.spawn((Item::Notice, Text::default(), ONE_LINE, text(18.0, 500, DIM), chip(14.0, 4.0)));
             });
-            let (node, back, edge) = panel(16.0, 12.0, 4.0);
-            p.spawn((Item::Telemetry, Node { position_type: PositionType::Absolute, right: px(48), bottom: px(262), width: px(330), ..node }, back, edge, Visibility::Hidden))
+            let (node, glass) = panel(18.0, 14.0, 4.0);
+            p.spawn((Item::Telemetry, Node { position_type: PositionType::Absolute, right: px(48), bottom: px(272), width: px(344), ..node }, glass, Visibility::Hidden))
             .with_children(|p| {
                 for (row, label) in Tele::ROWS {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(16), ..default() }).with_children(|p| {
@@ -443,12 +440,12 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                 ));
             crate::gauges::spawn(p);
             // Speed, what is next to vault, and flow.
-            let (node, back, edge) = panel(20.0, 12.0, 8.0);
-            p.spawn((Node { position_type: PositionType::Absolute, right: px(48), bottom: px(40), width: px(DIAL), ..node }, back, edge)).with_children(|p| {
+            let (node, glass) = panel(24.0, 15.0, 8.0);
+            p.spawn((Node { position_type: PositionType::Absolute, right: px(48), bottom: px(40), width: px(DIAL), ..node }, glass)).with_children(|p| {
                 let row = || Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Baseline, ..default() };
                 p.spawn(row()).with_children(|p| {
-                    p.spawn((Item::Speed, Text::default(), ONE_LINE, text(68.0, 600, PALE)));
-                    p.spawn((Text::new("m/s"), text(20.0, 500, FAINT)));
+                    p.spawn((Item::Speed, Text::default(), ONE_LINE, text(70.0, 700, PALE)));
+                    p.spawn((Text::new("m/s"), text(20.0, 600, FAINT)));
                 });
                 p.spawn(groove(5.0)).with_children(|p| {
                     p.spawn((Item::SpeedBar, fill(PALE)));
@@ -470,19 +467,19 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
             });
             // Loadout: five slots with their keys and charge, and under them the level.
             p.spawn(Node { right: px(48), top: px(32), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(8), ..abs() }).with_children(|p| {
-                let (node, back, edge) = panel(8.0, 8.0, 8.0);
-                p.spawn((node, back, edge)).with_children(|p| {
+                let (node, glass) = panel(10.0, 10.0, 9.0);
+                p.spawn((node, glass)).with_children(|p| {
                     p.spawn(Node { column_gap: px(4), ..default() }).with_children(|p| {
                         for i in 0..5 {
                             if i > 0 {
                                 p.spawn(rule(true));
                             }
-                            p.spawn((Item::Slot(i), Node { min_width: px(112), padding: UiRect::axes(px(10), px(4)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
-                                p.spawn(Node { column_gap: px(9), align_items: AlignItems::Center, ..default() }).with_children(|p| {
-                                    p.spawn((SlotIcon(i), icons.at(SLOTS[i as usize], 27.0, FAINT)));
+                            p.spawn((Item::Slot(i), Node { min_width: px(100), padding: UiRect::axes(px(8), px(5)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
+                                p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                                    p.spawn((SlotIcon(i), icons.at(SLOTS[i as usize], 25.0, FAINT)));
                                     p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
-                                        p.spawn((Item::SlotKey(i), Text::default(), ONE_LINE, text(13.0, 600, CYAN)));
-                                        p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(17.0, 600, PALE)));
+                                        p.spawn((Item::SlotKey(i), Text::default(), micro(12.0, CYAN)));
+                                        p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(16.0, 600, PALE)));
                                     });
                                 });
                                 p.spawn((Item::SlotTrack(i), Node { margin: UiRect::top(px(4)), ..groove(3.0).0 }, groove(3.0).1, Visibility::Hidden)).with_child((Item::SlotBar(i), fill(CYAN)));
@@ -1256,6 +1253,8 @@ mod tests {
             let mut slate = 0.0f32;
             while let Some(e) = at {
                 slate = slate.max(w.get::<BackgroundColor>(e).map_or(0.0, |b| b.0.alpha()));
+                // Or on glass, which is always dark.
+                slate = slate.max(w.get::<MaterialNode<crate::glass::Glass>>(e).map_or(0.0, |_| 1.0));
                 at = w.get::<ChildOf>(e).map(|p| p.parent());
             }
             assert!(slate > 0.6 * c.0.alpha(), "\"{}\" stands on {slate}", t.0);

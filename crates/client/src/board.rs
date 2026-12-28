@@ -15,11 +15,11 @@ use crate::races::Racing;
 use crate::session::Session;
 use crate::settings::{Pacer, Settings};
 use crate::trials::Trials;
-use crate::ui::{AMBER, CYAN, DIM, FAINT, GLASS, GREEN, HAIR, HOT, ORANGE, PAGE, PALE, RED, rule};
+use crate::ui::{AMBER, CLEAR, CYAN, DIM, FAINT, GLASS, GREEN, Glide, HAIR, HOT, Leaf, ONE_LINE, ORANGE, PALE, ROUND, SNUG, card, key_cap, micro, rule, tag};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::LineBreak;
+use bevy::text::LetterSpacing;
 use shared::city::{City, Kit, Level};
 use shared::loadout::SKINS;
 use shared::pace::{Medal, limit};
@@ -47,6 +47,26 @@ impl Tab {
         }
     }
 
+    /// What the page is for, over its title.
+    fn over(self) -> &'static str {
+        match self {
+            Self::Trials => "AGAINST THE CLOCK",
+            Self::Missions => "JOBS ACROSS THE CITY",
+            Self::Races => "AGAINST EVERYBODY",
+            Self::Lessons => "LEARN THE ROOFS",
+        }
+    }
+
+    /// What its list is of.
+    fn list(self) -> &'static str {
+        match self {
+            Self::Trials => "COURSE",
+            Self::Missions => "MISSION",
+            Self::Races => "RACE",
+            Self::Lessons => "LESSON",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Trials => "Time trials",
@@ -56,7 +76,7 @@ impl Tab {
         }
     }
 
-    fn icon(self) -> Icon {
+    pub fn icon(self) -> Icon {
         match self {
             Self::Trials => Icon::Watch,
             Self::Missions => Icon::Parcel,
@@ -154,11 +174,9 @@ pub enum Press {
 #[derive(Component)]
 pub struct Root;
 
-/// At rest, a thing to press has this colour.
+/// Ground and edge of a thing to press, while the pointer is elsewhere.
 #[derive(Component)]
-pub struct Rest(Color);
-
-const ONE_LINE: TextLayout = TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
+pub struct Rest(Color, Color);
 
 fn level_color(l: Level) -> Color {
     match l {
@@ -266,50 +284,68 @@ pub fn build(
     let b = &*board;
     let list = rows(b, c, &profile, &trials, &session);
     let dense = b.tab == Tab::Lessons;
-    let button = |w: Val, h: f32| Node { width: w, height: px(h), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(px(16)), column_gap: px(9), border_radius: BorderRadius::all(px(8)), border: UiRect::all(px(1)), ..default() };
+    const WIDE: f32 = 1640.0;
     commands
         .spawn((
             Root,
+            Leaf(Vec2::new(0.0, 22.0)),
             GlobalZIndex(10),
-            Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::axes(px(56), px(30)), ..default() },
-            BackgroundColor(PAGE),
+            Node { position_type: PositionType::Absolute, left: px(-14), right: px(-14), top: px(-14), bottom: px(-14), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::axes(px(70), px(44)), ..default() },
+            MaterialNode(crate::glass::PAGE),
         ))
         .with_children(|p| {
-            // Title, pages, and what has been won.
-            p.spawn(Node { width: px(1560), max_width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|p| {
+            // Title, pages, and the way out.
+            p.spawn(Node { width: px(WIDE), max_width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|p| {
                 p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
-                    p.spawn((Node { width: px(46), height: px(3), margin: UiRect::bottom(px(6)), ..default() }, BackgroundColor(ORANGE)));
-                    p.spawn((Text::new(b.tab.title()), ONE_LINE, text(44.0, 600, PALE)));
+                    p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                        p.spawn((Node { width: px(34), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
+                        p.spawn((Text::new(b.tab.over()), micro(13.0, ORANGE.mix(&Color::WHITE, 0.18))));
+                    });
+                    p.spawn((Text::new(b.tab.title()), ONE_LINE, text(50.0, 700, PALE), LetterSpacing::Px(1.2)));
                 });
-                p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|p| {
-                    for t in Tab::ALL {
-                        let on = t == b.tab;
-                        let rest = if on { ORANGE.with_alpha(0.20) } else { GLASS };
-                        p.spawn((Press::Tab(t), Hovered(false), Rest(rest), button(auto(), 42.0), BackgroundColor(rest), BorderColor::all(if on { ORANGE } else { HAIR }))).with_children(|p| {
-                            p.spawn(icons.at(t.icon(), 20.0, if on { PALE } else { DIM }));
-                            p.spawn((Text::new(t.name()), ONE_LINE, text(18.0, 600, if on { PALE } else { DIM }), Pickable::IGNORE));
-                            if let Some(a) = t.key() {
-                                p.spawn((Text::new(format!("[{}]", settings.binds.short(a))), ONE_LINE, text(15.0, 600, FAINT), Pickable::IGNORE));
-                            }
-                        });
-                    }
-                    p.spawn((Press::Close, Hovered(false), Rest(GLASS), BackgroundColor(GLASS), BorderColor::all(HAIR), Node { margin: UiRect::left(px(14)), ..button(auto(), 42.0) })).with_child((Text::new("Close  [Esc]"), ONE_LINE, text(17.0, 600, DIM), Pickable::IGNORE));
+                p.spawn(Node { column_gap: px(18), align_items: AlignItems::Center, margin: UiRect::bottom(px(8)), ..default() }).with_children(|p| {
+                    // The four pages, as one row of keys in a groove.
+                    p.spawn((Node { padding: UiRect::all(px(5)), column_gap: px(4), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(ROUND)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.30)), BorderColor::all(HAIR.with_alpha(0.10)))).with_children(|p| {
+                        for t in Tab::ALL {
+                            let on = t == b.tab;
+                            let (rest, rim) = if on { (ORANGE.with_alpha(0.92), Color::srgb(1.0, 0.62, 0.36)) } else { (CLEAR, CLEAR) };
+                            p.spawn((Press::Tab(t), Hovered(false), Rest(rest, rim), Node { height: px(42), padding: UiRect::horizontal(px(16)), column_gap: px(10), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() }, Glide::at(rest, rim))).with_children(|p| {
+                                p.spawn(icons.at(t.icon(), 19.0, if on { Color::WHITE } else { DIM }));
+                                p.spawn((Text::new(t.name()), ONE_LINE, text(18.0, 600, if on { Color::WHITE } else { DIM }), Pickable::IGNORE));
+                                if let Some(a) = t.key() {
+                                    p.spawn((Text::new(settings.binds.short(a)), micro(13.0, if on { Color::WHITE } else { FAINT })));
+                                }
+                            });
+                        }
+                    });
+                    p.spawn((Press::Close, Hovered(false), Rest(GLASS, HAIR), Glide::at(GLASS, HAIR), Node { height: px(42), padding: UiRect::new(px(16), px(8), px(0), px(0)), column_gap: px(12), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() })).with_children(|p| {
+                        p.spawn((Text::new("Close"), ONE_LINE, text(18.0, 600, DIM), Pickable::IGNORE));
+                        key_cap(p, "Esc", 13.0, DIM);
+                    });
                 });
             });
-            p.spawn(rule(false)).insert(Node { width: px(1560), max_width: percent(100), height: px(1), margin: UiRect::vertical(px(12)), ..default() });
-            p.spawn(Node { width: px(1560), max_width: percent(100), flex_grow: 1.0, min_height: px(0), column_gap: px(34), ..default() }).with_children(|p| {
+            p.spawn(rule(false)).insert(Node { width: px(WIDE), max_width: percent(100), height: px(1), margin: UiRect::new(px(0), px(0), px(12), px(18)), ..default() });
+            p.spawn(Node { width: px(WIDE), max_width: percent(100), flex_grow: 1.0, min_height: px(0), column_gap: px(30), align_items: AlignItems::FlexStart, ..default() }).with_children(|p| {
                 // The list.
-                p.spawn(Node { width: percent(55), flex_direction: FlexDirection::Column, row_gap: px(if dense { 2 } else { 4 }), ..default() }).with_children(|p| {
+                p.spawn(Node { width: percent(56), flex_direction: FlexDirection::Column, row_gap: px(if dense { 2 } else { 3 }), ..default() }).with_children(|p| {
+                    if !dense {
+                        let medals = if b.tab == Tab::Trials { "GEARLESS / GEARED" } else { "MEDAL" };
+                        p.spawn((Node { width: percent(100), height: px(26), padding: UiRect::new(px(17), px(16), px(0), px(6)), column_gap: px(14), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
+                            p.spawn((Node { flex_grow: 1.0, ..default() }, Pickable::IGNORE)).with_child((Text::new(b.tab.list()), micro(12.0, FAINT)));
+                            p.spawn((Node { width: px(LEVEL), ..default() }, Pickable::IGNORE)).with_child((Text::new("DIFFICULTY"), micro(12.0, FAINT)));
+                            p.spawn((Node { width: px(MEDALS), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE)).with_child((Text::new(medals), micro(12.0, FAINT)));
+                            p.spawn((Node { width: px(LAST), justify_content: JustifyContent::FlexEnd, ..default() }, Pickable::IGNORE)).with_child((Text::new(match b.tab { Tab::Trials => "YOUR BEST", Tab::Races => "ON THE GRID", _ => "" }), micro(12.0, FAINT)));
+                        });
+                    }
                     for (i, r) in list.iter().enumerate() {
                         if let Some(h) = &r.head {
-                            p.spawn((Text::new(h), ONE_LINE, text(14.0, 700, FAINT), Node { margin: UiRect::new(px(14), px(0), px(if i > 0 { 7 } else { 0 }), px(2)), ..default() }));
+                            p.spawn((Text::new(h), micro(13.0, CYAN))).insert(Node { margin: UiRect::new(px(17), px(0), px(if i > 0 { 12 } else { 0 }), px(4)), ..default() });
                         }
                         row(p, i, r, i == b.at(), dense, &icons);
                     }
                 });
                 // What is chosen.
-                let (node, back, edge) = crate::ui::panel(30.0, 24.0, 8.0);
-                p.spawn((Node { width: percent(45), align_self: AlignSelf::FlexStart, ..node }, back, edge)).with_children(|p| {
+                p.spawn((Node { flex_grow: 1.0, flex_basis: px(0), padding: UiRect::axes(px(32), px(28)), flex_direction: FlexDirection::Column, row_gap: px(9), border_radius: BorderRadius::all(px(ROUND)), ..default() }, card())).with_children(|p| {
                     let detail = Detail { b, c, profile: &profile, trials: &trials, session: &session, racing: &racing, contest: &contest, settings: &settings, icons: &icons };
                     match b.tab {
                         Tab::Trials => detail.trial(p),
@@ -322,35 +358,50 @@ pub fn build(
         });
 }
 
+/// Widths of the columns after the name.
+const LEVEL: f32 = 138.0;
+const MEDALS: f32 = 140.0;
+const LAST: f32 = 104.0;
+
+/// A place for a medal: the medal itself on its glow, or the empty ring it will hang in.
+fn badge(p: &mut ChildSpawnerCommands, m: Option<Medal>, size: f32, icons: &Icons) {
+    p.spawn((
+        Node { width: px(size), height: px(size), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, flex_shrink: 0.0, ..default() },
+        BackgroundColor(m.map_or(Color::NONE, |m| metal(m).with_alpha(0.17))),
+        BorderColor::all(m.map_or(HAIR.with_alpha(0.20), |m| metal(m).with_alpha(0.75))),
+        Pickable::IGNORE,
+    ))
+    .with_children(|p| {
+        if let Some(m) = m {
+            p.spawn(icons.at(Icon::Medal, size * 0.66, metal(m)));
+        }
+    });
+}
+
 fn row(p: &mut ChildSpawnerCommands, i: usize, r: &Row, on: bool, dense: bool, icons: &Icons) {
-    let rest = if on { GLASS.with_alpha(0.13) } else { Color::NONE };
+    let (rest, rim) = if on { (GLASS.with_alpha(0.13), ORANGE) } else { (CLEAR, ORANGE.with_alpha(0.0)) };
     p.spawn((
         Press::Row(i),
         Hovered(false),
-        Rest(rest),
-        Node { width: percent(100), height: px(if dense { 34 } else { 49 }), padding: UiRect::horizontal(px(14)), column_gap: px(14), align_items: AlignItems::Center, border: UiRect::left(px(3)), border_radius: BorderRadius::right(px(8)), ..default() },
-        BorderColor::all(if on { ORANGE } else { Color::NONE }),
-        BackgroundColor(rest),
+        Rest(rest, rim),
+        Node { width: percent(100), height: px(if dense { 36 } else { 51 }), padding: UiRect::new(px(14), px(16), px(0), px(0)), column_gap: px(14), align_items: AlignItems::Center, border: UiRect::left(px(3)), border_radius: BorderRadius::right(px(SNUG)), ..default() },
+        Glide::at(rest, rim),
     ))
     .with_children(|p| {
         p.spawn(icons.at(r.icon, if dense { 19.0 } else { 25.0 }, if on { ORANGE } else { DIM }));
         p.spawn((Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, ..default() }, Pickable::IGNORE)).with_children(|p| {
             p.spawn((Text::new(&r.name), ONE_LINE, text(if dense { 19.0 } else { 21.0 }, 600, if on { Color::WHITE } else { PALE }), Pickable::IGNORE));
             if !r.sub.is_empty() {
-                p.spawn((Text::new(&r.sub), ONE_LINE, text(14.0, 500, FAINT), Pickable::IGNORE));
+                p.spawn((Text::new(&r.sub), ONE_LINE, text(14.5, 500, FAINT), Pickable::IGNORE));
             }
         });
         if let Some(l) = r.level {
-            p.spawn((Node { width: px(112), ..default() }, Pickable::IGNORE)).with_child((Text::new(l.name()), ONE_LINE, text(15.0, 700, level_color(l)), Pickable::IGNORE));
+            p.spawn((Node { width: px(LEVEL), ..default() }, Pickable::IGNORE)).with_children(|p| tag(p, l.name(), level_color(l)));
         }
         if !r.medals.is_empty() {
-            p.spawn((Node { width: px(56), column_gap: px(5), justify_content: JustifyContent::FlexEnd, ..default() }, Pickable::IGNORE)).with_children(|p| {
-                for m in &r.medals {
-                    p.spawn(icons.at(Icon::Medal, 24.0, m.map_or(PALE.with_alpha(0.14), metal)));
-                }
-            });
+            p.spawn((Node { width: px(MEDALS), column_gap: px(8), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE)).with_children(|p| r.medals.iter().for_each(|m| badge(p, *m, 28.0, icons)));
         }
-        p.spawn((Node { width: px(if dense { 74 } else { 96 }), justify_content: JustifyContent::FlexEnd, ..default() }, Pickable::IGNORE)).with_child((Text::new(&r.right), ONE_LINE, text(17.0, 600, if r.right == "-" { FAINT } else { CYAN }), Pickable::IGNORE));
+        p.spawn((Node { width: px(LAST), justify_content: JustifyContent::FlexEnd, ..default() }, Pickable::IGNORE)).with_child((Text::new(&r.right), ONE_LINE, text(18.0, 600, if r.right == "-" { FAINT } else { CYAN }), Pickable::IGNORE));
     });
 }
 
@@ -367,54 +418,70 @@ struct Detail<'a> {
 }
 
 impl Detail<'_> {
-    fn head(&self, p: &mut ChildSpawnerCommands, icon: Icon, over: &str, name: &str, blurb: &str) {
-        p.spawn(Node { column_gap: px(18), align_items: AlignItems::Center, ..default() }).with_children(|p| {
-            p.spawn(self.icons.at(icon, 54.0, ORANGE));
-            p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
-                p.spawn((Text::new(over), ONE_LINE, text(14.0, 700, FAINT)));
-                p.spawn((Text::new(name), text(33.0, 600, PALE)));
+    fn head(&self, p: &mut ChildSpawnerCommands, icon: Icon, over: &str, name: &str, blurb: &str, level: Option<Level>) {
+        p.spawn(Node { column_gap: px(20), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+            p.spawn((Node { width: px(72), height: px(72), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(ROUND)), flex_shrink: 0.0, ..default() }, BackgroundColor(ORANGE.with_alpha(0.13)), BorderColor::all(ORANGE.with_alpha(0.45)))).with_child(self.icons.at(icon, 40.0, ORANGE));
+            p.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, ..default() }).with_children(|p| {
+                p.spawn((Text::new(over), micro(13.0, FAINT)));
+                p.spawn((Text::new(name), text(33.0, 700, PALE)));
             });
+            if let Some(l) = level {
+                p.spawn(Node { align_self: AlignSelf::FlexStart, ..default() }).with_children(|p| tag(p, l.name(), level_color(l)));
+            }
         });
-        p.spawn((Text::new(blurb), text(18.0, 400, DIM)));
+        p.spawn((Text::new(blurb), text(18.5, 400, DIM), Node { margin: UiRect::vertical(px(5)), ..default() }));
     }
 
     fn fact(&self, p: &mut ChildSpawnerCommands, name: &str, value: &str, color: Color) {
         p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(20), ..default() }).with_children(|p| {
-            p.spawn((Text::new(name), ONE_LINE, text(17.0, 500, FAINT)));
-            p.spawn((Text::new(value), ONE_LINE, text(17.0, 600, color)));
+            p.spawn((Text::new(name), ONE_LINE, text(17.5, 500, FAINT)));
+            p.spawn((Text::new(value), ONE_LINE, text(17.5, 600, color)));
+        });
+    }
+
+    /// The name of a part of the card, over a line.
+    fn part(&self, p: &mut ChildSpawnerCommands, name: &str) {
+        p.spawn(Node { margin: UiRect::new(px(0), px(0), px(8), px(1)), column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+            p.spawn((Text::new(name), micro(12.5, FAINT)));
+            p.spawn(rule(false)).insert(Node { height: px(1), flex_grow: 1.0, ..default() });
         });
     }
 
     /// The four medals and what earns them.
     fn ladder(&self, p: &mut ChildSpawnerCommands, won: Option<Medal>, time: impl Fn(Medal) -> String) {
-        p.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, margin: UiRect::vertical(px(8)), ..default() }).with_children(|p| {
+        p.spawn(Node { width: percent(100), column_gap: px(8), margin: UiRect::vertical(px(6)), ..default() }).with_children(|p| {
             for m in Medal::ALL {
                 let has = won.is_some_and(|w| w >= m);
-                p.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(2), ..default() }).with_children(|p| {
-                    p.spawn(self.icons.at(Icon::Medal, 46.0, metal(m).with_alpha(if has { 1.0 } else { 0.30 })));
-                    p.spawn((Text::new(m.name()), ONE_LINE, text(14.0, 600, if has { metal(m) } else { FAINT })));
-                    p.spawn((Text::new(time(m)), ONE_LINE, text(17.0, 600, if has { PALE } else { DIM })));
+                let c = metal(m);
+                p.spawn((
+                    Node { flex_grow: 1.0, flex_basis: px(0), padding: UiRect::vertical(px(12)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(3), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() },
+                    BackgroundColor(if has { c.with_alpha(0.13) } else { Color::srgba(0.0, 0.0, 0.0, 0.22) }),
+                    BorderColor::all(if has { c.with_alpha(0.60) } else { HAIR.with_alpha(0.09) }),
+                ))
+                .with_children(|p| {
+                    p.spawn(self.icons.at(Icon::Medal, 42.0, c.with_alpha(if has { 1.0 } else { 0.42 })));
+                    p.spawn((Text::new(m.name().to_uppercase()), micro(12.0, if has { c } else { FAINT })));
+                    p.spawn((Text::new(time(m)), ONE_LINE, text(18.0, 600, if has { PALE } else { DIM })));
                 });
             }
         });
     }
 
     fn press(&self, p: &mut ChildSpawnerCommands, what: Press, icon: Option<Icon>, label: &str, strong: bool) {
-        let rest = if strong { ORANGE.with_alpha(0.88) } else { GLASS };
+        let (rest, rim) = if strong { (ORANGE.with_alpha(0.92), Color::srgb(1.0, 0.62, 0.36)) } else { (GLASS, HAIR) };
         p.spawn((
             what,
             Hovered(false),
-            Rest(rest),
-            Node { flex_grow: 1.0, height: px(if strong { 52 } else { 40 }), align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: px(10), padding: UiRect::horizontal(px(14)), border_radius: BorderRadius::all(px(8)), border: UiRect::all(px(1)), ..default() },
-            BackgroundColor(rest),
-            BorderColor::all(if strong { ORANGE } else { HAIR }),
+            Rest(rest, rim),
+            Node { flex_grow: 1.0, height: px(if strong { 56 } else { 42 }), align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: px(11), padding: UiRect::horizontal(px(14)), border_radius: BorderRadius::all(px(SNUG)), border: UiRect::all(px(1)), ..default() },
+            Glide::at(rest, rim),
         ))
         .with_children(|p| {
             let ink = if strong { Color::WHITE } else { DIM };
             if let Some(i) = icon {
                 p.spawn(self.icons.at(i, if strong { 24.0 } else { 18.0 }, ink));
             }
-            p.spawn((Text::new(label), ONE_LINE, text(if strong { 21.0 } else { 16.0 }, 600, ink), Pickable::IGNORE));
+            p.spawn((Text::new(label), ONE_LINE, text(if strong { 22.0 } else { 16.5 }, 600, ink), Pickable::IGNORE));
         });
     }
 
@@ -427,7 +494,7 @@ impl Detail<'_> {
         let k = &self.c.courses[i];
         let kit = k.kit != Kit::None;
         let g = self.b.geared || kit;
-        self.head(p, if kit { Icon::Hook } else { Icon::Watch }, &format!("{}   {}", k.level.name().to_uppercase(), k.district.name().to_uppercase()), k.name, k.blurb);
+        self.head(p, if kit { Icon::Hook } else { Icon::Watch }, &k.district.name().to_uppercase(), k.name, k.blurb, Some(k.level));
         let long: f32 = k.gates.windows(2).map(|w| w[0].distance(w[1])).sum();
         self.fact(p, "Length", &format!("{long:.0} m, {} rings", k.gates.len() - 1), PALE);
         self.fact(p, "Needs", if kit { k.kit.name() } else { "Nothing at all" }, if kit { AMBER } else { PALE });
@@ -435,9 +502,9 @@ impl Detail<'_> {
             for (geared, name) in [(false, "Gearless"), (true, "Geared")] {
                 if geared || !kit {
                     let on = g == geared;
-                    let rest = if on { CYAN.with_alpha(0.16) } else { GLASS };
-                    p.spawn((Press::Division(geared), Hovered(false), Rest(rest), Node { flex_grow: 1.0, height: px(34), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border_radius: BorderRadius::all(px(7)), border: UiRect::all(px(1)), ..default() }, BackgroundColor(rest), BorderColor::all(if on { CYAN } else { HAIR })))
-                        .with_child((Text::new(name), ONE_LINE, text(16.0, 700, if on { CYAN } else { DIM }), Pickable::IGNORE));
+                    let (rest, rim) = if on { (CYAN.with_alpha(0.16), CYAN.with_alpha(0.75)) } else { (GLASS, HAIR) };
+                    p.spawn((Press::Division(geared), Hovered(false), Rest(rest, rim), Node { flex_grow: 1.0, height: px(38), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border_radius: BorderRadius::all(px(SNUG)), border: UiRect::all(px(1)), ..default() }, Glide::at(rest, rim)))
+                        .with_child((Text::new(name), ONE_LINE, text(17.0, 600, if on { CYAN } else { DIM }), Pickable::IGNORE));
                 }
             }
         });
@@ -445,7 +512,13 @@ impl Detail<'_> {
         self.ladder(p, self.profile.data.medal(&trial_key(self.c.seed, k.name, g)), |m| par.map_or("-".into(), |p| format_ms(m.time(p))));
         let best = self.trials.best.get(i).map_or(0, |r| r[g as usize].ms);
         self.fact(p, "Your best", &if best > 0 { format_ms(best) } else { "no time yet".into() }, if best > 0 { CYAN } else { FAINT });
-        p.spawn((Text::new("BEST ON THIS SERVER"), ONE_LINE, text(13.0, 700, FAINT), Node { margin: UiRect::top(px(4)), ..default() }));
+        // How far it is to the next medal.
+        if let Some(par) = par.filter(|_| best > 0)
+            && let Some(m) = Medal::ALL.into_iter().find(|m| m.time(par) < best)
+        {
+            self.fact(p, &format!("To {}", m.name().to_lowercase()), &format!("-{:.3} s", (best - m.time(par)) as f32 / 1000.0), metal(m));
+        }
+        self.part(p, "BEST ON THIS SERVER");
         match self.session.boards.get(&(i as u8, g)).filter(|t| !t.is_empty()) {
             Some(top) => {
                 for (n, e) in top.iter().take(5).enumerate() {
@@ -467,10 +540,12 @@ impl Detail<'_> {
     fn mission(&self, p: &mut ChildSpawnerCommands) {
         let i = self.b.at().min(self.c.missions.len() - 1);
         let m = &self.c.missions[i];
-        self.head(p, kind_icon(m.kind), &format!("{}   {}", m.kind.name().to_uppercase(), m.level.name().to_uppercase()), m.name, m.blurb);
+        self.head(p, kind_icon(m.kind), &m.kind.name().to_uppercase(), m.name, m.blurb, Some(m.level));
+        self.part(p, "WHAT TO DO");
         for (n, t) in m.tasks.iter().enumerate() {
-            self.fact(p, &format!("{}   {}", n + 1, t.text()), "", FAINT);
+            self.fact(p, &format!("{}   {}", n + 1, t.text()), "", PALE);
         }
+        self.part(p, "RULES");
         let par = self.contest.paces.missions.get(i).copied().flatten().unwrap_or(300_000);
         self.fact(p, "Time", &format_ms((limit(par) * 1000.0) as u32), PALE);
         for (on, rule) in [(m.rules.gearless, "No gear"), (m.rules.unhurt, "Not a scratch"), (m.rules.off_street, "Never down in the street")] {
@@ -495,7 +570,7 @@ impl Detail<'_> {
     fn race(&self, p: &mut ChildSpawnerCommands) {
         let i = self.b.at().min(self.c.races.len() - 1);
         let k = &self.c.races[i];
-        self.head(p, Icon::Flag, &format!("{}   {}", k.level.name().to_uppercase(), k.district.name().to_uppercase()), k.name, k.blurb);
+        self.head(p, Icon::Flag, &k.district.name().to_uppercase(), k.name, k.blurb, Some(k.level));
         let long: f32 = k.gates.windows(2).map(|w| w[0].distance(w[1])).sum();
         self.fact(p, "Length", &format!("{long:.0} m, {} rings", k.gates.len() - 1), PALE);
         let state = self.session.races.get(&(i as u8)).cloned().unwrap_or_default();
@@ -509,7 +584,7 @@ impl Detail<'_> {
         };
         self.fact(p, "Now", phase, if state.phase == Phase::Open { GREEN } else { AMBER });
         self.fact(p, "Gear", if state.geared { "Everybody with theirs" } else { "None, for anybody" }, PALE);
-        p.spawn((Text::new("ON THE GRID"), ONE_LINE, text(13.0, 700, FAINT), Node { margin: UiRect::top(px(4)), ..default() }));
+        self.part(p, "ON THE GRID");
         let me = self.session.net.as_ref().map(|n| n.id);
         for (n, r) in state.racers.iter().enumerate() {
             let name = if Some(r.id) == me { "You".into() } else { self.session.name_of(r.id) };
@@ -537,9 +612,10 @@ impl Detail<'_> {
         let Some((s, l)) = lesson_at(self.c, self.b.at()) else { return };
         let stage = &self.c.stages[s];
         let lesson = &stage.lessons[l];
-        self.head(p, Icon::Cap, &format!("{}   {} OF {}", stage.name.to_uppercase(), l + 1, stage.lessons.len()), lesson.title, stage.blurb);
+        self.head(p, Icon::Cap, &format!("{}   {} OF {}", stage.name.to_uppercase(), l + 1, stage.lessons.len()), lesson.title, stage.blurb, None);
         let say = shared::lessons::with_keys(lesson.say, |id| Action::from_id(id).map_or(id.into(), |a| format!("[{}]", self.settings.binds.short(a))));
         p.spawn((Text::new(say), text(18.0, 400, PALE), Node { margin: UiRect::vertical(px(6)), ..default() }));
+        self.part(p, "PROGRESS");
         let done = |s: &shared::lessons::Stage| s.lessons.iter().filter(|l| self.profile.data.medal(&lesson_key(s.name, l.title)).is_some()).count();
         for s in &self.c.stages {
             let n = done(s);
@@ -551,11 +627,12 @@ impl Detail<'_> {
 }
 
 /// Light up what the pointer is over.
-pub fn hover(mut q: Query<(&Hovered, &Rest, &mut BackgroundColor)>) {
-    for (h, r, mut b) in &mut q {
-        let a = r.0.alpha();
-        let want = if !h.0 { r.0 } else if a > 0.5 { r.0.with_alpha(1.0) } else { HOT };
-        b.set_if_neq(BackgroundColor(want));
+pub fn hover(mut q: Query<(&Hovered, &Rest, &mut Glide)>) {
+    for (h, r, mut to) in &mut q {
+        let strong = r.0.alpha() > 0.5;
+        let back = if !h.0 { r.0 } else if strong { r.0.mix(&Color::WHITE, 0.14).with_alpha(1.0) } else { r.0.mix(&HOT, 0.75).with_alpha(HOT.alpha().max(r.0.alpha())) };
+        let edge = if h.0 && !strong && r.1.alpha() > 0.02 && r.1 == HAIR { HAIR.with_alpha(0.42) } else { r.1 };
+        to.set_if_neq(Glide { back, edge });
     }
 }
 
@@ -634,7 +711,6 @@ pub fn input(
             menu.open(Page::Closed);
         }
     }
-    let _ = RED;
 }
 
 /// From the main menu straight to a page, once there is a game around it.

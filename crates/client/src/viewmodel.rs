@@ -158,6 +158,7 @@ fn paint(c: [f32; 3]) -> Color {
 /// Dress both arms for the current loadout.
 pub fn dress(
     mut commands: Commands,
+    player: Res<Player>,
     profile: Res<Profile>,
     (parts, rig_meshes): (Res<Parts>, Res<RigMeshes>),
     arms: Query<(Entity, &Arm)>,
@@ -165,7 +166,8 @@ pub fn dress(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut worn: Local<Option<Loadout>>,
 ) {
-    let l = profile.data.loadout;
+    // What is really worn: a trial may have taken some of it off, or lent something.
+    let l = player.loadout;
     let level = profile.data.gear_level();
     if *worn == Some(l) || arms.is_empty() {
         return;
@@ -501,7 +503,6 @@ const FIST: Vec3 = Vec3::new(0.0, models::WRIST + 0.084, -0.030);
 
 pub fn animate(
     player: Res<Player>,
-    profile: Res<Profile>,
     parts: Res<Parts>,
     (args, settings, near): (Res<Args>, Res<Settings>, Option<Res<crate::hud::Sensed>>),
     cam: Query<&Transform, (With<MainCamera>, Without<Arm>, Without<Moving>)>,
@@ -549,7 +550,7 @@ pub fn animate(
     *flash *= (-7.0 * dt).exp();
     let holding = matches!(p.state, MoveState::MagHang | MoveState::WallSlide);
     if let Some(mut m) = mats.get_mut(&parts.glow) {
-        let g = skin(profile.data.loadout.left_skin).glow;
+        let g = skin(player.loadout.left_skin).glow;
         // Idle hum, brighter while gripping, white-hot on discharge.
         let k = 2.2 + (time.elapsed_secs() * 3.0).sin() * 0.3 + if holding { 3.0 } else { 0.0 } + *flash * 22.0 - p.left_cooldown() * 1.6;
         m.emissive = LinearRgba::rgb(g[0] + *flash * 0.4, g[1] + *flash * 0.4, g[2] + *flash * 0.4) * k.max(0.3);
@@ -564,8 +565,8 @@ pub fn animate(
             (m.emissive, m.base_color) = (e, b);
         }
     };
-    let hue = skin(profile.data.loadout.left_skin).glow;
-    let left = match profile.data.loadout.left {
+    let hue = skin(player.loadout.left_skin).glow;
+    let left = match player.loadout.left {
         LeftGear::Grappler => p.grapple_air_ammo,
         LeftGear::Pulse => p.pulse_charges(&player.tune).0,
         LeftGear::IceAxe => p.axe_ammo,
@@ -593,7 +594,7 @@ pub fn animate(
     let mut arms = [Transform::IDENTITY; 2];
     for (mut a, mut t, mut vis) in &mut q {
         *vis = if hidden { Visibility::Hidden } else { Visibility::Inherited };
-        let (mut goal, mut rate) = hand_pose(p, &profile.data.loadout, a.side, *phase, wall);
+        let (mut goal, mut rate) = hand_pose(p, &player.loadout, a.side, *phase, wall);
         if a.side < 0.0 && *sip > 0.0 {
             // Up to the mouth and away again.
             (goal, rate) = (Vec3::new(-0.06, -0.13, -0.30), 18.0);
@@ -734,10 +735,16 @@ pub fn body(
             let neck = Quat::from_rotation_y(p.spin()) * rig.neck();
             t.translation = feet + turn * hang(turn.inverse() * (cam.translation - feet), neck, set, ((-player.pitch - 0.5) / 0.8).clamp(0.0, 1.0));
         }
-        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if outside { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin(), riding: p.deck.is_some(), vault: p.vault_pose() };
+        // While its gear is being chosen, a hand is held up to be seen.
+        let held_out = match player.showroom.as_ref().and_then(|s| s.slot) {
+            Some(crate::loadout_ui::Slot::RightArm) => 1.0,
+            Some(crate::loadout_ui::Slot::LeftArm) => -1.0,
+            _ => 0.0,
+        };
+        d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if outside { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin(), riding: p.deck.is_some(), vault: p.vault_pose(), show: held_out };
         let level = profile.data.gear_level();
-        if dress.loadout != profile.data.loadout || dress.level != level {
-            (dress.loadout, dress.level) = (profile.data.loadout, level);
+        if dress.loadout != player.loadout || dress.level != level {
+            (dress.loadout, dress.level) = (player.loadout, level);
         }
         let there = outside || (v.first_person_body && v.body_transparency < 0.995);
         ids.0.iter().for_each(|e| show(e, there && !hidden && p.state != MoveState::Dead));

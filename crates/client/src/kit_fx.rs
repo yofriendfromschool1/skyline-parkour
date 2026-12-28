@@ -211,7 +211,7 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
             Kind::Blink => {
                 // Afterimages along the way, the last ones the strongest, and a ring
                 // at each end.
-                let run = RigInput { state: MoveState::Run, vel: s.dir.normalize_or_zero() * 9.0, yaw: f32::atan2(-s.dir.x, -s.dir.z), pitch: 0.0, since: 0.0, spin: 0.0, riding: false, vault: None };
+                let run = RigInput { state: MoveState::Run, vel: s.dir.normalize_or_zero() * 9.0, yaw: f32::atan2(-s.dir.x, -s.dir.z), pitch: 0.0, since: 0.0, spin: 0.0, riding: false, vault: None, show: 0.0 };
                 for k in 0..ECHOES {
                     let k = k as f32 / (ECHOES - 1) as f32;
                     echoes.push((s.at + s.dir * k * 0.94, run, k));

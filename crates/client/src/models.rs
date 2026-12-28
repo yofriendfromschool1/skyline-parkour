@@ -203,12 +203,14 @@ pub fn glove(g: Glove, level: u32) -> Vec<Piece> {
     /// The knuckles, and how far the back of the hand is from its middle.
     const ROOT: [f32; 4] = [-0.0288, -0.0098, 0.0092, 0.0270];
     const BACK: f32 = 0.0158;
+    // The back of a finger, wherever it bends to.
+    let high = |x: f32, y: f32| (0..24).fold(0.030, |z, _| z - Person::glove(Vec3::new(x, y, z), true).max(0.0));
     if g == Glove::Mastery {
         // Three bars: one for each boost.
         v.extend((0..3).map(|k| at(Cube, Glow, [0.002, 0.030 + k as f32 * 0.0095, BACK + 0.0012], [0.026, 0.0032, 0.0016])));
     } else if g == Glove::Custom {
         v.push(turned(Cube, Glow, [0.002, 0.052, BACK + 0.0022], Quat::from_rotation_z(FRAC_PI_2 * 0.5), [0.0125, 0.0125, 0.0018]));
-        v.push(at(Cube, Glow, [0.0, -0.018, 0.0262], [0.020, 0.0030, 0.0016]));
+        v.push(at(Cube, Glow, [0.0, -0.005, 0.0262], [0.020, 0.0030, 0.0016]));
     }
     if r >= 5 {
         // Impact plate.
@@ -217,7 +219,11 @@ pub fn glove(g: Glove, level: u32) -> Vec<Piece> {
     }
     if r >= 6 {
         // And one on the first bone of each finger.
-        v.extend((0..4).map(|f| turned(Cube, Trim, [ROOT[f], 0.1080 - (f as f32 - 1.0).abs() * 0.0022, 0.0076], Quat::from_rotation_x(-0.26), [0.0105, 0.0170, 0.0030])));
+        v.extend((0..4).map(|f| {
+            let y = 0.1080 - (f as f32 - 1.0).abs() * 0.0022;
+            let lean = ((high(ROOT[f], y + 0.007) - high(ROOT[f], y - 0.007)) / 0.014).atan();
+            turned(Cube, Trim, [ROOT[f], y, high(ROOT[f], y) + 0.0003], Quat::from_rotation_x(lean), [0.0105, 0.0160, 0.0030])
+        }));
     }
     if r == 7 {
         // Two stars.
@@ -232,14 +238,14 @@ pub fn glove(g: Glove, level: u32) -> Vec<Piece> {
         }
     }
     if r >= 9 {
-        v.push(at(Cube, Trim, [0.0, -0.018, 0.0258], [0.030, 0.0130, 0.0024]));
+        v.push(at(Cube, Trim, [0.0, -0.005, 0.0258], [0.030, 0.0130, 0.0024]));
     }
     if r >= 10 {
         // Plated knuckles.
         v.extend((0..4).map(|f| turned(Cube, Steel, [ROOT[f], 0.0885, 0.0140], Quat::from_rotation_x(-0.20), [0.0130, 0.0115, 0.0056])));
     }
     if r >= 11 {
-        v.push(at(Cube, Glow, [0.0, -0.018, 0.0274], [0.022, 0.0032, 0.0014]));
+        v.push(at(Cube, Glow, [0.0, -0.005, 0.0274], [0.022, 0.0032, 0.0014]));
         v.push(turned(Cube, Glow, [0.002, 0.052, BACK + 0.0056], Quat::from_rotation_z(FRAC_PI_2 * 0.5), [0.0090, 0.0090, 0.0016]));
         v.extend([-0.0165, 0.0205].map(|x| at(Cube, Glow, [x, 0.052, BACK + 0.0030], [0.0016, 0.026, 0.0016])));
     }

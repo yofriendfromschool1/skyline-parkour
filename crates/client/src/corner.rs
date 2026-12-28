@@ -5,7 +5,8 @@ use crate::hud::{ChatBox, HudRoot, text};
 use crate::menu::{Menu, Page};
 use crate::pace::Pace;
 use crate::settings::Settings;
-use crate::ui::{HAIR, PALE, SLATE};
+use crate::glass;
+use crate::ui::PALE;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::text::LineBreak;
@@ -26,9 +27,8 @@ pub fn setup(mut commands: Commands) {
         .spawn((
             Pill,
             GlobalZIndex(6),
-            Node { position_type: PositionType::Absolute, left: px(20), top: px(16), padding: UiRect::axes(px(12), px(5)), border: UiRect::all(px(1)), border_radius: BorderRadius::MAX, ..default() },
-            BackgroundColor(SLATE),
-            BorderColor::all(HAIR),
+            Node { position_type: PositionType::Absolute, left: px(20), top: px(16), padding: UiRect::axes(px(15), px(6)), border_radius: BorderRadius::all(px(15)), ..default() },
+            MaterialNode(glass::HUD),
             Visibility::Hidden,
             Pickable::IGNORE,
         ))

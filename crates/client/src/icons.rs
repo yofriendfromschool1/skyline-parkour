@@ -27,12 +27,28 @@ pub enum Icon {
     Tick,
     Lock,
     Ghost,
+    /// What menus lead to.
+    Play,
+    Globe,
+    Link,
+    Cog,
+    Keys,
+    Door,
+    Power,
+    Eye,
+    Mouse,
+    Monitor,
+    Cloud,
+    Speaker,
+    Person,
+    Back,
+    Lens,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 16] = {
+    pub const ALL: [Icon; 31] = {
         use Icon::*;
-        [Glove, Hook, Wing, Boot, Flask, Watch, Parcel, Peak, Flame, Hand, Flag, Cap, Medal, Tick, Lock, Ghost]
+        [Glove, Hook, Wing, Boot, Flask, Watch, Parcel, Peak, Flame, Hand, Flag, Cap, Medal, Tick, Lock, Ghost, Play, Globe, Link, Cog, Keys, Door, Power, Eye, Mouse, Monitor, Cloud, Speaker, Person, Back, Lens]
     };
 }
 
@@ -178,6 +194,50 @@ fn distance(i: Icon, p: Vec2) -> f32 {
             let trail = join(&[line(p, v(-0.88, -0.36), v(-0.30, -0.36), 0.045), line(p, v(-0.96, -0.04), v(-0.42, -0.04), 0.045), line(p, v(-0.88, 0.28), v(-0.52, 0.28), 0.045)]);
             join(&[head, body, trail])
         }
+        Icon::Play => shape(p, &[(-0.46, -0.66), (0.70, 0.0), (-0.46, 0.66)]) - 0.10,
+        Icon::Globe => {
+            let round = circle(p, Vec2::ZERO, 0.78);
+            let lines = join(&[p.x.abs() - 0.045, p.y.abs() - 0.045, (v(p.x * 2.1, p.y).length() - 0.74).abs() * 0.6 - 0.045]);
+            join(&[round.abs() - 0.075, lines.max(round)])
+        }
+        Icon::Link => {
+            // Two rings of a chain.
+            let turned = Vec2::from_angle(0.785).rotate(p);
+            let ring = |x: f32| boxed(turned, v(x, 0.0), v(0.44, 0.27), 0.27).abs() - 0.085;
+            join(&[ring(-0.40).max(turned.x - 0.02), ring(0.40).max(-turned.x - 0.02), line(turned, v(-0.26, 0.0), v(0.26, 0.0), 0.085)])
+        }
+        Icon::Cog => {
+            let teeth = (0..8).map(|k| {
+                let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4);
+                line(p, d * 0.5, d * 0.80, 0.135)
+            });
+            teeth.fold(circle(p, Vec2::ZERO, 0.62), f32::min).max(-circle(p, Vec2::ZERO, 0.27))
+        }
+        Icon::Keys => {
+            let board = boxed(p, Vec2::ZERO, v(0.92, 0.56), 0.13).abs() - 0.07;
+            let dots = (0..8).map(|k| boxed(p, v(-0.54 + (k % 4) as f32 * 0.36, -0.24 + (k / 4) as f32 * 0.24), v(0.075, 0.065), 0.02));
+            dots.fold(board, f32::min).min(line(p, v(-0.34, 0.27), v(0.34, 0.27), 0.065))
+        }
+        Icon::Door => {
+            let frame = (boxed(p, v(-0.20, 0.0), v(0.52, 0.80), 0.08).abs() - 0.08).max(-boxed(p, v(0.40, 0.0), v(0.40, 0.30), 0.0));
+            join(&[frame, line(p, v(-0.12, 0.0), v(0.80, 0.0), 0.085), line(p, v(0.80, 0.0), v(0.52, -0.28), 0.085), line(p, v(0.80, 0.0), v(0.52, 0.28), 0.085)])
+        }
+        Icon::Power => join(&[(circle(p, v(0.0, 0.08), 0.66).abs() - 0.09).max(-shape(p, &[(0.0, 0.08), (-0.52, -0.92), (0.52, -0.92)])), line(p, v(0.0, -0.78), v(0.0, -0.02), 0.09)]),
+        Icon::Eye => {
+            let lid = (circle(p, v(0.0, 0.56), 1.10)).max(circle(p, v(0.0, -0.56), 1.10));
+            join(&[lid.abs() - 0.07, circle(p, Vec2::ZERO, 0.27)])
+        }
+        Icon::Mouse => join(&[boxed(p, Vec2::ZERO, v(0.48, 0.80), 0.46).abs() - 0.08, line(p, v(0.0, -0.44), v(0.0, -0.16), 0.085)]),
+        Icon::Monitor => join(&[boxed(p, v(0.0, -0.14), v(0.88, 0.56), 0.10).abs() - 0.08, line(p, v(0.0, 0.42), v(0.0, 0.76), 0.10), line(p, v(-0.36, 0.78), v(0.36, 0.78), 0.08)]),
+        Icon::Cloud => join(&[circle(p, v(-0.42, 0.16), 0.36), circle(p, v(0.04, -0.12), 0.50), circle(p, v(0.52, 0.18), 0.32), boxed(p, v(0.02, 0.34), v(0.78, 0.20), 0.18)]),
+        Icon::Speaker => {
+            let horn = shape(p, &[(-0.84, -0.24), (-0.50, -0.24), (-0.06, -0.62), (-0.06, 0.62), (-0.50, 0.24), (-0.84, 0.24)]) - 0.04;
+            let wave = |r: f32| ((circle(p, v(-0.06, 0.0), r)).abs() - 0.07).max(0.55 * p.y.abs() - (p.x + 0.06) * 0.8);
+            join(&[horn, wave(0.42), wave(0.76)])
+        }
+        Icon::Person => join(&[circle(p, v(0.0, -0.42), 0.36), boxed(p, v(0.0, 0.62), v(0.62, 0.50), 0.44).max(p.y - 0.80)]),
+        Icon::Back => join(&[line(p, v(-0.70, 0.0), v(0.72, 0.0), 0.10), line(p, v(-0.70, 0.0), v(-0.18, -0.50), 0.10), line(p, v(-0.70, 0.0), v(-0.18, 0.50), 0.10)]),
+        Icon::Lens => join(&[circle(p, v(-0.16, -0.16), 0.52).abs() - 0.09, line(p, v(0.24, 0.24), v(0.74, 0.74), 0.115)]),
     }
 }
 

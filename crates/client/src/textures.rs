@@ -993,7 +993,7 @@ pub fn cloths() -> Cloths {
         let (x, y) = (u * 64.0, v * 64.0);
         let plain = if (x as i32 + y as i32) % 2 == 0 { thread(x, y) } else { thread(y, x) };
         let strong = (x as i32 % 8 == 0) as u8 as f32 * (x.fract() * std::f32::consts::PI).sin() + (y as i32 % 8 == 0) as u8 as f32 * (y.fract() * std::f32::consts::PI).sin();
-        plain + strong.min(1.0) * 1.15 + noise.fbm(u, v, 4.0) * 5.0
+        plain + strong.min(1.0) * 0.62 + noise.fbm(u, v, 4.0) * 5.0
     };
     let twill = |u: f32, v: f32| {
         let (x, y) = (u * 8.0, v * 8.0);

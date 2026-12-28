@@ -460,6 +460,11 @@ impl Skies {
         Vec2::new(0.55 * self.night * self.night, -hour * std::f32::consts::TAU / 24.0)
     }
 
+    /// Share of its full strength a lamp of ours may have without glaring: less after dark.
+    pub fn daylight(&self) -> f32 {
+        1.0 - 0.72 * self.night
+    }
+
     /// How brightly neon burns.
     pub fn neon(&self) -> f32 {
         self.t.neon

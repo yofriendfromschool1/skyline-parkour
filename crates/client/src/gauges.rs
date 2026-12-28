@@ -8,9 +8,9 @@ use crate::binds::Action;
 use crate::hud::{Feed, text};
 use crate::player::Player;
 use crate::settings::Settings;
-use crate::ui::{CYAN, DIM, GREEN, AMBER, PALE, RED, fill, groove, panel};
+use crate::glass::{self, Glass};
+use crate::ui::{AMBER, CYAN, DIM, GREEN, ONE_LINE, PALE, RED, fill, groove, micro, panel};
 use bevy::prelude::*;
-use bevy::text::LineBreak;
 use shared::loadout::BackGear;
 use shared::movement::{Denied, MoveState};
 
@@ -47,20 +47,19 @@ pub enum Part {
     Bar,
 }
 
-const WIDE: f32 = 320.0;
+const WIDE: f32 = 340.0;
 /// It stays this long after the last thing it had to say, then goes this fast.
 const LINGER: f32 = 0.35;
 const GONE: f32 = 0.30;
 
 pub fn spawn(p: &mut ChildSpawnerCommands) {
-    let line = || TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
     p.spawn((Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(40), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(8), ..default() }, Pickable::IGNORE)).with_children(|p| {
-        for g in Gauge::ALL {
-            let (node, back, edge) = panel(16.0, 8.0, 7.0);
-            p.spawn((g, Fade::default(), Node { width: px(WIDE), display: Display::None, ..node }, back, edge, Pickable::IGNORE)).with_children(|p| {
+        for (n, g) in Gauge::ALL.into_iter().enumerate() {
+            let (node, _) = panel(18.0, 10.0, 8.0);
+            p.spawn((g, Fade::default(), Node { width: px(WIDE), display: Display::None, ..node }, MaterialNode(glass::FADES[n].clone()), Pickable::IGNORE)).with_children(|p| {
                 p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Baseline, ..default() }).with_children(|p| {
-                    p.spawn((g, Part::Name, Text::default(), line(), text(15.0, 500, DIM)));
-                    p.spawn((g, Part::Value, Text::default(), line(), text(17.0, 600, PALE)));
+                    p.spawn((g, Part::Name, Text::default(), micro(13.0, DIM)));
+                    p.spawn((g, Part::Value, Text::default(), ONE_LINE, text(18.0, 600, PALE)));
                 });
                 p.spawn((g, Part::Track, groove(6.0), Outline { width: px(1.5), offset: px(2.0), color: Color::NONE })).with_child((g, Part::Bar, fill(PALE)));
             });
@@ -177,28 +176,29 @@ pub fn update(
     settings: Res<Settings>,
     feed: Res<Feed>,
     time: Res<Time>,
-    mut frames: Query<(&Gauge, &mut Fade, &mut Node, &mut BackgroundColor, &mut BorderColor), Without<Part>>,
+    mut glass: Option<ResMut<Assets<Glass>>>,
+    mut frames: Query<(&Gauge, &mut Fade, &mut Node), Without<Part>>,
     mut parts: Query<(&Gauge, &Part, Option<&mut Text>, Option<&mut TextColor>, &mut Node, Option<&mut BackgroundColor>, Option<&mut Outline>), Without<Fade>>,
 ) {
     let dt = time.delta_secs();
     let now = Gauge::ALL.map(|g| read(g, &player, &settings, &feed, time.elapsed_secs()));
     let at = |g: Gauge| Gauge::ALL.iter().position(|o| *o == g).unwrap_or(0);
     let mut alpha = [0.0; Gauge::ALL.len()];
-    for (g, mut f, mut node, mut back, mut edge) in &mut frames {
+    for (g, mut f, mut node) in &mut frames {
         let said = now[at(*g)].is_some();
         f.calm = if said { 0.0 } else { f.calm + dt };
         let next = if said { f.alpha + dt * 9.0 } else if f.calm > LINGER { f.alpha - dt / GONE } else { f.alpha }.clamp(0.0, 1.0);
         if f.alpha != next {
             f.alpha = next;
+            if let Some(glass) = &mut glass {
+                glass::fade(glass, at(*g), next);
+            }
         }
         alpha[at(*g)] = next;
         let shown = if next > 0.0 { Display::Flex } else { Display::None };
         if node.display != shown {
             node.display = shown;
         }
-        let (_, b, e) = panel(0.0, 0.0, 0.0);
-        back.set_if_neq(BackgroundColor(b.0.with_alpha(b.0.alpha() * next)));
-        edge.set_if_neq(BorderColor::all(e.top.with_alpha(e.top.alpha() * next)));
     }
     for (g, part, words, color, mut node, back, ring) in &mut parts {
         let (a, r) = (alpha[at(*g)], &now[at(*g)]);

@@ -17,6 +17,7 @@ mod flesh;
 mod fonts;
 mod fx;
 mod gauges;
+mod glass;
 mod graphics;
 #[cfg(test)]
 mod harness;
@@ -41,6 +42,7 @@ mod sky;
 mod skybox;
 mod soak;
 mod stash;
+mod studio;
 mod textures;
 mod toys;
 mod trials;
@@ -118,7 +120,7 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -161,6 +163,7 @@ fn main() {
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
                     weather::fall,
+                    studio::attend,
                     audio::radio,
                 )
                     .in_set(Phase::Show),
@@ -204,6 +207,7 @@ fn interface(app: &mut App) {
         .init_resource::<sky::Stamp>()
         .init_resource::<room::Room>()
         .init_resource::<menu::Menu>()
+        .init_resource::<glass::Rising>()
         .init_resource::<loadout_ui::Screen>()
         .init_resource::<debug::Overlay>()
         .init_resource::<city_view::Signals>()
@@ -224,7 +228,8 @@ fn interface(app: &mut App) {
             Update,
             (
                 (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, (corner::toggle, contest::keys, board::input).chain(), menu::focus, player::look, room::keys, (contest::learn, contest::settle.run_if(in_state(Screen::Playing)), trials::cast).chain(), debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, corner::signs, corner::pill, (hud::update, hud::slot_icons, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build, (board::build, board::hover).chain(), card::update.run_if(in_state(Screen::Playing))).in_set(Phase::Show),
+                (hud::visibility, corner::signs, corner::pill, (hud::update, hud::slot_icons, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), (loadout_ui::build, loadout_ui::hover).chain(), (board::build, board::hover).chain(), card::update.run_if(in_state(Screen::Playing))).in_set(Phase::Show),
+                (ui::glide, ui::rise).chain().after(Phase::Show).before(Phase::End),
                 player::clear_events.in_set(Phase::End),
             ),
         );

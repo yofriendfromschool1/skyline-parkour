@@ -4,7 +4,8 @@ use crate::args::{Args, Launch};
 use crate::audio::{Sfx, Sounds, play};
 use crate::binds::{Action, Bind, Rebind, SLOTS};
 use crate::hud::{ChatBox, text};
-use crate::ui::{CYAN, DIM, FAINT, GLASS, HAIR, ORANGE, PAGE, PALE, rule};
+use crate::icons::{Icon, Icons};
+use crate::ui::{CLEAR, CYAN, DIM, FAINT, GLASS, Glide, HAIR, HOT, Leaf, ONE_LINE, ORANGE, PALE, RED, SNUG, groove, key_cap, micro, rule, switch};
 use crate::player::{Focus, MainCamera};
 use crate::session::{Screen, Session};
 use crate::dlss::Support;
@@ -18,6 +19,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LetterSpacing;
 use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode};
 use shared::climate::{HOURS, Weather};
 use shared::movement::{DownshiftMode, VaultControl};
@@ -397,6 +399,73 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
     }
 }
 
+/// The picture that goes with a row that leads somewhere.
+fn emblem(act: Act) -> Option<Icon> {
+    Some(match act {
+        Act::Solo | Act::Resume => Icon::Play,
+        Act::Host => Icon::Globe,
+        Act::Join => Icon::Link,
+        Act::Name => Icon::Person,
+        Act::Address => Icon::Globe,
+        Act::Quit => Icon::Power,
+        Act::Leave => Icon::Door,
+        Act::Back => Icon::Back,
+        Act::Tab(t) => t.icon(),
+        Act::Open(Page::Settings) => Icon::Cog,
+        Act::Open(Page::Keybinds) | Act::ResetBinds => Icon::Keys,
+        Act::Open(Page::Loadout) => Icon::Glove,
+        Act::Open(Page::Gameplay) => Icon::Ghost,
+        Act::Open(Page::Visuals) => Icon::Eye,
+        Act::Open(Page::Camera) => Icon::Mouse,
+        Act::Open(Page::Graphics) => Icon::Monitor,
+        Act::Open(Page::Environment) => Icon::Cloud,
+        Act::Open(Page::Sound) => Icon::Speaker,
+        _ => return None,
+    })
+}
+
+/// How a value is best shown besides its words: as a switch, or as a share of all there is.
+enum Dial {
+    Words,
+    Switch(bool),
+    Share(f32),
+}
+
+fn dial(k: Knob, s: &Settings, room: &Room) -> Dial {
+    match k {
+        Knob::Boots => Dial::Switch(s.gameplay.downshift_requires_boots),
+        Knob::Telemetry => Dial::Switch(s.gameplay.telemetry),
+        Knob::HoldWallrun => Dial::Switch(s.gameplay.hold_to_wallrun),
+        Knob::Timing => Dial::Switch(s.visuals.timing),
+        Knob::ShowFps => Dial::Switch(s.visuals.show_fps),
+        Knob::OwnBody => Dial::Switch(s.visuals.first_person_body),
+        Knob::InvertY => Dial::Switch(s.controls.invert_y),
+        Knob::RayReconstruction => Dial::Switch(s.graphics.ray_reconstruction),
+        Knob::Cycle => Dial::Switch(room.climate.now.cycle.is_some()),
+        Knob::BodyFade => Dial::Share(s.visuals.body_transparency),
+        Knob::ArmsFade => Dial::Share(s.visuals.arms_transparency),
+        Knob::Master => Dial::Share(s.audio.master),
+        Knob::Wind => Dial::Share(s.audio.wind),
+        Knob::Sfx => Dial::Share(s.audio.sfx),
+        Knob::Radio => Dial::Share(s.audio.radio),
+        Knob::Roll => Dial::Share(s.view.roll / 2.0),
+        Knob::Bob => Dial::Share(s.view.bob / 2.0),
+        Knob::Shake => Dial::Share(s.view.shake / 2.0),
+        Knob::Fov => Dial::Share((s.view.fov - 60.0) / 60.0),
+        Knob::FovMax => Dial::Share((s.view.fov_max - 60.0) / 70.0),
+        Knob::Sensitivity => Dial::Share(s.controls.sensitivity / 10.0),
+        _ => Dial::Words,
+    }
+}
+
+/// Sizes that a page is laid out with. Long ones are tighter.
+#[derive(Clone, Copy)]
+struct Fit {
+    row: f32,
+    ink: f32,
+    wide: f32,
+}
+
 /// Rebuild the panel when something on it changed.
 pub fn build(
     mut commands: Commands,
@@ -404,7 +473,7 @@ pub fn build(
     old: Query<Entity, With<MenuRoot>>,
     settings: Res<Settings>,
     session: Res<Session>,
-    room: Res<Room>,
+    (room, icons): (Res<Room>, Res<Icons>),
 ) {
     let want = rows(menu.page, &settings, &session, &room);
     if want == menu.rows && !menu.dirty {
@@ -431,127 +500,220 @@ pub fn build(
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         Page::Closed | Page::Loadout | Page::Board => ("", ""),
     };
-    // Long pages get tighter rows so everything fits at any resolution.
-    let dense = menu.rows.len() > 12;
-    let (row_h, size, big) = if dense { (37.0, 19.0, 46.0) } else { (52.0, 25.0, 66.0) };
+    let binds = menu.page == Page::Keybinds;
+    let main = menu.page == Page::Main;
+    // Keys stand in two columns: all of them are on the page, and none of them cramped.
+    let fit = if binds { Fit { row: 43.0, ink: 18.5, wide: 790.0 } } else { Fit { row: 52.0, ink: 23.0, wide: 740.0 } };
+    let whole = if binds { fit.wide * 2.0 + 56.0 } else { fit.wide };
     commands
         .spawn((
             MenuRoot,
+            Leaf(Vec2::new(-34.0, 0.0)),
             GlobalZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
-                width: px(880),
-                height: percent(100),
-                padding: UiRect::new(px(84), px(46), px(0), px(0)),
-                border: UiRect::right(px(1)),
+                // Its rim shows on the right only.
+                left: px(-46),
+                top: px(-14),
+                bottom: px(-14),
+                width: px(whole + 176.0),
+                padding: UiRect::new(px(118), px(58), px(14), px(14)),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(PAGE),
-            BorderColor::all(HAIR),
+            MaterialNode(crate::glass::PAGE),
+            BoxShadow::new(Color::srgba(0.0, 0.0, 0.0, 0.45), px(12), px(0), px(0), px(60)),
         ))
         .with_children(|p| {
-            p.spawn((Node { width: px(46), height: px(3), margin: UiRect::new(px(18), px(0), px(0), px(if dense { 8 } else { 14 })), ..default() }, BackgroundColor(ORANGE), Pickable::IGNORE));
-            p.spawn((Text::new(title), text(big, 600, PALE), Node { margin: UiRect::left(px(17)), ..default() }, Pickable::IGNORE));
-            p.spawn((Text::new(sub), text(if dense { 17.0 } else { 20.0 }, 400, FAINT), Node { margin: UiRect::left(px(18)), ..default() }, Pickable::IGNORE));
-            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(750), margin: UiRect::vertical(px(if dense { 11 } else { 24 })), ..default() });
-            for (i, row) in menu.rows.iter().enumerate() {
-                let on = i == menu.selected;
-                p.spawn((
-                    Hit(i, Part::Row),
-                    Hovered(false),
-                    Node {
-                        width: px(750),
-                        height: px(row_h),
-                        padding: UiRect::horizontal(px(18)),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::left(px(3)),
-                        border_radius: BorderRadius::right(px(7)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::NONE),
-                    BackgroundColor(Color::NONE),
-                ))
-                .with_children(|p| {
-                    p.spawn((Name(i), Text::new(&row.label), text(size, 500, QUIET), Pickable::IGNORE));
-                    let button = |w: f32| Node {
-                        width: px(w),
-                        height: px(row_h - 8.0),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border_radius: BorderRadius::all(px(7)),
-                        ..default()
-                    };
-                    match row.act {
-                        Act::Adjust(_) => {
-                            p.spawn((Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }, Pickable::IGNORE)).with_children(|p| {
-                                for (d, sign) in [(-1.0, "\u{2039}"), (1.0, "\u{203A}")] {
-                                    if d > 0.0 {
-                                        p.spawn((Node { width: px(262), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
-                                            .with_child((Text::new(&row.values[0]), text(20.0, 500, CYAN), Pickable::IGNORE));
-                                    }
-                                    p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), button(38.0), BackgroundColor(GLASS)))
-                                        .with_child((Text::new(sign), text(24.0, 500, PALE), Pickable::IGNORE));
-                                }
-                            });
-                        }
-                        Act::Bind(a) => {
-                            p.spawn((Node { column_gap: px(10), ..default() }, Pickable::IGNORE)).with_children(|p| {
-                                let empty = row.values.iter().all(String::is_empty);
-                                for (slot, v) in row.values.iter().enumerate() {
-                                    let waiting = menu.capture == Some((a, slot));
-                                    let (t, c, bg) = if waiting {
-                                        ("press...".to_string(), Color::WHITE, ORANGE)
-                                    } else if v.is_empty() {
-                                        let warn = empty && slot == 0;
-                                        (if warn { "unbound" } else { "" }.to_string(), Color::srgb(1.0, 0.45, 0.4), GLASS.with_alpha(0.035))
-                                    } else {
-                                        (v.clone(), CYAN, GLASS)
-                                    };
-                                    p.spawn((Hit(i, Part::Slot(slot)), Hovered(false), button(142.0), BackgroundColor(bg)))
-                                        .with_child((Text::new(t), text(18.0, 600, c), Pickable::IGNORE));
-                                }
-                            });
-                        }
-                        _ => {
-                            let v = row.values.first().cloned().unwrap_or_default();
-                            let edit = on && menu.editing;
-                            let v = if edit { format!("{v}_") } else { v };
-                            p.spawn((Text::new(v), text(21.0, 500, if edit { ORANGE } else { CYAN }), Pickable::IGNORE));
-                        }
+            // --- the head ---
+            p.spawn((Node { margin: UiRect::left(px(20)), column_gap: px(12), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
+                p.spawn((Node { width: px(34), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE), Pickable::IGNORE));
+                let over = match menu.page {
+                    Page::Main => "FREE RUNNING".to_string(),
+                    Page::Pause => session.label.to_uppercase(),
+                    Page::Settings => "OPTIONS".into(),
+                    _ => "OPTIONS  /  SETTINGS".into(),
+                };
+                p.spawn((Text::new(over), micro(14.0, ORANGE.mix(&Color::WHITE, 0.18))));
+            });
+            let big = if main { 104.0 } else if binds { 50.0 } else { 62.0 };
+            p.spawn((Text::new(title), text(big, 700, PALE), LetterSpacing::Px(if main { 7.0 } else { 1.5 }), Node { margin: UiRect::new(px(17), px(0), px(if main { -6.0 } else { 0.0 }), px(0)), ..default() }, ONE_LINE, Pickable::IGNORE));
+            p.spawn((Text::new(sub), text(if binds { 17.0 } else { 20.0 }, 400, DIM), Node { margin: UiRect::left(px(20)), ..default() }, Pickable::IGNORE));
+            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(whole), margin: UiRect::vertical(px(if binds { 14 } else { 24 })), ..default() });
+            // --- the rows ---
+            if binds {
+                let last = menu.rows.len() - 2;
+                let half = last.div_ceil(2);
+                p.spawn((Node { column_gap: px(56), ..default() }, Pickable::IGNORE)).with_children(|p| {
+                    for part in [0..half, half..last] {
+                        p.spawn((Node { flex_direction: FlexDirection::Column, ..default() }, Pickable::IGNORE)).with_children(|p| part.for_each(|i| line(p, i, &menu, fit, &settings, &room, &icons)));
                     }
                 });
+                p.spawn((Node { column_gap: px(56), margin: UiRect::top(px(12)), ..default() }, Pickable::IGNORE)).with_children(|p| (last..last + 2).for_each(|i| line(p, i, &menu, fit, &settings, &room, &icons)));
+            } else {
+                (0..menu.rows.len()).for_each(|i| line(p, i, &menu, fit, &settings, &room, &icons));
             }
-            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(750), margin: UiRect::vertical(px(if dense { 10 } else { 20 })), ..default() });
+            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(whole), margin: UiRect::new(px(0), px(0), px(if binds { 14 } else { 22 }), px(16)), ..default() });
             // Always as high as its longest text: a page that grew and shrank with it would
             // slide away under the pointer.
-            p.spawn((Node { width: px(750), height: px(58), padding: UiRect::left(px(18)), align_items: AlignItems::Start, ..default() }, Pickable::IGNORE)).with_child((Note, Text::default(), text(18.0, 400, CYAN), Pickable::IGNORE));
+            p.spawn((Node { width: px(fit.wide), height: px(if binds { 26 } else { 52 }), padding: UiRect::left(px(20)), align_items: AlignItems::Start, ..default() }, Pickable::IGNORE)).with_child((Note, Text::default(), text(18.0, 400, DIM), Pickable::IGNORE));
+            p.spawn((Node { margin: UiRect::new(px(20), px(0), px(12), px(0)), column_gap: px(26), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
+                for (keys, what) in [(&["\u{2191}", "\u{2193}"][..], "SELECT"), (&["\u{2190}", "\u{2192}"][..], "CHANGE"), (&["Enter"][..], "OPEN"), (&["Esc"][..], "BACK")] {
+                    p.spawn((Node { column_gap: px(5), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
+                        keys.iter().for_each(|k| key_cap(p, k, 13.0, DIM));
+                        p.spawn((Text::new(what), micro(12.0, FAINT))).insert(Node { margin: UiRect::left(px(5)), ..default() });
+                    });
+                }
+            });
         });
 }
 
-const QUIET: Color = DIM;
+/// One row of a page.
+fn line(p: &mut ChildSpawnerCommands, i: usize, menu: &Menu, fit: Fit, settings: &Settings, room: &Room, icons: &Icons) {
+    let row = &menu.rows[i];
+    let on = i == menu.selected;
+    let (back, edge) = lit(on);
+    p.spawn((
+        Hit(i, Part::Row),
+        Hovered(false),
+        Node {
+            width: px(fit.wide),
+            height: px(fit.row),
+            padding: UiRect::new(px(20), px(if matches!(row.act, Act::Adjust(_) | Act::Bind(_)) { 7 } else { 20 }), px(0), px(0)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            border: UiRect::left(px(3)),
+            border_radius: BorderRadius::right(px(SNUG)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Glide::at(back, edge),
+    ))
+    .with_children(|p| {
+        p.spawn((Node { column_gap: px(16), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
+            if let Some(e) = emblem(row.act) {
+                p.spawn((Emblem(i), icons.at(e, 21.0, if on { ORANGE } else { FAINT })));
+            }
+            p.spawn((Name(i), Text::new(&row.label), ONE_LINE, text(fit.ink, 500, if on { Color::WHITE } else { DIM }), Pickable::IGNORE));
+        });
+        match row.act {
+            Act::Adjust(k) => {
+                // One field with its two arrows.
+                p.spawn((Node { width: px(352), height: px(fit.row - 12.0), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.26)), BorderColor::all(HAIR.with_alpha(0.10)), Pickable::IGNORE)).with_children(|p| {
+                    for (d, sign) in [(-1.0, "\u{2039}"), (1.0, "\u{203A}")] {
+                        if d > 0.0 {
+                            p.spawn((Node { flex_grow: 1.0, flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: px(4), ..default() }, Pickable::IGNORE)).with_children(|p| {
+                                let word = |p: &mut ChildSpawnerCommands| {
+                                    p.spawn((Text::new(&row.values[0]), ONE_LINE, text(18.5, 600, PALE), Pickable::IGNORE));
+                                };
+                                match dial(k, settings, room) {
+                                    Dial::Words => word(p),
+                                    Dial::Switch(on) => {
+                                        p.spawn((Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
+                                            switch(p, on);
+                                            p.spawn((Node { width: px(30), ..default() }, Pickable::IGNORE)).with_child((Text::new(&row.values[0]), ONE_LINE, text(18.5, 600, if on { PALE } else { FAINT }), Pickable::IGNORE));
+                                        });
+                                    }
+                                    Dial::Share(v) => {
+                                        word(p);
+                                        let (node, back) = groove(3.0);
+                                        p.spawn((Node { width: px(196), ..node }, back, Pickable::IGNORE)).with_child((Node { width: percent(v.clamp(0.0, 1.0) * 100.0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE), Pickable::IGNORE));
+                                    }
+                                }
+                            });
+                        }
+                        p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), Node { width: px(40), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border_radius: BorderRadius::all(px(SNUG - 1.0)), ..default() }, Glide::at(CLEAR, CLEAR)))
+                            .with_child((Text::new(sign), text(25.0, 500, DIM), Pickable::IGNORE));
+                    }
+                });
+            }
+            Act::Bind(a) => {
+                p.spawn((Node { column_gap: px(8), ..default() }, Pickable::IGNORE)).with_children(|p| {
+                    let empty = row.values.iter().all(String::is_empty);
+                    for (slot, v) in row.values.iter().enumerate() {
+                        let waiting = menu.capture == Some((a, slot));
+                        let (t, c, bg, rim) = if waiting {
+                            ("press...".to_string(), Color::WHITE, ORANGE, ORANGE)
+                        } else if v.is_empty() {
+                            let warn = empty && slot == 0;
+                            (if warn { "unbound" } else { "" }.to_string(), RED, Color::srgba(0.0, 0.0, 0.0, 0.20), HAIR.with_alpha(0.07))
+                        } else {
+                            (v.clone(), PALE, Color::srgba(0.80, 0.90, 1.0, 0.095), HAIR.with_alpha(0.24))
+                        };
+                        p.spawn((
+                            Hit(i, Part::Slot(slot)),
+                            Hovered(false),
+                            Socket(bg, rim),
+                            Node { width: px(136), height: px(fit.row - 11.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect { bottom: px(if v.is_empty() { 1.0 } else { 2.5 }), ..UiRect::all(px(1)) }, border_radius: BorderRadius::all(px(6)), ..default() },
+                            Glide::at(bg, rim),
+                        ))
+                        .with_child((Text::new(t), ONE_LINE, text(17.0, 600, c), Pickable::IGNORE));
+                    }
+                });
+            }
+            Act::Name | Act::Address => {
+                let edit = on && menu.editing;
+                let v = row.values.first().cloned().unwrap_or_default();
+                p.spawn((Node { min_width: px(250), height: px(36), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.28)), BorderColor::all(if edit { ORANGE } else { HAIR.with_alpha(0.16) }), Pickable::IGNORE))
+                    .with_child((Text::new(if edit { format!("{v}_") } else { v }), ONE_LINE, text(18.5, 600, if edit { ORANGE } else { PALE }), Pickable::IGNORE));
+            }
+            // Keys as keys, and the rest as words.
+            Act::Tab(_) | Act::Open(Page::Loadout) if menu.page == Page::Pause => {
+                if let Some(v) = row.values.first() {
+                    key_cap(p, v, 15.0, PALE);
+                }
+            }
+            _ => {
+                let v = row.values.first().cloned().unwrap_or_default();
+                p.spawn((Text::new(v), ONE_LINE, text(18.0, 500, FAINT), Pickable::IGNORE));
+            }
+        }
+    });
+}
+
+/// Ground and edge of a row that is chosen, or not.
+fn lit(on: bool) -> (Color, Color) {
+    if on { (GLASS.with_alpha(0.115), ORANGE) } else { (CLEAR, ORANGE.with_alpha(0.0)) }
+}
+
+/// The picture on row `0`.
+#[derive(Component)]
+pub struct Emblem(usize);
+
+/// What the place for a key looks like while the pointer is elsewhere.
+#[derive(Component)]
+pub struct Socket(Color, Color);
 
 /// Show which row is chosen, and what it means. The page itself stays as it is.
+#[allow(clippy::type_complexity)]
 pub fn mark(
     menu: Res<Menu>,
     settings: Res<Settings>,
     session: Res<Session>,
     (able, dlss): (Option<Res<crate::rays::Able>>, Res<Support>),
-    mut rows: Query<(&Hit, &mut BorderColor, &mut BackgroundColor)>,
+    mut rows: Query<(&Hit, &Hovered, Option<&Socket>, &mut Glide)>,
     mut names: Query<(&Name, &mut TextColor), Without<Note>>,
+    mut emblems: Query<(&Emblem, &mut ImageNode)>,
     mut note: Query<(&mut Text, &mut TextColor), With<Note>>,
 ) {
-    for (h, mut edge, mut back) in &mut rows {
-        if h.1 == Part::Row {
-            let on = h.0 == menu.selected;
-            edge.set_if_neq(BorderColor::all(if on { ORANGE } else { Color::NONE }));
-            back.set_if_neq(BackgroundColor(if on { GLASS.with_alpha(0.09) } else { Color::NONE }));
-        }
+    for (h, over, socket, mut to) in &mut rows {
+        let (back, edge) = match (h.1, socket) {
+            (Part::Row, _) => lit(h.0 == menu.selected),
+            (_, Some(s)) if over.0 && s.0 != ORANGE => (HOT, CYAN.with_alpha(0.55)),
+            (_, Some(s)) => (s.0, s.1),
+            _ => (if over.0 { HOT } else { CLEAR }, CLEAR),
+        };
+        to.set_if_neq(Glide { back, edge });
     }
     for (n, mut c) in &mut names {
-        c.set_if_neq(TextColor(if n.0 == menu.selected { Color::WHITE } else { QUIET }));
+        c.set_if_neq(TextColor(if n.0 == menu.selected { Color::WHITE } else { DIM }));
+    }
+    for (n, mut i) in &mut emblems {
+        let want = if n.0 == menu.selected { ORANGE } else { FAINT };
+        if i.color != want {
+            i.color = want;
+        }
     }
     for (mut t, mut c) in &mut note {
         let (line, color) = words(&menu, &settings, &session, able.as_ref().is_some_and(|a| a.0), *dlss);
@@ -631,8 +793,7 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
         (Some(e), ..) => (e, Color::srgb(1.0, 0.5, 0.4)),
         (None, true, _) => (format!("Connecting to {}...", session.label), CYAN),
         (_, _, Some(n)) => (n.clone(), ORANGE),
-        _ if about.is_some() => (about.unwrap_or_default().into(), CYAN),
-        _ => ("Arrow keys and Enter, or the mouse. Escape goes back".into(), Color::srgba(0.85, 0.92, 1.0, 0.5)),
+        _ => (about.unwrap_or_default().into(), DIM),
     }
 }
 
