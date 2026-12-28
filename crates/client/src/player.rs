@@ -11,7 +11,6 @@ use crate::trials::Trials;
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use bevy::camera::Hdr;
-use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
@@ -223,7 +222,7 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
             ..default()
         }),
         Hdr,
-        Tonemapping::AcesFitted,
+        crate::sky::TONE,
         Transform::from_xyz(0.0, 60.0, 0.0),
     ));
 }

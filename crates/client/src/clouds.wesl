@@ -133,6 +133,11 @@ fn stretch(v: f32, low: f32) -> f32 {
     return clamp((v - low) / max(1.0 - low, 0.001), 0.0, 1.0);
 }
 
+// 1 where no gap is left between the clouds.
+fn closed_sky() -> f32 {
+    return clamp((sky.sun.w - 1.0) * 2.4, 0.0, 1.0);
+}
+
 // How thick the cloud is at a place in the field: metres east and south, and height.
 fn thick(p: vec3<f32>, fine: bool) -> f32 {
     let h = (p.y - sky.above.w) / (sky.below.w - sky.above.w);
@@ -150,9 +155,13 @@ fn thick(p: vec3<f32>, fine: bool) -> f32 {
     // Flat below, and the taller the more of it there is.
     let shape = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.18 + 0.45 * there, 0.45 + 0.55 * there, h));
     var d = stretch(body * shape, 0.98 - there * 0.72);
+    // The tallest run against the ceiling of the weather and spread out there: an anvil,
+    // smooth, wider than what it stands on.
+    let tallest = smoothstep(0.62, 0.95, there) * (1.0 - closed_sky());
+    let spread = smoothstep(0.64, 0.80, h) * (1.0 - smoothstep(0.90, 0.99, h));
+    d = max(d, tallest * spread * (0.20 + 0.45 * n.r) * step(0.34, n.a));
     // Under a closed sky there is a grey sheet above the heaps, and no hole in it.
-    let closed = clamp((sky.sun.w - 1.0) * 2.4, 0.0, 1.0);
-    let sheet = closed * smoothstep(0.50, 0.62, h) * (1.0 - smoothstep(0.80, 0.95, h)) * (0.25 + 0.75 * body);
+    let sheet = closed_sky() * smoothstep(0.50, 0.62, h) * (1.0 - smoothstep(0.80, 0.95, h)) * (0.25 + 0.75 * body);
     if d <= 0.0 || !fine {
         return max(d, sheet);
     }
@@ -235,7 +244,12 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
                 a *= 0.5;
             }
             let h = clamp((up - sky.above.w) / (sky.below.w - sky.above.w), 0.0, 1.0);
-            let open = mix(1.0, 0.62, v) * mix(0.55, 1.0, h);
+            // The cloud above keeps the light of the sky off what is below it: dark feet,
+            // and folds one can see.
+            let above = thick(p + vec3<f32>(0.0, 190.0, 0.0), false) + 0.6 * thick(p + vec3<f32>(0.0, 520.0, 0.0), false);
+            let open = mix(1.0, 0.70, v) * mix(0.55, 1.0, h) * mix(0.42, 1.0, exp(-above * 1.5));
+            // And where the sun stands behind a thin edge, it burns silver.
+            lit += 0.16 * exp(-shade * 2.4) * forward(c, 0.93) * (1.0 - v * 0.7);
             let glow = sky.sun_light.rgb * lit + mix(sky.below.rgb, sky.above.rgb, smoothstep(0.0, 0.75, h)) * open;
             let left = exp(-v * sky.sun_light.w * step);
             let part = through * (1.0 - left);
@@ -253,7 +267,9 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
         let hidden = 1.0 - exp(-pow(depth / weight / sky.haze.w, 1.4));
         light = mix(light, sky.haze.rgb * (1.0 - through), hidden);
     }
-    textureStore(out_map, pixel, vec4<f32>(light * clear, mix(1.0, through, clear)));
+    // Under a closed sky the haze goes on where the clouds end, down to the horizon.
+    let murk = closed_sky() * (1.0 - clear);
+    textureStore(out_map, pixel, vec4<f32>(light * clear + sky.haze.rgb * murk, mix(1.0, through, clear) * (1.0 - murk)));
 }
 
 // Light left of the sun under the clouds, on a square across its way.
@@ -290,7 +306,8 @@ fn lay(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let q = view.world_from_clip * vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.5, 1.0);
     let d = normalize(q.xyz / q.w - view.world_position);
     if d.y < 0.01 {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        let murk = closed_sky();
+        return vec4<f32>(sky.haze.rgb * sky.middle.z * view.exposure * murk, 1.0 - murk);
     }
     let c = mix(seen(older, d, sky.moved.xy), seen(newer, d, sky.moved.zw), sky.work.w);
     var light = c.rgb * sky.middle.z * view.exposure;

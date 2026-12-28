@@ -483,7 +483,9 @@ impl Gen {
             while s < f.half - 4.0 {
                 let w = r.range(2.6, 4.6).min(f.half - 1.0 - s);
                 if r.chance(0.72) {
-                    self.solids.push(f.block([s, s + w], [0.10, 0.16], [0.6, 3.1], Surface::Skylight, Role::Decor));
+                    // Frame and glass, down to the pavement; every one a shop of its own.
+                    let own_ = (bl.min.x * 3.7 + bl.min.y * 5.3 + s * 11.9 + side as f32 * 7.7).sin() * 4375.85;
+                    self.solids.push(f.block([s, s + w], [0.09, 0.26], [0.12, 3.12], Surface::Shop, Role::Decor).tinted(own_ - own_.floor()));
                     // One cloth for a whole house, now and then a paler one.
                     let cloth = if r.below(5) == 0 { 1 } else { house };
                     self.solids.push(f.block([s - 0.1, s + w + 0.1], [0.1, 1.25], [3.25, 3.37], Surface::Cloth, Role::Decor).tinted(cloth as f32 / CLOTHS as f32 + 0.01));

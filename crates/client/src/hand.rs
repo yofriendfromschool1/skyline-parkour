@@ -37,7 +37,7 @@ pub fn listening() -> bool {
 
 fn moved(by: IVec2) {
     let add = |v: u64| pack(unpack(v).wrapping_add(by));
-    let now = add(TOTAL.fetch_update(AcqRel, Acquire, |v| Some(add(v))).unwrap_or_default());
+    let now = add(TOTAL.try_update(AcqRel, Acquire, |v| Some(add(v))).unwrap_or_default());
     let w = WINDOW.load(Acquire);
     if !w.is_null() {
         // SAFETY: `show` only takes places that stay for as long as the program runs.

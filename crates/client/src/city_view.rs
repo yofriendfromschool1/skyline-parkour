@@ -68,9 +68,12 @@ pub enum Look {
     Grate,
     Pane,
     Plate,
+    /// Glass of a shop, with the shop behind it.
+    Shop,
 }
 
-const LOOKS: [Look; 34] = [
+const LOOKS: [Look; 35] = [
+    Look::Shop,
     Look::Net,
     Look::Grate,
     Look::Pane,
@@ -169,7 +172,7 @@ impl Look {
 
     /// Drawn by our own shader instead of the plain one.
     fn special(self) -> bool {
-        self.is_facade() || self.floor().is_some()
+        self.is_facade() || self.floor().is_some() || self == Look::Shop
     }
 }
 
@@ -334,6 +337,7 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Grate => (Look::Grate, Vec3::new(0.30, 0.31, 0.33)),
         Surface::Pane => (Look::Pane, Vec3::ONE),
         Surface::Plate => (Look::Plate, Vec3::ONE),
+        Surface::Shop => (Look::Shop, Vec3::ONE),
         Surface::Water => (Look::Water, Vec3::new(0.018, 0.045, 0.052)),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
@@ -439,6 +443,14 @@ pub fn make_materials(
             mat.depth_bias = 40.0;
             mat.fog_enabled = false;
             mat.base_color = Color::BLACK;
+        }
+        if l == Look::Shop {
+            mat.perceptual_roughness = 0.06;
+            mat.reflectance = 0.9;
+            // It paints everything itself; the pictures are only there because the others
+            // have some.
+            let any = handles[0].1[2].clone();
+            rooms = Some(Rooms { glow: any.clone(), orm: any, scene: Scene::default() });
         }
         if let Some(extension) = rooms {
             let m = FacadeMaterial { base: mat, extension };
@@ -776,6 +788,98 @@ fn stack(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, key: Key) 
     }
 }
 
+/// What a shop front has in common with the shader that looks through its glass, metres.
+const HEAD: f32 = 0.46;
+
+/// The front of a shop: a sheet of glass set back in a frame of metal, a plinth below, a
+/// band for the name above, and a door. From further off the glass alone, on which the
+/// shader draws the rest.
+fn shop(batches: &mut BTreeMap<Key, Batch>, s: &Solid, grade: Grade, (cx, cz, lay): (i32, i32, Layer)) {
+    let thin = if s.half.x < s.half.z { 0 } else { 2 };
+    let along = 2 - thin;
+    let (wide, tall) = (s.half[along] * 2.0, s.half.y * 2.0);
+    let bays = (wide / 1.12).round().max(2.0);
+    let own = s.tint.clamp(0.0, 0.999);
+    let door = ((own * 977.0).fract() * bays).floor();
+    let mut unit = Vec3::ZERO;
+    unit[along] = 1.0;
+    let mut out = Vec3::ZERO;
+    out[thin] = 1.0;
+    let foot = s.center.y - s.half.y;
+    // Both ways, for the shop does not know which side the street is on; the other side is
+    // in the wall.
+    for g in [-1.0f32, 1.0] {
+        let n = out * g;
+        let right = Vec3::Y.cross(n);
+        // Counted from the left as one stands before it. What the shader is told is no
+        // colour, and rays would take it for one.
+        let from_left = if right.dot(unit) > 0.0 { door } else { bays - 1.0 - door };
+        let told = if grade == Grade::Ray { Vec3::ONE } else { Vec3::new(wide, own, from_left + bays * 16.0) };
+        let at = |u: f32, y: f32| s.center + right * (u - wide * 0.5) + Vec3::Y * (foot + y - s.center.y) - n * 0.005;
+        let top = tall - HEAD * 0.5;
+        let b = batches.entry((cx, cz, lay, Look::Shop)).or_default();
+        // Metres to the right and down from the head of the glass; how wide, what is sold,
+        // and which bay is the door.
+        let uv = [Vec2::new(0.0, tall - HEAD), Vec2::new(wide, tall - HEAD), Vec2::new(wide, -HEAD * 0.5), Vec2::new(0.0, -HEAD * 0.5)];
+        b.quad([at(0.0, 0.0), at(wide, 0.0), at(wide, top), at(0.0, top)], n, (right, Vec3::NEG_Y), uv, told);
+    }
+    // The band above is there at any distance, and so is what rays see of it.
+    const BANDS: [Vec3; 6] = [Vec3::new(0.030, 0.032, 0.036), Vec3::new(0.035, 0.070, 0.055), Vec3::new(0.110, 0.030, 0.030), Vec3::new(0.030, 0.045, 0.085), Vec3::new(0.300, 0.280, 0.240), Vec3::new(0.120, 0.080, 0.050)];
+    let band = BANDS[((own * 311.0).fract() * BANDS.len() as f32) as usize % BANDS.len()];
+    let mut bar = |look: Look, color: Vec3, u: [f32; 2], y: [f32; 2], deep: f32| {
+        let mut half = Vec3::splat(s.half[thin] * deep);
+        half[along] = (u[1] - u[0]) * 0.5;
+        half.y = (y[1] - y[0]) * 0.5;
+        let c = s.center + unit * ((u[0] + u[1]) * 0.5 - wide * 0.5) + Vec3::Y * (foot + (y[0] + y[1]) * 0.5 - s.center.y);
+        let b = batches.entry((cx, cz, lay, look)).or_default();
+        for axis in 0..3 {
+            for g in [-1.0f32, 1.0] {
+                if axis == 1 && g < 0.0 && y[0] < 0.05 {
+                    continue;
+                }
+                let mut n = Vec3::ZERO;
+                n[axis] = g;
+                let (p, q) = (if axis == 0 { Vec3::Z } else { Vec3::X }, if axis == 1 { Vec3::Z } else { Vec3::Y });
+                let (hp, hq) = (p * half, q * half);
+                let m = c + n * half;
+                let mut v = [m - hp - hq, m + hp - hq, m + hp + hq, m - hp + hq];
+                if (v[1] - v[0]).cross(v[2] - v[0]).dot(n) < 0.0 {
+                    v.swap(1, 3);
+                }
+                b.quad(v, n, (p, -q), v.map(|w| Vec2::new(w.dot(p), -w.dot(q)) / scale_of(look)), color);
+            }
+        }
+    };
+    bar(Look::Paint, band, [0.0, wide], [tall - HEAD, tall], 1.0);
+    if grade != Grade::Fine {
+        return;
+    }
+    let metal = if own > 0.35 { Vec3::splat(0.055) } else { Vec3::new(0.42, 0.42, 0.43) };
+    let bay = wide / bays;
+    let head = tall - HEAD;
+    // Jambs, and a thin lip below the band that throws its shadow on the glass.
+    bar(Look::Steel, metal, [0.0, 0.075], [0.0, head], 1.0);
+    bar(Look::Steel, metal, [wide - 0.075, wide], [0.0, head], 1.0);
+    bar(Look::Steel, metal, [0.0, wide], [head - 0.05, head], 1.25);
+    // Plinth on either side of the door, and the bars between the panes.
+    let from = door * bay;
+    for u in [[0.075, from], [from + bay, wide - 0.075]] {
+        if u[1] - u[0] > 0.12 {
+            bar(Look::Paint, band * 0.8 + Vec3::splat(0.02), u, [0.0, 0.36], 0.9);
+            bar(Look::Steel, metal, u, [0.36, 0.40], 1.1);
+        }
+    }
+    for k in 1..bays as i32 {
+        let u = k as f32 * bay;
+        bar(Look::Steel, metal, [u - 0.024, u + 0.024], [0.0, head], 0.72);
+    }
+    // The door: its own frame, a transom, and a long handle.
+    let (l, r) = (from.max(0.075), (from + bay).min(wide - 0.075));
+    bar(Look::Steel, metal, [l, r], [0.0, 0.13], 0.72);
+    bar(Look::Steel, metal, [l, r], [2.14, 2.20], 0.72);
+    bar(Look::Steel, Vec3::splat(0.62), [r - 0.17, r - 0.14], [0.82, 1.52], 1.45);
+}
+
 fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grade) {
     if s.role == Role::Hidden || grade.skips(s) {
         return;
@@ -786,6 +890,9 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
     let (look, color, scale) = style(s.surface, s.tint);
     if s.surface == Surface::Crates {
         return stack(batches, s, index, (cx, cz, lay, look));
+    }
+    if s.surface == Surface::Shop {
+        return shop(batches, s, grade, (cx, cz, lay));
     }
     let facade = s.surface.is_facade();
     // Offset facades by whole windows so lit patterns differ per building.

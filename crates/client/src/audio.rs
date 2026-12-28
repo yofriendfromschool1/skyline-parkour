@@ -453,7 +453,7 @@ impl Floor {
 fn sounds_like(s: Surface, top: bool) -> u8 {
     match s {
         Surface::Metal | Surface::Duct | Surface::RunnerRed | Surface::RunnerOrange | Surface::RunnerCyan | Surface::RunnerYellow | Surface::Beacon | Surface::Sign => 1,
-        Surface::Skylight | Surface::Solar => 2,
+        Surface::Skylight | Surface::Solar | Surface::Shop => 2,
         // Their roofs are roofs like any other.
         Surface::FacadeGlass if !top => 2,
         Surface::Grass | Surface::MatRed => 3,

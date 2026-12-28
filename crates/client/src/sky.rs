@@ -22,6 +22,7 @@ use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{Atmosphere, EnvironmentMapLight, FogVolume, GeneratedEnvironmentMapLight, NotShadowCaster, Skybox, SunDisk, VolumetricFog};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -29,6 +30,18 @@ use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use shared::climate::{Air, moon_at, sun_at};
 use std::sync::Arc;
+
+/// How light becomes a picture: AgX. Bright colours pale toward white as they do on film,
+/// and neither lamps nor the sunset run into a flat patch of one colour. By itself it is
+/// soft; the grade on top gives it back its bite.
+pub const TONE: Tonemapping = Tonemapping::AgX;
+
+/// Contrast as a power around middle grey. The engine's own knob of that name takes the same
+/// amount off everything dark, until one colour after the other is gone and a shadow is
+/// pure blue; this one never takes all of anything.
+fn bite(power: f32) -> ColorGradingSection {
+    ColorGradingSection { gamma: 1.0 / power, gain: 0.18f32.powf(1.0 / power - 1.0), ..default() }
+}
 
 /// Everything about how the city looks at a moment.
 #[derive(Clone, Copy)]
@@ -58,7 +71,8 @@ struct TimeOfDay {
     /// Haze along the horizon: colour and how thick.
     rim: (Vec3, f32),
     /// Grading: warmth, saturation, contrast.
-    grade: (f32, f32, f32),
+    /// Warmth, colour after the curve, bite before it (see [`bite`]), and stops of exposure.
+    grade: (f32, f32, f32, f32),
     windows: f32,
     /// Daylight reaching the rooms behind the glass.
     indoors: f32,
@@ -126,7 +140,7 @@ impl TimeOfDay {
             sea: (self.sea.0.lerp(o.sea.0, k), self.sea.1.lerp(o.sea.1, k)),
             mirror: (self.mirror.0.lerp(o.mirror.0, k), self.mirror.1.lerp(o.mirror.1, k), f(self.mirror.2, o.mirror.2), self.mirror.3.lerp(o.mirror.3, k), f(self.mirror.4, o.mirror.4)),
             rim: (self.rim.0.lerp(o.rim.0, k), f(self.rim.1, o.rim.1)),
-            grade: (f(self.grade.0, o.grade.0), f(self.grade.1, o.grade.1), f(self.grade.2, o.grade.2)),
+            grade: (f(self.grade.0, o.grade.0), f(self.grade.1, o.grade.1), f(self.grade.2, o.grade.2), f(self.grade.3, o.grade.3)),
             windows: f(self.windows, o.windows),
             indoors: f(self.indoors, o.indoors),
             neon: f(self.neon, o.neon),
@@ -238,7 +252,7 @@ impl TimeOfDay {
         self.mirror.4 = self.mirror.4.max(0.26 * dark);
         self.neon += 2.0 * g;
         self.indoors *= dim;
-        self.grade = (self.grade.0 - 0.006 * c, lerp(self.grade.1, 0.98, c * 0.85), self.grade.2 + 0.02 * g);
+        self.grade = (self.grade.0 - 0.006 * c, lerp(self.grade.1, 1.26, c * 0.85), lerp(self.grade.2, 1.62, c), lerp(self.grade.3, -0.42, c));
         // Wet air makes every lamp a halo.
         self.bloom += 0.05 * air.rain + 0.04 * air.fog;
         self
@@ -279,7 +293,7 @@ fn preset(i: usize) -> TimeOfDay {
             sea: (Vec3::new(0.030, 0.095, 0.150), Vec3::new(0.52, 0.66, 0.74)),
             mirror: (Vec3::new(0.09, 0.27, 0.70), Vec3::new(0.62, 0.78, 0.92), 1.0, Vec3::new(0.40, 0.43, 0.47), 0.02),
             rim: (Vec3::new(0.62, 0.76, 0.90), 0.80),
-            grade: (-0.010, 1.20, 1.05),
+            grade: (-0.002, 1.40, 1.80, -1.38),
             windows: 0.0,
             indoors: 0.42,
             neon: 2.4,
@@ -320,7 +334,7 @@ fn preset(i: usize) -> TimeOfDay {
             sea: (Vec3::new(0.120, 0.080, 0.095), Vec3::new(0.84, 0.62, 0.42)),
             mirror: (Vec3::new(0.13, 0.14, 0.38), Vec3::new(1.05, 0.50, 0.22), 1.6, Vec3::new(0.21, 0.12, 0.13), 0.22),
             rim: (Vec3::new(0.86, 0.42, 0.26), 0.72),
-            grade: (0.012, 1.14, 1.06),
+            grade: (0.002, 1.34, 1.60, -1.05),
             windows: 0.75,
             indoors: 0.16,
             neon: 5.0,
@@ -361,7 +375,7 @@ fn preset(i: usize) -> TimeOfDay {
             sea: (Vec3::new(0.007, 0.012, 0.030), Vec3::new(0.085, 0.065, 0.165)),
             mirror: (Vec3::new(0.012, 0.016, 0.060), Vec3::new(0.120, 0.070, 0.190), 0.25, Vec3::new(0.030, 0.028, 0.052), 0.34),
             rim: (Vec3::new(0.105, 0.060, 0.170), 0.85),
-            grade: (-0.006, 1.22, 1.07),
+            grade: (-0.004, 1.28, 1.50, -0.85),
             windows: 1.9,
             indoors: 0.015,
             neon: 7.0,
@@ -829,12 +843,12 @@ pub fn apply(
         commands.entity(e).insert((
             Bloom { intensity: t.bloom, ..Bloom::NATURAL },
             ColorGrading {
-                global: ColorGradingGlobal { temperature: t.grade.0, post_saturation: t.grade.1, ..default() },
+                global: ColorGradingGlobal { exposure: t.grade.3, temperature: t.grade.0, post_saturation: t.grade.1, ..default() },
                 // The same for all three: where shadows end Bevy 0.20 mixes in the
                 // highlights by mistake, and any difference draws a hard edge there.
-                shadows: ColorGradingSection { contrast: t.grade.2, ..default() },
-                midtones: ColorGradingSection { contrast: t.grade.2, ..default() },
-                highlights: ColorGradingSection { contrast: t.grade.2, ..default() },
+                shadows: bite(t.grade.2),
+                midtones: bite(t.grade.2),
+                highlights: bite(t.grade.2),
             },
         ));
     }
@@ -877,9 +891,14 @@ pub fn apply(
     for (look, handle) in &mats.facades {
         let Some(mut m) = facades.get_mut(handle) else { continue };
         let floor = look.floor();
-        m.base.emissive = if floor.is_some() { LinearRgba::BLACK } else { LinearRgba::WHITE * t.windows };
+        m.base.emissive = match look {
+            _ if floor.is_some() => LinearRgba::BLACK,
+            // Shops have their lights on at any hour. This is what rays see of them.
+            Look::Shop => LinearRgba::rgb(0.50, 0.38, 0.25) * (t.windows * 1.3).max(0.60),
+            _ => LinearRgba::WHITE * t.windows,
+        };
         m.extension.scene = Scene {
-            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, if *look == Look::Frame { -1.0 } else { floor.unwrap_or(0.0) }),
+            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, if *look == Look::Frame { -1.0 } else if *look == Look::Shop { -3.0 } else { floor.unwrap_or(0.0) }),
             sky_top: top.extend(0.0),
             sky_low: low.extend(0.0),
             sun: t.sky.sun_dir.extend(glint),

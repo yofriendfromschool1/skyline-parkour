@@ -66,10 +66,12 @@ pub enum Surface {
     Pane,
     /// Names of districts; the tint picks which.
     Plate,
+    /// The front of a shop, frame and glass; the tint picks what is sold.
+    Shop,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 34] = [
+    pub const ALL: [Surface; 35] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -104,6 +106,7 @@ impl Surface {
         Surface::Grate,
         Surface::Pane,
         Surface::Plate,
+        Surface::Shop,
     ];
 
     pub fn is_facade(self) -> bool {

@@ -253,7 +253,7 @@ pub fn fit(
                     commands.entity(eye).insert(Small);
                     commands.spawn((
                         ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.25, denoise: false },
-                        (Presenter, Lens, Camera3d::default(), c, Msaa::Off, Hdr, Tonemapping::AcesFitted, RenderLayers::layer(NOTHING), ClusterConfig::Single),
+                        (Presenter, Lens, Camera3d::default(), c, Msaa::Off, Hdr, crate::sky::TONE, RenderLayers::layer(NOTHING), ClusterConfig::Single),
                         CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING),
                         Rebuild { from, to, quality: want.quality, rays: want.rays, reset: true },
                     ));
@@ -265,7 +265,7 @@ pub fn fit(
     let own = want.kind != Upscaling::Dlss;
     if lens != own {
         if own {
-            commands.entity(eye).insert((Lens, Tonemapping::AcesFitted));
+            commands.entity(eye).insert((Lens, crate::sky::TONE));
         } else {
             commands.entity(eye).remove::<(Lens, Bloom, ColorGrading, AutoExposure)>().insert(Tonemapping::None);
         }
@@ -450,9 +450,9 @@ mod tests {
         for _ in 0..3 {
             for (kind, want) in [
                 (Upscaling::Dlss, ((false, true, Tonemapping::None, small(whole, 1.0 / 1.5)), 1, (0, 1))),
-                (Upscaling::Fsr, ((true, false, Tonemapping::AcesFitted, small(whole, 1.0 / 1.5)), 1, (1, 0))),
+                (Upscaling::Fsr, ((true, false, crate::sky::TONE, small(whole, 1.0 / 1.5)), 1, (1, 0))),
                 (Upscaling::Dlss, ((false, true, Tonemapping::None, small(whole, 1.0 / 1.5)), 1, (0, 1))),
-                (Upscaling::Off, ((true, false, Tonemapping::AcesFitted, whole), 1, (0, 0))),
+                (Upscaling::Off, ((true, false, crate::sky::TONE, whole), 1, (0, 0))),
             ] {
                 g.app.world_mut().resource_mut::<Settings>().graphics.upscaling = kind;
                 g.frames(3);

@@ -191,6 +191,194 @@ fn bare(p0: vec3<f32>, d: vec3<f32>, id: vec2<f32>, lamp: vec3<f32>, lit: f32) -
     return day * rooms.power.y * 1.35 + work * rooms.power.x;
 }
 
+// --- shops ---------------------------------------------------------------------------
+
+// One thing among many on a shelf: how high it stands in its place, and its colour.
+fn ware(q: vec2<f32>, wide: f32, id: f32) -> vec4<f32> {
+    let k = floor(q.x / wide);
+    let h = hash(vec2<f32>(k + 3.0, id));
+    let x = abs(fract(q.x / wide) - 0.5);
+    let tall = 0.45 + 0.5 * hash(vec2<f32>(k + 31.0, id + 7.0));
+    let on = step(x, 0.40 - 0.10 * h) * step(q.y, tall) * step(0.10, h);
+    let c = 0.5 + 0.5 * cos(6.2831 * (vec3<f32>(0.0, 0.33, 0.67) + h * 3.7 + id * 0.61));
+    // Quiet colours, now and then a loud one; a label across the middle.
+    let quiet = mix(vec3<f32>(dot(c, vec3<f32>(0.33))), c, 0.30 + 0.45 * step(0.8, h));
+    let label = step(abs(q.y / tall - 0.45), 0.16) * step(x, 0.30);
+    return vec4<f32>(mix(quiet * 0.55 + 0.06, vec3<f32>(0.80, 0.78, 0.72), label * 0.75), on);
+}
+
+// Inside a shop: `p` is where the ray enters, metres right and down from the head of the
+// glass, `d` its way. `shop` holds the width of the front, what is sold, and the door.
+fn inside_shop(p: vec3<f32>, d: vec3<f32>, shop: vec3<f32>, size: f32) -> vec3<f32> {
+    let own = shop.y;
+    let sort = floor(own * 5.0);
+    let id = floor(own * 4096.0);
+    let deep = 4.2 + 2.6 * fract(own * 53.0);
+    // Wider than its window, and the floor a step above the street.
+    let lo = vec3<f32>(-1.1, -0.42, 0.0);
+    let hi = vec3<f32>(shop.x + 1.1, 2.58, deep);
+    let safe = select(d, vec3<f32>(1e-4), abs(d) < vec3<f32>(1e-4));
+    let t3 = (select(lo, hi, safe > vec3<f32>(0.0)) - p) / safe;
+    var t = min(t3.x, min(t3.y, t3.z));
+    var hit = p + d * t;
+    // Lamps: pale in some, warm in most.
+    let lamp = mix(vec3<f32>(1.0, 0.80, 0.56), vec3<f32>(0.92, 0.96, 1.0), step(2.5, sort) * step(sort, 3.5));
+    let paint = mix(vec3<f32>(0.62, 0.58, 0.52), mix(vec3<f32>(0.30, 0.34, 0.32), vec3<f32>(0.42, 0.30, 0.24), fract(own * 17.0)), step(0.45, fract(own * 29.0)));
+    var c = paint;
+    var glow = vec3<f32>(0.0);
+    var shine = 0.0;
+    let near = 1.0 - smoothstep(0.012, 0.05, size);
+    if t3.y < t3.x && t3.y < t3.z {
+        if d.y > 0.0 {
+            // Boards or tiles.
+            let board = select(fract(hit.xz * vec2<f32>(0.7, 6.0)), fract(hit.xz * 1.7), sort > 1.5);
+            let seam = step(0.03, min(board.x, board.y));
+            let tone = hash(floor(select(hit.xz * vec2<f32>(0.7, 6.0), hit.xz * 1.7, sort > 1.5)) + id);
+            c = select(vec3<f32>(0.36, 0.23, 0.14), vec3<f32>(0.46, 0.45, 0.43), sort > 1.5) * (0.80 + 0.25 * tone) * mix(1.0, seam * 0.5 + 0.5, near);
+            shine = 0.35;
+        } else {
+            c = vec3<f32>(0.30, 0.30, 0.31);
+            // Rows of spots let into the ceiling.
+            let q = fract(hit.xz / vec2<f32>(1.25, 1.35)) - 0.5;
+            glow = lamp * 5.0 * (1.0 - smoothstep(0.050, 0.075 + size, length(q * vec2<f32>(1.25, 1.35))));
+        }
+    } else if t3.z < t3.x {
+        // The wall at the back: shelves full of things, or pictures, or a bar.
+        let q = vec2<f32>(hit.x, hit.y);
+        if sort < 3.0 {
+            let row = q.y * 2.1;
+            let place = vec2<f32>(q.x, (1.0 - fract(row)) * 1.12);
+            let w = ware(place, select(0.13, 0.24, sort < 0.5), floor(row) + id);
+            let shelf = step(0.92, fract(row));
+            let there = step(0.15, q.y) * step(q.y, 2.35);
+            c = mix(c, mix(paint * 0.35, w.rgb, w.a * near + (1.0 - near) * 0.5), there);
+            c = mix(c, vec3<f32>(0.42, 0.32, 0.22), shelf * there);
+            // A strip of light under each shelf.
+            glow = lamp * 0.45 * there * smoothstep(0.30, 0.0, fract(row)) * step(fract(own * 71.0), 0.6);
+        } else {
+            let k = floor(q.x / 1.5);
+            let o = vec2<f32>((fract(q.x / 1.5) - 0.5) * 1.5, q.y - 1.05);
+            let frame = step(abs(o.x), 0.46) * step(abs(o.y), 0.34);
+            // Two or three quiet fields of colour, in a mount.
+            let one = hash(vec2<f32>(k, id));
+            let hue = 0.5 + 0.5 * cos(vec3<f32>(0.0, 1.6, 3.4) + one * 9.0);
+            let line_ = o.y + 0.10 * sin(o.x * (4.0 + 6.0 * one) + one * 30.0) - 0.10 + 0.2 * one;
+            let art = mix(mix(vec3<f32>(0.62, 0.58, 0.50), hue * 0.35 + 0.08, step(0.0, line_)), hue.zxy * 0.30, step(length(o - vec2<f32>(0.18 - 0.3 * one, -0.08)), 0.09));
+            let mount = mix(vec3<f32>(0.70, 0.68, 0.64), art, step(abs(o.x), 0.36) * step(abs(o.y), 0.24));
+            c = mix(c, mix(vec3<f32>(0.05), mount, step(abs(o.x), 0.43) * step(abs(o.y), 0.31)), frame);
+        }
+    }
+    // In the middle: gondolas of goods, rails of clothes, or tables and chairs.
+    let z1 = 1.9 + 0.7 * fract(own * 37.0);
+    if d.z > 0.0 && z1 < deep - 0.8 {
+        let s = z1 / d.z;
+        let q = p + d * s;
+        if s < t {
+            var on = 0.0;
+            var m = vec3<f32>(0.0);
+            let k = floor((q.x + 0.4) / 2.1);
+            let x = (fract((q.x + 0.4) / 2.1) - 0.5) * 2.1;
+            if sort < 0.5 {
+                // Clothes on a rail.
+                let rail = step(abs(q.y - 1.16), 0.014) * step(abs(x), 0.72) + step(abs(abs(x) - 0.70), 0.014) * step(1.16, q.y);
+                let one = ware(vec2<f32>(x + 0.7, 0.0), 0.085, k + id);
+                let cloth = step(1.18, q.y) * step(q.y, 1.95 + 0.22 * hash(vec2<f32>(floor((x + 0.7) / 0.085), id))) * step(abs(x), 0.62);
+                on = max(rail, cloth);
+                m = mix(vec3<f32>(0.5), one.rgb * (0.7 + 0.5 * abs(fract(x / 0.085) - 0.5)), cloth);
+            } else if sort < 2.0 || sort > 3.5 {
+                // Shelves to the hip.
+                let row = (q.y - 1.15) * 2.9;
+                let w = ware(vec2<f32>(x + 1.0, (1.0 - fract(row)) * 1.1), 0.115, floor(row) + k * 7.0 + id);
+                let box_ = step(abs(x), 0.80) * step(1.15, q.y);
+                on = box_;
+                m = mix(vec3<f32>(0.09, 0.09, 0.10), w.rgb, w.a) * step(0.0, row);
+                m = mix(m, vec3<f32>(0.55, 0.54, 0.52), step(0.93, fract(row)));
+            } else {
+                // Round tables, and lamps hanging low over them.
+                let top = step(abs(q.y - 1.82), 0.018) * step(abs(x), 0.40) + step(abs(x), 0.022) * step(1.82, q.y) + step(abs(x), 0.22) * step(2.54, q.y);
+                let chair = step(abs(abs(x) - 0.66), 0.16) * step(abs(q.y - 1.62), 0.26) * step(0.35, fract((q.y - 1.36) * 9.0)) + step(abs(abs(x) - 0.66), 0.17) * step(abs(q.y - 2.10), 0.025) + step(abs(abs(abs(x) - 0.66) - 0.15), 0.012) * step(1.88, q.y);
+                let shade = step(abs(x), 0.10 + (q.y - 0.52) * 0.50) * step(0.52, q.y) * step(q.y, 0.72);
+                let cord = step(abs(x), 0.007) * step(q.y, 0.52);
+                on = min(top + chair + shade + cord, 1.0);
+                m = mix(vec3<f32>(0.20, 0.13, 0.08), vec3<f32>(0.05), min(shade + cord, 1.0));
+                glow = mix(glow, lamp * 2.2 * step(0.695, q.y) * shade, on);
+            }
+            if on > 0.5 {
+                t = s;
+                hit = q;
+                c = m;
+                if sort < 2.0 || sort > 3.5 {
+                    glow = vec3<f32>(0.0);
+                }
+            }
+        }
+    }
+    // Right behind the glass: what is to be seen first.
+    let z0 = 0.42;
+    if d.z > 0.0 {
+        let s = z0 / d.z;
+        let q = p + d * s;
+        let bay = shop.x / floor(shop.z / 16.0);
+        let k = floor(q.x / bay);
+        let x = (fract(q.x / bay) - 0.5) * bay;
+        let h = hash(vec2<f32>(k + 11.0, id));
+        let door = floor(shop.z) - floor(shop.z / 16.0) * 16.0;
+        if s < t && k != door && h > 0.22 {
+            var on = 0.0;
+            var m = vec3<f32>(0.0);
+            // On a low plinth.
+            let plinth = step(2.02, q.y) * step(abs(x), 0.40);
+            if sort < 0.5 {
+                // Somebody of wood, dressed.
+                let head = step(length((vec2<f32>(x, q.y) - vec2<f32>(0.0, 0.42)) * vec2<f32>(1.25, 1.0)), 0.115);
+                let half = mix(0.075, 0.23, smoothstep(0.52, 0.66, q.y)) - 0.075 * smoothstep(0.72, 1.05, q.y) + 0.07 * smoothstep(1.05, 1.30, q.y);
+                let body = step(0.54, q.y) * step(q.y, 1.45) * step(abs(x), half);
+                let legs = step(1.45, q.y) * step(q.y, 2.02) * step(abs(abs(x) - 0.085), 0.062);
+                on = max(max(head, body), legs);
+                let dress_ = ware(vec2<f32>(0.05, 0.0), 0.1, k + id).rgb;
+                m = mix(vec3<f32>(0.72, 0.62, 0.50), mix(dress_, dress_.zxy * 0.5, step(1.12, q.y)), body + legs * 0.8);
+                m *= 0.65 + 0.35 * sqrt(max(1.0 - x * x / 0.07, 0.0));
+            } else if sort < 3.0 {
+                // Things built up in steps.
+                let step_ = floor((q.y - 1.38) / 0.215);
+                let w = ware(vec2<f32>(x + 0.5, (1.0 - fract((q.y - 1.38) / 0.215)) * 1.15), 0.12, step_ + k * 5.0 + id);
+                on = w.a * step(1.38, q.y) * step(q.y, 2.02) * step(abs(x), 0.12 + 0.13 * (step_ + 1.0));
+                m = w.rgb;
+            } else {
+                // A plant, or a board with today's dishes.
+                let o = vec2<f32>(x, q.y) - vec2<f32>(0.0, 1.30);
+                // Blades that fan out from the pot.
+                let fan = atan2(o.x, 0.55 - o.y) * 6.0 + h * 9.0;
+                let blade = abs(fract(fan) - 0.5) * 2.0;
+                let far = length(vec2<f32>(o.x, 0.55 - o.y));
+                let tall = 0.62 + 0.38 * hash(vec2<f32>(floor(fan), k + id));
+                let leaf = step(far, 0.92 * tall) * step(blade, 0.92 - 0.55 * far) * step(q.y, 1.76);
+                let pot = step(1.72, q.y) * step(q.y, 2.06) * step(abs(x), 0.15);
+                on = step(0.5, max(leaf, pot));
+                m = mix(vec3<f32>(0.060, 0.135, 0.050) * (0.55 + 0.75 * hash(vec2<f32>(floor(fan), 5.0)) + 0.35 * (1.0 - blade)), vec3<f32>(0.42, 0.40, 0.37), pot);
+            }
+            on = max(on, plinth);
+            m = mix(m, vec3<f32>(0.50, 0.48, 0.45), plinth);
+            if on > 0.5 {
+                t = s;
+                hit = q;
+                c = m;
+                glow = vec3<f32>(0.0);
+            }
+        }
+    }
+    // Light from the spots, gathered on the display and along the shelves; daylight as far
+    // as it reaches; and the corners keep some dark.
+    let pool = 0.62 + 0.38 * cos((hit.x / 1.25 + 0.0) * 6.2831) * smoothstep(2.6, 0.4, hit.y);
+    let down = 0.55 + 0.45 * smoothstep(2.6, -0.3, hit.y);
+    let show = 1.0 + 0.75 * exp(-abs(hit.z - 0.45) * 2.6);
+    let corner = 0.45 + 0.55 * smoothstep(0.0, 0.9, min(min(hit.x - lo.x, hi.x - hit.x), deep - hit.z + 0.5));
+    let low = 0.70 + 0.30 * smoothstep(0.0, 0.35, hi.y - hit.y);
+    let artificial = c * lamp * (0.30 + 0.75 * pool * down) * show * corner * low * (1.0 + shine * 0.5);
+    let daylight = c * vec3<f32>(0.78, 0.89, 1.0) * exp(-hit.z * 0.55) * low;
+    return (artificial + glow) * max(rooms.power.x, 0.62) + daylight * rooms.power.y;
+}
+
 // What a mirror facing along `r` shows: sky, sun, and two rows of buildings.
 fn mirrored(r: vec3<f32>, fine: f32) -> vec3<f32> {
     let up = max(r.y, 0.0);
@@ -355,6 +543,67 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let r = reflect(-pbr.V, pbr.N);
         let f = 0.03 + 0.97 * pow(1.0 - up, 5.0);
         pbr.material.emissive += vec4<f32>(mirrored(vec3<f32>(r.x, abs(r.y), r.z), 0.0) * f * 0.8, 0.0);
+}
+    } else if rooms.power.w < -2.5 {
+        // A shop: the pane, and through it the shop.
+        let n = normalize(in.world_normal);
+        let tangent = normalize(in.world_tangent.xyz);
+        let down = cross(n, tangent) * in.world_tangent.w;
+        let ray = -pbr.V;
+@if(VERTEX_COLORS) {
+        // Whole numbers come out of the triangle a hair off.
+        let shop = vec3<f32>(in.color.rg, round(in.color.b));
+        let bays = floor(shop.z / 16.0);
+        let bay = shop.x / bays;
+        let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down), max(-dot(ray, n), 0.02)));
+        let p = vec3<f32>(in.uv, 0.0);
+        let near = 1.0 - smoothstep(0.05, 0.16, size);
+        var seen = vec3<f32>(0.46, 0.36, 0.25) * (0.75 + 0.5 * hash(vec2<f32>(floor(shop.y * 999.0), 3.0))) * max(rooms.power.x, 0.62) + vec3<f32>(0.10, 0.11, 0.12) * rooms.power.y;
+        if near > 0.0 {
+            seen = mix(seen, inside_shop(p, d, shop, size), near);
+        }
+        // Frame and bars keep light off what is close behind them; from further off they
+        // are only drawn.
+        let in_bay = (fract(in.uv.x / bay) - 0.5) * bay;
+        let to_bar = min(bay * 0.5 - abs(in_bay), min(in.uv.y + 0.02, 2.55 - in.uv.y));
+        seen *= 0.62 + 0.38 * smoothstep(0.0, 0.16, to_bar);
+        let far_off = smoothstep(0.030, 0.065, size);
+        let bar = far_off * (1.0 - smoothstep(0.03, 0.03 + size, bay * 0.5 - abs(in_bay)));
+        let foot = far_off * smoothstep(2.12, 2.16, in.uv.y);
+        let solid = max(bar, foot) * 0.85;
+        // Years on the street: a film where nobody wipes, runs from the head, hands at the
+        // door, a sticker here and there.
+        let w = vec2<f32>(in.uv.x + shop.y * 90.0, in.uv.y);
+        let fine = 1.0 - smoothstep(0.01, 0.06, size);
+        let edge = 1.0 - smoothstep(0.0, 0.24, to_bar + 0.07 * value_noise(w * 6.0));
+        let runs = smoothstep(0.52, 0.80, value_noise(vec2<f32>(w.x * 6.5, w.y * 0.45))) * (1.0 - smoothstep(0.2, 1.7, in.uv.y));
+        let splash = smoothstep(1.55, 2.5, in.uv.y) * (0.4 + 0.6 * value_noise(w * 4.0));
+        let film = clamp(0.035 + 0.50 * edge * value_noise(w * 3.0) + 0.22 * runs * fine + 0.30 * splash, 0.0, 0.62);
+        let note = hash(vec2<f32>(floor(in.uv.x / bay), shop.y * 77.0));
+        let at = vec2<f32>(in_bay, in.uv.y - 1.15 - 0.4 * note);
+        let paper = step(0.91, note) * step(abs(at.x), 0.15) * step(abs(at.y), 0.21) * near;
+        let print = 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.1, 4.2) + note * 40.0);
+        let poster = mix(vec3<f32>(0.62, 0.60, 0.55), mix(vec3<f32>(dot(print, vec3<f32>(0.33))), print, 0.45) * 0.42, step(abs(at.x), 0.12) * step(-0.17, at.y) * step(at.y, 0.03));
+
+        let id = floor(in.uv.x / bay) + shop.y * 50.0;
+        let pane = normalize(n + tangent * (hash(vec2<f32>(id, 1.0)) - 0.5) * 0.014 + down * (hash(vec2<f32>(id, 2.0)) - 0.5) * 0.014);
+        let facing_ = clamp(dot(pane, pbr.V), 0.0, 1.0);
+        let mirror = 0.055 + 0.945 * pow(1.0 - facing_, 4.6);
+        let cover = max(solid, paper);
+        let through = seen * (1.0 - mirror) * (1.0 - film * 0.62) * (1.0 - cover);
+        pbr.material.base_color = vec4<f32>(mix(mix(vec3<f32>(0.012, 0.016, 0.018), vec3<f32>(0.30, 0.29, 0.27), film * 0.42), select(vec3<f32>(0.05), poster, paper > solid), cover), 1.0);
+        pbr.material.metallic = 0.0;
+        pbr.material.perceptual_roughness = mix(0.045 + 0.34 * film, 0.6, cover);
+        pbr.diffuse_occlusion = vec3<f32>(1.0);
+@if(PREPASS_PIPELINE) {
+        pbr.material.emissive = vec4<f32>(through, 1.0);
+        pbr.material.reflectance = mix(vec3<f32>(0.75), vec3<f32>(0.35), cover);
+        pbr.N = pane;
+} @else {
+        let r = reflect(ray, pane);
+        pbr.material.emissive = vec4<f32>(through + mirrored(r, 1.0 - smoothstep(0.02, 0.2, size)) * mirror * (1.0 - film) * (1.0 - cover), 1.0);
+        pbr.material.reflectance = vec3<f32>(0.25);
+}
 }
     } else if rooms.power.w > 0.5 {
         // Rain that has not dried: shallow pools where the roof dips, a damp rim
