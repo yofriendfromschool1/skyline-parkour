@@ -332,11 +332,18 @@ fn seen(map: texture_2d<f32>, d: vec3<f32>, moved: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(map, smooth_sampler, place_of(normalize(p)), 0.0);
 }
 
+// Which way a pixel looks. Not by way of places in the world: a hand before the eye and two
+// hundred metres up, the difference of two such places is a tenth of a pixel off, and at the
+// horizon that is hundreds of kilometres.
+fn through(uv: vec2<f32>) -> vec3<f32> {
+    let q = view.view_from_clip * vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.5, 1.0);
+    return normalize((view.world_from_view * vec4<f32>(q.xyz / q.w, 0.0)).xyz);
+}
+
 @fragment
 fn lay(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = (at.xy - view.viewport.xy) / view.viewport.zw;
-    let q = view.world_from_clip * vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.5, 1.0);
-    let d = normalize(q.xyz / q.w - view.world_position);
+    let d = through(uv);
     if d.y < -0.004 {
         let murk = closed_sky();
         return vec4<f32>(sky.haze.rgb * sky.middle.z * view.exposure * murk, 1.0 - murk);
@@ -406,8 +413,7 @@ struct Melted {
 @fragment
 fn melt(@builtin(position) at: vec4<f32>) -> Melted {
     let uv = (at.xy - view.viewport.xy) / view.viewport.zw;
-    let q = view.world_from_clip * vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.5, 1.0);
-    let d = normalize(q.xyz / q.w - view.world_position);
+    let d = through(uv);
     // A hand above the water, which is well below any land.
     let high = view.world_position.y - sky.edge.x - 0.30;
     if d.y > 0.0 || high < 0.2 {
@@ -419,7 +425,8 @@ fn melt(@builtin(position) at: vec4<f32>) -> Melted {
     if share < 0.004 {
         discard;
     }
-    let near = view.clip_from_world * vec4<f32>(view.world_position + d * far, 1.0);
+    // Safely before the water out where there is nothing else.
+    let near = view.clip_from_world * vec4<f32>(view.world_position + d * far * mix(1.0, 0.97, smoothstep(30000.0, 60000.0, far)), 1.0);
     var o: Melted;
     o.light = vec4<f32>(above_the_horizon(d) * share, 1.0 - share);
     o.depth = near.z / near.w;

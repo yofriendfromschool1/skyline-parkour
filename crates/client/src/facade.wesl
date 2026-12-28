@@ -835,7 +835,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(!PREPASS_PIPELINE) {
         let r = reflect(-pbr.V, pbr.N);
         let f = 0.03 + 0.97 * pow(1.0 - up, 5.0);
-        pbr.material.emissive += vec4<f32>(mirrored(vec3<f32>(r.x, abs(r.y), r.z), 0.0) * f * 0.8, 0.0);
+        // After dark only the open sky, and less of it: the lit houses that panes have opposite
+        // them would turn all of the sea grey, out to the horizon.
+        let day = smoothstep(0.03, 0.30, rooms.power.y);
+        let way = vec3<f32>(r.x, abs(r.y), r.z);
+        let open_sky = mix(rooms.sky_low.rgb, rooms.sky_top.rgb, pow(way.y, 0.42)) + rooms.sun_color.rgb * rooms.sun.w * pow(max(dot(way, rooms.sun.xyz), 0.0), 220.0) * 3.0;
+        pbr.material.emissive += vec4<f32>(mix(open_sky * 0.30, mirrored(way, 0.0) * 0.8, day) * f, 0.0);
+        pbr.specular_occlusion *= mix(0.62, 1.0, day);
 }
     } else if rooms.power.w < -4.5 {
         // Outer wall of a house with rooms in it.

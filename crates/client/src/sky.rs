@@ -172,8 +172,16 @@ impl TimeOfDay {
         let low = smooth(-9.0, -1.0, high);
         t.sky.horizon = t.sky.horizon.lerp(Vec3::new(0.135, 0.140, 0.205).lerp(Vec3::new(0.66, 0.40, 0.31), low), sunk);
         t.sky.zenith = t.sky.zenith.lerp(Vec3::new(0.020, 0.036, 0.092).lerp(Vec3::new(0.060, 0.112, 0.265), low), sunk);
-        t.sky_brightness = lerp(t.sky_brightness, 2100.0, sunk);
-        t.fog = t.fog.lerp(Vec3::new(0.130, 0.120, 0.150), sunk * 0.7);
+        // Once it is well down the sky is deep, not pale, and clouds are lit by what is blue
+        // above them: neither brown nor purple.
+        let blue = sunk * (1.0 - smooth(-5.5, -0.5, high));
+        t.sky_brightness = lerp(t.sky_brightness, lerp(1150.0, 2100.0, smooth(-7.0, -0.5, high)), sunk);
+        t.fog = t.fog.lerp(Vec3::new(0.130, 0.120, 0.150).lerp(Vec3::new(0.092, 0.112, 0.160), blue), sunk * 0.7);
+        t.sky.horizon = t.sky.horizon.lerp(Vec3::new(0.34, 0.235, 0.215).lerp(Vec3::new(0.125, 0.140, 0.205), 1.0 - low), blue * 0.8);
+        t.clouds[1] = t.clouds[1].lerp(Vec3::new(0.062, 0.082, 0.140), blue);
+        t.clouds[2] = t.clouds[2].lerp(Vec3::new(0.074, 0.066, 0.078), blue);
+        t.clouds[3] = t.clouds[3].lerp(Vec3::new(0.105, 0.115, 0.165), blue);
+        t.mirror.1 = t.mirror.1.lerp(Vec3::new(0.120, 0.135, 0.195), blue * 0.8);
         t.env *= 1.0 - 0.45 * sunk * (1.0 - night);
         let dir = |up: f32, round: f32| Vec3::new(round.sin() * up.cos(), up.sin(), round.cos() * up.cos());
         // Lamps and windows come on at dusk by themselves, and in a storm.
@@ -357,11 +365,11 @@ fn preset(i: usize) -> TimeOfDay {
             sun_color: rgb(0.60, 0.72, 1.0),
             sun_lux: 2300.0,
             space_lux: 2300.0,
-            fog: rgb(0.118, 0.134, 0.168),
+            fog: rgb(0.102, 0.128, 0.176),
             fog_sun: rgb(0.5, 0.6, 1.0).extend(0.08),
             haze: 4300.0,
             mist: (rgb(0.66, 0.68, 0.78), 0.0062, 4.2),
-            mirror: (Vec3::new(0.012, 0.017, 0.042), Vec3::new(0.086, 0.092, 0.120), 0.25, Vec3::new(0.030, 0.031, 0.040), 0.34),
+            mirror: (Vec3::new(0.012, 0.017, 0.042), Vec3::new(0.066, 0.084, 0.130), 0.25, Vec3::new(0.030, 0.031, 0.040), 0.34),
             grade: (-0.004, 1.28, 1.50, -0.85),
             windows: 1.9,
             indoors: 0.015,
