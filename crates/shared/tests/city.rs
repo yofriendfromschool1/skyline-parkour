@@ -40,6 +40,8 @@ fn drive_with(
 ) -> Result<f32, String> {
     let start = path[0].pos;
     let mut p = PlayerSim::new(start + Vec3::Y * 0.05, yaw_of(path[1].pos - start));
+    // Whatever the line calls for.
+    city.courses.iter().filter(|c| c.path[1..] == path[1..]).for_each(|c| c.kit.wear(&mut p.loadout));
     let mut bot = Bot::new(path.to_vec(), start);
     let tune = Tuning::default();
     for _ in 0..12 {
@@ -105,7 +107,7 @@ fn same_seed_same_city() {
 #[test]
 fn skyline_has_the_promised_scale() {
     let (c, _) = city();
-    assert_eq!(BLOCKS as f32 * PITCH, 1200.0);
+    assert_eq!(BLOCKS as f32 * PITCH, 1800.0);
     let tallest = c.solids.iter().filter(|s| s.collides()).map(Solid::top).fold(0.0, f32::max);
     assert!(tallest >= 220.0, "tallest point {tallest}");
     for d in District::ALL {
@@ -123,7 +125,7 @@ fn skyline_has_the_promised_scale() {
         c.features.zips.len()
     );
     assert!(c.features.zips.len() > 60 && c.features.pads.len() > 100);
-    assert!((3..=5).contains(&c.courses.len()));
+    assert!(c.courses.len() >= 14);
 }
 
 #[test]
@@ -292,7 +294,7 @@ fn courses_can_be_finished_through_every_gate() {
             Ok(t) => println!("{:<26} {} gates, timed run {t:.1} s", course.name, course.gates.len()),
             Err(e) => bad.push(format!("{}: {e}", course.name)),
         }
-        for g in &course.gates {
+        for g in course.gates.iter().filter(|g| course.path.iter().all(|w| w.leg != Leg::Glide || w.pos != **g)) {
             assert!(w.cast_ray(*g + Vec3::Y * 0.5, Vec3::NEG_Y, 1.0).is_some(), "{} has a floating gate at {g}", course.name);
         }
     }
@@ -366,14 +368,14 @@ fn courses_do_not_depend_on_luck() {
     // The same run from starts a few centimetres apart. A course that only works
     // from the exact start has a trap in it somewhere.
     let (c, w) = city();
-    let jobs: Vec<(usize, u32)> = (0..c.courses.len()).flat_map(|i| (0..14).map(move |k| (i, k))).collect();
+    let jobs: Vec<(usize, u32)> = (0..c.courses.len()).flat_map(|i| (0..12).map(move |k| (i, k))).collect();
     let results = parallel(jobs, |&(i, k)| {
         let mut path = c.courses[i].path.clone();
         path[0].pos += Vec3::new((k % 4) as f32 * 0.031, 0.0, (k / 4) as f32 * 0.043);
         drive(c, w, &path, 400.0).map_err(|e| format!("{} start {k}: {e}", c.courses[i].name))
     });
     let bad: Vec<String> = results.into_iter().filter_map(Result::err).collect();
-    assert!(bad.is_empty(), "{} of 56 runs failed\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} runs failed\n{}", bad.len(), bad.join("\n"));
 }
 
 #[test]

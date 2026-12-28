@@ -42,8 +42,12 @@ impl Gen {
         for b in 0..self.buildings.len() {
             let bl = self.buildings[b].clone();
             let mut r = self.rng(b as i64, 0, 60);
-            self.edges(b, &bl);
-            self.facade_trim(b, &bl, &mut r);
+            // Containers are bare: no kerbs, no plinths, no shops.
+            let bare = self.looks[b].surface == Surface::Crates;
+            self.edges(b, &bl, !bare);
+            if !bare {
+                self.facade_trim(b, &bl, &mut r);
+            }
             let mut lanes = self.lanes[b].clone();
             if let Some(t) = bl.tower {
                 // Keep a walkway right round the tower, plus the tower itself.
@@ -57,19 +61,25 @@ impl Gen {
             }
             let mut roof = Roof { min: bl.min, max: bl.max, y: bl.roof, lanes, placed: vec![] };
             let area = (bl.max - bl.min).element_product();
-            let count = ((area / 95.0) as usize).clamp(2, 14);
+            let count = if bare { 2 } else { ((area / 95.0) as usize).clamp(2, 14) };
             for _ in 0..count {
-                self.prop(&mut roof, bl.district, &mut r);
+                if bare || (bl.district == District::Construction && r.chance(0.6)) {
+                    self.site_prop(&mut roof, bare, &mut r);
+                } else {
+                    self.prop(&mut roof, bl.district, &mut r);
+                }
             }
             if bl.tower.is_none() {
                 self.lane_rails(b, &bl, &roof, &mut r);
             }
-            self.shopfront(&bl, &mut r);
+            if !bare && bl.district != District::Construction {
+                self.shopfront(&bl, &mut r);
+            }
         }
     }
 
     /// Kerb round the roof with painted openings where lines cross it.
-    fn edges(&mut self, b: usize, bl: &Building) {
+    fn edges(&mut self, b: usize, bl: &Building, kerbs: bool) {
         let half = (bl.max - bl.min) * 0.5;
         let c = bl.center();
         for side in 0..4 {
@@ -97,14 +107,15 @@ impl Gen {
             if s < f.half - 0.3 {
                 spans.push((s, f.half));
             }
-            for (a, z) in spans {
+            for (a, z) in spans.into_iter().filter(|_| kerbs) {
                 self.solids.push(f.block([a, z], [-0.4, 0.06], [bl.roof - 0.25, bl.roof + 0.32], Surface::White, Role::Prop));
             }
             let accent = match bl.district {
                 District::Starter => Surface::RunnerOrange,
                 District::Downtown => Surface::RunnerRed,
                 District::Industrial => Surface::RunnerYellow,
-                District::Spire => Surface::RunnerCyan,
+                District::Spire | District::Midtown => Surface::RunnerCyan,
+                District::Construction => Surface::RunnerOrange,
             };
             for (a, z) in cuts {
                 let (a, z) = (a.max(-f.half + 0.05), z.min(f.half - 0.05));
@@ -171,6 +182,84 @@ impl Gen {
             }
             let half = if d.x.abs() > 0.5 { Vec3::new(0.12, 0.45, 1.7) } else { Vec3::new(1.7, 0.45, 0.12) };
             self.solids.push(Solid::block(Vec3::new(p.x, bl.roof + 0.45, p.y), half, Surface::RunnerRed, Role::Prop));
+        }
+    }
+
+    /// What lies about on building sites, and on top of containers.
+    fn site_prop(&mut self, roof: &mut Roof, yard: bool, r: &mut Rng) {
+        let y = roof.y;
+        let turn = r.chance(0.5);
+        let ext = |a: f32, h: f32, b: f32| if turn { Vec3::new(b, h, a) } else { Vec3::new(a, h, b) };
+        let cloth = |k: usize| (k as f32 + 0.5) / CLOTHS as f32;
+        let kind = if yard { [3, 3, 1][r.below(3)] } else { r.below(6) };
+        let Some(p) = roof.spot(r, [2.3, 1.5, 2.6, 3.6, 1.6, 2.0][kind]) else { return };
+        let at = |a: f32, h: f32, b: f32| Vec3::new(p.x, y + h, p.y) + ext(a, 0.0, b);
+        match kind {
+            0 => {
+                // Girders on blocks, each an H lying on its side.
+                for (row, n) in [(0, 3), (1, 2)] {
+                    for k in 0..n {
+                        let b = (k as f32 - (n - 1) as f32 * 0.5) * 0.62;
+                        let h = 0.36 + row as f32 * 0.48;
+                        for e in [-0.18, 0.18] {
+                            self.solids.push(Solid::block(at(0.0, h, b + e), ext(2.1, 0.20, 0.022), Surface::RunnerOrange, Role::Decor));
+                        }
+                        self.solids.push(Solid::block(at(0.0, h, b), ext(2.1, 0.022, 0.17), Surface::RunnerOrange, Role::Decor));
+                    }
+                }
+                self.solids.push(Solid::block(at(0.0, 0.52, 0.0), ext(2.1, 0.52, 0.92), Surface::RunnerOrange, Role::Hidden));
+                for a in [-1.4, 1.4] {
+                    self.solids.push(Solid::block(at(a, 0.07, 0.0), ext(0.09, 0.07, 1.05), Surface::Cloth, Role::Decor).tinted(cloth(6)));
+                }
+            }
+            1 => {
+                // Pallets with sacks, strapped.
+                self.solids.push(Solid::block(at(0.0, 0.07, 0.0), ext(0.62, 0.07, 0.52), Surface::Cloth, Role::Decor).tinted(cloth(6)));
+                self.solids.push(Solid::block(at(0.0, 0.50, 0.0), ext(0.58, 0.36, 0.48), Surface::Cloth, Role::Prop).tinted(cloth(1)));
+                for a in [-0.3, 0.3] {
+                    self.solids.push(Solid::block(at(a, 0.50, 0.0), ext(0.03, 0.368, 0.488), Surface::Metal, Role::Decor));
+                }
+            }
+            2 => {
+                // Pipes in a rack.
+                let lie = if turn { Quat::from_rotation_x(FRAC_PI_2) } else { Quat::from_rotation_z(FRAC_PI_2) };
+                for (k, (b, h)) in [(-0.62, 0.30), (0.0, 0.30), (0.62, 0.30), (-0.31, 0.83), (0.31, 0.83)].into_iter().enumerate() {
+                    self.solids.push(Solid::cylinder(at(0.0, h, b), 0.29, 2.3 - 0.06 * k as f32, Surface::Duct, Role::Decor).rotated(lie));
+                }
+                self.solids.push(Solid::block(at(0.0, 0.54, 0.0), ext(2.25, 0.54, 0.86), Surface::Duct, Role::Hidden));
+                for (a, b) in [(-1.6, -1.0), (1.6, -1.0), (-1.6, 1.0), (1.6, 1.0)] {
+                    self.solids.push(Solid::block(at(a, 0.6, b), ext(0.05, 0.6, 0.05), Surface::RunnerYellow, Role::Decor));
+                }
+            }
+            3 => {
+                // One more container, to climb over.
+                self.solids.push(Solid::block(at(0.0, 1.295, 0.0), ext(3.03, 1.295, 1.22), Surface::Cloth, Role::Prop).tinted(cloth([3, 4, 5, 7, 2][r.below(5)])));
+                for a in -9..=9 {
+                    self.solids.push(Solid::block(at(a as f32 * 0.31, 1.295, 0.0), ext(0.045, 1.15, 1.25), Surface::Cloth, Role::Decor).tinted(cloth(5)));
+                }
+                for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    self.solids.push(Solid::block(at(a * 2.98, 1.30, b * 1.17), ext(0.075, 1.31, 0.075), Surface::Metal, Role::Decor));
+                }
+            }
+            4 => {
+                // A generator on skids, humming.
+                self.solids.push(Solid::block(at(0.0, 0.62, 0.0), ext(1.15, 0.50, 0.55), Surface::RunnerYellow, Role::Prop));
+                self.solids.push(Solid::block(at(0.0, 0.06, 0.0), ext(1.25, 0.06, 0.60), Surface::Metal, Role::Decor));
+                for k in 0..5 {
+                    self.solids.push(Solid::block(at(0.35, 0.35 + k as f32 * 0.13, 0.0), ext(0.55, 0.03, 0.565), Surface::Metal, Role::Decor));
+                }
+                self.solids.push(Solid::cylinder(at(-0.8, 1.35, 0.25), 0.06, 0.25, Surface::Metal, Role::Decor));
+                self.solids.push(Solid::block(at(-0.7, 0.75, 0.56), ext(0.16, 0.12, 0.01), Surface::NeonGreen, Role::Decor));
+            }
+            _ => {
+                // Lights on a mast, over whatever is worked on at night.
+                self.solids.push(Solid::block(at(0.0, 0.35, 0.0), ext(0.75, 0.35, 0.5), Surface::RunnerOrange, Role::Prop));
+                self.solids.push(Solid::cylinder(at(0.0, 2.3, 0.0), 0.05, 1.7, Surface::Metal, Role::Prop));
+                for a in [-0.55, 0.55] {
+                    self.solids.push(Solid::block(at(a, 4.0, 0.0), ext(0.42, 0.24, 0.08), Surface::Metal, Role::Decor));
+                    self.solids.push(Solid::block(at(a, 4.0, 0.09), ext(0.36, 0.19, 0.012), Surface::Skylight, Role::Decor));
+                }
+            }
         }
     }
 
@@ -392,7 +481,8 @@ impl Gen {
         let own: &[usize] = match bl.district {
             District::Starter => &[2, 4, 1, 0],
             District::Downtown | District::Spire => &[0, 3, 5],
-            District::Industrial => &[0, 5],
+            District::Midtown => &[0, 4, 3],
+            District::Industrial | District::Construction => &[0, 5],
         };
         let house = own[(bl.min.x * 7.0 + bl.min.y * 13.0).abs() as usize % own.len()];
         let (c, half) = (bl.center(), (bl.max - bl.min) * 0.5);
@@ -434,7 +524,7 @@ impl Gen {
     pub fn backdrop(&mut self) {
         let mut r = self.rng(0, 0, 70);
         let mut ring = HALF_EXTENT + 45.0;
-        while ring < 1150.0 {
+        while ring < 1500.0 {
             let n = (TAU * ring / 62.0) as usize;
             for k in 0..n {
                 let a = (k as f32 + r.range(-0.3, 0.3)) / n as f32 * TAU;
@@ -442,10 +532,12 @@ impl Gen {
                 let (s, c) = a.sin_cos();
                 let sq = 1.0 / c.abs().max(s.abs());
                 let p = Vec2::new(c, s) * ring * (0.45 + 0.55 * sq);
-                if p.x.abs() < HALF_EXTENT + 25.0 && p.y.abs() < HALF_EXTENT + 25.0 {
+                // Not where one plays, nor in the harbour: there it is the far shore.
+                let water = p.x < super::QUAY && p.x > -HALF_EXTENT - 480.0;
+                if water || p.x.abs() < HALF_EXTENT + 25.0 && p.y.abs() < HALF_EXTENT + 25.0 {
                     continue;
                 }
-                let h = 18.0 + r.f().powi(3) * 120.0 + (ring - 640.0) * 0.03;
+                let h = 18.0 + r.f().powi(3) * 120.0 + (ring - 940.0) * 0.03;
                 let half = Vec3::new(r.range(12.0, 22.0), h * 0.5, r.range(12.0, 22.0));
                 let s = *r.pick(&[Surface::FacadeConcrete, Surface::FacadeGlass, Surface::FacadePanel]);
                 self.solids.push(Solid::block(Vec3::new(p.x, h * 0.5, p.y), half, s, Role::Decor).tinted(r.f()));

@@ -874,7 +874,7 @@ pub fn apply(
         let floor = look.floor();
         m.base.emissive = if floor.is_some() { LinearRgba::BLACK } else { LinearRgba::WHITE * t.windows };
         m.extension.scene = Scene {
-            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, floor.unwrap_or(0.0)),
+            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, if *look == Look::Frame { -1.0 } else { floor.unwrap_or(0.0) }),
             sky_top: top.extend(0.0),
             sky_low: low.extend(0.0),
             sun: t.sky.sun_dir.extend(glint),

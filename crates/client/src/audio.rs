@@ -110,14 +110,16 @@ pub enum Sfx {
     Crack,
     /// Snow underfoot.
     Crunch(u8),
+    /// Into the harbour.
+    Splash,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 51] = {
+    const ALL: [Sfx; 52] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2),
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), Splash,
         ]
     };
 }
@@ -253,6 +255,13 @@ fn synth(s: Sfx) -> Pcm {
             h.next(900.0 + 6800.0 * rush) * (palm * 0.55 + rush * 1.0) + tone(t, 240.0) * palm * 0.30
         }),
         Sfx::Land => render(0.24, move |t| tone(t, 95.0 - 150.0 * t) * env(t, 0.003, 0.05) * 0.95 + h.next(800.0) * env(t, 0.002, 0.04) * 0.6),
+        Sfx::Splash => render(1.6, move |t| {
+            // The smack, the column that falls back, and bubbles.
+            let smack = h.next(1400.0) * env(t, 0.002, 0.07) * 1.2;
+            let fall = h.next(2600.0 - 1100.0 * t) * env((t - 0.12).max(0.0), 0.10, 0.42) * 0.55;
+            let glug = (0..5).map(|k| { let s = t - 0.35 - 0.17 * k as f32; if s > 0.0 { tone(s, 210.0 + 60.0 * k as f32 + 500.0 * s) * env(s, 0.008, 0.045) * 0.28 } else { 0.0 } }).sum::<f32>();
+            smack + fall + glug
+        }),
         Sfx::Slam => render(0.7, move |t| tone(t, 62.0 - 30.0 * t) * env(t, 0.003, 0.17) * 1.4 + h.next(520.0) * env(t, 0.002, 0.11) * 1.1),
         Sfx::Roll => render(0.5, move |t| {
             let tumble = 0.55 + 0.45 * (t * 26.0).sin();
@@ -513,6 +522,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 out(Sfx::Slam, 1.0, 1.15);
                 out(Sfx::Kick, 0.9, 0.55);
             }
+            MoveEvent::Splash => out(Sfx::Splash, 1.0, 1.0),
             MoveEvent::Died => out(Sfx::Slam, 1.0, 0.75),
             MoveEvent::Respawned => out(Sfx::Respawn, 0.7, 1.0),
             MoveEvent::Spark(_) => {}

@@ -3,7 +3,7 @@
 
 use super::r#gen::Gen;
 use super::pieces::{BALCONY, Face, Piece};
-use super::{Building, Course, District, Link, LinkKind, Spawn};
+use super::{Building, District, Kit, Level, Link, LinkKind};
 use crate::bot::{Leg, Waypoint};
 use crate::world::{Role, Solid, Surface};
 use glam::{Vec2, Vec3};
@@ -24,12 +24,14 @@ impl Gen {
                 let c = Vec2::new(gx as f32, gz as f32) * 36.0;
                 let half = Vec2::new(r.range(14.4, 15.4), r.range(14.4, 15.4));
                 let roof = 34.0 + (r.below(5) as f32) * 1.3;
-                let block = (if gx < 0 { 5 } else { 6 }, if gz < 0 { 5 } else { 6 });
+                let mid = super::BLOCKS / 2;
+                let block = (if gx < 0 { mid - 1 } else { mid }, if gz < 0 { mid - 1 } else { mid });
                 self.building(block, District::Spire, c - half, c + half, roof, Surface::FacadePanel, r.f());
             }
         }
         let (h, top) = TIERS[0];
-        self.spire = self.building((5, 5), District::Spire, Vec2::splat(-h), Vec2::splat(h), top, Surface::FacadeGlass, 0.9);
+        let mid = super::BLOCKS / 2;
+        self.spire = self.building((mid - 1, mid - 1), District::Spire, Vec2::splat(-h), Vec2::splat(h), top, Surface::FacadeGlass, 0.9);
         self.buildings[self.spire].tower = Some(TIERS[1].0);
     }
 
@@ -138,16 +140,7 @@ impl Gen {
         let begin = base + Vec3::new(0.0, 0.0, 4.5);
         let mut full = vec![Waypoint::new(begin, Leg::Run)];
         full.extend(path);
-        let start_yaw = crate::movement::yaw_of(base - begin);
-        self.spawns.push(Spawn { pos: begin + Vec3::Y * 0.1, yaw: start_yaw, district: District::Spire });
-        self.courses.push(Course {
-            name: "Spire Ascent",
-            blurb: "Every technique, 180 metres straight up",
-            district: District::Spire,
-            gates,
-            start_yaw,
-            path: full,
-        });
+        self.course("Spire Ascent", "Every technique, 180 metres straight up", Level::Master, Kit::None, District::Spire, gates, full);
     }
 
     /// Waypoints round a square ring of half size `r` from `a` to `b`.
@@ -205,7 +198,7 @@ impl Gen {
                 g.solids.push(f.block([a, b], [d, d + 0.12], [y - 0.52, y + 0.03], Surface::RunnerRed, Role::Decor));
             }
             let mid = (a + b) * 0.5;
-            g.solids.push(f.block([mid - 0.7, mid + 0.7], [-1.4, 1.4], [0.0, y - 0.5], Surface::Concrete, Role::Building));
+            g.solids.push(f.block([mid - 1.4, mid + 1.4], [-0.45, 0.45], [0.0, y - 0.5], Surface::Concrete, Role::Building));
         };
         let wall = |g: &mut Gen, a: f32, b: f32, side: f32, y: f32, c: Surface| {
             let d = if side > 0.0 { [W, W + 0.5] } else { [-W - 0.5, -W] };
@@ -278,16 +271,7 @@ impl Gen {
         path.push(wp(211.0, 0.0, last, Leg::Run));
         gates.push(f.at(211.0, 0.0, last));
 
-        let yaw = crate::movement::yaw_of(Vec3::X);
-        self.spawns.push(Spawn { pos: f.at(0.5, 0.0, y + 0.1), yaw, district: District::Downtown });
-        self.courses.push(Course {
-            name: "Downtown Wallrun Alley",
-            blurb: "Chain wallruns through the hanging trench",
-            district: District::Downtown,
-            gates,
-            start_yaw: yaw,
-            path,
-        });
+        self.course("Downtown Wallrun Alley", "Chain wallruns through the hanging trench", Level::Advanced, Kit::None, District::Downtown, gates, path);
         // Ways out: cables from the finish deck are added with the long lines.
         self.high_points.push((f.at(215.5, 0.0, last), usize::MAX));
     }

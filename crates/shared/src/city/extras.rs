@@ -13,20 +13,58 @@ pub const ORB: f32 = 0.42;
 /// Inner size of a door in an access tunnel.
 const DOOR: Vec2 = Vec2::new(0.95, 2.25);
 
+/// Everything solid, sorted by where it is, so that nobody has to look through all of it.
+struct Blocks(std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>>);
+
+impl Blocks {
+    const EDGE: f32 = 50.0;
+    /// Things reach this much further than they are.
+    const ROOM: f32 = 3.0;
+
+    fn cell(v: f32) -> i32 {
+        (v / Self::EDGE).floor() as i32
+    }
+
+    fn new(solids: &[Solid]) -> Self {
+        let mut all = std::collections::HashMap::<_, Vec<_>>::new();
+        for (lo, hi) in solids.iter().filter(|s| s.collides()).map(Solid::aabb) {
+            for i in Self::cell(lo.x - Self::ROOM)..=Self::cell(hi.x + Self::ROOM) {
+                for j in Self::cell(lo.z - Self::ROOM)..=Self::cell(hi.z + Self::ROOM) {
+                    all.entry((i, j)).or_default().push((lo, hi));
+                }
+            }
+        }
+        Self(all)
+    }
+
+    /// What is within [`Self::ROOM`] of a point, and more.
+    fn at(&self, p: Vec3) -> &[(Vec3, Vec3)] {
+        self.0.get(&(Self::cell(p.x), Self::cell(p.z))).map_or(&[], |v| v)
+    }
+
+    /// What stands on a roof.
+    fn on(&self, bl: &Building) -> Vec<(Vec3, Vec3)> {
+        let mut out = Vec::new();
+        for i in Self::cell(bl.min.x)..=Self::cell(bl.max.x) {
+            for j in Self::cell(bl.min.y)..=Self::cell(bl.max.y) {
+                out.extend(self.0.get(&(i, j)).into_iter().flatten().filter(|(lo, hi)| {
+                    hi.y > bl.roof + 0.05 && lo.y < bl.roof + 4.0 && lo.x < bl.max.x && hi.x > bl.min.x && lo.z < bl.max.y && hi.z > bl.min.y
+                }));
+            }
+        }
+        out
+    }
+}
+
 impl Gen {
     pub fn extras(&mut self) {
         self.anchor_spots();
+        let blocks = Blocks::new(&self.solids);
         for b in 0..self.buildings.len() {
             let bl = self.buildings[b].clone();
             let mut r = self.rng(b as i64, 0, 91);
             // What already stands on this roof.
-            let near: Vec<(Vec3, Vec3)> = self
-                .solids
-                .iter()
-                .filter(|s| s.collides())
-                .map(Solid::aabb)
-                .filter(|(lo, hi)| hi.y > bl.roof + 0.05 && lo.y < bl.roof + 4.0 && lo.x < bl.max.x && hi.x > bl.min.x && lo.z < bl.max.y && hi.z > bl.min.y)
-                .collect();
+            let near = blocks.on(&bl);
             let mut taken: Vec<(Vec2, f32)> = Vec::new();
             if r.chance(0.95)
                 && let Some(p) = self.clearing(b, &bl, &near, &taken, 4.2, &mut r)
@@ -45,16 +83,11 @@ impl Gen {
     /// What roofs are full of: panels that face the sun, plant that hums, and the pipes
     /// and drains between. The large things have colliders and stay off every line.
     pub fn roof_plant(&mut self) {
+        let blocks = Blocks::new(&self.solids);
         for b in 0..self.buildings.len() {
             let bl = self.buildings[b].clone();
             let mut r = self.rng(b as i64, 0, 93);
-            let near: Vec<(Vec3, Vec3)> = self
-                .solids
-                .iter()
-                .filter(|s| s.collides())
-                .map(Solid::aabb)
-                .filter(|(lo, hi)| hi.y > bl.roof + 0.05 && lo.y < bl.roof + 4.0 && lo.x < bl.max.x && hi.x > bl.min.x && lo.z < bl.max.y && hi.z > bl.min.y)
-                .collect();
+            let near = blocks.on(&bl);
             let mut taken: Vec<(Vec2, f32)> = Vec::new();
             let mut units = Vec::new();
             if r.chance(0.45)
@@ -145,7 +178,9 @@ impl Gen {
                 let share = match District::of_block(i, j) {
                     District::Starter => 0.80,
                     District::Downtown => 0.65,
-                    District::Industrial => 0.18,
+                    District::Industrial if super::districts::is_yard(i, j) => continue,
+                    District::Industrial | District::Construction => 0.18,
+                    District::Midtown => 0.72,
                     District::Spire => continue,
                 };
                 let c = block_center(i, j);
@@ -238,15 +273,19 @@ impl Gen {
     fn anchor_spots(&mut self) {
         let mut r = self.rng(0, 0, 90);
         let all = self.buildings.clone();
+        let blocks = Blocks::new(&self.solids);
         for (i, p) in all.iter().enumerate() {
             for (j, q) in all.iter().enumerate() {
+                if (p.block.0 - q.block.0).abs() > 1 || (p.block.1 - q.block.1).abs() > 1 {
+                    continue;
+                }
                 for axis in 0..2 {
                     let gap = q.min[axis] - p.max[axis];
                     let (lo, hi) = (p.min[1 - axis].max(q.min[1 - axis]) + 3.0, p.max[1 - axis].min(q.max[1 - axis]) - 3.0);
                     if !(8.0..30.0).contains(&gap) || hi - lo < 5.0 {
                         continue;
                     }
-                    let canyon = [p, q].iter().any(|b| matches!(b.district, District::Downtown | District::Spire));
+                    let canyon = [p, q].iter().any(|b| matches!(b.district, District::Downtown | District::Spire | District::Midtown));
                     if !r.chance(if canyon { 0.95 } else { 0.55 }) {
                         continue;
                     }
@@ -256,10 +295,7 @@ impl Gen {
                     let spot = at((p.max[axis] + q.min[axis]) * 0.5, s, y);
                     // Clear of bridges, booms, cables and each other.
                     let clear = self.anchors.iter().all(|a| a.distance(spot) > 22.0)
-                        && self.solids.iter().filter(|s| s.collides()).all(|b| {
-                            let (a, z) = b.aabb();
-                            spot.clamp(a, z).distance(spot) > 2.4
-                        })
+                        && blocks.at(spot).iter().all(|(a, z)| spot.clamp(*a, *z).distance(spot) > 2.4)
                         && self.zips.iter().all(|z| {
                             let t = (spot - z.a).dot(z.dir()).clamp(0.0, z.length());
                             spot.distance(z.a + z.dir() * t) > 5.0

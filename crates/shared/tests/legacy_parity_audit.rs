@@ -432,7 +432,7 @@ fn doors_pads_pyramids_mats_and_anchors_are_in_the_city() {
     assert!(f.anchors.len() > 200 && f.doors.len() > 60 && f.mats.len() > 20);
     assert!(f.pads.iter().filter(|p| p.launch.y == 17.5).count() > 60, "bounce pyramids");
     assert!(c.solids.iter().any(|s| s.surface == Surface::MatRed) && c.solids.iter().any(|s| s.surface == Surface::NeonGreen));
-    assert_eq!(c.links.len(), 3621, "and all the crossings there always were");
+    assert!(c.links.len() >= 3621, "and at least the crossings there always were");
     // Everyone gets the same ones.
     let again = shared::city::City::generate(DEFAULT_SEED);
     assert_eq!((&f.anchors, &f.doors), (&again.features.anchors, &again.features.doors));

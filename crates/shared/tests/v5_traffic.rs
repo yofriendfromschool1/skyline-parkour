@@ -53,7 +53,7 @@ fn find(models: &[Model], secs: f32, what: impl Fn(&Pose) -> bool) -> (usize, f6
     let t = traffic();
     (0..t.cars.len())
         .filter(|k| models.contains(&t.cars[*k].model))
-        .find_map(|k| (0..320).map(|n| 40.0 + n as f64 * 0.1).find(|c| (0..=(secs * 10.0) as usize).all(|n| what(&t.pose(k, c + n as f64 * 0.1)))).map(|c| (k, c)))
+        .find_map(|k| (0..320).map(|n| 40.0 + n as f64 * 0.1).find(|c| (0..=(secs * 10.0) as usize).all(|n| { let p = t.pose(k, c + n as f64 * 0.1); p.pos.abs().max_element() < 700.0 && what(&p) })).map(|c| (k, c)))
         .expect("some car does that")
 }
 
@@ -102,7 +102,7 @@ fn the_side_of_a_moving_car_pushes_and_does_not_kill() {
     let p = traffic().pose(k, clock);
     let (side, on) = (p.rot() * Vec3::X, ahead(&p));
     // Just too late to be run over: beside its doors.
-    let mut s = Street::new(p.pos + side * 2.2 + on * 5.5 + Vec3::Y * 0.02, clock);
+    let mut s = Street::new(p.pos + side * 2.2 + on * 4.2 + Vec3::Y * 0.02, clock);
     s.input = MoveInput { wish: Vec2::Y, yaw: yaw_of(-side), ..Default::default() };
     s.run(0.45);
     s.input.wish = Vec2::ZERO;
@@ -192,4 +192,32 @@ fn a_street_can_be_crossed_by_whoever_looks() {
     }
     println!("of 160 who looked {looked} were run over, of 160 who did not {blind}");
     assert!(looked == 0 && blind > 3, "{looked} {blind}");
+}
+
+/// Pillars, masts and legs stand between the lanes or beside them, never in one.
+#[test]
+fn nothing_solid_stands_in_the_lanes() {
+    use shared::city::{BLOCKS, City, PITCH};
+    let c = City::generate(shared::DEFAULT_SEED);
+    let mut bad = vec![];
+    for s in c.solids.iter().filter(|s| s.collides()) {
+        let (lo, hi) = s.aabb();
+        if lo.y > 3.4 || hi.y < 0.25 {
+            continue;
+        }
+        for k in (0..=BLOCKS).filter(|k| *k != BLOCKS / 2) {
+            let line = (k as f32 - BLOCKS as f32 * 0.5) * PITCH;
+            for (a, b, along) in [(lo.x, hi.x, (lo.z, hi.z)), (lo.z, hi.z, (lo.x, hi.x))] {
+                let edge = BLOCKS as f32 * PITCH * 0.5;
+                if along.1 < -edge || along.0 > edge {
+                    continue;
+                }
+                // Both sides of the yellow lines, up to where the kerb begins.
+                if [(-5.6, -0.60), (0.60, 5.6)].iter().any(|(p, q)| a < line + q && b > line + p) {
+                    bad.push(format!("{:?} {:?} at {:.1}, {:.1} wide", s.role, s.surface, s.center, s.half * 2.0));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} things in the way\n{}", bad.len(), bad[..bad.len().min(12)].join("\n"));
 }

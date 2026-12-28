@@ -359,8 +359,8 @@ fn leaderboard_accepts_real_runs_and_rejects_claims() {
     // A real run, timed the way the game does it but fast-forwarded: packets are
     // stamped with simulated time, a few of them per real millisecond.
     let (c, w) = city();
-    let course = &c.courses[1];
-    assert_eq!(course.district, District::Downtown);
+    let index = c.courses.iter().position(|c| c.district == District::Downtown).unwrap();
+    let course = &c.courses[index];
     let path = course.path.clone();
     a.sim = PlayerSim::new(path[0].pos + Vec3::Y * 0.05, yaw_of(path[1].pos - path[0].pos));
     a.bot = Bot::new(path.clone(), path[0].pos);
@@ -386,15 +386,15 @@ fn leaderboard_accepts_real_runs_and_rejects_claims() {
         assert!(a.bot.leg_t < 9.0 && !a.bot.done(), "bot stuck on leg {} at ring {}", a.bot.next, run.next);
     }
     let ms = (done.unwrap() * 1000.0) as u32;
-    a.net.finish(1, ms);
+    a.net.finish(index as u8, ms);
     let t = Instant::now();
-    while !a.heard(|e| matches!(e, NetEvent::Board { course: 1, .. })) {
+    while !a.heard(|e| matches!(e, NetEvent::Board { course, .. } if *course == index as u8)) {
         a.net.send(None);
         a.log.extend(a.net.poll());
         std::thread::sleep(Duration::from_millis(5));
         assert!(t.elapsed().as_secs_f32() < 3.0, "no leaderboard update");
     }
-    let top = a.log.iter().find_map(|e| if let NetEvent::Board { course: 1, top } = e { Some(top.clone()) } else { None }).unwrap();
+    let top = a.log.iter().find_map(|e| if let NetEvent::Board { course, top } = e { (*course == index as u8).then(|| top.clone()) } else { None }).unwrap();
     println!("board: {top:?}");
     assert_eq!((top[0].name.as_str(), top[0].ms), ("Racer", ms));
     assert!(!a.heard(|e| matches!(e, NetEvent::Board { course: 0, .. })), "fake time was accepted");
@@ -534,12 +534,21 @@ fn every_new_slot_and_tool_is_seen_by_others() {
     let (deck, sky) = (Vec3::new(112.0, 66.06, -300.0), Vec3::new(118.0, 120.0, -300.0));
     let live = |p: &Peer| p.last.get(&ada).map_or(Active::default(), |s| Outfit::unpack(s.outfit).active);
 
+    // In reach of an orb with nothing in the way, and nothing right below.
+    let (c, w) = city();
+    let swing = c
+        .features
+        .anchors
+        .iter()
+        .map(|a| *a + Vec3::new(-9.0, -3.6, 0.0))
+        .find(|p| w.cast_capsule(STAND, *p, Vec3::X, 12.0).is_none() && w.cast_capsule(STAND, *p, Vec3::NEG_Y, 14.0).is_none() && w.cast_capsule(STAND, *p, Vec3::Y, 6.0).is_none())
+        .expect("a free orb");
     type Act = (&'static str, Loadout, Vec3, fn(&PlayerSim, f32, &mut MoveInput), fn(Active, Active, &PlayerState) -> bool);
     let wear = |glove, left, back, leg, hip| Loadout { glove, left, back, leg, hip, glove_skin: 3, left_skin: 6, accent: 11, glowing: true, cycle: 2 };
     use shared::loadout::{BackGear as B, Glove as G, HipGear as H, LeftGear as L, LegGear as R};
     let acts: [Act; 10] = [
-        ("a swing", wear(G::Celestial, L::Tether, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.left) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && s.hook.is_some() && now.left != was.left),
-        ("the hook's swing", wear(G::AnchorHook, L::None, B::None, R::None, H::None), Vec3::new(136.5, 48.0, -300.0), |_, t, i| (i.pitch, i.right) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && now.right != was.right),
+        ("a swing", wear(G::Celestial, L::Tether, B::None, R::None, H::None), swing, |_, t, i| (i.pitch, i.left) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && s.hook.is_some() && now.left != was.left),
+        ("the hook's swing", wear(G::AnchorHook, L::None, B::None, R::None, H::None), swing, |_, t, i| (i.pitch, i.right) = (0.2, (0.05..0.15).contains(&t)), |now, was, s| s.state == MoveState::Tether && now.right != was.right),
         ("an axe in a wall", wear(G::Adaptive, L::IceAxe, B::None, R::None, H::None), Vec3::new(125.0, 68.0, -299.6), |_, t, i| (i.yaw, i.pitch, i.left) = (-std::f32::consts::FRAC_PI_2 - 0.55, 0.4, (0.05..0.15).contains(&t)), |_, _, s| s.state == MoveState::AxeHang && s.hook.is_some()),
         ("a turn in midair", wear(G::Custom, L::Redirector, B::None, R::None, H::None), sky, |_, t, i| i.left = (0.3..0.4).contains(&t), |now, was, _| now.left != was.left),
         ("the sword", wear(G::Prime, L::None, B::Sword, R::None, H::None), Vec3::new(111.5, 45.05, -271.2), |_, t, i| (i.wish.y, i.back) = (1.0, (0.45..0.55).contains(&t)), |_, _, s| s.state == MoveState::Phase),

@@ -98,13 +98,32 @@ pub fn run(
         }
         s.laps.push(lap);
     }
-    if s.step > times {
+    if s.step > times && (s.step - 1).is_multiple_of(ROUND.len()) {
         // The first two laps fill caches that are meant to stay.
-        let (a, b) = (&s.laps[s.laps.len().min(3) - 1], s.laps.last().unwrap());
-        let ok = s.laps.len() < 4 || (b.mb - a.mb < SPARE_MB && b.assets[0] <= a.assets[0] + SPARE_IMAGES && (1..3).all(|k| b.assets[k] < a.assets[k] + SPARE_THINGS));
-        println!("soak: {} {:+.1} MB, assets {:?} then {:?}", if ok { "PASSED" } else { "FAILED" }, b.mb - a.mb, a.assets, b.assets);
-        exit.write(if ok { AppExit::Success } else { AppExit::error() });
-        return;
+        let base = s.laps.len().min(3) - 1;
+        let flat = |a: &Lap, b: &Lap| b.mb - a.mb < SPARE_MB && b.assets[0] <= a.assets[0] + SPARE_IMAGES && (1..3).all(|k| b.assets[k] < a.assets[k] + SPARE_THINGS);
+        let n = s.laps.len();
+        let (a, b) = (&s.laps[base], &s.laps[n - 1]);
+        let mut ok = n < 4 || flat(a, b);
+        // A pool that had to grow once looks like a leak from close up. A leak goes on:
+        // whatever has grown gets up to four more laps to show that it has stopped.
+        if !ok {
+            let still = n >= 6 && flat(&s.laps[n - 3], b);
+            if !still && s.step <= times + ROUND.len() * 4 {
+                println!("soak: grown by {:+.1} MB, one more lap to see whether it goes on", b.mb - a.mb);
+            } else {
+                ok = still && b.mb - a.mb < SPARE_MB * 4.0;
+            }
+            if still || s.step > times + ROUND.len() * 4 {
+                println!("soak: {} {:+.1} MB in one step, assets {:?} then {:?}", if ok { "PASSED" } else { "FAILED" }, b.mb - a.mb, a.assets, b.assets);
+                exit.write(if ok { AppExit::Success } else { AppExit::error() });
+                return;
+            }
+        } else {
+            println!("soak: PASSED {:+.1} MB, assets {:?} then {:?}", b.mb - a.mb, a.assets, b.assets);
+            exit.write(AppExit::Success);
+            return;
+        }
     }
     let g = &mut settings.graphics;
     let k = s.step % ROUND.len();

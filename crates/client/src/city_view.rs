@@ -21,8 +21,10 @@ pub struct CityRes {
     pub city: City,
 }
 
+mod cells;
 mod street;
-pub use street::{Signals, furnish, furniture, switch_signals};
+pub use cells::{Grade, SHADES, ray_batches, refine};
+pub use street::{Signals, furnish, furniture, prune, switch_signals};
 
 /// Everything spawned for the current city, so it can be swapped for another seed.
 #[derive(Component)]
@@ -33,6 +35,7 @@ pub enum Look {
     Concrete,
     Glass,
     Brick,
+    Frame,
     Panel,
     Paint,
     Steel,
@@ -59,9 +62,14 @@ pub enum Look {
     Contact,
     /// Street light on roads and lower walls, added on top after dark.
     Pool,
+    Crates,
+    Water,
 }
 
-const LOOKS: [Look; 27] = [
+const LOOKS: [Look; 30] = [
+    Look::Frame,
+    Look::Crates,
+    Look::Water,
     Look::Concrete,
     Look::Glass,
     Look::Brick,
@@ -99,6 +107,9 @@ impl Look {
             Look::Glass => Kind::Glass,
             Look::Brick => Kind::Brick,
             Look::Panel => Kind::Panel,
+            Look::Frame => Kind::Frame,
+            Look::Crates => Kind::Crates,
+            Look::Water => Kind::Paint,
             Look::Paint => Kind::Paint,
             Look::Steel => Kind::Steel,
             Look::Duct => Kind::Duct,
@@ -126,11 +137,12 @@ impl Look {
     }
 
     /// Everything one walks or drives on, worn in the shader: 1 for roofs, 2 for roads,
-    /// 3 for pavements.
+    /// 3 for pavements, 4 for water.
     pub fn floor(self) -> Option<f32> {
         match self {
             Look::Asphalt => Some(2.0),
             Look::Sidewalk => Some(3.0),
+            Look::Water => Some(4.0),
             _ => self.is_roof().then_some(1.0),
         }
     }
@@ -301,6 +313,9 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::NeonGreen => (Look::NeonGreen, Vec3::ONE),
         Surface::Beacon => (Look::Beacon, Vec3::ONE),
         Surface::Solar => (Look::Solar, Vec3::ONE),
+        Surface::FacadeFrame => (Look::Frame, Vec3::splat(0.92 + 0.16 * tint)),
+        Surface::Crates => (Look::Crates, Vec3::ONE),
+        Surface::Water => (Look::Water, Vec3::new(0.018, 0.045, 0.052)),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
     };
@@ -335,8 +350,12 @@ pub fn make_materials(
     let began = std::time::Instant::now();
     let dir = crate::settings::home().join("cache").join("textures");
     textures::prune(&dir);
-    let mut kinds: Vec<Kind> = LOOKS.iter().filter_map(|l| l.kind()).collect();
-    kinds.dedup();
+    let mut kinds: Vec<Kind> = Vec::new();
+    for k in LOOKS.iter().filter_map(|l| l.kind()) {
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    }
     let maps: Vec<(Kind, SurfaceMaps)> = std::thread::scope(|s| {
         let dir = &dir;
         let jobs: Vec<_> = kinds.iter().map(|&k| s.spawn(move || (k, textures::surface(k, size, Some(dir), 4)))).collect();
@@ -458,6 +477,16 @@ impl Batch {
         self.idx.extend(if out { [first, first + 1, first + 2] } else { [first, first + 2, first + 1] });
     }
 
+    fn append(&mut self, b: Batch) {
+        let first = self.pos.len() as u32;
+        self.pos.extend(b.pos);
+        self.nor.extend(b.nor);
+        self.tan.extend(b.tan);
+        self.uv.extend(b.uv);
+        self.col.extend(b.col);
+        self.idx.extend(b.idx.iter().map(|i| i + first));
+    }
+
     fn mesh(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
@@ -493,14 +522,11 @@ fn layer(s: &Solid) -> Layer {
 
 type Key = (i32, i32, Layer, Look);
 
-/// Chunk edge in metres. Big enough to keep draw calls low, small enough to cull;
-/// accents have so few triangles that whole districts can share a mesh.
-fn chunk(l: Layer, look: Look) -> f32 {
-    let accent = cue_color(look).is_some() || neon_color(look).is_some();
+/// Chunk edge in metres. Big enough to keep draw calls low, small enough to cull.
+fn chunk(l: Layer) -> f32 {
     match l {
         Layer::Far => 700.0,
-        Layer::Main if accent => 400.0,
-        Layer::Main | Layer::Detail => 200.0,
+        Layer::Main | Layer::Detail => cells::CELL,
     }
 }
 
@@ -508,7 +534,7 @@ fn chunk(l: Layer, look: Look) -> f32 {
 /// edges catch the light the way real ones do.
 fn bevel(s: &Solid) -> f32 {
     let least = s.half.min_element();
-    if s.shape != Shape::Box || s.role == Role::Ground || least < 0.05 || matches!(s.surface, Surface::Sign | Surface::Asphalt | Surface::Sidewalk) {
+    if s.shape != Shape::Box || s.role == Role::Ground || least < 0.05 || matches!(s.surface, Surface::Sign | Surface::Asphalt | Surface::Sidewalk | Surface::Crates | Surface::Water) {
         0.0
     } else if s.surface.is_facade() {
         0.14
@@ -571,7 +597,7 @@ fn relief(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
     }
     let (look, _, _) = style(s.surface, s.tint);
     let mut bar = |center: Vec3, half: Vec3, stuff: Look, shade: f32| {
-        let size = chunk(Layer::Detail, stuff);
+        let size = chunk(Layer::Detail);
         let key = ((center.x / size).floor() as i32, (center.z / size).floor() as i32, Layer::Detail, stuff);
         let batch = batches.entry(key).or_default();
         let scale = scale_of(stuff);
@@ -665,18 +691,82 @@ fn laid(look: Look, index: u64) -> u8 {
     kinds[r.below(kinds.len())] << 5 | r.below(32) as u8
 }
 
-fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
+/// A stack of containers, each side in strips one container wide.
+fn stack(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, key: Key) {
+    let mut r = Rng::new(index as u64 ^ 0x00C2_A7E5);
+    let batch = batches.entry(key).or_default();
+    let box_ = textures::CRATE;
+    let (lo, hi) = s.aabb();
+    // Long side along the longer way.
+    let along = if s.half.x >= s.half.z { 0 } else { 2 };
+    let across = 2 - along;
+    let rows = ((hi.y - lo.y) / box_.y).round().max(1.0);
+    for (axis, wide, ends) in [(across, along, false), (along, across, true)] {
+        let n = (s.half[wide] * 2.0 / if ends { box_.z } else { box_.x }).round().max(1.0) as i32;
+        for g in [-1.0f32, 1.0] {
+            let mut normal = Vec3::ZERO;
+            normal[axis] = g;
+            // To the right, seen from outside.
+            let right = Vec3::Y.cross(normal);
+            for k in 0..n {
+                let (a, b) = (k as f32 / n as f32 * 2.0 - 1.0, (k + 1) as f32 / n as f32 * 2.0 - 1.0);
+                let at = |e: f32, y: f32| {
+                    let mut p = s.center + normal * s.half[axis] + right * (e * s.half[wide]);
+                    p.y = y;
+                    p
+                };
+                let (u0, u1) = if ends { let e = r.below(5) as f32; (0.5 + e * 0.1, 0.6 + e * 0.1) } else { (0.0, 0.5) };
+                let v = r.below(8) as f32 / 8.0;
+                let low = v + rows / 8.0;
+                batch.quad([at(a, lo.y), at(b, lo.y), at(b, hi.y), at(a, hi.y)], normal, (right, -Vec3::Y), [Vec2::new(u0, low), Vec2::new(u1, low), Vec2::new(u1, v), Vec2::new(u0, v)], Vec3::ONE);
+            }
+        }
+    }
+    // Their tops: the same ribs, seen from above.
+    let (n, m) = ((s.half[along] * 2.0 / box_.x).round().max(1.0) as i32, (s.half[across] * 2.0 / box_.z).round().max(1.0) as i32);
+    let (mut u, mut w) = (Vec3::ZERO, Vec3::ZERO);
+    (u[along], w[across]) = (1.0, 1.0);
+    for i in 0..n {
+        for j in 0..m {
+            let at = |a: f32, b: f32| {
+                let mut p = s.center + u * ((i as f32 + a) / n as f32 * 2.0 - 1.0) * s.half[along] + w * ((j as f32 + b) / m as f32 * 2.0 - 1.0) * s.half[across];
+                p.y = hi.y;
+                p
+            };
+            let v = r.below(8) as f32 / 8.0;
+            let mut p = [at(0.0, 1.0), at(1.0, 1.0), at(1.0, 0.0), at(0.0, 0.0)];
+            let mut t = [Vec2::new(0.0, v + 0.125), Vec2::new(0.5, v + 0.125), Vec2::new(0.5, v), Vec2::new(0.0, v)];
+            if (p[1] - p[0]).cross(p[2] - p[0]).y < 0.0 {
+                p.swap(1, 3);
+                t.swap(1, 3);
+            }
+            batch.quad(p, Vec3::Y, (u, -w), t, Vec3::splat(0.8));
+        }
+    }
+}
+
+fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grade) {
+    if s.role == Role::Hidden || grade.skips(s) {
+        return;
+    }
     let lay = layer(s);
-    let size = chunk(lay, style(s.surface, s.tint).0);
+    let size = chunk(lay);
     let (cx, cz) = ((s.center.x / size).floor() as i32, (s.center.z / size).floor() as i32);
     let (look, color, scale) = style(s.surface, s.tint);
+    if s.surface == Surface::Crates {
+        return stack(batches, s, index, (cx, cz, lay, look));
+    }
     let facade = s.surface.is_facade();
     // Offset facades by whole windows so lit patterns differ per building.
     let mut r = Rng::new(index as u64);
     let shift = Vec2::new(r.below(8) as f32, r.below(8) as f32) / 8.0;
     let r3 = Mat3::from_quat(s.rot);
-    edges(batches, s, (cx, cz, lay, look), color, scale);
-    let off = bevel(s);
+    let fine = grade == Grade::Fine;
+    if fine {
+        edges(batches, s, (cx, cz, lay, look), color, scale);
+    }
+    let off = if fine { bevel(s) } else { 0.0 };
+    let half = if grade == Grade::Ray { s.half - bevel(s) * 0.5 } else { s.half };
     match s.shape {
         Shape::Box => {
             for axis in 0..3 {
@@ -685,7 +775,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                     n[axis] = sign;
                     let wn = r3 * n;
                     // Undersides at ground level are never seen.
-                    if s.role == Role::Ground && axis != 1 || (sign < 0.0 && axis == 1 && s.center.y - s.half.y < 0.5) {
+                    if (s.role == Role::Ground || s.surface == Surface::Water) && axis != 1 || (sign < 0.0 && axis == 1 && s.center.y - s.half.y < 0.5) {
                         continue;
                     }
                     let (ua, va) = match axis {
@@ -693,8 +783,8 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                         1 => (Vec3::X, Vec3::Z * -sign),
                         _ => (Vec3::X * sign, Vec3::Y),
                     };
-                    let (hu, hv) = ((ua.abs() * s.half).element_sum(), (va.abs() * s.half).element_sum());
-                    let c = n * s.half;
+                    let (hu, hv) = ((ua.abs() * half).element_sum(), (va.abs() * half).element_sum());
+                    let c = n * half;
                     let p = [c - ua * hu - va * hv, c + ua * hu - va * hv, c + ua * hu + va * hv, c - ua * hu + va * hv];
                     let top = facade && axis == 1;
                     // Billboards have art on their two broad faces only.
@@ -747,7 +837,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
         }
         Shape::Cylinder => {
             let (rad, h) = (s.half.x, s.half.y);
-            let sides = if rad < 0.15 { 6 } else if rad < 0.7 { 12 } else { 24 };
+            let sides = grade.sides(rad);
             let b = batches.entry((cx, cz, lay, look)).or_default();
             let at = |k: usize| {
                 let a = k as f32 / sides as f32 * TAU;
@@ -785,41 +875,6 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
     }
 }
 
-/// The whole city once more for rays: fewer and bigger pieces, colours in the material
-/// instead of the vertices, and nothing that is only painted light.
-pub fn ray_batches(city: &City) -> Vec<((Look, Vec3), Mesh)> {
-    let mut all: BTreeMap<(i32, i32, Look, [i32; 3]), Batch> = BTreeMap::new();
-    let mut one = BTreeMap::new();
-    for (i, s) in city.solids.iter().chain(&furniture()).enumerate() {
-        emit(&mut one, s, i);
-        relief(&mut one, s);
-        for ((_, _, _, look), b) in std::mem::take(&mut one) {
-            const CHUNK: f32 = 300.0;
-            let at = ((s.center.x / CHUNK).floor() as i32, (s.center.z / CHUNK).floor() as i32);
-            let c = b.col[0];
-            let tint = [0, 1, 2].map(|k| (c[k] * 10.0).round() as i32);
-            let into = all.entry((at.0, at.1, look, tint)).or_default();
-            let first = into.pos.len() as u32;
-            into.pos.extend(b.pos);
-            into.nor.extend(b.nor);
-            into.tan.extend(b.tan);
-            into.uv.extend(b.uv);
-            into.idx.extend(b.idx.iter().map(|i| i + first));
-        }
-    }
-    all.into_iter()
-        .map(|((_, _, look, t), b)| {
-            let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, b.pos)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, b.nor)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, b.uv)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, b.tan)
-                .with_inserted_indices(Indices::U32(b.idx));
-            ((look, Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32) / 10.0), mesh)
-        })
-        .collect()
-}
-
 /// Nothing in the city ever moves, so the solver only has to run long enough to
 /// build the collider trees. After that the trees keep answering queries while
 /// the simulation rests, which saves a pass over 20,000 bodies every tick.
@@ -834,12 +889,12 @@ pub fn rest_physics(city: Res<CityRes>, mut time: ResMut<Time<Physics>>, mut tic
     }
 }
 
-/// Chunk of small props, with its centre: hidden when far away.
+/// Something small on its own, with its place: hidden when far away.
 #[derive(Component)]
 pub struct Detail(Vec2);
 
-/// Distance LOD. Whole chunks switch at a range where their props are a few
-/// pixels tall and already softened by haze.
+/// Whole pieces come and go at a range where they are a few pixels tall and already
+/// softened by haze.
 pub fn lod(quality: Res<crate::graphics::Quality>, cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Query<(&Detail, &mut Visibility)>) {
     let Ok(cam) = cam.single() else { return };
     let eye = Vec2::new(cam.translation.x, cam.translation.z);
@@ -851,20 +906,24 @@ pub fn lod(quality: Res<crate::graphics::Quality>, cam: Query<&Transform, With<c
 
 /// Soft dark skirt where something meets the roof it stands on. Baked rather
 /// than screen-space: Bevy's contact shadows speckle walls lit at a shallow angle.
-fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
+fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid, grade: Grade) {
+    let fine = grade == Grade::Fine;
+    if !fine && s.role != Role::Building && s.half.max_element() < 1.2 {
+        return;
+    }
     let low = s.center.y - s.half.y;
     let (base, reach, dark) = match s.role {
         // Towers are sunk half a metre into the roof below.
         Role::Building if low > 2.0 => (low + 0.5, 1.5, 0.50),
-        Role::Prop if s.rot == Quat::IDENTITY && s.half.y > 0.12 && s.half.max_element() < 4.5 => (low, 0.25 + s.half.y.min(1.2) * 0.4, 0.55),
+        Role::Prop | Role::Hidden if s.rot == Quat::IDENTITY && s.half.y > 0.12 && s.half.max_element() < 4.5 => (low, 0.25 + s.half.y.min(1.2) * 0.4, 0.55),
         _ => return,
     };
-    let size = chunk(Layer::Detail, Look::Contact);
+    let size = chunk(Layer::Detail);
     let key = ((s.center.x / size).floor() as i32, (s.center.z / size).floor() as i32, Layer::Detail, Look::Contact);
     let b = batches.entry(key).or_default();
     let c = Vec3::new(s.center.x, base + 0.014, s.center.z);
     let round = s.shape == Shape::Cylinder;
-    let n = if round { 16 } else { 4 };
+    let n = if !round { 4 } else if fine { 16 } else { 8 };
     // Corner k of the footprint, grown by `r`.
     let at = |k: usize, r: f32| {
         if round {
@@ -877,7 +936,8 @@ fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
     };
     for k in 0..n {
         // Two bands approximate a smooth falloff.
-        for (r0, r1, a0, a1) in [(0.0, reach * 0.35, dark, dark * 0.36), (reach * 0.35, reach, dark * 0.36, 0.0)] {
+        let bands: &[(f32, f32, f32, f32)] = if fine { &[(0.0, 0.35, 1.0, 0.36), (0.35, 1.0, 0.36, 0.0)] } else { &[(0.0, 0.8, 0.75, 0.0)] };
+        for (r0, r1, a0, a1) in bands.iter().map(|b| (b.0 * reach, b.1 * reach, b.2 * dark, b.3 * dark)) {
             let i = b.pos.len() as u32;
             for (p, a) in [(at(k, r0), a0), (at(k + 1, r0), a0), (at(k + 1, r1), a1), (at(k, r1), a1)] {
                 b.pos.push(p.to_array());
@@ -893,7 +953,7 @@ fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
 
 /// Glow without texture: corners with a brightness each.
 fn glow_quad(batches: &mut BTreeMap<Key, Batch>, p: [Vec3; 4], k: [f32; 4]) {
-    let size = chunk(Layer::Main, Look::Pool);
+    let size = chunk(Layer::Main);
     let c = (p[0] + p[2]) * 0.5;
     let b = batches.entry(((c.x / size).floor() as i32, (c.z / size).floor() as i32, Layer::Main, Look::Pool)).or_default();
     let i = b.pos.len() as u32;
@@ -926,11 +986,10 @@ fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
 }
 
 pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City) {
+    let began = std::time::Instant::now();
+    cells::spawn(commands, meshes, mats, city);
     let mut batches = BTreeMap::new();
-    for (i, s) in city.solids.iter().enumerate() {
-        emit(&mut batches, s, i);
-        relief(&mut batches, s);
-        contact(&mut batches, s);
+    for s in &city.solids {
         wall_wash(&mut batches, s);
     }
     for z in &city.features.zips {
@@ -938,15 +997,12 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         let d = z.b - z.a;
         let rot = Quat::from_rotation_arc(Vec3::Y, d.normalize());
         let c = Solid::cylinder((z.a + z.b) * 0.5, 0.045, d.length() * 0.5, Surface::RunnerYellow, Role::Route).rotated(rot);
-        emit(&mut batches, &c, 0);
+        emit(&mut batches, &c, 0, Grade::Fine);
     }
     street::road(&mut batches, city.seed);
     street::pools(&mut batches);
-    for s in &furniture() {
-        emit(&mut batches, s, 0);
-    }
     for ((cx, cz, layer, look), b) in batches {
-        let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY));
+        let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
         if look.special() {
             e.insert(MeshMaterial3d(mats.facades[&look].clone()));
         } else if let Some(m) = mats.outdoor.get(&look) {
@@ -954,19 +1010,11 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         } else {
             e.insert(MeshMaterial3d(mats.plain[&look].clone()));
         }
-        match layer {
-            Layer::Main => {}
-            Layer::Detail => {
-                e.insert(Detail(Vec2::new(cx as f32 + 0.5, cz as f32 + 0.5) * chunk(layer, look)));
-            }
-            Layer::Far => {
-                e.insert(NotShadowCaster);
-            }
-        }
-        if neon_color(look).is_some() || matches!(look, Look::Contact | Look::Pool) {
-            e.insert(NotShadowCaster);
+        if layer == Layer::Detail {
+            e.insert(Detail(Vec2::new(cx as f32 + 0.5, cz as f32 + 0.5) * chunk(layer)));
         }
     }
+    info!("city drawn up in {:.0} ms", began.elapsed().as_secs_f32() * 1000.0);
     commands.spawn_batch(
         city.solids
             .iter()
@@ -992,7 +1040,7 @@ mod tests {
         for (surface, half) in [(Surface::Concrete, Vec3::new(1.0, 0.5, 2.0)), (Surface::FacadeGlass, Vec3::new(9.0, 20.0, 7.0)), (Surface::RunnerRed, Vec3::new(3.0, 0.08, 0.2))] {
             let s = Solid::block(Vec3::Y * 40.0, half, surface, Role::Prop);
             let mut b = BTreeMap::new();
-            emit(&mut b, &s, 0);
+            emit(&mut b, &s, 0, Grade::Fine);
             let mut volume = 0.0;
             for b in b.values() {
                 for t in b.idx.chunks(3) {
@@ -1005,26 +1053,5 @@ mod tests {
             let want = whole - cut * cut * 0.5 * 4.0 * (half.element_sum() * 2.0 - 6.0 * cut) - cut.powi(3) * 8.0 * 5.0 / 6.0;
             assert!((volume - want).abs() < whole * 0.002 + 1e-4, "{surface:?}: {volume} of {want}");
         }
-    }
-
-    #[test]
-    fn rays_meet_the_same_city() {
-        let city = City::generate(shared::DEFAULT_SEED);
-        let mut drawn = BTreeMap::new();
-        for (i, s) in city.solids.iter().chain(&furniture()).enumerate() {
-            emit(&mut drawn, s, i);
-            relief(&mut drawn, s);
-        }
-        let drawn: usize = drawn.values().map(|b| b.idx.len()).sum();
-        let met = ray_batches(&city);
-        let count: usize = met.iter().map(|(_, m)| m.indices().unwrap().len()).sum();
-        assert_eq!(count, drawn, "every wall once");
-        // One layout only, or rays would silently miss it.
-        for (_, m) in &met {
-            let ids: Vec<_> = m.attributes().map(|a| a.0.id).collect();
-            assert_eq!(ids, [Mesh::ATTRIBUTE_POSITION.id, Mesh::ATTRIBUTE_NORMAL.id, Mesh::ATTRIBUTE_UV_0.id, Mesh::ATTRIBUTE_TANGENT.id]);
-        }
-        println!("{} pieces, {} triangles", met.len(), count / 3);
-        assert!(met.len() < 1500);
     }
 }

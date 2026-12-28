@@ -1,26 +1,35 @@
 //! Deterministic city: the same seed gives the same skyline on every machine,
 //! so the server only ever has to send eight bytes of map.
 
+mod courses;
+mod districts;
 mod extras;
 mod r#gen;
 mod pieces;
 mod props;
+mod school;
 mod silhouette;
 mod spire;
 
+pub use districts::QUAY;
 pub use extras::ORB;
 
 use crate::bot::Waypoint;
+use crate::lessons::Stage;
+use crate::missions::Mission;
+use crate::loadout::{BackGear, Item, LeftGear, Loadout};
 use crate::world::{BoxWorld, Features, Role, Solid};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-/// Blocks per side, and their spacing: a 1.2 km square.
-pub const BLOCKS: i32 = 12;
+/// Blocks per side, and their spacing: a 1.8 km square.
+pub const BLOCKS: i32 = 18;
 pub const PITCH: f32 = 100.0;
 pub const HALF_EXTENT: f32 = BLOCKS as f32 * PITCH * 0.5;
 /// Middle of a block to its kerb. Between two of them run four lanes.
 pub const KERB: f32 = 43.7;
+/// Height of the water in the harbour.
+pub const WATER: f32 = -1.4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum District {
@@ -28,17 +37,21 @@ pub enum District {
     Downtown,
     Industrial,
     Spire,
+    Midtown,
+    Construction,
 }
 
 impl District {
-    pub const ALL: [District; 4] = [District::Starter, District::Downtown, District::Industrial, District::Spire];
+    pub const ALL: [District; 6] = [District::Starter, District::Downtown, District::Industrial, District::Spire, District::Midtown, District::Construction];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Starter => "Starter Plaza",
             Self::Downtown => "Downtown",
-            Self::Industrial => "Industrial",
+            Self::Industrial => "Industrial Waterfront",
             Self::Spire => "The Spire",
+            Self::Midtown => "Neon Midtown",
+            Self::Construction => "Megatower Site",
         }
     }
 
@@ -48,8 +61,13 @@ impl District {
             return Self::Spire;
         }
         let c = block_center(i, j);
-        // South third is the starter area, the north is split east/west.
-        if c.y > c.x.abs() * 0.45 {
+        // Sites up north and neon in the east. Of the rest, the south third is the starter
+        // area, and the north is split east/west.
+        if c.y < -600.0 && c.x.abs() < 400.0 {
+            Self::Construction
+        } else if c.x > 400.0 && c.y > -300.0 {
+            Self::Midtown
+        } else if c.y > c.x.abs() * 0.45 {
             Self::Starter
         } else if c.x > 0.0 {
             Self::Downtown
@@ -105,16 +123,95 @@ pub struct Link {
     pub path: Vec<Waypoint>,
 }
 
+/// How much a course asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Level {
+    Novice,
+    Intermediate,
+    Advanced,
+    Master,
+}
+
+impl Level {
+    pub const ALL: [Level; 4] = [Level::Novice, Level::Intermediate, Level::Advanced, Level::Master];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Novice => "Novice",
+            Self::Intermediate => "Intermediate",
+            Self::Advanced => "Advanced",
+            Self::Master => "Master",
+        }
+    }
+}
+
+/// Gear a course cannot be done without.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Kit {
+    #[default]
+    None,
+    Winch,
+    Rail,
+    Glider,
+}
+
+impl Kit {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "Nothing",
+            Self::Winch => LeftGear::Grappler.name(),
+            Self::Rail => LeftGear::MagRail.name(),
+            Self::Glider => BackGear::Glider.name(),
+        }
+    }
+
+    /// Whether somebody wears what it takes.
+    pub fn worn(self, l: &Loadout) -> bool {
+        match self {
+            Self::None => true,
+            Self::Winch => l.left == LeftGear::Grappler,
+            Self::Rail => l.left == LeftGear::MagRail,
+            Self::Glider => l.back == BackGear::Glider,
+        }
+    }
+
+    /// Put it on.
+    pub fn wear(self, l: &mut Loadout) {
+        match self {
+            Self::None => {}
+            Self::Winch => l.left = LeftGear::Grappler,
+            Self::Rail => l.left = LeftGear::MagRail,
+            Self::Glider => l.back = BackGear::Glider,
+        }
+    }
+}
+
 /// Time-trial course: rings to pass in order, plus a line known to work.
 #[derive(Clone, Debug)]
 pub struct Course {
     pub name: &'static str,
     pub blurb: &'static str,
+    pub level: Level,
+    pub kit: Kit,
     pub district: District,
     /// First entry is the start gate, last one the finish.
     pub gates: Vec<Vec3>,
     pub start_yaw: f32,
     pub path: Vec<Waypoint>,
+}
+
+/// Places at the start of a race.
+pub const GRID: usize = 12;
+
+impl Course {
+    /// Where the runner with this number stands before a race: rows of four behind the
+    /// first ring.
+    pub fn grid(&self, k: usize) -> Vec3 {
+        let ahead = crate::movement::look_flat(self.start_yaw);
+        let right = Vec3::new(-ahead.z, 0.0, ahead.x);
+        let (row, col) = ((k % GRID / 4) as f32, (k % 4) as f32 - 1.5);
+        self.path[0].pos - ahead * (row * 1.5 - 1.2) + right * col * 1.25
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -162,6 +259,10 @@ pub struct City {
     pub buildings: Vec<Building>,
     pub links: Vec<Link>,
     pub courses: Vec<Course>,
+    /// Lines to race each other on.
+    pub races: Vec<Course>,
+    pub missions: Vec<Mission>,
+    pub stages: Vec<Stage>,
     pub spawns: Vec<Spawn>,
 }
 

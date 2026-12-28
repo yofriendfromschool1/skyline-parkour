@@ -138,6 +138,59 @@ fn room(p: vec3<f32>, d: vec3<f32>, id: vec2<f32>, lamp: vec3<f32>, lit: f32) ->
     return (artificial + glow) * rooms.power.x + daylight * rooms.power.y;
 }
 
+// Bare floors with nothing between them, seen from outside: concrete above and below,
+// columns, and far back the other side of the house. Materials stand about, and here and
+// there somebody has left a lamp on.
+fn bare(p0: vec3<f32>, d: vec3<f32>, id: vec2<f32>, lamp: vec3<f32>, lit: f32) -> vec3<f32> {
+    let safe = select(d, vec3<f32>(1e-4), abs(d) < vec3<f32>(1e-4));
+    let deep = 15.0;
+    let high = select(0.34, ROOM.y, safe.y > 0.0);
+    let ty = max((high - p0.y) / safe.y, 0.0);
+    let tz = deep / max(safe.z, 1e-3);
+    var t = min(ty, tz);
+    var c = vec3<f32>(0.40, 0.395, 0.38);
+    var hit = p0 + d * t;
+    if ty < tz {
+        // Boards have left their marks on the ceiling; dust and water lie on the floor.
+        let marks = select(0.80 + 0.20 * step(0.06, fract(hit.x * 1.2)), 0.70 + 0.30 * value_noise(hit.xz * 0.9 + id * 3.0), safe.y > 0.0);
+        c *= marks * select(0.75, 1.0, safe.y > 0.0);
+    } else {
+        // Daylight from the far side.
+        let open = step(0.42, fract(hit.x / 6.4) * 6.4) * step(0.5, hit.y);
+        c = mix(c * 0.6, vec3<f32>(1.6, 1.9, 2.2), open * 0.55);
+    }
+    // Two rows of round columns.
+    for (var k = 0; k < 2; k++) {
+        let z = 4.2 + 5.6 * f32(k);
+        let s = z / max(safe.z, 1e-3);
+        if s < t {
+            let q = p0 + d * s;
+            let along = (fract((q.x + id.x * 3.2) / 6.4 + 0.5) - 0.5) * 6.4;
+            if abs(along) < 0.30 {
+                t = s;
+                hit = q;
+                c = vec3<f32>(0.42, 0.415, 0.40) * (0.55 + 0.45 * sqrt(max(1.0 - along * along / 0.09, 0.0)));
+            }
+        }
+    }
+    // Pallets and boards.
+    let h1 = hash(id + 3.1);
+    if h1 > 0.45 {
+        let s = (1.4 + 1.6 * h1) / max(safe.z, 1e-3);
+        let q = p0 + d * s;
+        if s < t && q.y > ROOM.y - (0.5 + 0.9 * hash(id + 9.0)) && abs(q.x - 1.6) < 0.9 {
+            t = s;
+            hit = q;
+            c = mix(vec3<f32>(0.42, 0.29, 0.16), vec3<f32>(0.62, 0.60, 0.55), step(0.7, h1)) * (0.75 + 0.25 * step(0.1, fract(q.y * 4.0)));
+        }
+    }
+    let day = c * vec3<f32>(0.80, 0.90, 1.0) * (0.10 + 0.90 * exp(-hit.z * 0.34));
+    let bulb = vec3<f32>(1.6, 0.9, 2.2);
+    let away = hit - bulb;
+    let work = c * lamp * lit * 1.9 / (0.5 + dot(away, away) * 0.5);
+    return day * rooms.power.y * 1.35 + work * rooms.power.x;
+}
+
 // What a mirror facing along `r` shows: sky, sun, and two rows of buildings.
 fn mirrored(r: vec3<f32>, fine: f32) -> vec3<f32> {
     let up = max(r.y, 0.0);
@@ -272,7 +325,38 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Metres a pixel covers, and where feet and wheels have kept snow away.
     let size = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
     var trodden = 0.0;
-    if rooms.power.w > 0.5 {
+    if rooms.power.w > 3.5 {
+        // The harbour: long swell from the sea, shorter waves across it, and both die away
+        // with the distance before they turn into noise.
+        let w = in.world_position.xz;
+        let t = globals.time;
+        let gust = 0.6 + 0.8 * value_noise(w * 0.021 + t * 0.03) + rooms.ground.w * 0.6;
+        var lean = vec2<f32>(0.0);
+        var dir = vec2<f32>(0.92, 0.39);
+        var scale = 0.16;
+        for (var k = 0; k < 6; k++) {
+            let fine = 1.0 - smoothstep(0.12, 0.45, size * scale);
+            let p = dot(w, dir) * scale * 6.2831853 * 0.35 + t * sqrt(scale) * 2.1 + 5.0 * value_noise(w * scale * 0.23 + f32(k) * 7.0);
+            lean += dir * cos(p) * 0.040 * fine * gust;
+            dir = vec2<f32>(dir.x * -0.42 - dir.y * 0.907, dir.x * 0.907 - dir.y * 0.42);
+            scale *= 1.83;
+        }
+        let rain = drops(w, t) * 0.35 * rooms.ground.z * (1.0 - smoothstep(0.012, 0.07, size));
+        pbr.N = normalize(vec3<f32>(lean.x + rain.x, 1.0, lean.y + rain.y));
+        let up = clamp(dot(pbr.N, pbr.V), 0.0, 1.0);
+        let shallow = 0.5 + 0.5 * value_noise(w * 0.013);
+        pbr.material.base_color = vec4<f32>(mix(vec3<f32>(0.010, 0.030, 0.036), vec3<f32>(0.020, 0.062, 0.064), shallow * up), 1.0);
+        // What cannot be made out any more makes the surface duller instead.
+        pbr.material.perceptual_roughness = 0.06 + 0.22 * smoothstep(0.05, 1.5, size);
+        pbr.material.metallic = 0.0;
+        pbr.material.reflectance = vec3<f32>(0.62);
+        pbr.diffuse_occlusion = vec3<f32>(1.0);
+@if(!PREPASS_PIPELINE) {
+        let r = reflect(-pbr.V, pbr.N);
+        let f = 0.03 + 0.97 * pow(1.0 - up, 5.0);
+        pbr.material.emissive += vec4<f32>(mirrored(vec3<f32>(r.x, abs(r.y), r.z), 0.0) * f * 0.8, 0.0);
+}
+    } else if rooms.power.w > 0.5 {
         // Rain that has not dried: shallow pools where the roof dips, a damp rim
         // round them. World space, so no two roofs repeat.
         let w = in.world_position.xz;
@@ -299,7 +383,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let runs_x = street.y < street.x;
                 let o = select(street.x, street.y, runs_x);
                 let lane = abs(fract(o / 3.15) - 0.5) * 3.15;
-                let far_off = 1.0 - smoothstep(0.3, 1.2, pixel);
+                // Where streets cross, wheels go every way and polish nothing in particular.
+                let far_off = (1.0 - smoothstep(0.3, 1.2, pixel)) * smoothstep(5.5, 9.5, max(street.x, street.y));
                 let track = (1.0 - smoothstep(0.10, 0.42, abs(lane - 0.78))) * far_off;
                 let oil = (1.0 - smoothstep(0.05, 0.40, lane)) * smoothstep(0.35, 0.75, value_noise(select(vec2<f32>(w.y * 0.35, 4.0), vec2<f32>(w.x * 0.35, 9.0), runs_x))) * far_off;
                 worn *= (1.0 + 0.16 * track) * (1.0 - 0.30 * oil);
@@ -395,6 +480,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // No pane hangs quite true: each mirrors its own bit of the city.
             let loose = 0.030 * (1.0 - smoothstep(0.45, 1.3, grain));
             let pane = normalize(n + (tangent * (hash(id + 23.0) - 0.5) + down * (hash(id + 57.0) - 0.5)) * loose);
+            let open = rooms.power.w < -0.5;
+            if open {
+                // No pane at all.
+                seen = vec3<f32>(0.13, 0.14, 0.15) * rooms.power.y + lamp * lit * 0.30 * rooms.power.x;
+                if near > 0.0 {
+                    let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down), max(-dot(ray, n), 0.02)));
+                    seen = mix(seen, bare(vec3<f32>(fract(cells) * ROOM.xy, 0.0), d, id, lamp, lit), near);
+                }
+                pbr.material.emissive = vec4<f32>(mix(pbr.material.emissive.rgb, seen, glass), pbr.material.emissive.a);
+                pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * (1.0 - glass), pbr.material.base_color.a);
+                pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, 1.0, glass);
+                pbr.material.reflectance = mix(vec3<f32>(0.35), vec3<f32>(0.0), glass);
+            } else {
             let mirror = 0.20 + 0.80 * pow(1.0 - clamp(dot(pane, pbr.V), 0.0, 1.0), 4.0);
 @if(PREPASS_PIPELINE) {
             // The pane itself is a dark mirror; what is behind it glows through.
@@ -412,10 +510,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // The mirror above stands in for most of the sky's reflection.
             pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(0.30), glass);
 }
+            }
         }
     }
 
-    if rooms.ground.x + rooms.ground.y > 0.001 {
+    if rooms.ground.x + rooms.ground.y > 0.001 && rooms.power.w < 3.5 {
         let dry = Soaked(pbr.material.base_color.rgb, pbr.material.perceptual_roughness, pbr.material.metallic, pbr.material.reflectance.g, pbr.N);
         let s = soaked(dry, in.world_position.xyz, normalize(in.world_normal), rooms.ground, globals.time, size, trodden);
         pbr.material.base_color = vec4<f32>(s.color, pbr.material.base_color.a);

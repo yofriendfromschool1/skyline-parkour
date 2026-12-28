@@ -109,7 +109,7 @@ impl Quality {
                 taa: true,
                 ssr: Some(36),
                 atmosphere: true,
-                shafts: Some(10),
+                shafts: Some(6),
                 traffic: 420,
                 fans: true,
                 sky: 1536,

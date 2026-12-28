@@ -146,6 +146,8 @@ pub enum MoveEvent {
     Rolled(RollTime),
     MatLanding,
     Died,
+    /// Into the water; it does not end well.
+    Splash,
     Respawned,
     /// Electrical discharge at a wall.
     Spark(Vec3),

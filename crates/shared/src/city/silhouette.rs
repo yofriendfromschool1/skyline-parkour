@@ -24,6 +24,9 @@ impl Gen {
         for b in 0..self.buildings.len() {
             let bl = self.buildings[b].clone();
             let mut r = self.rng(b as i64, 0, 80);
+            if self.looks[b].surface == Surface::Crates {
+                continue;
+            }
             self.cable_rails(b, &bl);
             self.roof_trim(&bl, &mut r);
             if bl.district == District::Starter && bl.tower.is_none() && r.chance(0.4) {
@@ -59,6 +62,8 @@ impl Gen {
             District::Downtown => (0.42, *r.pick(&NEON)),
             District::Industrial => (0.08, Surface::NeonAmber),
             District::Spire => (0.70, Surface::NeonCyan),
+            District::Midtown => (0.80, *r.pick(&NEON)),
+            District::Construction => (0.0, Surface::NeonAmber),
         };
         if r.chance(odds) {
             self.light_band(bl.center(), (bl.max - bl.min) * 0.5, bl.roof - 0.42, 0.035, color);

@@ -12,7 +12,7 @@ use shared::rng::Rng;
 use std::path::{Path, PathBuf};
 
 /// Bump when any surface changes, so old cache files are ignored.
-const VERSION: u32 = 3;
+const VERSION: u32 = 5;
 
 /// Windows per facade tile, and the tile's size in metres.
 pub const CELLS: usize = 8;
@@ -68,11 +68,18 @@ pub enum Kind {
     Skylight,
     Solar,
     Signs,
+    /// Bare floors and columns.
+    Frame,
+    /// Containers: eight rows, one long side and five ends in each.
+    Crates,
 }
+
+/// Size of one container's long side and end, metres.
+pub const CRATE: Vec3 = Vec3::new(12.2, 2.59, 2.44);
 
 impl Kind {
     pub fn is_facade(self) -> bool {
-        matches!(self, Self::Concrete | Self::Glass | Self::Brick | Self::Panel)
+        matches!(self, Self::Concrete | Self::Glass | Self::Brick | Self::Panel | Self::Frame)
     }
 
     /// Metres covered by one repeat.
@@ -88,6 +95,7 @@ impl Kind {
             Self::Grass | Self::Mat => Vec2::splat(2.0),
             Self::Skylight => Vec2::splat(2.4),
             Self::Solar => Vec2::splat(0.96),
+            Self::Crates => Vec2::new(CRATE.x * 2.0, CRATE.y * 8.0),
             _ => Vec2::new(16.0, 16.0),
         }
     }
@@ -180,6 +188,7 @@ impl Painter {
         let share = match kind {
             Kind::Glass => 0.30,
             Kind::Panel => 0.42,
+            Kind::Frame => 0.10,
             _ => 0.36,
         };
         let windows = (0..CELLS * CELLS)
@@ -213,6 +222,7 @@ impl Painter {
             Kind::Mat => self.mat(u, v),
             Kind::Skylight => self.skylight(u, v),
             Kind::Solar => self.solar(u, v),
+            Kind::Crates => self.crates(u, v),
             _ => sign(u, v),
         }
     }
@@ -232,6 +242,7 @@ impl Painter {
             Kind::Glass => self.curtain_wall(x, y, cw, w, grain),
             Kind::Brick => self.brick(x, y, cw, ch, (cx, cy), w, grain, speck),
             Kind::Panel => self.ribbon(x, y, cw, ch, (cx, cy), w, grain),
+            Kind::Frame => self.frame(x, y, cw, ch, (cx, cy), w, grain, speck),
             _ => self.cast_concrete(x, y, cw, ch, w, grain, speck),
         }
     }
@@ -395,7 +406,128 @@ impl Painter {
         }
     }
 
+    /// Edges of floors, columns, and between them nothing yet, or nets, boards and the first
+    /// courses of a wall.
+    fn frame(&self, x: f32, y: f32, cw: f32, ch: f32, id: (usize, usize), w: &Window, grain: f32, speck: f32) -> Texel {
+        let slab = 0.34;
+        let column = id.0.is_multiple_of(2) && x < 0.42;
+        let stain = self.noise.at(x * 5.0 + id.0 as f32 * 7.0, y * 0.8 + id.1 as f32 * 3.0);
+        let cast = |k: f32, high: f32| Texel { color: mul3([0.43, 0.425, 0.41], k * (0.72 + 0.30 * grain + 0.10 * speck) * (1.0 - 0.28 * stain * stain)), rough: 0.88, height: high + 0.0016 * speck, ..default() };
+        if y < slab {
+            // Cast in lengths, with the ends of bars and ties left in.
+            let joint = smooth(0.006, 0.016, grid(x, cw));
+            let bar = [0.6f32, 1.4, 2.2, 3.0].iter().map(|p| Vec2::new(x - p, y - 0.17).length()).fold(f32::MAX, f32::min);
+            let rust = 1.0 - smooth(0.012, 0.05, bar);
+            let mut t = cast(0.75 + 0.25 * joint, 0.02);
+            t.color = mix3(t.color, [0.30, 0.12, 0.05], rust * 0.7);
+            return t;
+        }
+        if column {
+            let edge = smooth(0.0, 0.03, x.min(0.42 - x));
+            return cast(0.7 + 0.3 * edge, 0.0);
+        }
+        let kind = self.fine.cell(id.0 as i32 * 7 + 1, id.1 as i32 * 5 + 2);
+        let fall = ch - y;
+        if kind < 0.07 {
+            // Safety net, orange, sagging between its ties.
+            let sag = 0.10 * (x * std::f32::consts::PI / 1.6).sin().abs();
+            let (nx, ny) = (grid(x, 0.075), grid(y + sag, 0.075));
+            let thread = nx.min(ny) < 0.014;
+            let fold = 0.75 + 0.25 * (x * 9.0 + 3.0 * self.noise.at(x * 2.0, y)).sin();
+            let tie = grid(x, 0.8) < 0.02 && y < slab + 0.12;
+            let c = if tie { [0.6, 0.6, 0.6] } else if thread { [0.86, 0.23, 0.03] } else { [0.36, 0.10, 0.02] };
+            return Texel { color: mul3(c, fold), rough: 0.7, height: -0.03 + 0.02 * fold, ..default() };
+        }
+        if kind < 0.13 && fall < 2.3 {
+            // Boards.
+            let board = (x / 0.30).floor();
+            let tone = self.fine.cell(board as i32 + 11, id.1 as i32);
+            let gap = smooth(0.004, 0.012, grid(x, 0.30));
+            return Texel { color: mul3([0.42, 0.29, 0.17], (0.7 + 0.5 * tone) * (0.35 + 0.65 * gap)), rough: 0.85, height: -0.02 - 0.01 * (1.0 - gap), ..default() };
+        }
+        if kind < 0.27 && fall < 0.6 + 2.2 * w.shade {
+            // Blockwork that has got this far.
+            let row = (fall / 0.20).floor();
+            let shift = if row as i32 % 2 == 0 { 0.0 } else { 0.20 };
+            let gap = grid(fall, 0.20).min(grid(x + shift, 0.40));
+            let face = smooth(0.004, 0.010, gap);
+            let one = self.fine.cell(((x + shift) / 0.40) as i32 * 3 + id.0 as i32 * 8, row as i32 + id.1 as i32 * 18);
+            return Texel { color: mul3(mix3([0.30, 0.29, 0.27], [0.47, 0.46, 0.44], face), 0.8 + 0.3 * one), rough: 0.92, height: -0.06 + 0.008 * face, ..default() };
+        }
+        // Rail along the edge: two bars and a board at the foot.
+        if (fall - 1.05).abs() < 0.025 || (fall - 0.55).abs() < 0.022 || fall < 0.15 || grid(x, 1.6) < 0.022 && fall < 1.08 {
+            return Texel { color: if fall < 0.15 { [0.45, 0.31, 0.17] } else { [0.75, 0.42, 0.04] }, rough: 0.6, metal: 0.0, height: 0.03, ..default() };
+        }
+        Texel { color: [0.02, 0.02, 0.022], rough: 0.95, ao: 0.6, height: -0.10, glow: mul3([1.0, 0.80, 0.52], w.lit), window: 1.0, ..default() }
+    }
+
     // --- everything else ---------------------------------------------------------------
+
+    /// A stack of containers: ribs, frames, doors at the ends, faded paint and rust.
+    fn crates(&self, u: f32, v: f32) -> Texel {
+        const PAINT: [[f32; 3]; 8] = [[0.36, 0.055, 0.030], [0.030, 0.090, 0.205], [0.045, 0.150, 0.085], [0.62, 0.215, 0.025], [0.44, 0.44, 0.42], [0.030, 0.205, 0.225], [0.52, 0.375, 0.080], [0.165, 0.045, 0.070]];
+        let row = ((v * 8.0) as usize).min(7);
+        let y = (v * 8.0 - row as f32) * CRATE.y;
+        let end = u >= 0.5;
+        let (x, wide, col) = if end {
+            let k = (u - 0.5) * 10.0;
+            ((k - k.floor()) * CRATE.z, CRATE.z, 1 + (k as usize).min(4))
+        } else {
+            (u * 2.0 * CRATE.x, CRATE.x, 0)
+        };
+        let id = self.fine.cell(col as i32 * 13 + 5, row as i32 * 11 + 3);
+        let paint = PAINT[(id * 7.999) as usize];
+        let edge = x.min(wide - x).min(y).min(CRATE.y - y);
+        let grain = self.noise.fbm(u, v, 20.0);
+        let speck = self.fine.fbm(u, v, 200.0);
+        let streak = self.noise.at(x * 6.0 + col as f32 * 9.0, y * 0.5 + row as f32 * 5.0);
+        let (mut high, mut shade, mut color) = (0.0, 1.0, paint);
+        if edge < 0.012 {
+            // The gap to the next one.
+            return Texel { color: [0.012; 3], rough: 0.95, ao: 0.25, height: -0.05, ..default() };
+        }
+        if edge < 0.11 {
+            high = 0.03;
+            shade = 0.85;
+            // Castings in the corners.
+            if x.min(wide - x) < 0.17 && y.min(CRATE.y - y) < 0.13 {
+                let hole = Vec2::new(x.min(wide - x) - 0.085, (y.min(CRATE.y - y) - 0.065) * 1.3).length() < 0.035;
+                return Texel { color: if hole { [0.02; 3] } else { mul3(paint, 0.7) }, rough: 0.6, height: if hole { 0.0 } else { 0.035 }, ..default() };
+            }
+        } else if end {
+            // Two doors with four bars and their handles.
+            let mid = (x - wide * 0.5).abs();
+            if mid < 0.012 {
+                (high, shade) = (-0.02, 0.35);
+            }
+            let bar = [0.45f32, 0.95, 1.49, 1.99].iter().map(|p| (x - p).abs()).fold(f32::MAX, f32::min);
+            if bar < 0.022 {
+                return Texel { color: [0.48, 0.48, 0.47], rough: 0.45, metal: 0.6, height: 0.05, ..default() };
+            }
+            if (y - 1.45).abs() < 0.03 && (bar < 0.26) {
+                return Texel { color: [0.42, 0.42, 0.41], rough: 0.5, metal: 0.6, height: 0.055, ..default() };
+            }
+            shade *= 0.92 + 0.08 * smooth(0.0, 0.03, grid(y, 0.62));
+        } else {
+            // Trapezoid ribs.
+            let p = (x / 0.278).fract();
+            let rib = smooth(0.0, 0.16, p) * (1.0 - smooth(0.50, 0.66, p));
+            high = 0.030 * rib - 0.012;
+            shade = 0.80 + 0.20 * rib;
+            // Some carry the name of who sends them.
+            if id > 0.30 {
+                let name = ["TIDEWELL", "HALCYA", "GLIDEWAY", "SOLVARI", "ROOFLINE", "NORTHBAY"][(self.fine.cell(row as i32 * 3 + 9, 40) * 5.99) as usize];
+                let h = 0.86;
+                if lettering(name, x, y, (wide - text_width(name, h)) * 0.5, 0.78, h) {
+                    color = mix3(paint, [0.82, 0.82, 0.79], 0.85);
+                }
+            }
+        }
+        let rust = smooth(0.60, 0.80, grain * 0.62 + streak * 0.30 + (1.0 - smooth(0.0, 0.35, edge)) * 0.16);
+        let faded = mix3(color, [0.42, 0.40, 0.38], 0.10 + 0.14 * grain);
+        let c = mix3(mul3(faded, shade * (0.84 + 0.22 * speck)), mul3([0.23, 0.085, 0.030], 0.7 + 0.6 * speck), rust * 0.85);
+        Texel { color: c, rough: 0.52 + 0.36 * rust + 0.08 * speck, ao: 0.6 + 0.4 * smooth(0.0, 0.20, edge), height: high - 0.002 * rust * speck, ..default() }
+    }
 
     /// Smooth render in light grey; vertex colours set the hue.
     fn paint(&self, u: f32, v: f32) -> Texel {
@@ -580,6 +712,7 @@ fn glyph(c: char) -> [u8; 7] {
         'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
         'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
         'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
         'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
         'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
         'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
@@ -882,7 +1015,8 @@ pub fn surface(kind: Kind, size: usize, dir: Option<&Path>, threads: usize) -> S
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 17] = [
+    const ALL: [Kind; 19] = [
+        Kind::Frame, Kind::Crates,
         Kind::Concrete, Kind::Glass, Kind::Brick, Kind::Panel, Kind::Paint, Kind::Cue, Kind::Steel, Kind::Duct, Kind::RoofLight, Kind::RoofDark,
         Kind::Asphalt, Kind::Sidewalk, Kind::Grass, Kind::Mat, Kind::Skylight, Kind::Solar, Kind::Signs,
     ];
@@ -943,7 +1077,7 @@ mod tests {
 
     #[test]
     fn windows_are_marked_and_some_are_lit() {
-        for k in [Kind::Concrete, Kind::Glass, Kind::Brick, Kind::Panel] {
+        for k in [Kind::Concrete, Kind::Glass, Kind::Brick, Kind::Panel, Kind::Frame] {
             let r = paint(k, 256, 4);
             let glass = r.orm.chunks(4).filter(|p| p[3] > 128).count() as f32 / (256.0 * 256.0);
             assert!((0.2..0.85).contains(&glass), "{k:?} is {glass} glass");

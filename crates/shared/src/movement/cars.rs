@@ -38,6 +38,12 @@ impl PlayerSim {
     /// [`PlayerSim::step`] with the traffic as it is at `clock`, the end of this tick.
     #[allow(clippy::too_many_arguments)]
     pub fn step_among(&mut self, input: &MoveInput, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32, traffic: &Traffic, clock: f64) {
+        // The harbour takes whoever falls into it.
+        if self.pos.y < crate::city::WATER - 0.5 && self.state != MoveState::Dead {
+            self.events.push(MoveEvent::Splash);
+            self.die();
+            return;
+        }
         let low = self.pos.y < ABOVE && self.state != MoveState::Dead && !matches!(self.path, Some(Path { kind: PathKind::Phase, .. }));
         let near: Vec<(usize, Pose)> = if low { traffic.near(self.pos, REACH, clock).collect() } else { Vec::new() };
         if near.is_empty() {

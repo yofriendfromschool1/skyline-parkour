@@ -54,10 +54,15 @@ pub enum Surface {
     Cloth,
     /// Solar cells.
     Solar,
+    /// Floors and columns of a house nobody has put walls on yet.
+    FacadeFrame,
+    /// The sides of stacked containers.
+    Crates,
+    Water,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 27] = [
+    pub const ALL: [Surface; 30] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -85,6 +90,9 @@ impl Surface {
         Surface::Beacon,
         Surface::Cloth,
         Surface::Solar,
+        Surface::FacadeFrame,
+        Surface::Crates,
+        Surface::Water,
     ];
 
     pub fn is_facade(self) -> bool {
@@ -94,6 +102,7 @@ impl Surface {
                 | Surface::FacadeGlass
                 | Surface::FacadeBrick
                 | Surface::FacadePanel
+                | Surface::FacadeFrame
         )
     }
 }
@@ -115,6 +124,8 @@ pub enum Role {
     Prop,
     /// Decoration without a collider.
     Decor,
+    /// The plain solid block inside something that is drawn from many pieces.
+    Hidden,
 }
 
 #[derive(Clone, Copy, Debug)]

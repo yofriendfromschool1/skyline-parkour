@@ -3,11 +3,13 @@
 use super::pieces::{Face, launch_arc};
 use super::*;
 use crate::bot::{Leg, Waypoint};
+use crate::lessons::Stage;
+use crate::missions::Mission;
 use crate::movement::{STAND, Tuning};
 use crate::rng::Rng;
 use crate::world::{Door, CollisionWorld, Features, LandingMat, Pad, Role, Solid, Surface, Zipline};
 use glam::Quat;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 /// Strip of roof that must stay clear of props.
 #[derive(Clone, Copy, Debug)]
@@ -47,12 +49,17 @@ pub struct Gen {
     pub rail_spots: Vec<(usize, Vec2, Vec2)>,
     pub links: Vec<Link>,
     pub courses: Vec<Course>,
+    pub races: Vec<Course>,
+    pub missions: Vec<Mission>,
+    pub stages: Vec<Stage>,
     pub spawns: Vec<Spawn>,
     /// Areas ordinary connectors must stay out of.
     pub reserved: Vec<(Vec2, Vec2)>,
     /// Launch points for long cables, with the building they belong to.
     pub high_points: Vec<(Vec3, usize)>,
     pub spire: usize,
+    /// The tower under construction.
+    pub site: usize,
     pub spire_climbs: Vec<(usize, Vec<Waypoint>)>,
     pub tower_stages: Vec<(usize, Vec<(f32, f32)>)>,
     pub fans: Vec<Fan>,
@@ -118,6 +125,11 @@ impl Gen {
         Rng::fork(self.seed, a, b, salt)
     }
 
+    /// By place and not by number, so that a block stays what it is when the city grows.
+    pub fn block_rng(&self, i: i32, j: i32, salt: u64) -> Rng {
+        self.rng((i - BLOCKS / 2 + 6) as i64, (j - BLOCKS / 2 + 6) as i64, salt)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn building(
         &mut self,
@@ -141,7 +153,7 @@ impl Gen {
     }
 
     /// Smooth value noise in 0..1.
-    fn noise(&self, p: Vec2, scale: f32, salt: u64) -> f32 {
+    pub fn noise(&self, p: Vec2, scale: f32, salt: u64) -> f32 {
         let q = p / scale;
         let (i, f) = (q.floor(), q - q.floor());
         let h = |dx: f32, dy: f32| self.rng((i.x + dx) as i64, (i.y + dy) as i64, salt).f();
@@ -156,6 +168,10 @@ impl Gen {
         for i in -3..BLOCKS + 3 {
             for j in -3..BLOCKS + 3 {
                 let c = block_center(i, j);
+                if i < 0 {
+                    // The harbour.
+                    continue;
+                }
                 self.solids.push(Solid::from_min_max(
                     Vec3::new(c.x - PITCH * 0.5, -3.0, c.y - PITCH * 0.5),
                     Vec3::new(c.x + PITCH * 0.5, 0.0, c.y + PITCH * 0.5),
@@ -177,16 +193,21 @@ impl Gen {
                 match district {
                     District::Starter => self.starter_block(i, j, c),
                     District::Downtown => self.downtown_block(i, j, c),
+                    District::Industrial if super::districts::is_yard(i, j) => self.yard_block(i, j, c),
                     District::Industrial => self.industrial_block(i, j, c),
+                    District::Midtown => self.midtown_block(i, j, c),
+                    District::Construction if (i, j) == super::districts::site() => self.site_base(i, j, c),
+                    District::Construction => self.construction_block(i, j, c),
                     District::Spire => {}
                 }
             }
         }
+        self.harbour();
         self.spire_buildings();
     }
 
     fn starter_block(&mut self, i: i32, j: i32, c: Vec2) {
-        let mut r = self.rng(i as i64, j as i64, 1);
+        let mut r = self.block_rng(i, j, 1);
         let base = 17.0 + 13.0 * self.noise(c, 230.0, 11);
         for gx in 0..3 {
             for gz in 0..3 {
@@ -201,7 +222,7 @@ impl Gen {
     }
 
     fn downtown_block(&mut self, i: i32, j: i32, c: Vec2) {
-        let mut r = self.rng(i as i64, j as i64, 2);
+        let mut r = self.block_rng(i, j, 2);
         let base = 38.0 + 20.0 * self.noise(c, 260.0, 21);
         let level = base + 5.0 + r.range(13.0, 15.5);
         let near_center = 1.0 - (c.length() / 700.0).min(1.0);
@@ -272,10 +293,13 @@ impl Gen {
     }
 
     fn industrial_block(&mut self, i: i32, j: i32, c: Vec2) {
-        let mut r = self.rng(i as i64, j as i64, 3);
+        let mut r = self.block_rng(i, j, 3);
         let base = 22.0 + 20.0 * self.noise(c, 250.0, 31);
-        // Two long sheds and one square plant, or a plain 2x2.
+        // Two long sheds and one square plant, or a plain 2x2. The one a wing from the
+        // Spire comes down on is always long, and high enough.
         let split = r.below(3);
+        let strip = c.distance(Vec2::new(-250.0, -50.0)) < 1.0;
+        let (base, split) = if strip { (base.max(33.0), 0) } else { (base, split) };
         let lots: &[(Vec2, Vec2)] = match split {
             0 => &[
                 (Vec2::new(0.0, -21.0), Vec2::new(39.0, 18.0)),
@@ -441,9 +465,18 @@ impl Gen {
             let along = Vec2::new(x.p(hi.edge, 0.0, 0.0).x, x.p(hi.edge, 0.0, 0.0).z);
             let s = (along - f.o).dot(f.t).clamp(-f.half + 2.5, f.half - 9.5);
             let y = lo.roof - 0.3;
-            self.balcony(f, s - 2.0, 10.8, y, 2.4);
-            let mut path = vec![Waypoint::new(run(&lo), Leg::Run), Waypoint::new(f.at(s, 1.2, y), Leg::Jump)];
-            let (end, part) = self.scaffold(f, s, y, hi.roof - y, 0.0, 1.6);
+            // On building sites a shaft instead, where there is room for one.
+            let shaft = bl.district == District::Construction && (5.0..7.6).contains(&x.gap()) && dh < 13.0 && s < f.half - 11.5;
+            let mut path = vec![Waypoint::new(run(&lo), Leg::Run), Waypoint::new(f.at(s, if shaft { 1.75 } else { 1.2 }, y), Leg::Jump)];
+            let (end, part) = if shaft {
+                self.balcony(f, s - 2.0, 1.0, y, super::pieces::BALCONY);
+                let (end, mut part) = self.chimney(f, s, y, hi.roof - y, 4.0, true);
+                part.push(Waypoint::new(f.at(end, -1.3, hi.roof), Leg::Run));
+                (end, part)
+            } else {
+                self.balcony(f, s - 2.0, 10.8, y, 2.4);
+                self.scaffold(f, s, y, hi.roof - y, 0.0, 1.6)
+            };
             path.extend(part);
             let p = f.at(end, -1.3, hi.roof);
             let q = Vec2::new(p.x, p.z);
@@ -453,7 +486,7 @@ impl Gen {
             }
             let door = if x.axis == 0 { p.z } else { p.x };
             self.doors[hi.b].push((side, door, 1.8));
-            self.link(LinkKind::Scaffold, lo.b, hi.b, path);
+            self.link(if shaft { LinkKind::Chimney } else { LinkKind::Scaffold }, lo.b, hi.b, path);
         }
 
         // Downward.
@@ -482,7 +515,8 @@ impl Gen {
         }
         let roll = r.f();
         // One wallrun and a kick off it is all there is: wider gaps get a bridge.
-        if rise <= 1.4 && roll < 0.45 && x.gap() <= 22.0 {
+        let posters = if kind == District::Midtown { 0.75 } else { 0.45 };
+        if rise <= 1.4 && roll < posters && x.gap() <= 22.0 {
             self.panel(x, &ea, &eb, r);
         } else if kind == District::Industrial && rise <= 6.0 && roll < 0.6 && hi.depth > 13.0 && lo.depth > 9.0 {
             self.crane(x, &hi, &lo);
@@ -521,6 +555,8 @@ impl Gen {
         let (w, thick, surface) = match style {
             District::Starter | District::Spire => (1.5, 0.16, Surface::White),
             District::Downtown => (0.75, 0.2, Surface::RunnerRed),
+            District::Midtown => (0.75, 0.2, Surface::RunnerCyan),
+            District::Construction => (0.62, 0.05, Surface::RunnerOrange),
             District::Industrial => (0.8, 0.1, Surface::Metal),
         };
         let mid = x.p((u0 + u1) * 0.5, 0.0, (a.roof + b.roof) * 0.5 + 0.02);
@@ -542,6 +578,17 @@ impl Gen {
             }
             District::Downtown => {
                 self.solids.push(Solid::block(mid - up * 0.75, half(long, 0.35, 0.12), Surface::RunnerRed, Role::Decor).rotated(rot));
+            }
+            // A girder, on its side a web and another flange.
+            District::Construction => {
+                self.solids.push(Solid::block(mid - up * 0.55, half(long, 0.45, 0.06), Surface::RunnerOrange, Role::Decor).rotated(rot));
+                self.solids.push(Solid::block(mid - up * 1.05, half(long, 0.05, 0.55), Surface::RunnerOrange, Role::Decor).rotated(rot));
+            }
+            District::Midtown => {
+                self.solids.push(Solid::block(mid - up * 0.75, half(long, 0.35, 0.12), Surface::Metal, Role::Decor).rotated(rot));
+                for s in [-1.0, 1.0] {
+                    self.solids.push(Solid::block(mid + across * s * (w + 0.03) - up * 0.10, half(long, 0.04, 0.03), Surface::NeonPink, Role::Decor).rotated(rot));
+                }
             }
             _ => {
                 for s in [-1.0, 1.0] {
@@ -685,12 +732,15 @@ impl Gen {
                 self.solids.push(Solid::block(x.p(u, 0.0, y - 1.15), Vec3::new(0.07, 1.0, 0.07), Surface::RunnerYellow, Role::Decor).rotated(rot));
             }
         }
+        // On the yellow lines, where nobody drives.
         let mid = (x.ea + x.eb) * 0.5;
+        let street = ((mid / PITCH).round() * PITCH).clamp(mid - 3.0, mid + 3.0);
+        let mid = street;
         // Mast beside the boom, cab and jib apex above it.
         let v = 2.2;
         self.solids.push(Solid::from_min_max(
-            x.p(mid - 1.0, v - 1.0, 0.0).min(x.p(mid + 1.0, v + 1.0, 0.0)),
-            x.p(mid - 1.0, v - 1.0, y + 9.0).max(x.p(mid + 1.0, v + 1.0, y + 9.0)),
+            x.p(mid - 0.55, v - 1.0, 0.0).min(x.p(mid + 0.55, v + 1.0, 0.0)),
+            x.p(mid - 0.55, v - 1.0, y + 9.0).max(x.p(mid + 0.55, v + 1.0, y + 9.0)),
             Surface::RunnerYellow,
             Role::Route,
         ));
@@ -728,8 +778,8 @@ impl Gen {
         }
         let mut count = 0;
         for (p, owner) in points {
-            let from_spire = owner == self.spire || owner == usize::MAX;
-            if count > 70 {
+            let from_spire = owner == self.spire || owner == self.site || owner == usize::MAX;
+            if count > 130 {
                 break;
             }
             let mut best: Option<(f32, usize, Vec3, Vec3)> = None;
@@ -754,13 +804,27 @@ impl Gen {
                         continue;
                     }
                 }
-                let half = if owner == usize::MAX { 2.0 } else { 2.6 };
+                // Cranes have arms a stride wide.
+                let slim = owner == self.site || self.looks.get(owner).is_some_and(|l| l.surface == Surface::Crates);
+                let half = if slim { 0.6 } else if owner == usize::MAX { 2.0 } else { 2.6 };
                 let a = Vec3::new(p.x + dir.x * half, p.y + 3.35, p.z + dir.y * half);
                 let e = c - dir * 2.0;
                 let z = Vec3::new(e.x, b.roof + 3.0, e.y);
                 // Prefer long rides that finish in another district.
                 let score = dist + if self.buildings.get(owner).is_none_or(|o| o.district != b.district) { 90.0 } else { 0.0 };
                 if best.is_some_and(|b| b.0 >= score) {
+                    continue;
+                }
+                // Nor through the air somebody is meant to glide through.
+                let wings = self.courses.iter().flat_map(|c| c.path.windows(2)).filter(|w| w[1].leg == Leg::Glide || w[0].leg == Leg::Glide);
+                let crossed = wings.into_iter().any(|w| {
+                    (0..=24).any(|k| {
+                        let p = w[0].pos.lerp(w[1].pos, k as f32 / 24.0);
+                        let t = ((p - a).dot(z - a) / (z - a).length_squared()).clamp(0.0, 1.0);
+                        p.distance(a.lerp(z, t)) < 8.0
+                    })
+                });
+                if crossed {
                     continue;
                 }
                 let hang = Vec3::Y * (crate::movement::ZIP_HANG + 0.1);
@@ -787,7 +851,8 @@ impl Gen {
             let v = |p: Vec3| Vec2::new(p.x, p.z);
             let land = v(z) + d * 6.0;
             self.lanes[i].push(Lane { a: v(z) - d * 24.0, b: land, w: 2.0 });
-            let back = Vec3::new(a.x - d.x * 2.6, p.y, a.z - d.y * 2.6);
+            let slim = owner == self.site || self.looks.get(owner).is_some_and(|l| l.surface == Surface::Crates);
+            let back = if slim { Vec3::new(p.x, p.y, p.z) - Vec3::new(d.x, 0.0, d.y) * 0.8 } else { Vec3::new(a.x - d.x * 2.6, p.y, a.z - d.y * 2.6) };
             let path = vec![
                 Waypoint::new(back, Leg::Run),
                 Waypoint::new(Vec3::new(a.x, p.y, a.z), Leg::Zip),
@@ -833,7 +898,8 @@ impl Gen {
                                 });
                                 clear.then_some((from, high))
                             });
-                            let Some((from, high)) = found.filter(|_| !world.overlaps(STAND, to + Vec3::Y * 0.5)) else { continue };
+                            let free = !world.overlaps(STAND, to + Vec3::Y * 0.5) && self.pads.iter().all(|p| (p.pos.y - to.y).abs() > 2.0 || p.pos.distance(to) > 4.2);
+                            let Some((from, high)) = found.filter(|_| free) else { continue };
                             self.pad(from, to, high);
                             self.mat(to, Vec2::splat(2.2));
                             let p = Vec2::new(to.x, to.z);
@@ -895,7 +961,7 @@ impl Gen {
             .filter(|l| l.from != l.to && matches!(l.kind, LinkKind::Climb | LinkKind::Scaffold | LinkKind::Wallrun | LinkKind::Zipline))
             .map(|l| l.path.last().expect("paths have steps").pos)
             .collect();
-        for (from, rarity, count, apart) in [(&mut rare, Rarity::Rare, 24, 55.0), (&mut common, Rarity::Common, 50, 70.0)] {
+        for (from, rarity, count, apart) in [(&mut rare, Rarity::Rare, 40, 55.0), (&mut common, Rarity::Common, 90, 70.0)] {
             let mut left = count;
             while left > 0 && !from.is_empty() {
                 let p = from.swap_remove(r.below(from.len()));
@@ -905,113 +971,6 @@ impl Gen {
             }
         }
         self.stashes = out;
-    }
-
-    // --- courses -------------------------------------------------------------------
-
-    /// Fewest-hops route from a roof to whichever reachable open roof lies
-    /// closest to `near`, using only links accepted by `ok`.
-    fn route(&self, from: usize, near: Vec2, d: District, ok: impl Fn(&Link) -> bool) -> Vec<usize> {
-        let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (k, l) in self.links.iter().enumerate() {
-            let stays = self.buildings[l.to].district == d && self.buildings[l.to].tower.is_none();
-            if l.from != l.to && stays && ok(l) {
-                out.entry(l.from).or_default().push(k);
-            }
-        }
-        let mut came: HashMap<usize, usize> = HashMap::new();
-        let mut order = vec![from];
-        let mut q = VecDeque::from([from]);
-        while let Some(b) = q.pop_front() {
-            for &k in out.get(&b).into_iter().flatten() {
-                let n = self.links[k].to;
-                if n != from && !came.contains_key(&n) {
-                    came.insert(n, k);
-                    order.push(n);
-                    q.push_back(n);
-                }
-            }
-        }
-        let far = |b: usize| self.buildings[b].center().distance(near);
-        let mut at = order.into_iter().min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(from);
-        let mut path = vec![];
-        while at != from {
-            let k = came[&at];
-            path.push(k);
-            at = self.links[k].from;
-        }
-        path.reverse();
-        path
-    }
-
-    /// Nearest building without a tower to a point, in a district.
-    fn open_roof(&self, near: Vec2, d: District) -> usize {
-        (0..self.buildings.len())
-            .filter(|&b| self.buildings[b].district == d && self.buildings[b].tower.is_none())
-            .min_by(|&a, &b| {
-                self.buildings[a].center().distance(near).total_cmp(&self.buildings[b].center().distance(near))
-            })
-            .expect("district has open roofs")
-    }
-
-    /// Course across open roofs through a list of rough targets.
-    fn roof_course(&mut self, name: &'static str, blurb: &'static str, d: District, via: &[Vec2], ok: impl Fn(&Link) -> bool) {
-        let start = self.open_roof(via[0], d);
-        let mut ids = Vec::new();
-        let mut at = start;
-        for v in &via[1..] {
-            let leg = self.route(at, *v, d, &ok);
-            if let Some(&k) = leg.last() {
-                at = self.links[k].to;
-            }
-            ids.extend(leg);
-        }
-        assert!(!ids.is_empty(), "{name}: the start roof has no way out");
-        let center = |g: &Gen, b: usize| {
-            let c = g.buildings[b].center();
-            Vec3::new(c.x, g.buildings[b].roof, c.y)
-        };
-        let mut path = Vec::new();
-        let mut gates = Vec::new();
-        for (k, &id) in ids.iter().enumerate() {
-            let l = self.links[id].clone();
-            let c = center(self, l.from);
-            path.push(Waypoint::new(c, Leg::Run));
-            if k == 0 || k % 2 == 0 {
-                gates.push(c);
-            }
-            path.extend(l.path);
-        }
-        let end = center(self, self.links[*ids.last().unwrap()].to);
-        path.push(Waypoint::new(end, Leg::Run));
-        gates.push(end);
-        // Start a few steps behind the first gate, in line with the first run.
-        let first = path[1].pos;
-        let c = center(self, start);
-        let back = (c - first).normalize_or(Vec3::X) * 5.0;
-        let begin = c + Vec3::new(back.x, 0.0, back.z);
-        self.lanes[start].push(Lane { a: Vec2::new(begin.x, begin.z), b: Vec2::new(c.x, c.z), w: 2.2 });
-        path.insert(0, Waypoint::new(begin, Leg::Run));
-        let start_yaw = crate::movement::yaw_of(c - begin);
-        self.spawns.push(Spawn { pos: begin + Vec3::Y * 0.1, yaw: start_yaw, district: d });
-        self.courses.push(Course { name, blurb, district: d, gates, start_yaw, path });
-    }
-
-    fn courses(&mut self) {
-        self.roof_course(
-            "Beginner Rooftop Sprint",
-            "Jumps, vaults and one or two climbs",
-            District::Starter,
-            &[Vec2::new(-22.0, 322.0), Vec2::new(150.0, 350.0), Vec2::new(150.0, 450.0)],
-            |l| matches!(l.kind, LinkKind::Jump | LinkKind::Climb | LinkKind::Bridge),
-        );
-        self.roof_course(
-            "Crane & Cable Run",
-            "Booms, ziplines and launch pads",
-            District::Industrial,
-            &[Vec2::new(-171.0, -129.0), Vec2::new(-371.0, -229.0), Vec2::new(-329.0, -429.0)],
-            |l| !matches!(l.kind, LinkKind::Scaffold | LinkKind::Chimney),
-        );
     }
 }
 
@@ -1029,10 +988,14 @@ pub fn generate(seed: u64) -> City {
         rail_spots: Vec::new(),
         links: Vec::new(),
         courses: Vec::new(),
+        races: Vec::new(),
+        missions: Vec::new(),
+        stages: Vec::new(),
         spawns: Vec::new(),
         reserved: Vec::new(),
         high_points: Vec::new(),
         spire: 0,
+        site: 0,
         spire_climbs: Vec::new(),
         tower_stages: Vec::new(),
         fans: Vec::new(),
@@ -1043,24 +1006,29 @@ pub fn generate(seed: u64) -> City {
     };
     g.blocks();
     g.alley();
+    g.reserve_sets();
     g.connect_all();
     for (b, stages) in g.tower_stages.clone() {
         g.tower_climbs(b, &stages);
     }
+    g.harbour_cranes();
     g.spire_tower();
+    g.megatower();
     g.courses();
+    g.school();
     g.street_pads();
     g.long_lines();
+    g.cable_courses();
     g.furnish();
     g.hide_stashes();
     g.backdrop();
     g.silhouettes();
+    g.neon();
     g.extras();
     g.street_trees();
     g.roof_plant();
-    g.courses.sort_by_key(|c| District::ALL.iter().position(|d| *d == c.district));
-    let order = [District::Starter, District::Downtown, District::Industrial, District::Spire];
-    g.spawns.sort_by_key(|s| order.iter().position(|d| *d == s.district));
+    g.courses.sort_by_key(|c| c.level);
+    g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));
     City {
         seed,
         fans: g.fans,
@@ -1071,6 +1039,9 @@ pub fn generate(seed: u64) -> City {
         buildings: g.buildings,
         links: g.links,
         courses: g.courses,
+        races: g.races,
+        missions: g.missions,
+        stages: g.stages,
         spawns: g.spawns,
     }
 }

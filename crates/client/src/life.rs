@@ -5,13 +5,14 @@
 //! by are lent a body with wheels that turn, windows and lamps of its own.
 
 use crate::args::Args;
-use crate::city_view::{CityMaterials, CityPart, CityRes, Look};
+use crate::city_view::{CityMaterials, CityPart, CityRes, Look, SHADES};
 use crate::graphics::Quality;
 use crate::player::MainCamera;
 use crate::room::Room;
 use crate::sky::Skies;
 use crate::vehicles;
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -32,6 +33,8 @@ const BODIES: usize = 36;
 pub struct Car {
     index: usize,
     glow: Entity,
+    /// What throws its shadow.
+    shade: Entity,
 }
 
 /// The lights of a car far away: lamps, and what they throw on the road.
@@ -205,6 +208,38 @@ fn far_lights(model: Model) -> Mesh {
     b.mesh()
 }
 
+/// What a car is to the sun: its hull, a cabin that narrows, and wheels. All of it a
+/// little inside of what is drawn.
+fn hull(model: Model) -> Mesh {
+    let mut b = Builder::default();
+    let grey = [0.5; 3];
+    for (k, (c, h)) in model.boxes().iter().enumerate() {
+        let h = *h - Vec3::splat(0.04);
+        if k == 0 {
+            b.block(*c, h, grey);
+            continue;
+        }
+        let f = b.pos.len() as u32;
+        for (y, wide, long) in [(-1.0, 1.0, 1.18), (1.0, 0.86, 0.72)] {
+            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                b.pos.push((*c + Vec3::new(x * wide * h.x, y * h.y, z * long * h.z)).to_array());
+                b.nor.push([0.0, 1.0, 0.0]);
+                b.col.push([0.5, 0.5, 0.5, 1.0]);
+            }
+        }
+        b.idx.extend([4, 6, 5, 4, 7, 6].map(|i| f + i));
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            b.idx.extend([k, k + 4, n + 4, k, n + 4, n].map(|i| f + i));
+        }
+    }
+    let (w, l) = (model.girth().0 - 0.16, model.length() * 0.30);
+    for (x, z) in [(-w, -l), (w, -l), (-w, l), (w, l)] {
+        b.block(Vec3::new(x, 0.28, z), Vec3::new(0.09, 0.25, 0.27), grey);
+    }
+    b.mesh()
+}
+
 /// The amber lamps on one side of a car, front and back.
 fn indicators(model: Model, side: f32) -> Mesh {
     let mut b = Builder::default();
@@ -267,7 +302,7 @@ pub fn populate(
         let p = vehicles::build(m);
         let half = m.length() * 0.5;
         let mut add = |m| meshes.add(m);
-        far.push((m, add(p.far), add(far_lights(m))));
+        far.push((m, add(p.far), add(far_lights(m)), add(hull(m))));
         let [coat, glass, bits, axle, lamps, tails] = [p.paint, p.glass, p.trim, p.axle, p.front_lamps, p.back_lamps].map(&mut add);
         let beams = [add(beam(-half, -half - 14.5, 1.9)), add(beam(half, half + 8.5, 1.5))];
         let amber_side = [add(indicators(m, -1.0)), add(indicators(m, 1.0))];
@@ -279,16 +314,16 @@ pub fn populate(
             _ => (BODIES - 23).div_ceil(2) + 1,
         };
         for _ in 0..count {
-            let coat = commands.spawn(part(&coat, &paints[0])).id();
-            let wheels = [0, 1].map(|k| commands.spawn((part(&axle, &body), Transform::from_translation(p.axles[k]))).id());
+            let coat = commands.spawn((part(&coat, &paints[0]), NotShadowCaster)).id();
+            let wheels = [0, 1].map(|k| commands.spawn((part(&axle, &body), Transform::from_translation(p.axles[k]), NotShadowCaster)).id());
             let brakes = commands.spawn((part(&tails, &red[0]), NotShadowCaster)).id();
             let signs = amber_side.each_ref().map(|s| commands.spawn((part(s, &amber), NotShadowCaster, Visibility::Hidden)).id());
             commands
                 .spawn((CityPart, Body { model: m, lent: None, coat, wheels, radius: p.axles[0].y, brakes, signs }, Transform::default(), Visibility::Hidden))
                 .add_children(&[coat, wheels[0], wheels[1], brakes, signs[0], signs[1]])
                 .with_children(|c| {
-                    c.spawn(part(&glass, &pane));
-                    c.spawn(part(&bits, &trim));
+                    c.spawn((part(&glass, &pane), NotShadowCaster));
+                    c.spawn((part(&bits, &trim), NotShadowCaster));
                     c.spawn((part(&lamps, &white), NotShadowCaster));
                     for (m, h) in beams.iter().zip([&head, &tail]) {
                         c.spawn((part(m, h), Transform::from_xyz(0.0, 0.05, 0.0), NotShadowCaster));
@@ -298,9 +333,10 @@ pub fn populate(
     }
     let paint: Vec<usize> = (0..traffic.cars.len()).map(paint_of).collect();
     for (k, c) in traffic.cars.iter().enumerate() {
-        let (_, whole, lights) = far.iter().find(|f| f.0 == c.model).expect("every model was built");
+        let (_, whole, lights, shape) = far.iter().find(|f| f.0 == c.model).expect("every model was built");
         let glow = commands.spawn((CityPart, Glow, part(lights, &far_glow), Transform::default(), Visibility::Hidden, NotShadowCaster, crate::rays::NotForRays)).id();
-        commands.spawn((CityPart, Car { index: k, glow }, part(whole, &paints[paint[k]]), Transform::default()));
+        let shade = commands.spawn((CityPart, Glow, part(shape, &body), Transform::default(), Visibility::Hidden, RenderLayers::layer(SHADES), crate::rays::NotForRays)).id();
+        commands.spawn((CityPart, Car { index: k, glow, shade }, part(whole, &paints[paint[k]]), Transform::default(), NotShadowCaster));
     }
     commands.insert_resource(Fleet { paints, paint, models: traffic.cars.iter().map(|c| c.model).collect() });
     commands.insert_resource(Streets(traffic));
@@ -356,6 +392,13 @@ pub fn drive(
         if let Ok((mut t, mut v)) = glows.get_mut(c.glow) {
             v.set_if_neq(if seen && lit { Visibility::Inherited } else { Visibility::Hidden });
             if seen && lit {
+                *t = place(&p);
+            }
+        }
+        if let Ok((mut t, mut v)) = glows.get_mut(c.shade) {
+            let throws = far < quality.shadow_range * 0.8;
+            v.set_if_neq(if throws { Visibility::Inherited } else { Visibility::Hidden });
+            if throws {
                 *t = place(&p);
             }
         }

@@ -143,7 +143,7 @@ fn main() {
                     (toys::furnish, toys::near, (toys::orbs, toys::doors, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
-                    (city_view::lod, city_view::furnish, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
+                    (city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
@@ -215,7 +215,7 @@ fn build_city(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Re
 /// casts a shadow without ever blocking the camera.
 fn light_layers(mut commands: Commands, sun: Query<Entity, With<sky::Sun>>) {
     for e in &sun {
-        commands.entity(e).insert(RenderLayers::from_layers(&[0, 1]));
+        commands.entity(e).insert(RenderLayers::from_layers(&[0, 1, city_view::SHADES]));
     }
 }
 

@@ -203,7 +203,7 @@ impl Plugin for RaysPlugin {
 #[derive(Resource, Default)]
 pub struct Scene {
     /// The materials of the city for rays, by look and tint.
-    city: Vec<(Look, Vec3, Handle<StandardMaterial>)>,
+    city: Vec<(Look, Handle<StandardMaterial>)>,
     /// Meshes of moving things, converted; nothing where that cannot be done.
     meshes: HashMap<AssetId<Mesh>, Option<(Handle<Mesh>, Vec3)>>,
     tinted: HashMap<(AssetId<StandardMaterial>, AssetId<Mesh>), Handle<StandardMaterial>>,
@@ -252,17 +252,15 @@ pub(crate) fn furnish(
     let wanted = !camera.is_empty();
     if !wanted || (city.is_changed() && !scene.city.is_empty()) {
         if !scene.city.is_empty() {
-            there.iter().for_each(|e| commands.entity(e).despawn());
+            there.iter().for_each(|e| commands.entity(e).try_despawn());
             *scene = Scene::default();
         }
         if !wanted {
             return;
         }
     }
-    let of = |look: Look, tint: Vec3, plain: &Assets<StandardMaterial>| {
+    let of = |look: Look, plain: &Assets<StandardMaterial>| {
         let mut m = if let Some(h) = mats.facades.get(&look) { facades.get(h)?.base.clone() } else { plain.get(mats.plain.get(&look)?)?.clone() };
-        let c = m.base_color.to_linear();
-        m.base_color = Color::linear_rgb(c.red * tint.x, c.green * tint.y, c.blue * tint.z);
         if neon_color(look).is_some() {
             m.reflectance = TUBE;
         }
@@ -272,12 +270,12 @@ pub(crate) fn furnish(
         let began = std::time::Instant::now();
         let batches = ray_batches(&city.city);
         let n = batches.len();
-        for ((look, tint), mesh) in batches {
-            let Some(m) = of(look, tint, &plain) else { continue };
-            let known = scene.city.iter().find(|c| c.0 == look && c.1 == tint).map(|c| c.2.clone());
+        for (look, mesh) in batches {
+            let Some(m) = of(look, &plain) else { continue };
+            let known = scene.city.iter().find(|c| c.0 == look).map(|c| c.1.clone());
             let handle = known.unwrap_or_else(|| {
                 let h = plain.add(m);
-                scene.city.push((look, tint, h.clone()));
+                scene.city.push((look, h.clone()));
                 h
             });
             commands.spawn((ForRays, RaytracingMesh3d(meshes.add(mesh)), MeshMaterial3d(handle), Transform::IDENTITY));
@@ -286,8 +284,8 @@ pub(crate) fn furnish(
     } else if *seen != stamp.0 || quality.is_changed() {
         *seen = stamp.0;
         // Lamps come on, textures change size.
-        for (look, tint, h) in &scene.city {
-            if let Some(m) = of(*look, *tint, &plain) {
+        for (look, h) in &scene.city {
+            if let Some(m) = of(*look, &plain) {
                 let _ = plain.insert(h, m);
             }
         }
@@ -309,7 +307,8 @@ fn convert(m: &Mesh) -> Option<(Mesh, Vec3)> {
         Some(i) => i.iter().map(|i| i as u32).collect(),
         None => (0..pos.len() as u32).collect(),
     };
-    let tan = nor.iter().map(|n| Vec3::from(*n).any_orthonormal_vector().extend(1.0).to_array()).collect::<Vec<_>>();
+    // White: the colour is in the material.
+    let tan = vec![[1.0f32; 4]; nor.len()];
     let out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor.clone())
@@ -348,8 +347,9 @@ pub(crate) fn follow(
                 }
             }
             _ => {
+                // Switched off in this very picture, it is gone already.
                 has.remove(&d.0);
-                commands.entity(e).despawn();
+                commands.entity(e).try_despawn();
             }
         }
     }
@@ -443,6 +443,8 @@ pub fn switch(
         u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.66) } else { Vec4::new(1.0, 40.0, 0.0, 0.60) };
         u.quality.z = fresh as u8 as f32;
         u.more.x = if full { 2.0 } else { 1.0 };
+        // The network of ray reconstruction wants a ray for every pixel.
+        u.more.z = !scale.0.rays as u8 as f32;
         if full {
             if city.is_changed() || strips.0.is_empty() {
                 *strips = Strips::of(&city.city);
@@ -809,7 +811,7 @@ fn light(
                 (light, k) = (to, k + 1);
                 (g, half)
             }
-            Pass::Mirror => (group(&[&c.gathered[last], &c.guide[last]], &[&c.mirrored, &c.direct]), c.size),
+            Pass::Mirror => (group(&[&c.gathered[last], &c.guide[last], &c.shadow[last]], &[&c.mirrored, &c.direct]), c.size),
             Pass::Shadow => (group(&[&c.direct, &c.shadow[last], &c.guide[last]], &[&c.shadow[now]]), c.size),
             Pass::Soften(_) => {
                 let to = &c.soft[j % 2];

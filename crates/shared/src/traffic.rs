@@ -43,7 +43,7 @@ const BEND: f32 = 3.0;
 /// either end.
 const CELLS: i32 = BLOCKS + 2;
 /// Cars in the city.
-pub const CARS: usize = 1000;
+pub const CARS: usize = 2400;
 /// From here on a car hurts.
 const HURTS: f32 = 3.0;
 

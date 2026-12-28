@@ -1,6 +1,7 @@
 //! A simple runner that follows waypoints with the real controller. Tests use it
 //! to prove links and courses are possible; the client uses it for `--bot`.
 
+use crate::loadout::{BackGear, LeftGear};
 use crate::movement::{MoveInput, MoveState, PlayerSim, Tuning, VaultMode, look_flat, yaw_of};
 use crate::traffic::Traffic;
 use crate::world::CollisionWorld;
@@ -29,6 +30,10 @@ pub enum Leg {
     Land,
     /// Slide under something on the way.
     Slide,
+    /// Up or over on the winch, by a hold on the way there.
+    Hook(Vec3),
+    /// Through a point in the air, under a wing.
+    Glide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,6 +159,15 @@ impl Bot {
         let at_edge = p.grounded && world.cast_ray(p.pos + ahead * lead + Vec3::Y * 0.5, Vec3::NEG_Y, 1.5).is_none();
         let mut jump = false;
         match wp.leg {
+            Leg::Land if p.state == MoveState::Glide => {
+                // Down on the near half of it, for there is a lot of pace to lose.
+                let short = to.normalize_or_zero() * 7.0f32.min(dist * 0.5);
+                self.fly_at(wp.pos - short, p, &mut input);
+                // Right over it, the wing has done its part.
+                let low = p.pos.y - wp.pos.y < 2.0 && world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 2.2).is_some();
+                input.back = (low || dist < 4.0 && p.pos.y - wp.pos.y > 3.0) && !self.tap;
+                self.tap = input.back;
+            }
             Leg::Land | Leg::Run if !p.grounded && (wp.leg == Leg::Land || p.pos.y > wp.pos.y + 2.0) => self.drop_onto(wp.pos, p, &mut input),
             Leg::Run | Leg::Pad | Leg::Land => {}
             // Off an edge a jump carries far: brake what would be too much.
@@ -286,6 +300,48 @@ impl Bot {
             Leg::Zip => {
                 jump = p.grounded && dist < 2.6;
             }
+            Leg::Hook(hold) if p.loadout.left == LeftGear::Grappler => {
+                let eye = p.anchor() + Vec3::Y * p.eye_height();
+                let line = hold - eye;
+                if self.kicked == 0.0 {
+                    // Up to the edge, or right to where it is in reach, and off.
+                    self.yaw = yaw_of(flat(line));
+                    input.pitch = (line.y / line.length()).asin();
+                    let reach = Tuning::default().hook_range - 0.6;
+                    let foot = p.grounded && flat(line).length() < 7.0;
+                    if foot && p.speed() > 3.0 {
+                        input.wish.y = 0.0;
+                    }
+                    jump = at_edge && !foot;
+                    let up = !p.grounded && p.vel.y < 2.5;
+                    if line.length() < reach && (foot && p.speed() < 5.0 || up) && p.hook.is_none() {
+                        input.left = !self.tap;
+                        self.tap = !self.tap;
+                    }
+                    if p.state == MoveState::Swing {
+                        self.kicked = 1.0;
+                    }
+                } else if p.state == MoveState::Swing {
+                    self.yaw = yaw_of(flat(line));
+                } else if !p.grounded && p.pos.y > wp.pos.y + 0.3 {
+                    self.drop_onto(wp.pos, p, &mut input);
+                } else {
+                    jump = !p.grounded && wp.pos.y - p.pos.y > 0.3;
+                    // Missed: once more from the ground.
+                    if p.grounded && !(p.pos.y - wp.pos.y).abs().le(&0.8) {
+                        self.kicked = 0.0;
+                    }
+                }
+            }
+            Leg::Hook(_) => {}
+            Leg::Glide if p.state == MoveState::Glide => self.fly_at(wp.pos, p, &mut input),
+            Leg::Glide => {
+                jump = at_edge;
+                if !p.grounded && p.vel.y < 1.0 && p.loadout.back == BackGear::Glider {
+                    input.back = !self.tap;
+                    self.tap = !self.tap;
+                }
+            }
             Leg::Slide => {
                 if self.slide_t <= 0.0 && dist < 5.5 && p.speed() > 6.0 {
                     self.slide_t = 0.9;
@@ -305,12 +361,12 @@ impl Bot {
             jump = true;
         }
         // A little short of a roof: hands on the edge.
-        jump |= !p.grounded && p.vel.y < 4.0 && !p.state.is_wallrun() && !matches!(wp.leg, Leg::Chimney | Leg::Ledge) && p.edge_ahead(world);
+        jump |= !p.grounded && p.vel.y < 4.0 && !p.state.is_wallrun() && !matches!(wp.leg, Leg::Chimney | Leg::Ledge) && p.state != MoveState::Glide && p.edge_ahead(world);
         input.jump = jump;
         self.held = jump;
 
         // Time the roll: Down right before impact.
-        if !p.grounded && p.vel.y < -12.0 {
+        if !p.grounded && p.vel.y < -12.0 && p.state != MoveState::Glide {
             let look = -p.vel.y * 0.07;
             input.down = world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, look + 0.2).is_some();
         }
@@ -338,6 +394,17 @@ impl Bot {
         if struck(p.speed().max(8.0)) && !struck(0.0) {
             (input.wish, input.jump) = (Vec2::ZERO, false);
         }
+    }
+
+    /// Under a wing: turn to a point, and hold the nose so as to come in at its height.
+    fn fly_at(&mut self, spot: Vec3, p: &PlayerSim, input: &mut MoveInput) {
+        let to = spot - p.pos;
+        self.yaw = yaw_of(flat(to));
+        let speed = p.speed().max(8.0);
+        let climb = to.y / (flat(to).length() / speed).max(0.25) + Tuning::default().glide_sink;
+        let nose = if climb < 0.0 { climb / 16.0 } else { climb / ((speed - 9.0).max(1.0) * 0.55) };
+        input.pitch = nose.clamp(-0.85, 0.5).asin();
+        input.wish = Vec2::ZERO;
     }
 
     /// Whether this flight goes well past a spot.
@@ -381,6 +448,7 @@ impl Bot {
         let reached = match wp.leg {
             Leg::Zip => p.state == MoveState::Zipline,
             Leg::Pad => p.vel.y > 9.0,
+            Leg::Glide => p.state == MoveState::Glide && (d.length() < 2.0 || flat(d).dot(flat(p.vel)) < 0.0),
             Leg::Run | Leg::Slide => (near < 0.9 || (passed && near < 2.5)) && d.y.abs() < 1.6,
             Leg::Land => p.grounded && level && self.airborne && near < 14.0,
             _ => p.grounded && level && self.airborne && (near < 1.6 || passed || near < 5.0),

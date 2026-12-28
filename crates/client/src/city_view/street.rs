@@ -26,7 +26,7 @@ type Batches = BTreeMap<Key, Batch>;
 
 /// Something flat on the road: `half` and `turn` give its shape, seen from above.
 fn flat(batches: &mut Batches, look: Look, at: Vec3, half: Vec2, turn: f32, color: Vec3) {
-    let size = chunk(Layer::Detail, look);
+    let size = chunk(Layer::Detail);
     let b = batches.entry(((at.x / size).floor() as i32, (at.z / size).floor() as i32, Layer::Detail, look)).or_default();
     let (s, c) = turn.sin_cos();
     let (u, v) = (Vec3::new(c, 0.0, s), Vec3::new(-s, 0.0, c));
@@ -108,14 +108,13 @@ pub(super) fn road(batches: &mut Batches, seed: u64) {
 /// nobody can bump into it.
 pub fn furniture() -> Vec<Solid> {
     let mut all = Vec::new();
-    kerbs(&mut all);
     lamps(&mut all);
     posts(&mut all);
     all
 }
 
 fn disc(batches: &mut Batches, c: Vec3, radius: f32, color: Vec3) {
-    let size = chunk(Layer::Detail, Look::Steel);
+    let size = chunk(Layer::Detail);
     let b = batches.entry(((c.x / size).floor() as i32, (c.z / size).floor() as i32, Layer::Detail, Look::Steel)).or_default();
     let at = |k: usize| {
         let (s, co) = (k as f32 / 18.0 * std::f32::consts::TAU).sin_cos();
@@ -126,15 +125,16 @@ fn disc(batches: &mut Batches, c: Vec3, radius: f32, color: Vec3) {
     }
 }
 
-/// Stones along the edge of every pavement, with joints, and lowered at the crossings.
-fn kerbs(all: &mut Vec<Solid>) {
-    const STONE: f32 = 3.12;
+/// Stones along the edge of every pavement, with joints, or from further away one long bar
+/// a side.
+pub fn kerbs(all: &mut Vec<Solid>, stones: bool) {
+    let stone = if stones { 3.12 } else { KERB * 2.0 };
     for i in 0..BLOCKS {
         for j in 0..BLOCKS {
             let c = block_center(i, j);
             for side in 0..4 {
                 let (out, along) = [(Vec2::X, Vec2::Y), (Vec2::NEG_X, Vec2::Y), (Vec2::Y, Vec2::X), (Vec2::NEG_Y, Vec2::X)][side];
-                let n = (KERB * 2.0 / STONE).round() as i32;
+                let n = (KERB * 2.0 / stone).round() as i32;
                 for k in 0..n {
                     let a = (k as f32 + 0.5) / n as f32 * KERB * 2.0 - KERB;
                     let m = c + out * (KERB - 0.09) + along * a;
@@ -269,18 +269,81 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, mut meshes: ResMut<As
             ]
         })
         .clone();
-    let crowns: Vec<_> = (0..4).map(|k| { let (a, b) = crown(k); (meshes.add(a), meshes.add(b)) }).collect();
+    let mut kinds = Kinds::default();
+    for k in 0..4 {
+        let (a, b) = crown(k, true);
+        kinds.near.push(meshes.add(a));
+        kinds.far.push(meshes.add(crown(k, false).0));
+        kinds.wood.push(meshes.add(b));
+    }
+    // What a crown looks like to the sun.
+    let blob = meshes.add(Sphere::new(1.0).mesh().ico(1).expect("a small one"));
     for (k, Tree { pos, size }) in city.city.trees.iter().enumerate() {
-        let (green, wood) = &crowns[k % crowns.len()];
+        let kind = k % 4;
         let t = Transform::from_translation(*pos).with_rotation(Quat::from_rotation_y(k as f32 * 2.4)).with_scale(Vec3::splat(*size));
-        commands.spawn((CityPart, AlsoForRays, Detail(pos.xz()), Mesh3d(green.clone()), MeshMaterial3d(leaf.clone()), t));
-        commands.spawn((CityPart, AlsoForRays, Detail(pos.xz()), Mesh3d(wood.clone()), MeshMaterial3d(bark.clone()), t));
+        commands.spawn((CityPart, AlsoForRays, NotShadowCaster, Leaves { at: pos.xz(), kind, near: false }, Mesh3d(kinds.far[kind].clone()), MeshMaterial3d(leaf.clone()), t));
+        commands.spawn((CityPart, AlsoForRays, NotShadowCaster, Detail(pos.xz()), Mesh3d(kinds.wood[kind].clone()), MeshMaterial3d(bark.clone()), t));
+        let round = Transform::from_translation(*pos + Vec3::Y * 3.55 * *size).with_scale(Vec3::new(1.25, 1.05, 1.25) * *size);
+        commands.spawn((CityPart, crate::rays::NotForRays, Shade(pos.xz()), Mesh3d(blob.clone()), MeshMaterial3d(bark.clone()), round, bevy::camera::visibility::RenderLayers::layer(SHADES)));
+    }
+    commands.insert_resource(kinds);
+}
+
+/// Meshes of the crowns: leaf by leaf, from across the street, and the branches.
+#[derive(Resource, Default)]
+pub struct Kinds {
+    near: Vec<Handle<Mesh>>,
+    far: Vec<Handle<Mesh>>,
+    wood: Vec<Handle<Mesh>>,
+}
+
+#[derive(Component)]
+pub struct Leaves {
+    at: Vec2,
+    kind: usize,
+    near: bool,
+}
+
+/// The round thing that throws a tree's shadow where nobody can tell its leaves.
+#[derive(Component)]
+pub struct Shade(Vec2);
+
+/// Leaves one by one near the eye, fewer and larger ones further off.
+pub fn prune(
+    mut commands: Commands,
+    kinds: Option<Res<Kinds>>,
+    quality: Res<crate::graphics::Quality>,
+    cam: Query<&Transform, With<crate::player::MainCamera>>,
+    mut leaves: Query<(Entity, &mut Leaves, &mut Mesh3d, &mut Visibility)>,
+    mut shades: Query<(&Shade, &mut Visibility), Without<Leaves>>,
+) {
+    let (Some(kinds), Ok(cam)) = (kinds, cam.single()) else { return };
+    const NEAR: f32 = 65.0;
+    let eye = cam.translation.xz();
+    for (e, mut l, mut mesh, mut v) in &mut leaves {
+        let far = l.at.distance(eye);
+        v.set_if_neq(if far < quality.detail { Visibility::Inherited } else { Visibility::Hidden });
+        let near = far < if l.near { NEAR + 8.0 } else { NEAR };
+        if near != l.near {
+            l.near = near;
+            mesh.0 = if near { &kinds.near } else { &kinds.far }[l.kind].clone();
+            if near {
+                commands.entity(e).remove::<NotShadowCaster>();
+            } else {
+                commands.entity(e).insert(NotShadowCaster);
+            }
+        }
+    }
+    for (s, mut v) in &mut shades {
+        let far = s.0.distance(eye);
+        v.set_if_neq(if (NEAR..quality.shadow_range + 40.0).contains(&far) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
 /// A crown of some hundred leaves in clumps around a few branches, standing on a trunk
-/// 2.6 m tall, and those branches.
-fn crown(kind: u64) -> (Mesh, Mesh) {
+/// 2.6 m tall, and those branches. From far away a third of the leaves will do, if they are
+/// larger.
+fn crown(kind: u64, fine: bool) -> (Mesh, Mesh) {
     let mut r = Rng::new(0x1EAF ^ kind.wrapping_mul(7919));
     let (mut b, mut wood) = (Batch::default(), vec![]);
     let top = Vec3::Y * 2.55;
@@ -295,14 +358,15 @@ fn crown(kind: u64) -> (Mesh, Mesh) {
     let middle = Vec3::Y * 3.6;
     let hue = [Vec3::new(0.060, 0.130, 0.028), Vec3::new(0.085, 0.145, 0.030), Vec3::new(0.045, 0.110, 0.035), Vec3::new(0.075, 0.120, 0.022)][kind as usize % 4];
     for (c, radius) in &clumps {
-        for _ in 0..(150.0 * radius) as usize {
+        let (many, large) = if fine { (150.0, 1.0) } else { (46.0, 1.75) };
+        for _ in 0..(many * radius) as usize {
             let d = Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)).normalize_or(Vec3::Y);
             let p = *c + d * Vec3::new(1.0, 0.82, 1.0) * radius * r.range(0.55, 1.0);
             // Leaves shade each other as one round thing does.
             let n = ((p - middle).normalize_or(Vec3::Y) + d * 0.7 + Vec3::Y * 0.25).normalize();
             let u = d.cross(Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0))).normalize_or(Vec3::X);
             let v = (d * r.range(0.2, 0.9)).cross(u) + u.cross(n) * 0.6;
-            let (l, w) = (r.range(0.10, 0.17), r.range(0.055, 0.085));
+            let (l, w) = (r.range(0.10, 0.17) * large, r.range(0.055, 0.085) * large);
             let (u, v) = (u * l, v.normalize_or(Vec3::Z) * w);
             // Darker inside and below.
             let open = ((p - middle).length() / 1.5).clamp(0.35, 1.0) * (0.72 + 0.28 * d.y);
@@ -353,7 +417,9 @@ mod tests {
         }
         assert!(painted > 10_000);
         // Whatever stands there stands clear of the cars, or hangs above them.
-        for s in furniture() {
+        let mut there = furniture();
+        kerbs(&mut there, true);
+        for s in there {
             let (lo, hi) = s.aabb();
             let gap = [(lo.x, lo.z), (hi.x, hi.z), (lo.x, hi.z), (hi.x, lo.z)].into_iter().map(|(x, z)| off(x, z)).fold(f32::MAX, f32::min);
             assert!(gap > ROAD - 0.05 || lo.y > 4.5, "{:?} at {} is in the way", s.surface, s.center);
@@ -364,7 +430,7 @@ mod tests {
     #[test]
     fn crowns_are_round_and_above_everybody() {
         for k in 0..4 {
-            let (green, _) = crown(k);
+            let (green, _) = crown(k, true);
             let p = green.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
             assert!(p.iter().all(|p| p[1] > 1.9 && p[1] < 5.4 && p[0].hypot(p[2]) < 2.0), "crown {k}");
             assert!(p.len() < 4500, "{}", p.len());

@@ -288,7 +288,8 @@ fn meet(hit: RayIntersection, d: vec3<f32>, width: f32) -> Met {
     let f = v[2].uv - v[0].uv;
     let scale = sqrt(abs(e.x * f.y - e.y * f.x) / max(across, 1e-8));
     let spread = scale * width / max(abs(dot(m.normal, d)), 0.15);
-    m.base = material.base_color;
+    // Colours of single things travel where rays have no use for tangents.
+    m.base = material.base_color * v[0].tangent.rgb;
     if material.base_color_texture_id != TEXTURE_MAP_NONE {
         m.base *= paint(material.base_color_texture_id, uv, spread).rgb;
     }
@@ -580,7 +581,7 @@ fn every_bounce(s: Surface, r: vec2<f32>, rng: ptr<function, u32>, reach: ptr<fu
         let close = hit.t < cell_size(m.position) * 1.5;
         let unknown = known.w < 8.0;
         var arriving = known.rgb;
-        if unknown || close || rand_f(rng) < 0.30 {
+        if unknown || close || rand_f(rng) < 0.22 {
             let q = m.position + m.normal * 0.01;
             let e = cosine(m.normal, rand_vec2f(rng));
             let next = trace_ray(q, e, 0.0, RAY_T_MAX, RAY_FLAG_NONE);
@@ -622,7 +623,12 @@ fn scatter(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var rng = seed(texel, 1u);
-    let count = select(u32(rays.quality.x), 1u, constants::STRIDE == 0u);
+    // Light that has come together over many pictures needs only one more ray to stay so.
+    // Whatever is new, or has just come into view, gets all of them.
+    let size = vec2<f32>(textureDimensions(out_a));
+    let before = (vec2<f32>(texel) + 0.5) / size - textureLoad(motion, full(texel), 0).xy;
+    let settled = rays.quality.z < 0.5 && all(before > vec2<f32>(0.0)) && all(before < vec2<f32>(1.0)) && textureLoad(in_a, vec2<i32>(before * vec2<f32>(textureDimensions(in_a))), 0).a > 20.0;
+    let count = select(u32(rays.quality.x), 1u, constants::STRIDE == 0u || settled);
     var sum = vec3<f32>(0.0);
     var reach = 0.0;
     for (var k = 0u; k < count; k++) {
@@ -811,7 +817,12 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var rng = seed(pixel, 5u);
     let p = s.position + s.normal * (0.010 + s.far * 0.0006);
-    let tries = u32(rays.more.x);
+    // Where the last pictures were sure, all lit or all dark, one ray tells whether that
+    // still holds. More of them go to the soft edges.
+    let before = vec2<i32>(((vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(out_a)) - textureLoad(motion, pixel, 0).xy) * vec2<f32>(textureDimensions(in_c)));
+    let sure = textureLoad(in_c, before, 0);
+    let known = rays.quality.z < 0.5 && all(before >= vec2<i32>(0)) && all(before < vec2<i32>(textureDimensions(in_c))) && sure.z > 5.0 && sure.y <= 0.0;
+    let tries = select(u32(rays.more.x), 1u, known);
     var sun = 0.0;
     for (var k = 0u; k < tries; k++) {
         sun += sunlit(p, s.normal, beyond(s), evenly(pixel, 11u + k));
@@ -837,6 +848,12 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // A little off the true mirror direction, the more so the rougher.
     let a = s.roughness * s.roughness;
+    // Rough ones are averages over many pictures anyway: every other pixel in turn is
+    // enough, and the next pass fills in between.
+    if rays.more.z > 0.5 && a > 0.05 && ((id.x ^ id.y ^ frame()) & 1u) == 0u {
+        textureStore(out_a, pixel, vec4<f32>(0.0, 0.0, 0.0, -2.0));
+        return;
+    }
     var n = s.normal;
     if a > 0.006 {
         let r = evenly(pixel, 23u);
@@ -992,7 +1009,18 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(pixel >= size) {
         return;
     }
-    let now = textureLoad(in_a, pixel, 0);
+    var now = textureLoad(in_a, pixel, 0);
+    if now.a < -1.5 {
+        // Not its turn: what the four around it saw.
+        var some = vec4<f32>(0.0);
+        for (var k = 0; k < 4; k++) {
+            let o = vec2<i32>(select(0, k * 2 - 1, k < 2), select(0, k * 2 - 5, k > 1));
+            let v = textureLoad(in_a, clamp(pixel + o, vec2<i32>(0), size - 1), 0);
+            some += vec4<f32>(v.rgb, 1.0) * f32(v.a > 0.0);
+            now.a = max(now.a, v.a);
+        }
+        now = vec4<f32>(some.rgb / max(some.a, 1.0), now.a);
+    }
     let s = surface(pixel);
     if s.far == 0.0 || s.unlit || now.a <= 0.0 {
         textureStore(out_a, pixel, vec4<f32>(0.0, 0.0, 0.0, -1.0));
