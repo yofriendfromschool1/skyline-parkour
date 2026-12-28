@@ -620,30 +620,58 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let size = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
     var trodden = 0.0;
     if rooms.power.w > 3.5 {
-        // The harbour: long swell from the sea, shorter waves across it, and both die away
-        // with the distance before they turn into noise.
+        // The sea. Waves as they run over deep water, each as fast as its length allows, with
+        // crests sharper than their troughs. Whatever is finer than a pixel leaves the picture
+        // and makes the surface duller instead, so that nothing glitters by accident.
         let w = in.world_position.xz;
         let t = globals.time;
-        let gust = 0.6 + 0.8 * value_noise(w * 0.021 + t * 0.03) + rooms.ground.w * 0.6;
+        let wind = 0.55 + 0.9 * rooms.ground.w;
+        // Gusts darken whole stretches of it.
+        let gust = 0.55 + 0.9 * value_noise(w * 0.0046 + vec2<f32>(t * 0.021, -t * 0.013)) * (0.6 + 0.8 * value_noise(w * 0.031 - t * 0.05));
+        // Behind the quay the swell is gone.
+        let open_ = smoothstep(-925.0, -1500.0, w.x) + smoothstep(1500.0, 1900.0, abs(w.y));
+        let reach = mix(0.35, 1.0, clamp(open_, 0.0, 1.0));
         var lean = vec2<f32>(0.0);
-        var dir = vec2<f32>(0.92, 0.39);
-        var scale = 0.16;
-        for (var k = 0; k < 6; k++) {
-            let fine = 1.0 - smoothstep(0.12, 0.45, size * scale);
-            let p = dot(w, dir) * scale * 6.2831853 * 0.35 + t * sqrt(scale) * 2.1 + 5.0 * value_noise(w * scale * 0.23 + f32(k) * 7.0);
-            lean += dir * cos(p) * 0.040 * fine * gust;
-            dir = vec2<f32>(dir.x * -0.42 - dir.y * 0.907, dir.x * 0.907 - dir.y * 0.42);
-            scale *= 1.83;
+        var high = 0.0;
+        var lost = 0.0;
+        var dir = vec2<f32>(0.86, 0.51);
+        var long = 74.0;
+        for (var k = 0; k < 14; k++) {
+            let number = 6.2831853 / long;
+            // Steeper ones on top of long ones.
+            let steep = 0.030 * gust * wind * mix(reach, 1.0, smoothstep(30.0, 6.0, long));
+            let seen = 1.0 - smoothstep(0.18, 0.50, size / long);
+            let bend = value_noise(w / long * 0.21 + f32(k) * 11.0) * 6.0;
+            let p = dot(w, dir) * number - t * sqrt(9.81 * number) + bend;
+            let crest = pow(0.5 + 0.5 * sin(p), 1.8);
+            lean += dir * cos(p) * (0.35 + crest) * steep * 1.7 * seen;
+            high += crest * steep * seen * long;
+            lost += steep * steep * (1.0 - seen);
+            let turn = 1.9 + 0.7 * f32(k % 3);
+            dir = vec2<f32>(dir.x * cos(turn) - dir.y * sin(turn), dir.x * sin(turn) + dir.y * cos(turn));
+            // Most of them run with the wind.
+            dir = normalize(dir + vec2<f32>(0.62, 0.36));
+            long *= 0.66;
         }
+        let near = 1.0 - smoothstep(0.01, 0.10, size);
+        lean += (vec2<f32>(value_noise(w * 6.1 + t * 0.9), value_noise(w * 6.1 + 41.0 - t * 0.8)) - 0.5) * 0.075 * near * gust;
         let rain = drops(w, t) * 0.35 * rooms.ground.z * (1.0 - smoothstep(0.012, 0.07, size));
-        pbr.N = normalize(vec3<f32>(lean.x + rain.x, 1.0, lean.y + rain.y));
+        pbr.N = normalize(vec3<f32>(-lean.x + rain.x, 1.0, -lean.y + rain.y));
         let up = clamp(dot(pbr.N, pbr.V), 0.0, 1.0);
         let shallow = 0.5 + 0.5 * value_noise(w * 0.013);
-        pbr.material.base_color = vec4<f32>(mix(vec3<f32>(0.010, 0.030, 0.036), vec3<f32>(0.020, 0.062, 0.064), shallow * up), 1.0);
-        // What cannot be made out any more makes the surface duller instead.
-        pbr.material.perceptual_roughness = 0.06 + 0.22 * smoothstep(0.05, 1.5, size);
+        // Green where light comes through the crest of a wave.
+        let through = clamp(high * 0.35, 0.0, 1.0);
+        var deep = mix(vec3<f32>(0.006, 0.021, 0.029), vec3<f32>(0.014, 0.050, 0.052), shallow * up);
+        deep += vec3<f32>(0.010, 0.050, 0.044) * through * near;
+        // White caps in a wind, and a line of foam along the quay.
+        let lace = value_noise(w * 1.7 + t * 0.35) * 0.55 + value_noise(w * 5.3 - t * 0.5) * 0.45;
+        let caps = smoothstep(0.62, 0.80, lace) * smoothstep(1.25, 2.1, high * gust * wind) * (1.0 - smoothstep(0.5, 3.0, size));
+        let quay = (1.0 - smoothstep(0.0, 2.2 + 1.3 * lace, -(w.x + 925.0))) * step(w.x, -924.0) * step(abs(w.y), 1300.0) * smoothstep(0.35, 0.62, lace);
+        let foam = clamp(caps + quay * 0.7, 0.0, 1.0);
+        pbr.material.base_color = vec4<f32>(mix(deep, vec3<f32>(0.62, 0.66, 0.67), foam * 0.8), 1.0);
+        pbr.material.perceptual_roughness = mix(clamp(0.05 + sqrt(lost) * 1.9, 0.05, 0.26), 0.8, foam);
         pbr.material.metallic = 0.0;
-        pbr.material.reflectance = vec3<f32>(0.62);
+        pbr.material.reflectance = vec3<f32>(0.55);
         pbr.diffuse_occlusion = vec3<f32>(1.0);
 @if(!PREPASS_PIPELINE) {
         let r = reflect(-pbr.V, pbr.N);

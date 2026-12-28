@@ -198,7 +198,7 @@ fn shade(solids: &[Listed], fine: bool) -> Option<Mesh> {
 }
 
 /// Put the material on that belongs to a look.
-fn dress(e: &mut EntityCommands, mats: &CityMaterials, look: Look) {
+pub fn dress(e: &mut EntityCommands, mats: &CityMaterials, look: Look) {
     if look.special() {
         e.insert(MeshMaterial3d(mats.facades[&look].clone()));
     } else if let Some(m) = mats.outdoor.get(&look) {

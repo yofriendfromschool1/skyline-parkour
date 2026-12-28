@@ -494,6 +494,9 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "parry" => (Vec3::new(203.0, 73.0, -300.0), Vec3::new(6.0, -12.0, 0.0), 0.0, -0.45, &[(MoveForward, 0.0, 9.0), (UseBackGear, 0.33, 0.40)]),
         "cut" => (Vec3::new(111.5, 45.05, -271.2), Vec3::new(8.0, 0.0, 0.0), 0.0, 0.0, &[(MoveForward, 0.0, 9.0), (UseBackGear, 0.42, 0.5)]),
         "door" => (Vec3::new(-570.5, 37.45, -21.7), Vec3::new(10.0, 0.0, 0.0), 0.0, -0.05, &[(MoveForward, 0.0, 9.0)]),
+        // At the glass doors of a lobby, and through a pane eleven metres up.
+        "lobby" => (Vec3::new(8.2, 0.25, -427.0), Vec3::ZERO, 0.0, -0.02, &[(Interact, 0.5, 0.6)]),
+        "pane" => (Vec3::new(17.1, 11.45, -419.0), Vec3::new(0.0, 0.0, 10.0), -FRAC_PI_2, -0.04, &[(MoveForward, 0.0, 9.0)]),
         "upshift" => (Vec3::new(120.0, 80.0, -300.0), Vec3::new(9.0, -4.0, 0.0), 0.0, -0.5, &[(MoveForward, 0.0, 9.0), (UseLeftLeg, 0.3, 0.4)]),
         "canthrow" => (Vec3::new(120.0, 84.0, -300.0), Vec3::new(9.0, 0.0, 0.0), 0.0, -1.0, &[(MoveForward, 0.0, 9.0), (UseLeftLeg, 0.1, 0.32)]),
         "drink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.08, &[(UseLeftLeg, 2.0, 2.06)]),

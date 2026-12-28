@@ -536,9 +536,8 @@ impl Gen {
                 let (s, c) = a.sin_cos();
                 let sq = 1.0 / c.abs().max(s.abs());
                 let p = Vec2::new(c, s) * ring * (0.45 + 0.55 * sq);
-                // Not where one plays, nor in the harbour: there it is the far shore.
-                let water = p.x < super::QUAY && p.x > -HALF_EXTENT - 480.0;
-                if water || p.x.abs() < HALF_EXTENT + 25.0 && p.y.abs() < HALF_EXTENT + 25.0 {
+                // Not where one plays, nor in the sea.
+                if p.x < super::QUAY + 40.0 || p.x.abs() < HALF_EXTENT + 25.0 && p.y.abs() < HALF_EXTENT + 25.0 {
                     continue;
                 }
                 let h = 18.0 + r.f().powi(3) * 120.0 + (ring - 940.0) * 0.03;

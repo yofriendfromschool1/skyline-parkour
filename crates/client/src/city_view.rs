@@ -29,6 +29,7 @@ impl CityRes {
 
 mod cells;
 mod house;
+mod shore;
 mod street;
 pub use cells::{Grade, SHADES, ray_batches, refine, tidy};
 use house::{House, houses};
@@ -965,7 +966,8 @@ fn shop(batches: &mut BTreeMap<Key, Batch>, s: &Solid, grade: Grade, (cx, cz, la
 }
 
 fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grade) {
-    if s.role == Role::Hidden || grade.skips(s) {
+    // For the eyes there is one sea; rays have it in pieces.
+    if s.role == Role::Hidden || grade.skips(s) || s.surface == Surface::Water && grade != Grade::Ray {
         return;
     }
     let lay = layer(s);
@@ -1197,6 +1199,10 @@ fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
 pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City, cleared: bool) {
     let began = std::time::Instant::now();
     cells::spawn(commands, meshes, mats, city, cleared);
+    for (look, b) in shore::build(city.seed) {
+        let mut e = commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
+        cells::dress(&mut e, mats, look);
+    }
     let mut batches = BTreeMap::new();
     for s in city.solids.iter().filter(|s| matches!(s.part, Part::City | Part::Hull(_))) {
         wall_wash(&mut batches, s);

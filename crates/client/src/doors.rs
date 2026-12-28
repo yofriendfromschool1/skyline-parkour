@@ -65,6 +65,8 @@ pub struct DoorAssets {
     metal: Handle<StandardMaterial>,
     dark: Handle<StandardMaterial>,
     glass: Handle<StandardMaterial>,
+    /// Broken, it catches the light on every edge.
+    broken: Handle<StandardMaterial>,
     leaf: Handle<StandardMaterial>,
     frost: Handle<StandardMaterial>,
     rng: Rng,
@@ -88,6 +90,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         double_sided: true,
         ..default()
     });
+    let broken = mats.add(StandardMaterial { base_color: Color::srgba(0.80, 0.92, 0.94, 0.55), perceptual_roughness: 0.12, reflectance: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, ..default() });
     commands.insert_resource(DoorAssets {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         rod: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(16)),
@@ -97,6 +100,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         metal,
         dark,
         glass,
+        broken,
         leaf,
         frost,
         rng: Rng::new(4711),
@@ -370,7 +374,7 @@ pub fn work(
 fn shatter(commands: &mut Commands, a: &mut DoorAssets, d: &Door, vel: Vec3) {
     let side = Vec3::new(-d.normal.z, 0.0, d.normal.x);
     let a = &mut *a;
-    for k in 0..46 {
+    for k in 0..64 {
         let r = &mut a.rng;
         let at = d.pos + side * r.range(-1.0, 1.0) * d.half_width + Vec3::Y * r.range(0.1, d.height);
         let out = Vec3::new(r.range(-1.0, 1.0), r.range(-0.3, 1.1), r.range(-1.0, 1.0)) * 2.4;
@@ -384,8 +388,8 @@ fn shatter(commands: &mut Commands, a: &mut DoorAssets, d: &Door, vel: Vec3) {
                 floor: d.pos.y,
             },
             Mesh3d(a.shards[k % a.shards.len()].clone()),
-            MeshMaterial3d(a.glass.clone()),
-            Transform::from_translation(at).with_scale(Vec3::splat(r.range(0.05, 0.24))),
+            MeshMaterial3d(a.broken.clone()),
+            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(r.range(0.0, TAU))).with_scale(Vec3::splat(r.range(0.05, 0.26))),
             NotShadowCaster,
         ));
     }

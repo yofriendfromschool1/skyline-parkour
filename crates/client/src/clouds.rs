@@ -19,13 +19,14 @@ use bevy::ecs::query::ROQueryItem;
 use bevy::ecs::system::SystemParamItem;
 use bevy::ecs::system::lifetimeless::{Read, SRes};
 use bevy::light::DirectionalLightTexture;
+use bevy::pbr::resources::AtmosphereTextures;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_phase::{AddRenderCommand, DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases};
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_3d, texture_storage_2d, texture_storage_3d, uniform_buffer, uniform_buffer_sized};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_3d, texture_cube, texture_storage_2d, texture_storage_3d, uniform_buffer, uniform_buffer_sized};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_component::SyncComponent;
@@ -83,6 +84,9 @@ struct SkyUniform {
     moon: Vec4,
     /// How many stars can be seen, how far they have turned, and seconds.
     stars: Vec4,
+    /// Height of the sea; brightness of the painted sky; metres until the air hides what is
+    /// on the horizon; whether the sky is that of an atmosphere.
+    edge: Vec4,
 }
 
 /// On the camera that sees the sky: what it looks like now.
@@ -91,6 +95,9 @@ pub struct Overcast {
     air: Air,
     moon: Vec4,
     stars: Vec4,
+    /// The painted sky, and what there is to know about the horizon.
+    painted: Handle<Image>,
+    edge: Vec4,
     hour: usize,
     /// Texels across the map.
     size: u32,
@@ -201,7 +208,9 @@ pub fn follow(
     let shade = (s.done.load(Ordering::Relaxed) != s.asked).then(|| (s.images[next].clone(), s.middle[next], s.asked));
     for (e, t, old) in &mut camera {
         let eye = t.translation();
-        let now = Overcast { air, moon: skies.moon(room.hour), stars: skies.stars(room.hour).extend((room.clock % 1000.0) as f32).extend(if quality.atmosphere { 0.0 } else { skies.disc() }), hour, size: quality.sky, at: Vec2::new(eye.x, eye.z) - wind, clock, across, shade: shade.clone(), shadow: (used.clone(), middle), done: s.done.clone() };
+        let (painted, bright, haze) = skies.edge(quality.atmosphere, room.hour);
+        let edge = Vec4::new(shared::city::WATER, bright, haze, quality.atmosphere as u8 as f32);
+        let now = Overcast { painted, edge, air, moon: skies.moon(room.hour), stars: skies.stars(room.hour).extend((room.clock % 1000.0) as f32).extend(if quality.atmosphere { 0.0 } else { skies.disc() }), hour, size: quality.sky, at: Vec2::new(eye.x, eye.z) - wind, clock, across, shade: shade.clone(), shadow: (used.clone(), middle), done: s.done.clone() };
         match old {
             Some(mut o) => *o = now,
             None => {
@@ -271,7 +280,7 @@ fn pipelines(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Rend
     );
     let lay = BindGroupLayoutDescriptor::new(
         "clouds_lay",
-        &BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((0, sky()), (7, uniform_buffer::<ViewUniform>(true)), (8, texture_2d(float)), (9, texture_2d(float)), (10, sampler(SamplerBindingType::Filtering)))),
+        &BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((0, sky()), (7, uniform_buffer::<ViewUniform>(true)), (8, texture_2d(float)), (9, texture_2d(float)), (10, sampler(SamplerBindingType::Filtering)), (11, texture_cube(float)), (12, texture_2d(float)))),
     );
     let make = |entry: &'static str, layout: &BindGroupLayoutDescriptor| {
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
@@ -291,16 +300,17 @@ fn pipelines(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Rend
 }
 
 impl SpecializedRenderPipeline for Pipes {
-    type Key = (TextureFormat, u32);
+    /// And whether it is the far end of the sea instead of the clouds.
+    type Key = (TextureFormat, u32, bool);
 
-    fn specialize(&self, (format, samples): Self::Key) -> RenderPipelineDescriptor {
+    fn specialize(&self, (format, samples, melt): Self::Key) -> RenderPipelineDescriptor {
         RenderPipelineDescriptor {
-            label: Some("clouds_lay".into()),
+            label: Some(if melt { "sea_melt" } else { "clouds_lay" }.into()),
             layout: vec![self.lay.clone()],
             vertex: self.full.to_vertex_state(),
             fragment: Some(FragmentState {
                 shader: self.shader.clone(),
-                entry_point: Some("lay".into()),
+                entry_point: Some(if melt { "melt" } else { "lay" }.into()),
                 targets: vec![Some(ColorTargetState {
                     format,
                     // Their own light, and what gets through from behind.
@@ -411,7 +421,7 @@ pub fn prepare(device: Res<RenderDevice>, queue: Res<RenderQueue>, cache: Res<Pi
     let middle = o.shade.as_ref().map_or(Vec2::ZERO, |s| s.1);
     m.uniform.set(SkyUniform {
         sun: a.sun_dir.extend(a.cover),
-        sun_light: a.sun.extend(0.032),
+        sun_light: a.sun.extend(0.021),
         above: a.above.extend(DECK.0),
         below: a.below.extend(DECK.1),
         haze: a.haze.extend(17_000.0),
@@ -423,6 +433,7 @@ pub fn prepare(device: Res<RenderDevice>, queue: Res<RenderQueue>, cache: Res<Pi
         middle: Vec4::new(middle.x, middle.y, a.gain, 0.0),
         moon: o.moon,
         stars: o.stars,
+        edge: o.edge,
     });
     m.uniform.write_buffer(&device, &queue);
 }
@@ -471,12 +482,25 @@ fn march(view: ViewQuery<&Overcast>, pipes: Option<Res<Pipes>>, cache: Res<Pipel
 #[derive(Resource)]
 struct Bound(BindGroup);
 
-fn bind(mut commands: Commands, device: Res<RenderDevice>, cache: Res<PipelineCache>, pipes: Option<Res<Pipes>>, m: Res<Maps>, views: Res<ViewUniforms>) {
+#[allow(clippy::too_many_arguments)]
+fn bind(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    cache: Res<PipelineCache>,
+    pipes: Option<Res<Pipes>>,
+    m: Res<Maps>,
+    views: Res<ViewUniforms>,
+    (images, none): (Res<RenderAssets<GpuImage>>, Res<bevy::render::texture::FallbackImage>),
+    camera: Query<(&Overcast, Option<&AtmosphereTextures>)>,
+) {
     let (Some(pipes), Some(view), Some(sky), Some((a, b, ..))) = (pipes, views.uniforms.binding(), m.uniform.binding(), m.shown()) else {
         commands.remove_resource::<Bound>();
         return;
     };
-    let group = device.create_bind_group("clouds_lay", &cache.get_bind_group_layout(&pipes.lay), &BindGroupEntries::with_indices(((0, sky), (7, view), (8, a), (9, b), (10, &pipes.smooth))));
+    let Ok((o, air)) = camera.single() else { return };
+    let painted = images.get(&o.painted).map_or(&none.cube.texture_view, |i| &i.texture_view);
+    let low = air.map_or(&none.d2.texture_view, |a| &a.sky_view_lut.default_view);
+    let group = device.create_bind_group("clouds_lay", &cache.get_bind_group_layout(&pipes.lay), &BindGroupEntries::with_indices(((0, sky), (7, view), (8, a), (9, b), (10, &pipes.smooth), (11, painted), (12, low))));
     commands.insert_resource(Bound(group));
 }
 
@@ -492,16 +516,20 @@ fn queue(
     let (Some(pipes), Some(draw)) = (pipes, draws.read().get_id::<(SetItemPipeline, Lay)>()) else { return };
     for (e, main, view, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else { continue };
-        phase.add_transient(Transparent3d {
-            pipeline: special.specialize(&cache, &pipes, (view.target_format, msaa.samples())),
-            entity: (e, *main),
-            draw_function: draw,
-            distance: f32::NEG_INFINITY,
-            batch_range: 0..1,
-            extra_index: PhaseItemExtraIndex::None,
-            indexed: false,
-            sorting_info: TransparentSortingInfo3d::Sorted { mesh_center: Vec3::ZERO, depth_bias: -1e9 },
-        });
+        // First the clouds, then the far end of the sea, and then all the rest.
+        // Each under a name of its own, or the second would take the place of the first.
+        for (melt, depth_bias, entity) in [(false, -1e9, (e, *main)), (true, -0.9e9, (e, MainEntity::from(Entity::PLACEHOLDER)))] {
+            phase.add_transient(Transparent3d {
+                pipeline: special.specialize(&cache, &pipes, (view.target_format, msaa.samples(), melt)),
+                entity,
+                draw_function: draw,
+                distance: f32::NEG_INFINITY,
+                batch_range: 0..1,
+                extra_index: PhaseItemExtraIndex::None,
+                indexed: false,
+                sorting_info: TransparentSortingInfo3d::Sorted { mesh_center: Vec3::ZERO, depth_bias },
+            });
+        }
     }
 }
 
@@ -593,6 +621,8 @@ mod tests {
         let t = Transform::IDENTITY.looking_to(-Vec3::new(0.3, 0.6, -0.5).normalize(), Vec3::Y);
         let middle = Vec3::new(120.0, 0.0, -40.0);
         let o = Overcast {
+            painted: default(),
+            edge: Vec4::ZERO,
             air: Skies::blank().air(),
             moon: Vec4::ZERO,
             stars: Vec4::ZERO,

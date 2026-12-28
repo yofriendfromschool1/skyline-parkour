@@ -36,6 +36,9 @@ struct Sky {
     moon: vec4<f32>,
     // How many stars can be seen, how far they have turned, and seconds, to twinkle by.
     stars: vec4<f32>,
+    // Height of the sea, gain of the painted sky, metres until the air has hidden what is on
+    // the horizon, and whether the sky is that of an atmosphere.
+    edge: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> sky: Sky;
@@ -49,6 +52,8 @@ struct Sky {
 @group(0) @binding(8) var older: texture_2d<f32>;
 @group(0) @binding(9) var newer: texture_2d<f32>;
 @group(0) @binding(10) var smooth_sampler: sampler;
+@group(0) @binding(11) var painted: texture_cube<f32>;
+@group(0) @binding(12) var low_sky: texture_2d<f32>;
 
 const EARTH = 6360000.0;
 
@@ -146,7 +151,7 @@ fn thick(p: vec3<f32>, fine: bool) -> f32 {
     }
     let broad = textureSampleLevel(billows, around, vec3<f32>(p.x / 21000.0, 0.31, p.z / 21000.0), 0.0).a;
     let local = textureSampleLevel(billows, around, vec3<f32>(p.z / 9100.0, 0.77, p.x / 9100.0), 0.0).r;
-    let there = clamp((broad * 0.55 + local * 0.45 - (1.0 - sky.sun.w)) / 0.26, 0.0, 1.0);
+    let there = clamp((broad * 0.55 + local * 0.45 - (1.0 - sky.sun.w)) / 0.34, 0.0, 1.0);
     if there <= 0.0 {
         return 0.0;
     }
@@ -165,13 +170,28 @@ fn thick(p: vec3<f32>, fine: bool) -> f32 {
     if d <= 0.0 || !fine {
         return max(d, sheet);
     }
-    let w = textureSampleLevel(wisps, around, p / 900.0, 0.0);
-    let v = textureSampleLevel(wisps, around, p / 270.0 + 0.37, 0.0);
-    let frayed = w.r * 0.42 + w.g * 0.26 + v.r * 0.20 + v.b * 0.12;
-    // Torn at the foot, round at the top.
-    d = stretch(d, mix(frayed, 1.0 - frayed, clamp(h * 6.0, 0.0, 1.0)) * 0.55);
+    let w = textureSampleLevel(wisps, around, p / 1150.0, 0.0);
+    // The wind draws the edges out: what is finest is shifted by what is broader.
+    let drawn = p + (w.rgb - 0.45) * vec3<f32>(230.0, 90.0, 230.0);
+    let v = textureSampleLevel(wisps, around, drawn / 310.0 + 0.37, 0.0);
+    let frayed = w.r * 0.34 + w.g * 0.24 + v.r * 0.25 + v.b * 0.17;
+    // Torn at the foot, billowing at the top; and where there is little cloud, little more
+    // than threads of it.
+    d = stretch(d, mix(frayed, 1.0 - frayed, clamp(h * 5.0, 0.0, 1.0)) * mix(0.86, 0.60, there));
     // Thin at the foot, dense where the sun reaches.
-    return max(clamp(d * mix(1.1, 2.6, h), 0.0, 1.0), sheet);
+    return max(clamp(d * mix(0.75, 2.2, h), 0.0, 1.0), sheet);
+}
+
+// High above the heaps: ice in long threads, combed by the wind up there. How much of it
+// there is in a direction.
+fn threads(p: vec2<f32>) -> f32 {
+    let along = vec2<f32>(0.88, 0.47);
+    let q = vec2<f32>(dot(p, along), dot(p, vec2<f32>(-along.y, along.x)));
+    let sway = textureSampleLevel(billows, around, vec3<f32>(q.x / 26000.0, 0.13, q.y / 19000.0), 0.0).a - 0.5;
+    let where_ = textureSampleLevel(billows, around, vec3<f32>(q.x / 47000.0, 0.62, q.y / 31000.0), 0.0).a;
+    let s = q + vec2<f32>(0.0, sway * 2300.0);
+    let comb = textureSampleLevel(billows, around, vec3<f32>(s.x / 30000.0, 0.41, s.y / 3600.0), 0.0).a * 0.6 + textureSampleLevel(billows, around, vec3<f32>(s.x / 13000.0, 0.87, s.y / 1250.0), 0.0).a * 0.4;
+    return smoothstep(0.50, 0.78, comb) * smoothstep(0.42, 0.66, where_);
 }
 
 fn forward(c: f32, g: f32) -> f32 {
@@ -208,7 +228,7 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     let near = up_to(d.y, sky.above.w);
     let far = min(up_to(d.y, sky.below.w), near + 9000.0);
     // Nothing is left of clouds right above the horizon.
-    let clear = smoothstep(0.012, 0.075, d.y);
+    let clear = smoothstep(0.006, 0.042, d.y);
     var light = vec3<f32>(0.0);
     var through = 1.0;
     var depth = 0.0;
@@ -249,7 +269,7 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
             let above = thick(p + vec3<f32>(0.0, 190.0, 0.0), false) + 0.6 * thick(p + vec3<f32>(0.0, 520.0, 0.0), false);
             let open = mix(1.0, 0.70, v) * mix(0.55, 1.0, h) * mix(0.42, 1.0, exp(-above * 1.5));
             // And where the sun stands behind a thin edge, it burns silver.
-            lit += 0.16 * exp(-shade * 2.4) * forward(c, 0.93) * (1.0 - v * 0.7);
+            lit += 0.24 * exp(-shade * 2.0) * forward(c, 0.90) * (1.0 - v * 0.7);
             let glow = sky.sun_light.rgb * lit + mix(sky.below.rgb, sky.above.rgb, smoothstep(0.0, 0.75, h)) * open;
             let left = exp(-v * sky.sun_light.w * step);
             let part = through * (1.0 - left);
@@ -261,6 +281,18 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
                 through = 0.0;
                 break;
             }
+        }
+    }
+    if through > 0.01 && clear > 0.0 {
+        let t = up_to(d.y, 7600.0);
+        let ice = threads(sky.eye.xy + d.xz * t) * 0.42 * (1.0 - closed_sky());
+        if ice > 0.0 {
+            let c = dot(d, sky.sun.xyz);
+            let part = through * ice;
+            light += (sky.sun_light.rgb * (0.30 + 0.10 * forward(c, 0.72)) + sky.above.rgb * 0.75) * part;
+            depth += t * 0.6 * part;
+            weight += part;
+            through *= 1.0 - ice;
         }
     }
     if weight > 0.0 {
@@ -305,12 +337,17 @@ fn lay(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = (at.xy - view.viewport.xy) / view.viewport.zw;
     let q = view.world_from_clip * vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.5, 1.0);
     let d = normalize(q.xyz / q.w - view.world_position);
-    if d.y < 0.01 {
+    if d.y < -0.004 {
         let murk = closed_sky();
         return vec4<f32>(sky.haze.rgb * sky.middle.z * view.exposure * murk, 1.0 - murk);
     }
     let c = mix(seen(older, d, sky.moved.xy), seen(newer, d, sky.moved.zw), sky.work.w);
     var light = c.rgb * sky.middle.z * view.exposure;
+    if sky.edge.w > 0.5 {
+        // What the atmosphere knows nothing of: the last light of dusk, and the glow of the
+        // night. Behind the clouds, and not seen through all that air once more.
+        light += textureSampleLevel(painted, smooth_sampler, vec3<f32>(d.x, max(d.y, 0.014), -d.z), 0.0).rgb * sky.edge.y * view.exposure * c.a;
+    }
     if sky.moon.w > 0.0 {
         // The moon behind them: larger than life, with its seas, and a ring in thin cloud.
         let off = acos(clamp(dot(d, sky.moon.xyz), -1.0, 1.0)) / 0.021;
@@ -334,6 +371,59 @@ fn lay(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         light += star(r, sky.stars.z) * sky.stars.x * c.a * smoothstep(0.02, 0.22, d.y);
     }
     return vec4<f32>(light, c.a);
+}
+
+// --- where the sea ends -------------------------------------------------------------
+
+// The sky right above the horizon in a direction, exactly as it is drawn there: from the
+// atmosphere's own table, which is finest along that line, and the painted one behind it.
+// Seen from high up the edge of the round earth lies well below the level line; the table
+// knows that, so it is asked for the level line itself.
+fn above_the_horizon(d: vec3<f32>) -> vec3<f32> {
+    let level = normalize(vec3<f32>(d.x, 0.0, d.z));
+    var c = textureSampleLevel(painted, smooth_sampler, vec3<f32>(level.x, 0.014, -level.z), 0.0).rgb * sky.edge.y;
+    if sky.edge.w > 0.5 {
+        let r = EARTH + max(view.world_position.y, 1.0);
+        let below = acos(clamp(sqrt(max(r * r - EARTH * EARTH, 0.0)) / r, 0.0, 1.0));
+        let dip = max(1.5707963 - below, 0.0);
+        let v = 0.5 - 0.5 * sqrt((dip + 0.0022) / 1.5707963);
+        let u = atan2(-level.x, level.z) * 0.15915494 + 0.5;
+        let size = vec2<f32>(textureDimensions(low_sky));
+        c += textureSampleLevel(low_sky, smooth_sampler, (vec2<f32>(u, v) + 0.5 / size) * (size / (size + 1.0)), 0.0).rgb;
+    }
+    c *= view.exposure;
+    return mix(c, sky.haze.rgb * sky.middle.z * view.exposure, closed_sky());
+}
+
+struct Melted {
+    @location(0) light: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+// Far out the air takes over from the water, until at the horizon there is only air: so sea
+// and sky meet without a line that belongs to neither. Drawn just before the surface of the
+// water, it covers nothing that stands out of it.
+@fragment
+fn melt(@builtin(position) at: vec4<f32>) -> Melted {
+    let uv = (at.xy - view.viewport.xy) / view.viewport.zw;
+    let q = view.world_from_clip * vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.5, 1.0);
+    let d = normalize(q.xyz / q.w - view.world_position);
+    // A hand above the water, which is well below any land.
+    let high = view.world_position.y - sky.edge.x - 0.30;
+    if d.y > 0.0 || high < 0.2 {
+        discard;
+    }
+    let far = min(high / max(-d.y, 1e-6), 9.0e6);
+    let hidden = 1.0 - exp(-pow(far / (sky.edge.z * 3.4), 1.7));
+    let share = max(hidden, smoothstep(9000.0, 30000.0, far));
+    if share < 0.004 {
+        discard;
+    }
+    let near = view.clip_from_world * vec4<f32>(view.world_position + d * far, 1.0);
+    var o: Melted;
+    o.light = vec4<f32>(above_the_horizon(d) * share, 1.0 - share);
+    o.depth = near.z / near.w;
+    return o;
 }
 
 fn blot(p: vec2<f32>) -> f32 {

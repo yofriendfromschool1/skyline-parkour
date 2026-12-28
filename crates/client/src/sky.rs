@@ -63,13 +63,9 @@ struct TimeOfDay {
     /// Bevy dims in-scattering by the volume's size, so a city-wide one needs a
     /// very low density and some gain to look like mist instead of smoke.
     mist: (Vec3, f32, f32),
-    /// Water by the shore and at the horizon.
-    sea: (Vec3, Vec3),
     /// The mirror image in glass and puddles: sky overhead, sky low down, the sun's
     /// glint, and the buildings opposite with the share of their lit windows.
     mirror: (Vec3, Vec3, f32, Vec3, f32),
-    /// Haze along the horizon: colour and how thick.
-    rim: (Vec3, f32),
     /// Grading: warmth, saturation, contrast.
     /// Warmth, colour after the curve, bite before it (see [`bite`]), and stops of exposure.
     grade: (f32, f32, f32, f32),
@@ -137,9 +133,7 @@ impl TimeOfDay {
             fog_sun: self.fog_sun.lerp(o.fog_sun, k),
             haze: f(self.haze, o.haze),
             mist: (self.mist.0.lerp(o.mist.0, k), f(self.mist.1, o.mist.1), f(self.mist.2, o.mist.2)),
-            sea: (self.sea.0.lerp(o.sea.0, k), self.sea.1.lerp(o.sea.1, k)),
             mirror: (self.mirror.0.lerp(o.mirror.0, k), self.mirror.1.lerp(o.mirror.1, k), f(self.mirror.2, o.mirror.2), self.mirror.3.lerp(o.mirror.3, k), f(self.mirror.4, o.mirror.4)),
-            rim: (self.rim.0.lerp(o.rim.0, k), f(self.rim.1, o.rim.1)),
             grade: (f(self.grade.0, o.grade.0), f(self.grade.1, o.grade.1), f(self.grade.2, o.grade.2), f(self.grade.3, o.grade.3)),
             windows: f(self.windows, o.windows),
             indoors: f(self.indoors, o.indoors),
@@ -169,17 +163,17 @@ impl TimeOfDay {
         if hour < 12.0 {
             let k = (1.0 - day) * (1.0 - night) * 0.55;
             let cool = Vec3::new(0.94, 1.06, 1.42);
-            for c in [&mut t.sky.horizon, &mut t.fog, &mut t.sea.1, &mut t.rim.0, &mut t.mirror.1, &mut t.clouds[3]] {
+            for c in [&mut t.sky.horizon, &mut t.fog, &mut t.mirror.1, &mut t.clouds[3]] {
                 *c *= Vec3::ONE.lerp(cool, k);
             }
         }
         // While the sun goes down the red sinks to the horizon and blue takes over above.
         let sunk = smooth(4.0, -3.5, high) * smooth(-17.0, -9.5, high);
         let low = smooth(-9.0, -1.0, high);
-        t.sky.horizon = t.sky.horizon.lerp(Vec3::new(0.115, 0.120, 0.265).lerp(Vec3::new(0.62, 0.38, 0.36), low), sunk);
-        t.sky.zenith = t.sky.zenith.lerp(Vec3::new(0.022, 0.044, 0.150).lerp(Vec3::new(0.052, 0.110, 0.350), low), sunk);
+        t.sky.horizon = t.sky.horizon.lerp(Vec3::new(0.135, 0.140, 0.205).lerp(Vec3::new(0.66, 0.40, 0.31), low), sunk);
+        t.sky.zenith = t.sky.zenith.lerp(Vec3::new(0.020, 0.036, 0.092).lerp(Vec3::new(0.060, 0.112, 0.265), low), sunk);
         t.sky_brightness = lerp(t.sky_brightness, 2100.0, sunk);
-        t.fog = t.fog.lerp(Vec3::new(0.115, 0.085, 0.170), sunk * 0.7);
+        t.fog = t.fog.lerp(Vec3::new(0.130, 0.120, 0.150), sunk * 0.7);
         t.env *= 1.0 - 0.45 * sunk * (1.0 - night);
         let dir = |up: f32, round: f32| Vec3::new(round.sin() * up.cos(), up.sin(), round.cos() * up.cos());
         // Lamps and windows come on at dusk by themselves, and in a storm.
@@ -223,7 +217,7 @@ impl TimeOfDay {
         self.mirror.0 = self.mirror.0.lerp(self.mirror.1 * 0.80, c * 0.75);
         self.mirror.2 *= 1.0 - c;
         self.sky.halo.x *= 1.0 - c;
-        for v in [&mut self.fog, &mut self.rim.0, &mut self.sea.0, &mut self.sea.1, &mut self.mist.0] {
+        for v in [&mut self.fog, &mut self.mist.0] {
             *v = pale(*v, c * 0.85) * dim;
         }
         // Before a white wall of snow or fog the distance is bright.
@@ -231,7 +225,6 @@ impl TimeOfDay {
         self.fog_sun.w *= 1.0 - c;
         self.haze *= lerp(1.0, 0.165, air.fog.powf(0.8));
         self.mist.1 *= 1.0 + 1.6 * air.fog;
-        self.rim.1 = lerp(self.rim.1, 0.97, air.fog);
         // Clouds: no gaps any more, lit from above through all of it, dark from below.
         self.cover = lerp(self.cover, 1.42, c);
         self.shade *= 1.0 - c;
@@ -244,7 +237,7 @@ impl TimeOfDay {
         self.clouds[2] += Vec3::new(0.200, 0.148, 0.118) * town;
         self.clouds[1] += Vec3::new(0.036, 0.034, 0.036) * town;
         self.clouds[3] += Vec3::new(0.085, 0.066, 0.058) * town;
-        for v in [&mut self.sky.zenith, &mut self.sky.horizon, &mut self.fog, &mut self.rim.0] {
+        for v in [&mut self.sky.zenith, &mut self.sky.horizon, &mut self.fog] {
             *v += Vec3::new(0.052, 0.043, 0.040) * town;
         }
         let dark = 0.75 * g + 0.15 * c;
@@ -290,9 +283,7 @@ fn preset(i: usize) -> TimeOfDay {
             fog_sun: rgb(1.0, 0.95, 0.85).extend(0.35),
             haze: 4200.0,
             mist: (rgb(0.80, 0.90, 1.0), 0.0050, 2.2),
-            sea: (Vec3::new(0.030, 0.095, 0.150), Vec3::new(0.52, 0.66, 0.74)),
             mirror: (Vec3::new(0.09, 0.27, 0.70), Vec3::new(0.62, 0.78, 0.92), 1.0, Vec3::new(0.40, 0.43, 0.47), 0.02),
-            rim: (Vec3::new(0.62, 0.76, 0.90), 0.80),
             grade: (-0.002, 1.40, 1.80, -1.38),
             windows: 0.0,
             indoors: 0.42,
@@ -331,9 +322,7 @@ fn preset(i: usize) -> TimeOfDay {
             fog_sun: rgb(1.0, 0.70, 0.42).extend(0.22),
             haze: 3700.0,
             mist: (rgb(1.0, 0.76, 0.66), 0.0050, 0.9),
-            sea: (Vec3::new(0.120, 0.080, 0.095), Vec3::new(0.84, 0.62, 0.42)),
             mirror: (Vec3::new(0.13, 0.14, 0.38), Vec3::new(1.05, 0.50, 0.22), 1.6, Vec3::new(0.21, 0.12, 0.13), 0.22),
-            rim: (Vec3::new(0.86, 0.42, 0.26), 0.72),
             grade: (0.002, 1.34, 1.60, -1.05),
             windows: 0.75,
             indoors: 0.16,
@@ -351,16 +340,16 @@ fn preset(i: usize) -> TimeOfDay {
         },
         _ => TimeOfDay {
             sky: SkyLook {
-                zenith: Vec3::new(0.007, 0.016, 0.050),
-                horizon: Vec3::new(0.060, 0.085, 0.160),
-                below: Vec3::new(0.085, 0.066, 0.062),
+                zenith: Vec3::new(0.0075, 0.0135, 0.031),
+                horizon: Vec3::new(0.054, 0.070, 0.098),
+                below: Vec3::new(0.050, 0.054, 0.062),
                 sun_dir: dir(120.0, 38.0),
                 sun: Vec3::new(0.62, 0.74, 1.0),
                 halo: Vec2::new(0.10, 180.0),
                 cloud: Vec3::new(0.060, 0.062, 0.105),
                 cover: 0.42,
                 stars: 1.0,
-                city_glow: Vec3::new(0.34, 0.15, 0.13),
+                city_glow: Vec3::new(0.150, 0.118, 0.090),
             },
             sky_brightness: 1000.0,
             backdrop: 1000.0,
@@ -368,20 +357,18 @@ fn preset(i: usize) -> TimeOfDay {
             sun_color: rgb(0.60, 0.72, 1.0),
             sun_lux: 2300.0,
             space_lux: 2300.0,
-            fog: rgb(0.13, 0.11, 0.27),
+            fog: rgb(0.118, 0.134, 0.168),
             fog_sun: rgb(0.5, 0.6, 1.0).extend(0.08),
-            haze: 2000.0,
-            mist: (rgb(0.62, 0.62, 0.86), 0.0062, 4.2),
-            sea: (Vec3::new(0.007, 0.012, 0.030), Vec3::new(0.085, 0.065, 0.165)),
-            mirror: (Vec3::new(0.012, 0.016, 0.060), Vec3::new(0.120, 0.070, 0.190), 0.25, Vec3::new(0.030, 0.028, 0.052), 0.34),
-            rim: (Vec3::new(0.105, 0.060, 0.170), 0.85),
+            haze: 4300.0,
+            mist: (rgb(0.66, 0.68, 0.78), 0.0062, 4.2),
+            mirror: (Vec3::new(0.012, 0.017, 0.042), Vec3::new(0.086, 0.092, 0.120), 0.25, Vec3::new(0.030, 0.031, 0.040), 0.34),
             grade: (-0.004, 1.28, 1.50, -0.85),
             windows: 1.9,
             indoors: 0.015,
             neon: 7.0,
             cue: 0.85,
             bloom: 0.17,
-            clouds: [Vec3::new(0.52, 0.64, 1.0) * 0.26, Vec3::new(0.030, 0.040, 0.105), Vec3::new(0.125, 0.075, 0.130), Vec3::new(0.090, 0.085, 0.170)],
+            clouds: [Vec3::new(0.62, 0.74, 1.0) * 0.34, Vec3::new(0.034, 0.044, 0.070), Vec3::new(0.070, 0.061, 0.052), Vec3::new(0.056, 0.070, 0.105)],
             shade: 0.45,
             cover: 0.57,
             lamps: 1200.0,
@@ -455,6 +442,20 @@ impl Skies {
         let t = &self.t;
         let [sun, above, below, haze] = t.clouds;
         Light { sun_dir: t.sky.sun_dir, sun, above, below, haze, cover: t.cover, gain: t.sky_brightness * (1.0 + 5.0 * self.glare), shadow: t.shade }
+    }
+
+    /// The painted sky, how bright it is drawn behind the city, and metres until the air has
+    /// hidden most of what stands on the horizon.
+    pub fn edge(&self, real: bool, hour: f32) -> (Handle<Image>, f32, f32) {
+        let high = sun_at(hour).0.to_degrees();
+        let dusk = if real { 1.0 - smooth(-2.6, 2.2, high) } else { 1.0 };
+        (self.seen.clone(), self.t.sky_brightness * dusk * (1.0 + 4.0 * self.glare), self.t.haze)
+    }
+
+    /// Colour of dust and vapour in the air close by.
+    pub fn vapour(&self) -> Vec3 {
+        let t = &self.t;
+        (t.fog * 1.25 + Vec3::splat(0.10)).lerp(t.sun_color, 0.35 * (1.0 - self.night))
     }
 
     /// Way to the moon, and how bright it is.
@@ -556,9 +557,12 @@ pub struct Mist;
 /// none back, which would paint the horizon black.
 const MIST: f32 = 800.0;
 
-pub fn drift(cam: Query<&Transform, (With<MainCamera>, Without<Mist>)>, mut mist: Query<&mut Transform, With<Mist>>) {
+pub fn drift(cam: Query<&Transform, (With<MainCamera>, Without<Mist>, Without<Sea>)>, mut mist: Query<&mut Transform, (With<Mist>, Without<Sea>)>, mut sea: Query<&mut Transform, With<Sea>>) {
     let Ok(cam) = cam.single() else { return };
     for mut t in &mut mist {
+        (t.translation.x, t.translation.z) = (cam.translation.x, cam.translation.z);
+    }
+    for mut t in &mut sea {
         (t.translation.x, t.translation.z) = (cam.translation.x, cam.translation.z);
     }
 }
@@ -569,63 +573,29 @@ pub struct Planet;
 #[derive(Component)]
 pub struct Sea;
 
-/// Water around the city: deep near the shore, then ever more like the sky it
-/// meets. Unlit, because a mirror this large and this grazing only shimmers.
-fn sea(near: Vec3, far: Vec3) -> Mesh {
-    const SIDES: u32 = 72;
-    // Radius, and how much of the horizon's colour has taken over.
-    const RINGS: [(f32, f32); 8] =
-        [(820.0, 0.0), (1300.0, 0.10), (2000.0, 0.30), (3200.0, 0.55), (5500.0, 0.78), (9000.0, 0.92), (15_000.0, 0.98), (30_000.0, 1.0)];
-    let (mut pos, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new());
-    for (k, (r, t)) in RINGS.into_iter().enumerate() {
+/// The sea: flat, for its waves are in the shader, and as wide as the eye reaches. It goes
+/// where the camera goes; what is on it stays in the world.
+fn sea() -> Mesh {
+    const SIDES: u32 = 48;
+    const RINGS: [f32; 10] = [0.0, 60.0, 220.0, 700.0, 2000.0, 6000.0, 18_000.0, 60_000.0, 400_000.0, 4_000_000.0];
+    let (mut pos, mut idx) = (Vec::new(), Vec::new());
+    for (k, r) in RINGS.into_iter().enumerate() {
         for i in 0..SIDES {
             let a = i as f32 / SIDES as f32 * std::f32::consts::TAU;
             pos.push([a.cos() * r, 0.0, a.sin() * r]);
-            let c = near.lerp(far, t);
-            col.push([c.x, c.y, c.z, 1.0]);
             if k + 1 < RINGS.len() {
                 let (a0, a1) = (k as u32 * SIDES + i, k as u32 * SIDES + (i + 1) % SIDES);
                 idx.extend([a0, a1 + SIDES, a0 + SIDES, a0, a1, a1 + SIDES]);
             }
         }
     }
-    let up = vec![[0.0, 1.0, 0.0]; pos.len()];
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-        .with_inserted_indices(Indices::U32(idx))
-}
-
-/// Haze standing round the edge of the world.
-#[derive(Component)]
-pub struct Rim;
-
-/// A wide band, thickest just above the horizon and gone a little further up.
-fn rim(c: Vec3, thick: f32) -> Mesh {
-    const N: u32 = 64;
-    const R: f32 = 3300.0;
-    let rows = [(-420.0, 0.75), (-20.0, 1.0), (60.0, 0.92), (180.0, 0.55), (360.0, 0.20), (620.0, 0.0)];
-    let (mut pos, mut col, mut idx) = (vec![], vec![], vec![]);
-    for (y, a) in rows {
-        for k in 0..=N {
-            let (s, co) = (k as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
-            pos.push([s * R, y, co * R]);
-            col.push([c.x, c.y, c.z, a * thick]);
-        }
-    }
-    for r in 0..rows.len() as u32 - 1 {
-        for k in 0..N {
-            let a = r * (N + 1) + k;
-            let up = a + N + 1;
-            idx.extend([a, a + 1, up, a + 1, up + 1, up]);
-        }
-    }
     let n = pos.len();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0, 0.0, 0.0, 1.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 1.0, 1.0, 1.0]; n])
         .with_inserted_indices(Indices::U32(idx))
 }
 
@@ -635,9 +605,8 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut media: ResMut<Assets<ScatteringMedium>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
     room: Res<Room>,
-    city: Res<CityRes>,
+    (city, city_mats): (Res<CityRes>, Res<CityMaterials>),
 ) {
     let around = Arc::new(Panorama::new(&city.city));
     let t = TimeOfDay::at(room.hour, &room.air);
@@ -663,23 +632,8 @@ pub fn setup(
     // What a stroke of lightning throws on the city, for the few pictures it lasts.
     commands.spawn((Flash, DirectionalLight { illuminance: 0.0, color: Color::srgb(0.78, 0.86, 1.0), shadow_maps_enabled: false, ..default() }, Transform::default(), Visibility::Hidden));
     commands.spawn((Planet, Atmosphere::earth(media.add(ScatteringMedium::earth(256, 256)))));
-    // The city is an island. Water carries the view on to the horizon.
-    commands.spawn((
-        Sea,
-        Mesh3d(meshes.add(sea(Vec3::ZERO, Vec3::ZERO))),
-        MeshMaterial3d(mats.add(StandardMaterial { unlit: true, fog_enabled: false, ..default() })),
-        Transform::from_xyz(0.0, -1.5, 0.0),
-        NotShadowCaster,
-        NoFrustumCulling,
-    ));
-    commands.spawn((
-        Rim,
-        Mesh3d(meshes.add(rim(Vec3::ZERO, 0.0))),
-        MeshMaterial3d(mats.add(StandardMaterial { unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() })),
-        Transform::default(),
-        NotShadowCaster,
-        NoFrustumCulling,
-    ));
+    // Water carries the view on to the horizon. Rays have a sea of their own.
+    commands.spawn((Sea, crate::rays::NotForRays, Mesh3d(meshes.add(sea())), MeshMaterial3d(city_mats.facades[&Look::Water].clone()), Transform::from_xyz(0.0, shared::city::WATER, 0.0), NotShadowCaster, NoFrustumCulling));
     // Thick at street level, gone by the rooftops, and thinning out sideways.
     const LAYERS: u32 = 64;
     const ACROSS: u32 = 24;
@@ -760,8 +714,8 @@ pub fn follow(
         if let Some(mut sky) = sky {
             // Without an atmosphere this is the sky. With one it is what that knows nothing of:
             // the last light of dusk, and the faint light of the night.
-            let dusk = if real { 1.0 - smooth(-2.6, 2.2, high) } else { 1.0 };
-            sky.brightness = (t.sky_brightness * dusk * (1.0 + 4.0 * glare)).max(0.001);
+            // Those are drawn together with the clouds.
+            sky.brightness = if real { 0.001 } else { (t.sky_brightness * (1.0 + 4.0 * glare)).max(0.001) };
         }
         let light = t.env * (1.0 + 5.0 * glare);
         if let Some(mut e) = env {
@@ -791,9 +745,6 @@ pub fn apply(
     mats: Res<CityMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
     (mut facades, mut outdoor): (ResMut<Assets<FacadeMaterial>>, ResMut<Assets<OutdoorMaterial>>),
-    mut meshes: ResMut<Assets<Mesh>>,
-    water: Query<&Mesh3d, (With<Sea>, Without<Rim>)>,
-    edge: Query<&Mesh3d, With<Rim>>,
     (mut last, mut wait): (Local<Option<(Key, Lighting, bool)>>, Local<f32>),
 ) {
     let mode = lighting(&settings, &args, *able);
@@ -819,12 +770,6 @@ pub fn apply(
         m.absorption = 0.0;
         m.scattering_asymmetry = 0.35;
         m.light_intensity = t.mist.2;
-    }
-    for m in &water {
-        let _ = meshes.insert(&m.0, sea(t.sea.0, t.sea.1));
-    }
-    for m in &edge {
-        let _ = meshes.insert(&m.0, rim(t.rim.0, t.rim.1));
     }
     if new || other {
         for e in &camera {

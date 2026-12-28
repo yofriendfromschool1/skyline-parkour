@@ -179,14 +179,121 @@ pub fn speed_lines(
     let Ok(cam) = cam.single() else { return };
     let dir = (cam.rotation.inverse() * player.sim.vel).normalize_or(Vec3::NEG_Z);
     let rot = Quat::from_rotation_arc(Vec3::NEG_Z, dir);
+    // The faster one falls, and the higher up, the harder the air comes.
+    let rush = 1.5 + 1.6 * breeze(player.sim.pos.y, -player.sim.vel.y);
     for (mut l, mut t) in &mut q {
-        l.z += v * l.pace * 1.5 * time.delta_secs();
+        l.z += v * l.pace * rush * time.delta_secs();
         if l.z > 2.0 {
             l.z = -14.0;
             l.angle = (l.angle * 7.3 + 1.7).rem_euclid(TAU);
         }
         let p = Vec3::new(l.angle.cos() * l.radius, l.angle.sin() * l.radius, l.z);
         *t = Transform::from_translation(rot * p).with_rotation(rot).with_scale(Vec3::new(1.0, 1.0, 0.45 + 1.1 * k));
+    }
+}
+
+/// A thread of dust or vapour that shows the wind high over the streets: where it is, how
+/// long and how wide, and how fast it goes along.
+#[derive(Component)]
+pub struct Wisp {
+    at: Vec3,
+    long: f32,
+    wide: f32,
+    pace: f32,
+}
+
+/// The one paint they share, thinner or thicker with height and speed.
+#[derive(Resource)]
+pub struct Wind(Handle<StandardMaterial>);
+
+const WISPS: usize = 46;
+/// They live in a box round the camera, this far to each side.
+const AROUND: Vec3 = Vec3::new(46.0, 24.0, 46.0);
+/// The same wind that carries the clouds, only slower down here.
+const BLOWS: Vec3 = Vec3::new(8.8, 0.25, -4.7);
+
+pub fn blow(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    // A ribbon along +X, a metre by a metre, clear at both ends and at its edges.
+    let (mut pos, mut col, mut idx) = (vec![], vec![], vec![]);
+    for (i, x) in [-0.5f32, -0.28, 0.0, 0.28, 0.5].into_iter().enumerate() {
+        for (y, a) in [(-0.5, 0.0), (0.0, 1.0), (0.5, 0.0)] {
+            pos.push([x, y, 0.0]);
+            col.push([1.0, 1.0, 1.0, a * [0.0, 0.7, 1.0, 0.55, 0.0][i]]);
+        }
+        if i < 4 {
+            let f = i as u32 * 3;
+            for k in [0, 1] {
+                idx.extend([f + k, f + k + 3, f + k + 4, f + k, f + k + 4, f + k + 1]);
+            }
+        }
+    }
+    let n = pos.len();
+    let ribbon = meshes.add(
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+            .with_inserted_indices(Indices::U32(idx)),
+    );
+    let paint = mats.add(StandardMaterial { base_color: Color::NONE, unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, fog_enabled: false, ..default() });
+    let mut r = Rng::new(808);
+    for _ in 0..WISPS {
+        let at = Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)) * AROUND;
+        let w = Wisp { at, long: r.range(4.0, 13.0), wide: r.range(0.020, 0.075), pace: r.range(0.7, 1.5) };
+        commands.spawn((w, Mesh3d(ribbon.clone()), MeshMaterial3d(paint.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, crate::rays::NotForRays));
+    }
+    commands.insert_resource(Wind(paint));
+}
+
+/// How strong the wind shows, 0 to 1: not in the streets, a little over the roofs, plainly
+/// from the towers, and most in a long fall.
+pub fn breeze(high: f32, fall: f32) -> f32 {
+    let up = ((high - 28.0) / 130.0).clamp(0.0, 1.0);
+    let down = ((fall - 16.0) / 40.0).clamp(0.0, 1.0);
+    (0.62 * up + 0.60 * down * (0.35 + 0.65 * up)).min(1.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn wisps(
+    player: Res<Player>,
+    (wind, skies, city): (Option<Res<Wind>>, Res<crate::sky::Skies>, Res<crate::city_view::CityRes>),
+    room: Res<crate::room::Room>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(&mut Wisp, &mut Transform, &mut Visibility)>,
+    cam: Query<&Transform, (With<MainCamera>, Without<Wisp>)>,
+    time: Res<Time>,
+) {
+    let (Some(wind), Ok(cam)) = (wind, cam.single()) else { return };
+    let (eye, v) = (cam.translation, player.sim.vel);
+    let inside = city.city.house_at(player.sim.pos).is_some();
+    let k = if inside { 0.0 } else { breeze(eye.y, -v.y) * (0.75 + 0.5 * room.air.wind) };
+    if let Some(mut m) = mats.get_mut(&wind.0) {
+        // As bright as the haze it is made of.
+        let c = skies.vapour();
+        m.base_color = Color::linear_rgba(c.x, c.y, c.z, 0.34 * k.min(1.0));
+    }
+    let dt = time.delta_secs().min(0.05);
+    for (mut w, mut t, mut vis) in &mut q {
+        vis.set_if_neq(if k > 0.01 { Visibility::Inherited } else { Visibility::Hidden });
+        if k <= 0.01 {
+            continue;
+        }
+        let blows = BLOWS * w.pace * (1.0 + 0.9 * room.air.wind);
+        let off = w.at + blows * dt - eye;
+        // Out on one side, in on the other.
+        let wrap = |v: f32, r: f32| (v + r).rem_euclid(r * 2.0) - r;
+        let off = Vec3::new(wrap(off.x, AROUND.x), wrap(off.y, AROUND.y), wrap(off.z, AROUND.z));
+        w.at = eye + off;
+        // Drawn out along the air as it goes past whoever flies through it.
+        let flow = blows - v * 0.55;
+        let along = flow.normalize_or(Vec3::X);
+        let face = along.cross(off).normalize_or(Vec3::Y);
+        let edge = (off / AROUND).abs().max_element();
+        let near = (off.length() / 5.0 - 0.4).clamp(0.0, 1.0);
+        let shown = near * (1.0 - ((edge - 0.72) / 0.28).clamp(0.0, 1.0));
+        t.translation = w.at;
+        t.rotation = Quat::from_mat3(&Mat3::from_cols(along, face, along.cross(face)));
+        t.scale = Vec3::new(w.long * (0.7 + flow.length() * 0.045).min(4.0), w.wide * shown * (1.0 + 0.04 * off.length()), 1.0);
     }
 }
 
