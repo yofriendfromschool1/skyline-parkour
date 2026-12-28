@@ -32,6 +32,8 @@ const BODIES: usize = 36;
 #[derive(Component)]
 pub struct Car {
     index: usize,
+    /// Which of the meshes of its model it wears.
+    level: usize,
     glow: Entity,
     /// What throws its shadow.
     shade: Entity,
@@ -66,6 +68,8 @@ pub struct Fleet {
     paints: Vec<Handle<StandardMaterial>>,
     paint: Vec<usize>,
     models: Vec<Model>,
+    /// Every model in one piece, coarser and coarser; in the order of [`Model::ALL`].
+    wholes: Vec<[Handle<Mesh>; 3]>,
 }
 
 #[derive(Component)]
@@ -302,7 +306,7 @@ pub fn populate(
         let p = vehicles::build(m);
         let half = m.length() * 0.5;
         let mut add = |m| meshes.add(m);
-        far.push((m, add(p.far), add(far_lights(m)), add(hull(m))));
+        far.push((m, p.far.map(&mut add), add(far_lights(m)), add(hull(m))));
         let [coat, glass, bits, axle, lamps, tails] = [p.paint, p.glass, p.trim, p.axle, p.front_lamps, p.back_lamps].map(&mut add);
         let beams = [add(beam(-half, -half - 14.5, 1.9)), add(beam(half, half + 8.5, 1.5))];
         let amber_side = [add(indicators(m, -1.0)), add(indicators(m, 1.0))];
@@ -336,9 +340,9 @@ pub fn populate(
         let (_, whole, lights, shape) = far.iter().find(|f| f.0 == c.model).expect("every model was built");
         let glow = commands.spawn((CityPart, Glow, part(lights, &far_glow), Transform::default(), Visibility::Hidden, NotShadowCaster, crate::rays::NotForRays)).id();
         let shade = commands.spawn((CityPart, Glow, part(shape, &body), Transform::default(), Visibility::Hidden, RenderLayers::layer(SHADES), crate::rays::NotForRays)).id();
-        commands.spawn((CityPart, Car { index: k, glow, shade }, part(whole, &paints[paint[k]]), Transform::default(), NotShadowCaster));
+        commands.spawn((CityPart, Car { index: k, level: 2, glow, shade }, crate::rays::AsForRays(whole[1].clone()), part(&whole[2], &paints[paint[k]]), Transform::default(), NotShadowCaster));
     }
-    commands.insert_resource(Fleet { paints, paint, models: traffic.cars.iter().map(|c| c.model).collect() });
+    commands.insert_resource(Fleet { paints, paint, models: traffic.cars.iter().map(|c| c.model).collect(), wholes: far.into_iter().map(|f| f.1).collect() });
     commands.insert_resource(Streets(traffic));
     commands.insert_resource(TrafficGlow { head, tail, far: far_glow, red, white, amber });
     if quality.fans {
@@ -357,6 +361,11 @@ pub fn populate(
     }
 }
 
+/// How coarse a car may be so far away. Whoever stands right at the border does not flicker.
+fn level(far: f32, was: usize) -> usize {
+    vehicles::REACH.iter().enumerate().filter(|(k, r)| far > **r * if was > *k { 0.95 } else { 1.0 }).count()
+}
+
 fn place(p: &Pose) -> Transform {
     Transform::from_translation(p.pos).with_rotation(p.rot())
 }
@@ -366,7 +375,7 @@ pub fn drive(
     (streets, fleet, glow): (Option<Res<Streets>>, Option<Res<Fleet>>, Option<Res<TrafficGlow>>),
     (room, quality, skies, args): (Res<Room>, Res<Quality>, Res<Skies>, Res<Args>),
     cam: Query<&GlobalTransform, With<MainCamera>>,
-    mut cars: Query<(&Car, &mut Transform, &mut Visibility), (Without<Body>, Without<Glow>)>,
+    mut cars: Query<(&mut Car, &mut Transform, &mut Visibility, &mut Mesh3d), (Without<Body>, Without<Glow>)>,
     mut glows: Query<(&mut Transform, &mut Visibility), (With<Glow>, Without<Car>, Without<Body>)>,
     mut bodies: Query<(&mut Body, &mut Transform, &mut Visibility), (Without<Car>, Without<Glow>)>,
     mut parts: Query<(&mut Transform, &mut Visibility), (Without<Car>, Without<Body>, Without<Glow>)>,
@@ -378,7 +387,7 @@ pub fn drive(
     let reach = (quality.detail * 2.1).max(320.0) + (eye.y - 40.0).max(0.0) * 1.2;
     let lit = skies.beams() > 0.004;
     let mut near: Vec<(f32, usize, Pose)> = Vec::new();
-    for (c, mut tf, mut v) in &mut cars {
+    for (mut c, mut tf, mut v, mut mesh) in &mut cars {
         let mut p = streets.0.pose(c.index, room.clock);
         if let Some(at) = parked(&args, c.index) {
             p = Pose { pos: at, yaw: 0.0, speed: 0.0, braking: true, signs: 0, rolled: 0.0 };
@@ -388,6 +397,13 @@ pub fn drive(
         v.set_if_neq(if seen { Visibility::Inherited } else { Visibility::Hidden });
         if seen {
             *tf = place(&p);
+            let level = level(far, c.level);
+            if level != c.level {
+                c.level = level;
+                if let Some(k) = Model::ALL.iter().position(|m| *m == fleet.models[c.index]) {
+                    mesh.0 = fleet.wholes[k][level].clone();
+                }
+            }
         }
         if let Ok((mut t, mut v)) = glows.get_mut(c.glow) {
             v.set_if_neq(if seen && lit { Visibility::Inherited } else { Visibility::Hidden });
@@ -450,7 +466,7 @@ pub fn drive(
         }
     }
     // Whoever has a body of its own is not drawn twice.
-    for (c, _, mut v) in &mut cars {
+    for (c, _, mut v, _) in &mut cars {
         if lent.contains(&c.index) {
             v.set_if_neq(Visibility::Hidden);
             if let Ok((_, mut v)) = glows.get_mut(c.glow) {

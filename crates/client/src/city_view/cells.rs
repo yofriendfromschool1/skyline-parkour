@@ -127,6 +127,11 @@ fn shade(solids: &[Listed], fine: bool) -> Option<Mesh> {
         if s.role == Role::Hidden || s.role == Role::Ground || neon_color(look).is_some() || (look.open() && look != Look::Net) || matches!(look, Look::Water) || size < if fine { 0.10 } else { 0.45 } || s.half.min_element() < 0.012 {
             continue;
         }
+        // Rails and pipes: from a street away their shadow is thinner than a pixel, and half
+        // of all there is to draw.
+        if !fine && s.half.element_sum() - size - s.half.min_element() < 0.10 {
+            continue;
+        }
         let turn = Mat3::from_quat(s.rot);
         let half = s.half - bevel(s) * 0.6;
         let first = pos.len() as u32;

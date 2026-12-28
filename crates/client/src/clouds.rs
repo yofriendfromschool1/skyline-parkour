@@ -335,7 +335,8 @@ pub struct Maps {
     /// When the newer one was finished.
     since: f32,
     clock: f32,
-    /// What this picture has to do.
+    /// Rows the clock says are due, and what this picture does of them.
+    owed: f32,
     rows: u32,
     share: f32,
     moved: Vec4,
@@ -369,9 +370,10 @@ impl Maps {
         if self.row == 0 {
             self.at[2] = at;
         }
-        self.rows = if self.hurry { size.div_ceil(16) } else { ((size as f32 * passed / EVERY).ceil() as u32).clamp(8, size.div_ceil(16).max(8)) };
-        // Whole groups of eight rows.
-        self.rows = self.rows.next_multiple_of(8);
+        // Whole groups of eight rows, and none in a picture that follows close on another.
+        self.owed = if self.hurry { size as f32 / 16.0 } else { (self.owed + size as f32 * passed / EVERY).min(size as f32 / 16.0) };
+        self.rows = if self.hurry { size.div_ceil(16).next_multiple_of(8) } else { self.owed as u32 / 8 * 8 };
+        self.owed -= self.rows as f32;
         self.share = ((clock - self.since) / EVERY).clamp(0.0, 1.0);
         let (a, b) = (at - self.at[0], at - self.at[1]);
         self.moved = Vec4::new(a.x, a.y, b.x, b.y);
@@ -545,6 +547,30 @@ mod tests {
         assert!(m.ready && done.iter().filter(|d| d.0 == 0).count() >= 3);
         // Nobody notices the work: a thirtieth of the map a picture, once it is there.
         assert!(done[30..].iter().all(|d| d.1 <= 1536 / 30));
+    }
+
+    /// A map that is done before the last one has faded in would make the sky jump.
+    #[test]
+    fn a_map_is_done_when_the_last_one_has_faded_in() {
+        for fps in [30.0, 60.0, 150.0, 400.0] {
+            let mut m = Maps::default();
+            let (mut before, mut worked, mut turns) = (1.0, 0, 0);
+            for k in 0..(20.0 * fps) as u32 {
+                let t = k as f32 / fps;
+                let row = m.row;
+                m.step(0, 1536, Vec2::ZERO, t);
+                if t > 4.0 {
+                    worked += m.rows;
+                    if m.row < row {
+                        turns += 1;
+                        assert!(before > 0.97, "{fps} pictures a second: the sky jumps at {before}");
+                    }
+                }
+                before = m.share;
+            }
+            // And as much work a second however many pictures there are.
+            assert!(turns >= 4 && (7700..8800).contains(&worked), "{fps}: {turns} turns, {worked} rows in 16 s");
+        }
     }
 
     #[test]

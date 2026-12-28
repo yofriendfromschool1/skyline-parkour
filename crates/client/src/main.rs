@@ -106,12 +106,18 @@ fn main() {
 
     let g = &settings.graphics;
     let windowed = args.windowed.or((g.window == WindowKind::Windowed).then(|| g.resolution.into()));
+    let aside = args.shot.is_some() && args.windowed.is_some();
     let window = Window {
         title: "Skyline".into(),
         mode: if windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
         resolution: windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
         present_mode: pace::present_mode(settings.graphics.sync),
         desired_maximum_frame_latency: pace::queue_length(settings.graphics.low_latency),
+        // Pictures for checks are nobody's business: they come from beside the desktop, and
+        // take nothing from whoever is working on it.
+        position: if aside { WindowPosition::At(IVec2::new(-12_000, 200)) } else { WindowPosition::Automatic },
+        focused: !aside,
+        skip_taskbar: aside,
         ..default()
     };
 
@@ -150,7 +156,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
+                (session::receive, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),

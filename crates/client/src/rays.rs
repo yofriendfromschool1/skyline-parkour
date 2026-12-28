@@ -231,6 +231,10 @@ pub struct AlsoForRays;
 #[derive(Component)]
 pub struct AlwaysForRays;
 
+/// What rays meet in place of the mesh the eyes see, which changes with the distance.
+#[derive(Component)]
+pub struct AsForRays(pub Handle<Mesh>);
+
 /// Stand-in for a moving thing, which may itself be drawn with another layout.
 #[derive(Component)]
 pub struct Double(Entity);
@@ -323,7 +327,7 @@ fn convert(m: &Mesh) -> Option<(Mesh, Vec3)> {
 pub(crate) fn follow(
     mut commands: Commands,
     mut scene: ResMut<Scene>,
-    things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>), (Or<(Without<CityPart>, With<AlsoForRays>)>, Without<NotForRays>)>,
+    things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>, Option<&AsForRays>), (Or<(Without<CityPart>, With<AlsoForRays>)>, Without<NotForRays>)>,
     mut doubles: Query<(Entity, &Double, &mut Transform, &mut GlobalTransform), Without<Mesh3d>>,
     mut has: Local<HashMap<Entity, Entity>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -341,7 +345,7 @@ pub(crate) fn follow(
     }
     for (e, d, mut t, mut g) in &mut doubles {
         match things.get(d.0) {
-            Ok((_, _, _, at, seen, always)) if seen.get() || always => {
+            Ok((_, _, _, at, seen, always, _)) if seen.get() || always => {
                 if *g != *at {
                     (*t, *g) = (at.compute_transform(), *at);
                 }
@@ -354,7 +358,8 @@ pub(crate) fn follow(
         }
     }
     let scene = &mut *scene;
-    for (e, mesh, mat, at, seen, always) in &things {
+    for (e, mesh, mat, at, seen, always, other) in &things {
+        let mesh = other.map_or(&mesh.0, |o| &o.0);
         if !(seen.get() || always) || has.contains_key(&e) {
             continue;
         }
@@ -366,7 +371,7 @@ pub(crate) fn follow(
         }
         if !scene.meshes.contains_key(&mesh.id()) {
             // Not loaded yet is not the same as cannot be used.
-            let Some(source) = meshes.get(&mesh.0) else { continue };
+            let Some(source) = meshes.get(mesh) else { continue };
             let made = convert(source).map(|(m, tint)| (meshes.add(m), tint));
             scene.meshes.insert(mesh.id(), made);
         }
@@ -656,6 +661,8 @@ pub struct Canvas {
     direct: TextureView,
     shadow: [TextureView; 2],
     soft: [TextureView; 2],
+    /// Which tiles of it are unsure.
+    unsure: TextureView,
     nothing: TextureView,
     unused: [TextureView; 2],
     odd: bool,
@@ -724,6 +731,7 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
             direct: make("rays_direct", size),
             shadow: two("rays_shadow", size),
             soft: two("rays_soft", size),
+            unsure: make("rays_unsure", size.map(|v| v.div_ceil(8))),
             nothing: make("rays_nothing", UVec2::ONE),
             unused: two("rays_unused", UVec2::ONE),
             odd: false,
@@ -815,10 +823,10 @@ fn light(
                 (g, half)
             }
             Pass::Mirror => (group(&[&c.gathered[last], &c.guide[last], &c.shadow[last]], &[&c.mirrored, &c.direct]), c.size),
-            Pass::Shadow => (group(&[&c.direct, &c.shadow[last], &c.guide[last]], &[&c.shadow[now]]), c.size),
+            Pass::Shadow => (group(&[&c.direct, &c.shadow[last], &c.guide[last]], &[&c.shadow[now], &c.unsure]), c.size),
             Pass::Soften(_) => {
                 let to = &c.soft[j % 2];
-                let g = group(&[sun], &[to]);
+                let g = group(&[sun, &c.unsure, &c.shadow[now]], &[to]);
                 (sun, j) = (to, j + 1);
                 (g, c.size)
             }

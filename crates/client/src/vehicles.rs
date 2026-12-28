@@ -4,8 +4,10 @@
 //! All face -Z, stand on y = 0 and are in metres.
 
 use crate::sculpt::{joined, mirrored, skin, sweep};
-use bevy::mesh::VertexAttributeValues;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
+use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use shared::traffic::Model;
@@ -23,9 +25,16 @@ pub struct Parts {
     pub axles: Vec<Vec3>,
     pub front_lamps: Mesh,
     pub back_lamps: Mesh,
-    /// Everything but the lamps as one, for far away.
-    pub far: Mesh,
+    /// Everything but the lamps as one, for further away; then the same with ever fewer
+    /// corners, see [`REACH`].
+    pub far: [Mesh; 3],
 }
+
+/// Metres up to which the first two of [`Parts::far`] are used. A pixel is as wide as a
+/// hand at the first, and as a forearm at the second.
+pub const REACH: [f32; 2] = [145.0, 270.0];
+/// How coarse the other two are, metres.
+const CELL: [f32; 2] = [0.13, 0.30];
 
 const TYRE: [f32; 3] = [0.018, 0.018, 0.020];
 const DARK: [f32; 3] = [0.030, 0.031, 0.034];
@@ -42,6 +51,59 @@ fn volume(m: &Mesh) -> f32 {
     let Some(VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { return 0.0 };
     let i: Vec<usize> = m.indices().map(|i| i.iter().collect()).unwrap_or_default();
     i.chunks(3).map(|t| Vec3::from(p[t[0]]).dot(Vec3::from(p[t[1]]).cross(Vec3::from(p[t[2]]))) / 6.0).sum()
+}
+
+/// The same with fewer corners: all that lie in one small cube become one in their middle,
+/// and what has no area left goes. What touched before still does.
+fn thinned(m: &Mesh, cell: f32) -> Mesh {
+    let (Some(VertexAttributeValues::Float32x3(pos)), Some(VertexAttributeValues::Float32x3(nor)), Some(VertexAttributeValues::Float32x4(col))) = (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_NORMAL), m.attribute(Mesh::ATTRIBUTE_COLOR)) else { return m.clone() };
+    let idx: Vec<usize> = m.indices().map(|i| i.iter().collect()).unwrap_or_default();
+    // Cubes lie evenly on both sides of the middle, so that both sides end up alike.
+    let cube = |p: &[f32; 3]| p.map(|v| (v / cell).round() as i32);
+    let mut cubes: BTreeMap<[i32; 3], (Vec3, f32)> = BTreeMap::new();
+    for p in pos {
+        let c = cubes.entry(cube(p)).or_default();
+        *c = (c.0 + Vec3::from(*p), c.1 + 1.0);
+    }
+    // Which way a corner looks and its colour stay apart: edges stay sharp, windows dark.
+    type Corner = ([i32; 3], [i32; 3], [i32; 3]);
+    let corner = |i: usize| -> Corner { (cube(&pos[i]), nor[i].map(|v| (v * 1.45).round() as i32), [0, 1, 2].map(|k| (col[i][k] * 6.0).round() as i32)) };
+    let mut corners: BTreeMap<Corner, (u32, Vec3, Vec3, f32)> = BTreeMap::new();
+    let mut faces: BTreeMap<[[i32; 3]; 3], (f32, [Corner; 3])> = BTreeMap::new();
+    for t in idx.as_chunks::<3>().0 {
+        let c = [corner(t[0]), corner(t[1]), corner(t[2])];
+        if c[0].0 == c[1].0 || c[1].0 == c[2].0 || c[2].0 == c[0].0 {
+            continue;
+        }
+        let p = [0, 1, 2].map(|k| Vec3::from(pos[t[k]]));
+        let area = (p[1] - p[0]).cross(p[2] - p[0]).length();
+        // Of several in the same place the largest shows.
+        let first = (0..3).min_by_key(|k| c[*k].0).unwrap_or(0);
+        let turned = [first, (first + 1) % 3, (first + 2) % 3].map(|k| c[k]);
+        let f = faces.entry(turned.map(|c| c.0)).or_insert((-1.0, turned));
+        if area > f.0 {
+            *f = (area, turned);
+        }
+    }
+    for i in idx {
+        let c = corners.entry(corner(i)).or_insert((u32::MAX, Vec3::ZERO, Vec3::ZERO, 0.0));
+        (c.1, c.2, c.3) = (c.1 + Vec3::from(nor[i]), c.2 + Vec3::new(col[i][0], col[i][1], col[i][2]), c.3 + 1.0);
+    }
+    let (mut p, mut n, mut k, mut out) = (vec![], vec![], vec![], vec![]);
+    for (_, face) in faces.into_values() {
+        for c in face {
+            let Some(v) = corners.get_mut(&c) else { continue };
+            if v.0 == u32::MAX {
+                v.0 = p.len() as u32;
+                let (sum, count) = cubes[&c.0];
+                p.push((sum / count).to_array());
+                n.push(v.1.normalize_or(Vec3::Y).to_array());
+                k.push((v.2 / v.3).extend(1.0).to_array());
+            }
+            out.push(v.0);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, k).with_inserted_indices(Indices::U32(out))
 }
 
 /// Skin over cross-sections from front to back, whichever way round they were given.
@@ -480,7 +542,9 @@ pub fn build(m: Model) -> Parts {
     // it hardly matters.
     let mut far = vec![dyed(paint.clone(), [1.0; 3]), dyed(glass.clone(), [0.03, 0.04, 0.05]), trim.clone()];
     far.extend(axles.iter().map(|a| axle.clone().translated_by(*a)));
-    Parts { paint, glass, trim, axle, axles, front_lamps: front, back_lamps: back, far: joined(far) }
+    let far = joined(far);
+    let [mid, tiny] = CELL.map(|c| thinned(&far, c));
+    Parts { paint, glass, trim, axle, axles, front_lamps: front, back_lamps: back, far: [far, mid, tiny] }
 }
 
 #[cfg(test)]
@@ -496,7 +560,7 @@ mod tests {
     fn every_vehicle_is_whole_and_fits_its_lane() {
         for m in Model::ALL {
             let p = build(m);
-            let (lo, hi) = bounds(&p.far);
+            let (lo, hi) = bounds(&p.far[0]);
             assert!((hi.z - lo.z - m.length()).abs() < 0.30, "{m:?} is {} long", hi.z - lo.z);
             // Mirrors and all, inside a lane of 3.15 m.
             assert!(hi.x < 1.45 && (hi.x + lo.x).abs() < 0.03, "{m:?} {lo} {hi}");
@@ -504,7 +568,15 @@ mod tests {
             for part in [&p.paint, &p.glass, &p.axle, &p.front_lamps, &p.back_lamps] {
                 assert!(volume(part) > 0.0, "{m:?} is inside out");
             }
-            assert!(p.far.count_vertices() < 14_000, "{m:?}: {}", p.far.count_vertices());
+            assert!(p.far[0].count_vertices() < 14_000, "{m:?}: {}", p.far[0].count_vertices());
+            // Further away it is the same car, to the width of a pixel, for far less work.
+            let faces = |m: &Mesh| m.indices().map_or(0, |i| i.len() / 3);
+            for (k, most) in [(1, 3500), (2, 950)] {
+                let (a, b) = bounds(&p.far[k]);
+                assert!((a - lo).abs().max_element() < CELL[k - 1] && (b - hi).abs().max_element() < CELL[k - 1], "{m:?} {k}: {a} {b} for {lo} {hi}");
+                assert!(faces(&p.far[k]) < most, "{m:?} {k}: {} faces of {}", faces(&p.far[k]), faces(&p.far[0]));
+                assert!((volume(&p.far[k]) / volume(&p.far[0]) - 1.0).abs() < 0.32, "{m:?} {k}: {} of {}", volume(&p.far[k]), volume(&p.far[0]));
+            }
             // Wheels carry it, near both ends.
             assert!(p.axles.len() == 2 && p.axles[0].z < 0.0 && p.axles[1].z > 0.0);
             let (f, b) = (bounds(&p.front_lamps), bounds(&p.back_lamps));

@@ -822,12 +822,15 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     let before = vec2<i32>(((vec2<f32>(id.xy) + 0.5) / vec2<f32>(textureDimensions(out_a)) - textureLoad(motion, pixel, 0).xy) * vec2<f32>(textureDimensions(in_c)));
     let sure = textureLoad(in_c, before, 0);
     let known = rays.quality.z < 0.5 && all(before >= vec2<i32>(0)) && all(before < vec2<i32>(textureDimensions(in_c))) && sure.z > 5.0 && sure.y <= 0.0;
-    let tries = select(u32(rays.more.x), 1u, known);
-    var sun = 0.0;
+    // And of those, every other pixel in turn takes the last answer for this one: whatever
+    // moves in is met by its neighbours, and makes them all unsure again.
+    let believed = known && ((id.x ^ id.y ^ frame()) & 1u) == 0u;
+    let tries = select(select(u32(rays.more.x), 1u, known), 0u, believed);
+    var sun = select(0.0, 1.0, believed && sure.x > 0.5);
     for (var k = 0u; k < tries; k++) {
         sun += sunlit(p, s.normal, beyond(s), evenly(pixel, 11u + k));
     }
-    sun /= f32(tries);
+    sun /= f32(max(tries, 1u));
     var flashes = 0.0;
     for (var k = 0; k < 4; k++) {
         let l = rays.flash_at[k];
@@ -850,9 +853,14 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     let a = s.roughness * s.roughness;
     // Rough ones are averages over many pictures anyway: every other pixel in turn is
     // enough, and the next pass fills in between.
-    if rays.more.z > 0.5 && a > 0.05 && ((id.x ^ id.y ^ frame()) & 1u) == 0u {
-        textureStore(out_a, pixel, vec4<f32>(0.0, 0.0, 0.0, -2.0));
-        return;
+    // One in four where it is but a breath on matt stone; of the four next to a pixel one
+    // is always among them.
+    if rays.more.z > 0.5 && a > 0.05 {
+        let faint = bright(paint_of(s).gloss) < 0.08;
+        if select((id.x ^ id.y ^ frame()) & 1u, u32(((id.x + 2u * id.y + frame()) & 3u) == 0u), faint) == 0u {
+            textureStore(out_a, pixel, vec4<f32>(0.0, 0.0, 0.0, -2.0));
+            return;
+        }
     }
     var n = s.normal;
     if a > 0.006 {
@@ -903,18 +911,36 @@ fn was_here(pixel: vec2<i32>, size: vec2<i32>, far: f32, normal: vec3<f32>, guid
 //
 // A few rays a pixel only say yes or no. The soft edge of a shadow is what many of them
 // say on average, over the last pictures here and over the neighbours in the next pass.
+//
+// out_b: for every tile of eight by eight whether anything in it is unsure.
+var<workgroup> unsure: atomic<u32>;
+
 @compute @workgroup_size(8, 8, 1)
-fn shadow(@builtin(global_invocation_id) id: vec3<u32>) {
-    let pixel = vec2<i32>(id.xy);
+fn shadow(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_id) tile: vec3<u32>, @builtin(local_invocation_index) k: u32) {
+    // The engine leaves in shared memory whatever was there.
+    if k == 0u {
+        atomicStore(&unsure, 0u);
+    }
+    workgroupBarrier();
+    if remember_sun(vec2<i32>(id.xy)) > 0.0 {
+        atomicStore(&unsure, 1u);
+    }
+    workgroupBarrier();
+    if k == 0u {
+        textureStore(out_b, vec2<i32>(tile.xy), vec4<f32>(f32(atomicLoad(&unsure)), 0.0, 0.0, 0.0));
+    }
+}
+
+fn remember_sun(pixel: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(out_a));
     if any(pixel >= size) {
-        return;
+        return 0.0;
     }
     let here = textureLoad(in_a, pixel, 0).x;
     let s = surface(pixel);
     if s.far == 0.0 || s.unlit {
         textureStore(out_a, pixel, vec4<f32>(here, 0.0, 0.0, 0.0));
-        return;
+        return 0.0;
     }
     var mean = 0.0;
     var square = 0.0;
@@ -944,19 +970,46 @@ fn shadow(@builtin(global_invocation_id) id: vec3<u32>) {
         varies = max(varies, wide * wide / n);
     }
     // Where the whole neighbourhood agrees there is nothing to smooth.
-    textureStore(out_a, pixel, vec4<f32>(v, select(varies, 0.0, wide == 0.0 && abs(v - here) < 0.004), n, second));
+    let agreed = wide == 0.0 && abs(v - here) < 0.004;
+    let left = select(varies, 0.0, agreed);
+    // All the way in the sun or out of it, not nearly.
+    textureStore(out_a, pixel, vec4<f32>(select(v, here, agreed), left, n, select(second, here * here, agreed)));
+    return left;
 }
 
 // in_a: sunlight and how much it varies. out_a: the same, smoothed along the surface.
+//
+// Most of a picture is in the sun or out of it, and nothing there is unsure. Such tiles are
+// left alone; the last round hands on what they had at first. in_b: which tiles are unsure,
+// in_c: sunlight before the first round.
+var<workgroup> need: u32;
+
 @compute @workgroup_size(8, 8, 1)
-fn soften(@builtin(global_invocation_id) id: vec3<u32>) {
+fn soften(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_id) tile: vec3<u32>, @builtin(local_invocation_index) k: u32) {
     let pixel = vec2<i32>(id.xy);
     let size = vec2<i32>(textureDimensions(out_a));
-    if any(pixel >= size) {
+    let stride = i32(constants::STRIDE);
+    if k == 0u {
+        // Two for tiles that are unsure or next to one, one for those they read from.
+        var most = 0u;
+        let last = vec2<i32>(textureDimensions(in_b)) - 1;
+        for (var j = 0; j < 25; j++) {
+            let o = vec2<i32>(j % 5 - 2, j / 5 - 2);
+            if textureLoad(in_b, clamp(vec2<i32>(tile.xy) + o, vec2<i32>(0), last), 0).x > 0.0 {
+                most = max(most, select(1u, 2u, all(abs(o) <= vec2<i32>(1))));
+            }
+        }
+        need = most;
+    }
+    let work = workgroupUniformLoad(&need);
+    if any(pixel >= size) || (work == 0u && stride < 4) {
+        return;
+    }
+    if work < 2u {
+        textureStore(out_a, pixel, textureLoad(in_c, pixel, 0));
         return;
     }
     let mid = textureLoad(in_a, pixel, 0);
-    let stride = i32(constants::STRIDE);
     var doubt = mid.y * 2.0;
     for (var k = 0; k < 4; k++) {
         let o = vec2<i32>(select(0, k * 2 - 1, k < 2), select(0, k * 2 - 5, k > 1)) * stride;

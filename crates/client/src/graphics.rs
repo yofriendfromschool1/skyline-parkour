@@ -142,6 +142,8 @@ pub fn apply(
     if traced {
         // Rays find reflections and the shade in corners by themselves.
         (q.taa, q.ssr, q.ssao) = (true, None, false);
+        // And who is in the sun. Only the haze still asks the shadow maps, and it is soft.
+        (q.shadow_map, q.cascades) = (q.shadow_map / 2, 2);
     }
     if *quality == q && fresh.is_empty() && *was == Some((traced, scale.0)) {
         return;
@@ -164,7 +166,7 @@ pub fn apply(
                 num_cascades: q.cascades,
                 minimum_distance: 0.1,
                 maximum_distance: q.shadow_range,
-                first_cascade_far_bound: 18.0,
+                first_cascade_far_bound: if traced { 90.0 } else { 18.0 },
                 overlap_proportion: 0.15,
             }
             .build(),
@@ -216,8 +218,9 @@ pub fn apply(
         if q.ssao {
             c.insert(ScreenSpaceAmbientOcclusion {
                 quality_level: Ssao::Medium,
-                radius: 1.6,
-                constant_object_thickness: 0.35,
+                // Close corners rather than whole rooms: more looks for each hand of space.
+                radius: 1.25,
+                constant_object_thickness: 0.26,
             });
         }
         if q.atmosphere {
@@ -242,20 +245,51 @@ pub fn apply(
 /// too rough for it, which have it from the lighting already. Three lines of the shader
 /// are changed as it is loaded: no march where it cannot show, no dice for mirrors, and
 /// no second helping.
-pub fn calm_reflections(mut shaders: ResMut<Assets<Shader>>, assets: Res<AssetServer>, mut held: Local<Option<Handle<Shader>>>, mut done: Local<bool>) {
-    if *done {
+///
+/// The shader of the ground haze marches every ray twice, the second time for lamps that
+/// shine into the haze. No lamp here does, and what the second march would find out
+/// besides, the first one knows. How much of the sun the air lets through does not change
+/// along a ray through one city either.
+pub fn calm_shaders(mut shaders: ResMut<Assets<Shader>>, assets: Res<AssetServer>, mut held: Local<Vec<Handle<Shader>>>, mut done: Local<[bool; 2]>) {
+    const CHANGED: [(&str, fn(&str) -> Option<String>); 2] = [("embedded://bevy_pbr/ssr.wesl", calmed), ("embedded://bevy_pbr/volumetric_fog/volumetric_fog.wesl", one_march)];
+    if done.iter().all(|d| *d) {
         return;
     }
-    let handle = held.get_or_insert_with(|| assets.load("embedded://bevy_pbr/ssr.wesl"));
-    let Some(s) = shaders.get(&*handle) else { return };
-    *done = true;
-    match calmed(s.source.as_str()) {
-        Some(source) => {
-            let path = s.path.clone();
-            let _ = shaders.insert(&*handle, Shader::from_wesl(source, path));
-        }
-        None => warn!("reflections are left as Bevy has them: their shader has changed"),
+    if held.is_empty() {
+        *held = CHANGED.iter().map(|(p, _)| assets.load(*p)).collect();
     }
+    for (k, (path, change)) in CHANGED.iter().enumerate() {
+        let Some(s) = shaders.get(&held[k]).filter(|_| !done[k]) else { continue };
+        done[k] = true;
+        match change(s.source.as_str()) {
+            Some(source) => {
+                let at = s.path.clone();
+                let _ = shaders.insert(&held[k], Shader::from_wesl(source, at));
+            }
+            None => warn!("{path} is left as Bevy has it: it has changed"),
+        }
+    }
+}
+
+fn one_march(source: &str) -> Option<String> {
+    let source = source.replace("\r\n", "\n");
+    let again = "    background_alpha = 1.0;
+
+    // Start raymarching.
+    for (var step = 0u; step < step_count; step += 1u) {";
+    let unless = "    let known = directional_light_count > 0u && (lights.directional_lights[0].flags & DIRECTIONAL_LIGHT_FLAGS_VOLUMETRIC_BIT) != 0u;
+    background_alpha = select(1.0, background_alpha, known);
+
+    // Start raymarching.
+    for (var step = 0u; step < select(step_count, 0u, known); step += 1u) {";
+    let from = source.find("@if(ATMOSPHERE) {\n                // attenuate by atmospheric scattering")?;
+    let end = "light_factors_per_step *= transmittance * sun_visibility;\n}";
+    let to = from + source[from..].find(end)? + end.len();
+    let start = "        // Start raymarching.\n";
+    (source.matches(again).count() == 1 && source.matches(start).count() == 1).then(|| {
+        let through = source[from..to].replace("P_world + depth_offset", "Ro_world + depth_offset").replace("light_factors_per_step *= ", "air_light = ");
+        source.replace(&source[from..to], "light_factors_per_step *= air_light;").replace(again, unless).replace(start, &format!("        var air_light = vec3<f32>(1.0);\n{through}\n{start}"))
+    })
 }
 
 fn calmed(source: &str) -> Option<String> {
@@ -290,6 +324,21 @@ mod tests {
         let new = calmed(known).unwrap();
         assert!(new.contains("if fade > 0.0") && new.contains("evaluate_ssr(select(") && new.contains("if perceptual_roughness <=") && new.contains("!= 3u"));
         assert_eq!(calmed("something else entirely"), None);
+    }
+
+    #[test]
+    fn the_haze_is_marched_once_or_left_alone() {
+        let home = std::env::var("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".cargo"));
+        // The very file the engine brings, where it can be found.
+        let real = std::fs::read_dir(home.join("registry/src")).into_iter().flatten().flatten().find_map(|d| std::fs::read_to_string(d.path().join("bevy_pbr-0.20.1/src/volumetric_fog/volumetric_fog.wesl")).ok());
+        if let Some(real) = real {
+            let new = one_march(&real).expect("the shader of the haze has changed");
+            assert_eq!(new.matches("select(step_count, 0u, known)").count(), 1);
+            assert_eq!(new.matches("sample_transmittance_lut(r, mu_light)").count(), 1);
+            assert!(new.find("sample_transmittance_lut(r, mu_light)").unwrap() < new.find("for (var step").unwrap(), "worked out before the march, not in it");
+            assert_eq!(new.matches('{').count(), new.matches('}').count());
+        }
+        assert_eq!(one_march("something else entirely"), None);
     }
 
     #[test]
