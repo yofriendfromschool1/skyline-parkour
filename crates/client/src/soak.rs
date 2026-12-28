@@ -11,7 +11,7 @@ use bevy::render::renderer::RenderDevice;
 
 /// The round every lap makes. It starts and ends with the heaviest.
 /// Every way of upscaling is switched on and off again on the way, DLSS with and without
-/// rays where the card has it.
+/// rays where the card has it, and Frame Warp with every other one.
 const ROUND: [(Preset, Lighting, Upscaling); 10] = [
     (Preset::Ultra, Lighting::PathTraced, Upscaling::Off),
     (Preset::Ultra, Lighting::Standard, Upscaling::Fsr),
@@ -131,7 +131,10 @@ pub fn run(
         Some("sync") => (g.preset, g.lighting, g.sync) = (Preset::Low, Lighting::Standard, Sync::ALL[k % 3]),
         Some("latency") => (g.preset, g.lighting, g.low_latency) = (Preset::Low, Lighting::Standard, Latency::ALL[k % 3]),
         Some("all") => (g.sync, g.low_latency, g.lighting, g.preset) = (Sync::ALL[k / 3 % 3], Latency::ALL[k % 3], Lighting::ALL[k / 2 % 3], Preset::ALL[k / 5 % 4]),
-        _ => (g.preset, g.lighting, g.upscaling) = ROUND[k],
+        _ => {
+            (g.preset, g.lighting, g.upscaling) = ROUND[k];
+            g.frame_warp = k.is_multiple_of(2);
+        }
     }
     s.step += 1;
 }

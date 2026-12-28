@@ -363,6 +363,21 @@ fn other_seeds_are_playable_too() {
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
 
+/// Any number may be typed, and the city has to come up, with all there is to do in it.
+#[test]
+fn every_seed_makes_a_city() {
+    let seeds: Vec<u64> = (0..64).chain([u64::MAX, 1 << 40, 123_456_789]).collect();
+    let rows = parallel(seeds, |&seed| {
+        let made = std::panic::catch_unwind(|| {
+            let c = City::generate(seed);
+            (c.courses.len(), c.races.len(), c.missions.len(), c.courses.iter().all(|k| k.gates.len() > 1 && k.path.len() > 2) && c.missions.iter().all(|m| m.path.len() > 2))
+        });
+        (seed, made.ok())
+    });
+    let bad: Vec<_> = rows.iter().filter(|r| r.1 != Some((15, 6, 15, true))).collect();
+    assert!(bad.is_empty(), "{} of {}: {bad:?}", bad.len(), rows.len());
+}
+
 #[test]
 fn courses_do_not_depend_on_luck() {
     // The same run from starts a few centimetres apart. A course that only works

@@ -21,12 +21,15 @@ fn main() {
         for _ in 0..12 {
             p.step(&MoveInput { yaw: p.yaw, ..Default::default() }, &world, &city.features, &Tuning::default(), SIM_DT);
         }
+        let mut left = 120.0;
         while !bot.done() {
+            // Whoever climbs the same ledge over and over does not arrive either.
+            left -= SIM_DT;
             let input = bot.think(&p, &world, SIM_DT);
             p.step(&input, &world, &city.features, &Tuning::default(), SIM_DT);
             let died = p.events.contains(&MoveEvent::Died);
             p.events.clear();
-            if died || bot.leg_t > 26.0 || (bot.leg_t > 9.0 && path[bot.next].leg != shared::bot::Leg::Land) {
+            if died || left < 0.0 || bot.leg_t > 26.0 || (bot.leg_t > 9.0 && path[bot.next].leg != shared::bot::Leg::Land) {
                 let from = path[bot.next.saturating_sub(1)].pos;
                 let w = path[bot.next];
                 let gap = Vec3::new(w.pos.x - from.x, 0.0, w.pos.z - from.z).length();

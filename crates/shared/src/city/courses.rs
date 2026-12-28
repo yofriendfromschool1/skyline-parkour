@@ -64,15 +64,16 @@ impl Gen {
         path
     }
 
-    /// The nearest roof that has a way out of the kind asked for.
-    fn start_near(&self, near: Vec2, area: &[District], ok: &(impl Fn(&Link) -> bool + ?Sized)) -> usize {
+    /// The nearest roof to the first place that has a way out of the kind asked for, and one
+    /// that leads towards the second: some only have a neighbour to go to and come back from.
+    fn start_near(&self, via: &[(f32, f32)], area: &[District], ok: &(impl Fn(&Link) -> bool + ?Sized)) -> usize {
         let open = |b: usize| area.contains(&self.buildings[b].district) && self.buildings[b].tower.is_none();
-        self.links
-            .iter()
-            .filter(|l| l.from != l.to && open(l.from) && open(l.to) && ok(l))
-            .map(|l| l.from)
-            .min_by(|&a, &b| self.buildings[a].center().distance(near).total_cmp(&self.buildings[b].center().distance(near)))
-            .expect("a district has crossings")
+        let far = |b: usize| self.buildings[b].center().distance(Vec2::from(via[0]));
+        let mut roofs: Vec<usize> = self.links.iter().filter(|l| l.from != l.to && open(l.from) && open(l.to) && ok(l)).map(|l| l.from).collect();
+        roofs.sort_by(|a, b| far(*a).total_cmp(&far(*b)).then(a.cmp(b)));
+        roofs.dedup();
+        let leads = |b: &usize| via.get(1).is_none_or(|v| !self.route(*b, Vec2::from(*v), area, ok).is_empty());
+        roofs.iter().copied().find(leads).or(roofs.first().copied()).expect("a district has crossings")
     }
 
     /// Links from a roof past a list of places.
@@ -107,7 +108,7 @@ impl Gen {
 
     /// Course across open roofs through a list of rough targets.
     fn roof_course(&mut self, plan: Plan, ok: impl Fn(&Link) -> bool) {
-        let start = self.start_near(Vec2::from(plan.via[0]), plan.area, &ok);
+        let start = self.start_near(plan.via, plan.area, &ok);
         let ids = self.tour(start, &plan.via[1..], plan.area, &ok);
         assert!(!ids.is_empty(), "{}: the start roof has no way out", plan.name);
         let (mut path, mut gates) = (Vec::new(), Vec::new());
@@ -236,7 +237,7 @@ impl Gen {
             ("Nothing but Skill", "Half of Midtown on what you were born with", Kind::Purist, Level::Master, &[Midtown], &[(840.0, -240.0), (640.0, -140.0), (840.0, 60.0), (640.0, 240.0)], &|_: &Link| true, clean, &["The east tower", "The laundry roof", "And out"]),
         ];
         for (name, blurb, kind, level, area, via, ok, rules, say) in runs {
-            let start = self.start_near(Vec2::from(via[0]), area, ok);
+            let start = self.start_near(via, area, ok);
             let (mut path, mut tasks, mut at) = (vec![], vec![], start);
             for (k, v) in via[1..].iter().enumerate() {
                 let ids = self.tour(at, &[*v], area, &ok);
