@@ -16,11 +16,13 @@ mod dlss;
 mod flesh;
 mod fonts;
 mod fx;
+mod frame_warp;
 mod gauges;
 mod glass;
 mod graphics;
 #[cfg(test)]
 mod harness;
+mod hand;
 mod hud;
 mod kit_fx;
 mod laps;
@@ -95,6 +97,7 @@ fn main() {
         let g = &mut settings.graphics;
         *g = default();
         (g.sync, g.low_latency, g.fps_cap) = (args.sync.unwrap_or_default(), args.latency.unwrap_or_default(), args.cap.unwrap_or(0));
+        g.frame_warp = args.warp.unwrap_or(true);
         settings.visuals = settings::Visuals { third_person: args.third, body_transparency: args.fade.first().copied().unwrap_or(0.0), arms_transparency: args.fade.get(1).copied().unwrap_or(0.0), ..default() };
     }
     settings.visuals.show_fps |= args.fps;
@@ -120,7 +123,7 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_warp::FrameWarpPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -164,11 +167,13 @@ fn main() {
                     audio::loops,
                     weather::fall,
                     studio::attend,
+                    frame_warp::aim.after(viewmodel::animate),
                     audio::radio,
                 )
                     .in_set(Phase::Show),
             ),
         );
+    app.add_systems(PreUpdate, hand::gather.after(bevy::input::InputSystems)).add_systems(Update, hand::keep.run_if(resource_changed::<Settings>));
     app.insert_resource(corner::Hidden(clear));
     app.add_systems(Update, soak::run.in_set(Phase::End));
     if measured {
@@ -207,6 +212,7 @@ fn interface(app: &mut App) {
         .init_resource::<sky::Stamp>()
         .init_resource::<room::Room>()
         .init_resource::<menu::Menu>()
+        .init_resource::<hand::Hand>()
         .init_resource::<glass::Rising>()
         .init_resource::<loadout_ui::Screen>()
         .init_resource::<debug::Overlay>()

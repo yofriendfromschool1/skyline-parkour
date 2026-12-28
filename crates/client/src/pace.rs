@@ -121,6 +121,9 @@ pub struct Readout {
     pub on_screen: f32,
     /// How long frames wait before reading input so as not to wait after it.
     pub hold: f32,
+    /// Milliseconds from asking the mouse, for the turn of the finished picture, until
+    /// that is on the screen; nothing while pictures are not turned.
+    pub mouse: Option<f32>,
 }
 
 /// The renderer's copy of when its frame read the input.
@@ -329,12 +332,15 @@ fn sent(link: Res<Link>, began: Res<Began>, queue: Res<RenderQueue>) {
 }
 
 /// Numbers for the telemetry panel, and what the window should be doing.
-fn readout(mut pace: ResMut<Pace>, settings: Res<Settings>, args: Res<Args>, time: Res<Time<Real>>, monitors: Query<&Monitor>, mut since: Local<f32>) {
-    let shown = settings.gameplay.telemetry;
+fn readout(mut pace: ResMut<Pace>, warped: Option<Res<crate::frame_warp::Reports>>, settings: Res<Settings>, args: Res<Args>, time: Res<Time<Real>>, monitors: Query<&Monitor>, mut since: Local<f32>) {
+    let shown = settings.gameplay.telemetry || settings.visuals.show_fps;
     pace.shared.measure.store(shown || args.bench.is_some() || settings.graphics.low_latency != Latency::Off, Relaxed);
     *since += time.delta_secs();
     if !shown && args.bench.is_none() {
         pace.take();
+        if let Some(w) = &warped {
+            w.take();
+        }
     }
     if !shown || args.bench.is_some() || *since < 0.5 {
         return;
@@ -343,7 +349,10 @@ fn readout(mut pace: ResMut<Pace>, settings: Res<Settings>, args: Res<Args>, tim
     let d = pace.take();
     if !d.is_empty() {
         let finished = d.iter().map(|d| d[0]).sum::<f32>() / d.len() as f32 * 1000.0;
-        pace.shown = Readout { finished, on_screen: finished + refresh_wait(settings.graphics.sync, &monitors), hold: pace.hold };
+        let wait = refresh_wait(settings.graphics.sync, &monitors);
+        let told = warped.filter(|_| settings.graphics.frame_warp).map(|w| w.take()).unwrap_or_default();
+        let mouse = (!told.is_empty()).then(|| told.iter().map(|t| t.late).sum::<f32>() / told.len() as f32 + wait);
+        pace.shown = Readout { finished, on_screen: finished + wait, hold: pace.hold, mouse };
     }
 }
 

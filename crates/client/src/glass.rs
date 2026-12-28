@@ -77,6 +77,10 @@ fn looks() -> [(Handle<Glass>, Look); 3] {
 #[derive(Resource, Default, PartialEq)]
 pub struct Rising(pub f32);
 
+/// Making the soft picture: whatever changes the picture itself comes before.
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Soften;
+
 pub struct GlassPlugin;
 
 impl Plugin for GlassPlugin {
@@ -87,8 +91,8 @@ impl Plugin for GlassPlugin {
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render
             .add_systems(RenderStartup, pipelines)
-            .add_systems(Core3d, soften.after(Core3dSystems::PostProcess).before(ui_pass).before(upscaling))
-            .add_systems(Core2d, soften.after(Core2dSystems::PostProcess).before(ui_pass).before(upscaling));
+            .add_systems(Core3d, soften.in_set(Soften).after(Core3dSystems::PostProcess).before(ui_pass).before(upscaling))
+            .add_systems(Core2d, soften.in_set(Soften).after(Core2dSystems::PostProcess).before(ui_pass).before(upscaling));
     }
 }
 

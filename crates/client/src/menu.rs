@@ -93,6 +93,7 @@ enum Knob {
     Resolution,
     Sync,
     LowLatency,
+    FrameWarp,
     Lighting,
     Upscaling,
     UpscaleQuality,
@@ -212,6 +213,7 @@ fn knob_value(k: Knob, s: &Settings, room: &Room) -> String {
         Knob::Resolution => if s.graphics.window == WindowKind::Windowed { format!("{w} x {h}") } else { "Native".into() },
         Knob::Sync => s.graphics.sync.label().into(),
         Knob::LowLatency => s.graphics.low_latency.label().into(),
+        Knob::FrameWarp => if s.graphics.frame_warp { "On (Native GPU)" } else { "Off" }.into(),
         Knob::Lighting => s.graphics.lighting.label().into(),
         Knob::Upscaling => s.graphics.upscaling.label().into(),
         Knob::UpscaleQuality => match s.graphics.upscaling {
@@ -281,6 +283,7 @@ fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
         Knob::Resolution => s.graphics.resolution = cycle(&RESOLUTIONS, s.graphics.resolution, d),
         Knob::Sync => s.graphics.sync = cycle(&Sync::ALL, s.graphics.sync, d),
         Knob::LowLatency => s.graphics.low_latency = cycle(&Latency::ALL, s.graphics.low_latency, d),
+        Knob::FrameWarp => s.graphics.frame_warp = !s.graphics.frame_warp,
         Knob::Lighting => s.graphics.lighting = cycle(&Lighting::ALL, s.graphics.lighting, d),
         Knob::Upscaling => s.graphics.upscaling = cycle(&Upscaling::ALL, s.graphics.upscaling, d),
         // Off is off, whatever is pressed below it.
@@ -377,6 +380,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
             k(Knob::Resolution, "Resolution"),
             k(Knob::Sync, "Display sync"),
             k(Knob::LowLatency, "Low latency mode"),
+            k(Knob::FrameWarp, "Frame Warp"),
             k(Knob::FpsCap, "Frame rate limit"),
             k(Knob::ShowFps, "Show FPS & Delay (ms)"),
             back,
@@ -773,6 +777,11 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
             Latency::On => "One frame in flight: the mouse is read once the card has only the newest frame left",
             Latency::Pacing => "The mouse is read just in time for the card to come free. The quickest, for a few FPS less",
         }),
+        Some(Act::Adjust(Knob::FrameWarp)) => Some(if settings.graphics.frame_warp {
+            "The finished picture is turned to where the mouse is by then: looking round lags a millisecond or two, whatever the frame rate"
+        } else {
+            "Pictures are shown as they were begun. On: the graphics card turns each to the newest mouse position before showing it"
+        }),
         Some(Act::Adjust(Knob::Sync)) => Some(match settings.graphics.sync {
             Sync::Immediate => "Shown at once, with tearing. The quickest",
             Sync::Mailbox => "The newest frame at each refresh: no tearing, a little later",
@@ -1058,7 +1067,8 @@ pub fn focus(
 ) {
     let playing = *screen.get() == Screen::Playing && menu.page == Page::Closed;
     let Ok((mut c, mut w)) = cursor.single_mut() else { return };
-    focus.game = playing && !chat.open && w.focused;
+    // A pretended hand works in the background, too.
+    focus.game = playing && !chat.open && (w.focused || args.flick.is_some());
     // Automated runs must not steal the mouse from whoever is at the desk.
     let grab = playing && w.focused && !args.automated();
     if c.visible == grab {

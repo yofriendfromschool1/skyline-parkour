@@ -2396,8 +2396,10 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 name = "client"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "avian3d",
  "bevy",
+ "bytemuck",
  "dlss_wgpu",
  "lz4_flex",
  "serde",
@@ -2405,6 +2407,8 @@ dependencies = [
  "shared",
  "toml",
  "uuid",
+ "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

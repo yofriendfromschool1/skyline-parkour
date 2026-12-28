@@ -35,6 +35,14 @@ pub struct Arm {
     joints: [Entity; 4],
 }
 
+impl Arm {
+    /// From behind the elbow to beyond the fingers, as the camera sees it.
+    pub fn reach(&self) -> (Vec3, Vec3) {
+        let way = (self.hand - self.elbow).normalize_or(Vec3::NEG_Z);
+        (self.elbow - way * 0.30, self.hand + way * 0.26)
+    }
+}
+
 /// Rebuilt whenever the loadout changes.
 #[derive(Component)]
 pub struct Dressing;

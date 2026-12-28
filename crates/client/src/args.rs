@@ -51,6 +51,8 @@ USAGE: client [OPTIONS]            (no options: main menu)
                           from one to the next every 1.5 seconds
   --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
                           For --bench and --shot, in place of the settings
+  --warp <on|off>         The same for Frame Warp
+  --flick <x[,y]>         A steady hand turns the mouse by this many counts a second
   --help";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -106,6 +108,10 @@ pub struct Args {
     /// How to draw the city smaller, one after another.
     pub upscale: Vec<Want>,
     pub latency: Option<Latency>,
+    /// Turn finished pictures or not, in place of the setting.
+    pub warp: Option<bool>,
+    /// A steady hand on the mouse: counts a second, right and down.
+    pub flick: Option<Vec2>,
     pub sync: Option<Sync>,
     pub cap: Option<u32>,
 }
@@ -191,6 +197,15 @@ pub fn parse() -> Args {
             "--latency" => {
                 let v = value();
                 a.latency = Some(Latency::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--latency wants off, on or pacing")));
+            }
+            "--warp" => a.warp = Some(match value().as_str() {
+                "on" => true,
+                "off" => false,
+                _ => fail("--warp wants on or off"),
+            }),
+            "--flick" => {
+                let v: Vec<f32> = value().split(',').map(|v| num(&flag, v)).collect();
+                a.flick = Some(Vec2::new(v[0], v.get(1).copied().unwrap_or(0.0)));
             }
             "--sync" => {
                 let v = value();

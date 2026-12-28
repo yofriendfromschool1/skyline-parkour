@@ -20,6 +20,13 @@ avian3d.workspace = true
 serde.workspace = true
 toml = "1"
 lz4_flex = "1.0.0"
+# The same as Bevy's: for memory that the hand writes and the card reads, see `hand.rs`.
+wgpu = { version = "30.0.2", default-features = false, features = ["vulkan"] }
+ash = { version = "0.38.0", default-features = false }
+bytemuck = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(dlss_sdk)'.dependencies]
 bevy = { workspace = true, features = ["raw_vulkan_init"] }

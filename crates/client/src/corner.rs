@@ -61,16 +61,21 @@ pub fn pill(settings: Res<Settings>, hidden: Res<Hidden>, diag: Res<DiagnosticsS
     *next = 0.25;
     let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
     let Ok(mut t) = words.get_mut(kids[0]) else { return };
-    let line = said(ms, pace.map_or(0.0, |p| p.shown.on_screen));
+    let (delay, mouse) = pace.map_or((0.0, None), |p| (p.shown.on_screen, p.shown.mouse));
+    let line = said(ms, delay, mouse);
     if t.0 != line {
         t.0 = line;
     }
 }
 
-/// Frames a second, and milliseconds from the mouse to the screen. Before there is a
-/// measurement of that, the time a frame takes, and called so.
-fn said(frame: f64, delay: f32) -> String {
+/// Frames a second, and milliseconds from the hands to the screen: one number for all, or,
+/// where the finished picture is turned once more, one for looking round and one for the
+/// keys. Before there is a measurement, the time a frame takes, and called so.
+fn said(frame: f64, delay: f32, mouse: Option<f32>) -> String {
     let fps = if frame > 0.0 { 1000.0 / frame } else { 0.0 };
+    if let Some(m) = mouse.filter(|_| delay > 0.0) {
+        return format!("{fps:.0} FPS  |  mouse {m:.1} ms  |  keys {delay:.1} ms");
+    }
     if delay > 0.0 { format!("{fps:.0} FPS  |  {delay:.1} ms") } else { format!("{fps:.0} FPS  |  {frame:.1} ms a frame") }
 }
 
@@ -81,8 +86,9 @@ mod tests {
 
     #[test]
     fn the_pill_says_both_numbers_and_only_when_asked_for() {
-        assert_eq!(said(5.952, 8.4), "168 FPS  |  8.4 ms");
-        assert_eq!(said(5.952, 0.0), "168 FPS  |  6.0 ms a frame");
+        assert_eq!(said(5.952, 8.4, None), "168 FPS  |  8.4 ms");
+        assert_eq!(said(5.952, 0.0, Some(1.0)), "168 FPS  |  6.0 ms a frame");
+        assert_eq!(said(5.952, 8.4, Some(1.13)), "168 FPS  |  mouse 1.1 ms  |  keys 8.4 ms");
         let mut g = Game::playing();
         g.frames(30);
         assert!(!g.sees(" FPS  |  "), "off unless asked for");

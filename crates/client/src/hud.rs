@@ -783,7 +783,11 @@ pub fn update(
                         // Measured until the card is done; the wait for the screen is an average.
                         let r = pace.as_ref().map_or(default(), |p| p.shown);
                         let held = if r.hold > 0.1 { format!("  held {:.1}", r.hold) } else { String::new() };
-                        (if r.finished > 0.0 { format!("~{:.1} ms{held}", r.on_screen) } else { "-".into() }, if r.on_screen < 16.0 { GREEN } else { AMBER })
+                        let said = match r.mouse {
+                            Some(m) => format!("mouse {m:.1}  keys {:.1} ms", r.on_screen),
+                            None => format!("~{:.1} ms{held}", r.on_screen),
+                        };
+                        (if r.finished > 0.0 { said } else { "-".into() }, if r.on_screen < 16.0 { GREEN } else { AMBER })
                     }
                     Tele::Arms => continue,
                 };

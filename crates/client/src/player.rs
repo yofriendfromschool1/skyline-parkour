@@ -14,6 +14,7 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureUsages;
 use shared::bot::Bot;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use shared::loadout::{Item, LeftGear, LegGear, Loadout};
@@ -62,6 +63,8 @@ pub struct Player {
     pub cam: CameraFeel,
     /// Being dressed: the camera walks round the runner.
     pub showroom: Option<Stage>,
+    /// What the camera goes round in third person.
+    pub pivot: Vec3,
 }
 
 /// The camera of the loadout screen.
@@ -118,7 +121,13 @@ impl Player {
             stale: false,
             cam: CameraFeel::default(),
             showroom: None,
+            pivot: pos,
         }
+    }
+
+    /// Radians the view turns for one count of the mouse.
+    pub fn count(&self, sensitivity: f32) -> f32 {
+        sensitivity * 0.01f32.to_radians() / self.cam.zoom.max(1.0)
     }
 
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
@@ -204,7 +213,9 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
     commands.spawn((
         MainCamera,
         crate::upscale::Lens,
-        Camera3d::default(),
+        crate::frame_warp::Overlooks,
+        // Its depth is asked for once more at the very end.
+        Camera3d { depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(), ..default() },
         Projection::Perspective(PerspectiveProjection {
             fov: settings.view.fov.to_radians() * 0.7,
             near: 0.04,
@@ -216,6 +227,9 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
         Transform::from_xyz(0.0, 60.0, 0.0),
     ));
 }
+
+/// How far up and down one can look.
+pub const STEEP: f32 = 1.54;
 
 /// Mouse look and tap latching: once per rendered frame.
 pub fn look(
@@ -252,10 +266,10 @@ pub fn look(
             // The wheel zooms, by the same factor with every notch.
             player.cam.scope = (player.cam.scope.max(2.0) * 1.2f32.powf(wheel.delta.y.clamp(-4.0, 4.0))).clamp(2.0, 14.0);
         }
-        let k = settings.controls.sensitivity * 0.01f32.to_radians() / player.cam.zoom.max(1.0);
+        let k = player.count(settings.controls.sensitivity);
         let flip = if settings.controls.invert_y { -1.0 } else { 1.0 };
         player.yaw = (player.yaw - motion.delta.x * k).rem_euclid(TAU);
-        player.pitch = (player.pitch - motion.delta.y * k * flip).clamp(-1.54, 1.54);
+        player.pitch = (player.pitch - motion.delta.y * k * flip).clamp(-STEEP, STEEP);
         player.cam.sway += motion.delta * 0.0006;
         if hit(Action::Quickturn180) {
             player.taps.quickturn = true;
@@ -549,6 +563,7 @@ pub fn camera(
         // In at once when something is in the way, out again gently.
         c.back = if room < c.back { room } else { c.back + (room - c.back) * ease(6.0) };
         *tf = Transform::from_translation(pivot + way * c.back).with_rotation(look);
+        p.pivot = pivot;
     } else {
         c.back = 0.4;
     }

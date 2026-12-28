@@ -240,7 +240,7 @@ pub fn automate(
     mut laps: ResMut<crate::laps::Laps>,
     (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
     (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
-    (mut pace, diag, curtain): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>),
+    (mut pace, diag, curtain, warped): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>, Option<Res<crate::frame_warp::Reports>>),
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
@@ -384,6 +384,9 @@ pub fn automate(
                 if let Some(p) = &mut pace {
                     p.take();
                 }
+                if let Some(w) = &warped {
+                    w.take();
+                }
             }
             frames.push(time.delta_secs());
             *unseen += windows.iter().any(|w| !w.focused) as u32;
@@ -436,6 +439,15 @@ pub fn automate(
                 println!("per picture: card median {:.2} ms, 99% {:.2}; render thread median {:.2} ms, 99% {:.2}", at(&paint, 0.5), at(&paint, 0.99), at(&draw, 0.5), at(&draw, 0.99));
                 let v = sorted(0);
                 println!("input to finished picture: mean {:.1} ms, median {:.1}, 99% {:.1}, from {} frames, held {hold:.1} ms before it", v.iter().sum::<f32>() / v.len() as f32, at(&v, 0.5), at(&v, 0.99), v.len());
+            }
+            // The mouse, asked once more by the card when the picture was finished.
+            let told = warped.map(|w| w.take()).unwrap_or_default();
+            if !told.is_empty() {
+                let mut late: Vec<f32> = told.iter().map(|t| t.late).collect();
+                late.sort_by(f32::total_cmp);
+                let at = |q: f32| late[((late.len() - 1) as f32 * q) as usize];
+                let added = told.iter().map(|t| t.added.as_vec2().length()).sum::<f32>() / told.len() as f32;
+                println!("mouse to finished picture, warped: mean {:.2} ms, median {:.2}, 99% {:.2}, from {} frames; {added:.1} counts newer than the frame's own", late.iter().sum::<f32>() / late.len() as f32, at(0.5), at(0.99), late.len());
             }
             exit.write(AppExit::Success);
         }
