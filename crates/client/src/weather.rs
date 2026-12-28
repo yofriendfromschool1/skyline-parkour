@@ -112,7 +112,7 @@ pub fn fall(
     world: AvianWorld,
     mut showers: Query<(&Shower, &MeshMaterial3d<Falling>, &mut Visibility, &mut Transform)>,
     mut mats: ResMut<Assets<Falling>>,
-    (mut under, time): (Local<f32>, Res<Time>),
+    (mut under, time, player): (Local<f32>, Res<Time>, Res<crate::player::Player>),
 ) {
     let Ok(cam) = camera.single().map(|c| c.translation()) else { return };
     let falls = room.air.rain.max(room.air.snow) > 0.004;
@@ -131,7 +131,8 @@ pub fn fall(
     let boost = if scale.0.kind == crate::settings::Upscaling::Dlss { 3.0 } else if quality.taa { 5.0 } else { 1.0 };
     let light = skies.falling() * boost;
     for (s, h, mut v, mut tf) in &mut showers {
-        let much = if s.snow { room.air.snow } else { room.air.rain };
+        // Nor does it fall in the studio.
+        let much = if player.showroom.is_some() { 0.0 } else if s.snow { room.air.snow } else { room.air.rain };
         v.set_if_neq(if much > 0.004 { Visibility::Inherited } else { Visibility::Hidden });
         if much <= 0.004 {
             continue;

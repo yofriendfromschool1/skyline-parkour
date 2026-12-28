@@ -29,7 +29,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --at <x,y,z,yaw,pitch>  Put the runner there for --shot (degrees)
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|loadoutarm|loadoutback|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|monkey|monkeyhop|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door|roll|fall>  Open something for --shot
+  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|loadoutarm|loadoutback|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|ledgevault|monkey|monkeyhop|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door|roll|fall>  Open something for --shot
   --telemetry             Start with the movement readout on
   --fps                   Start with the frame rate and delay shown
   --clear                 Start with everything on the screen hidden

@@ -54,7 +54,7 @@ fn cove() -> Mesh {
             // A soft pool of light at chest height behind them, and one they stand in.
             let glow = (-(Vec2::new(x * 0.55, *y - 1.25)).length_squared() / 1.15).exp() * turned.x;
             let pool = (-(Vec2::new(x, *z)).length_squared() / 1.8).exp() * turned.y;
-            let c = Vec3::new(0.010, 0.0125, 0.0165) + Vec3::new(0.052, 0.072, 0.100) * glow + Vec3::new(0.030, 0.034, 0.040) * pool;
+            let c = Vec3::new(0.020, 0.024, 0.030) + Vec3::new(0.070, 0.092, 0.122) * glow + Vec3::new(0.045, 0.050, 0.058) * pool;
             col.push([c.x, c.y, c.z, 1.0]);
             if n > 0 && k > 0 {
                 let i = (n * (ACROSS + 1) + k) as u32;
@@ -114,7 +114,7 @@ pub fn attend(
     let turn = Quat::from_rotation_y(yaw);
     let ground = Transform::from_translation(feet + Vec3::Y * 0.004).with_rotation(turn);
     // Never outshone by the sun, and not glaring at night.
-    let day = skies.map_or(1.0, |s| s.daylight());
+    let day = skies.map_or(1.0, |s| s.daylight()) * 0.55 + 0.45;
     if !*held {
         *held = true;
         let (mesh, mat) = stock.0.get_or_insert_with(|| {
@@ -124,9 +124,9 @@ pub fn attend(
         commands.spawn((Set, Cove, Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), ground, NotShadowCaster, NotForRays));
         for (at, lumens, c) in [
             // Ahead and above, from the side; two from behind; and a little from below.
-            (Vec3::new(1.35, 1.25, 2.1), 210_000.0, Color::srgb(1.0, 0.93, 0.84)),
-            (Vec3::new(-1.35, 0.95, -0.95), 330_000.0, Color::srgb(0.66, 0.84, 1.0)),
-            (Vec3::new(1.55, 0.75, -0.95), 250_000.0, Color::srgb(0.74, 0.88, 1.0)),
+            (Vec3::new(1.35, 1.25, 2.1), 330_000.0, Color::srgb(1.0, 0.93, 0.84)),
+            (Vec3::new(-1.35, 0.95, -0.95), 430_000.0, Color::srgb(0.66, 0.84, 1.0)),
+            (Vec3::new(1.55, 0.75, -0.95), 330_000.0, Color::srgb(0.74, 0.88, 1.0)),
         ] {
             commands.spawn((Set, Lamp { at, lumens }, PointLight { color: c, intensity: lumens * day, range: 9.0, radius: 0.12, ..default() }, Transform::from_translation(chest + turn * at)));
         }

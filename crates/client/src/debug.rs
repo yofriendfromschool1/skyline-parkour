@@ -524,6 +524,8 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "monkeyhop" => (Vec3::new(177.0, 66.06, -300.0), Vec3::new(13.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.72, 1.05)]),
         "speedvault" => (Vec3::new(177.0, 66.06, -300.0), Vec3::new(13.0, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.72, 0.78), (DownMovement, 1.0, 1.4)]),
         // One press of the vault key.
+        // Over the edge of a roof at dash speed, flat, and on in a slide.
+        "ledgevault" => (Vec3::new(-858.92, 16.85, -777.5), Vec3::new(25.0, 6.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0), (UpMovement, 0.37, 0.47), (DownMovement, 0.40, 1.3)]),
         "vault" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(VaultSwap, 0.2, 0.3)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         // Down from eighteen metres with a roll in time, and a fall that nobody survives.
@@ -539,7 +541,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         _ => return vec![],
     };
     focus.game = true;
-    if scene == "speedvault" {
+    if matches!(scene, "speedvault" | "ledgevault") {
         player.sim.vault_mode = shared::movement::VaultMode::Speed;
     }
     let looping = !matches!(scene, "hang" | "glide" | "glideleft" | "glideright" | "look" | "stand" | "stash" | "vault" | "stim" | "phase" | "springs" | "axe" | "drink" | "scope" | "skydive" | "cable" | "cableset" | "tether");
@@ -548,7 +550,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
     if (looping && last > k) || (!looping && last < 0.0) {
         player.teleport(at, -FRAC_PI_2);
         player.sim.vel = vel;
-        if scene == "speedvault" {
+        if matches!(scene, "speedvault" | "ledgevault") {
             player.sim.vault_mode = VaultMode::Speed;
         }
     }

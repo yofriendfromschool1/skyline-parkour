@@ -42,8 +42,10 @@ pub fn toggle(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButto
     }
 }
 
-pub fn signs(hidden: Res<Hidden>, mut q: Query<&mut Visibility, With<Sign>>) {
-    let want = if hidden.0 { Visibility::Hidden } else { Visibility::Inherited };
+/// Out of sight with the rest of the display, and while somebody is being dressed: a ring
+/// would stand in the middle of the studio.
+pub fn signs(hidden: Res<Hidden>, player: Res<crate::player::Player>, mut q: Query<&mut Visibility, With<Sign>>) {
+    let want = if hidden.0 || player.showroom.is_some() { Visibility::Hidden } else { Visibility::Inherited };
     for mut v in &mut q {
         v.set_if_neq(want);
     }
@@ -95,6 +97,23 @@ mod tests {
         g.app.world_mut().resource_mut::<Settings>().visuals.show_fps = true;
         g.frames(30);
         assert!(g.sees(" FPS  |  "));
+    }
+
+    /// A start ring may stand right where somebody opens the loadout.
+    #[test]
+    fn no_ring_stands_in_the_studio() {
+        let mut g = Game::playing();
+        g.app.add_systems(Update, signs);
+        let ring = g.app.world_mut().spawn((Sign, Visibility::default())).id();
+        let shown = |g: &Game| *g.app.world().get::<Visibility>(ring).unwrap() != Visibility::Hidden;
+        g.frames(3);
+        assert!(shown(&g));
+        g.tap(KeyCode::Tab);
+        g.frames(10);
+        assert!(g.player().showroom.is_some() && !shown(&g));
+        g.tap(KeyCode::Tab);
+        g.frames(10);
+        assert!(g.player().showroom.is_none() && shown(&g));
     }
 
     #[test]
