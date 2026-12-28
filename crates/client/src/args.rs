@@ -21,6 +21,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --windowed <WxH>        Window size (default: borderless fullscreen)
   --shot <file.png>       Save a screenshot after a moment, then quit
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
+  --at <x,y,z,yaw,pitch>  Put the runner there for --shot (degrees)
   --follow <n>            Chase another player and take n shots
   --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|loadoutarm|loadoutback|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|monkey|monkeyhop|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door>  Open something for --shot
   --telemetry             Start with the movement readout on
@@ -60,6 +61,8 @@ pub struct Args {
     pub windowed: Option<UVec2>,
     pub shot: Option<PathBuf>,
     pub views: Vec<[f32; 5]>,
+    /// Where to stand and look for pictures: x, y, z, yaw and pitch in degrees.
+    pub at: Option<[f32; 5]>,
     pub follow: usize,
     pub ui: Option<String>,
     pub gear: Vec<u32>,
@@ -120,6 +123,10 @@ pub fn parse() -> Args {
             "--view" => {
                 let v: Vec<f32> = value().split(',').map(|p| num(&flag, p)).collect();
                 a.views.push(v.try_into().unwrap_or_else(|_| fail("--view wants x,y,z,yaw,pitch")));
+            }
+            "--at" => {
+                let v: Vec<f32> = value().split(',').map(|p| num(&flag, p)).collect();
+                a.at = Some(v.try_into().unwrap_or_else(|_| fail("--at wants x,y,z,yaw,pitch")));
             }
             "--gear" => a.gear = value().split(',').map(|v| num(&flag, v)).collect(),
             "--telemetry" => a.telemetry = true,

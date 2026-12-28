@@ -238,6 +238,11 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
     (look, color, scale_of(look))
 }
 
+/// The material family of a surface that glows by itself.
+pub fn look_of(s: Surface) -> Option<Look> {
+    Some(style(s, 0.5).0).filter(|l| neon_color(*l).is_some())
+}
+
 /// Metres per texture repeat.
 fn scale_of(look: Look) -> f32 {
     look.kind().map_or(1.0, |k| k.tile().x)

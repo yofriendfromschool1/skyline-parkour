@@ -36,6 +36,7 @@ mod textures;
 mod toys;
 mod trials;
 mod upscale;
+mod veil;
 mod viewmodel;
 
 use args::Launch;
@@ -94,7 +95,7 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin, veil::VeilPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -173,6 +174,7 @@ fn interface(app: &mut App) {
         .init_resource::<audio::Pulse>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
         .add_systems(Startup, (hud::setup, debug::setup).chain())
+        .add_systems(Update, debug::real_places.run_if(resource_exists_and_changed::<city_view::CityRes>))
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
         .add_systems(OnEnter(Screen::Playing), menu::enter_game)
         .add_systems(FixedUpdate, player::simulate.run_if(in_state(Screen::Playing)))

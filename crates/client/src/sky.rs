@@ -189,6 +189,11 @@ impl Skies {
         Self { images: none(), backdrops: none(), lights: none(), open: none(), current: 0 }
     }
 
+    /// How brightly neon burns at this hour.
+    pub fn neon(&self) -> f32 {
+        preset(self.current).neon
+    }
+
     /// What rays need to know about the time of day: the numbers, the sky as seen, and
     /// the sky as a light.
     pub fn for_rays(&self) -> Option<(RaysUniform, Handle<Image>, Handle<Image>)> {
@@ -470,7 +475,8 @@ pub fn apply(
             // Back-lit after dark, plain print by day.
             LinearRgba::WHITE * (t.windows * 1.1)
         } else if *look == Look::Skylight {
-            LinearRgba::WHITE * (t.windows * 1.3)
+            // Shops and halls have their lights on at any hour.
+            LinearRgba::WHITE * (t.windows * 1.3).max(0.60)
         } else {
             if *look == Look::Pool {
                 let k = [0.0, 0.16, 1.0][skies.current];

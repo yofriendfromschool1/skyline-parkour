@@ -57,6 +57,7 @@ impl Game {
             .add_plugins((PhysicsPlugins::default(), crate::laps::LapsPlugin, crate::interface))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
             .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
+            .init_asset::<crate::veil::Veil>()
             .init_resource::<Sounds>()
             .init_resource::<Skies>()
             .init_resource::<Profile>()

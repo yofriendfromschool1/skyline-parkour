@@ -216,6 +216,21 @@ pub fn overlay(
     }
 }
 
+/// Whether a point is within something solid, where nobody can ever stand.
+fn buried(city: &shared::city::City, at: Vec3) -> bool {
+    city.solids.iter().filter(|s| s.collides()).any(|s| (s.rot.inverse() * (at - s.center)).abs().cmplt(s.half).all())
+}
+
+/// Pictures from inside a wall look like broken lighting, so there are none.
+pub fn real_places(args: Res<Args>, city: Res<crate::city_view::CityRes>) {
+    for [x, y, z, ..] in args.views.iter().chain(&args.at) {
+        if buried(&city.city, Vec3::new(*x, *y, *z)) {
+            eprintln!("error: {x},{y},{z} is inside a building");
+            std::process::exit(2);
+        }
+    }
+}
+
 /// `--bot`, `--shot` and `--bench`.
 #[allow(clippy::too_many_arguments)]
 pub fn automate(
@@ -283,6 +298,12 @@ pub fn automate(
             Some("graphics") => menu.open(Page::Graphics),
             _ => {}
         }
+    }
+    if let Some([x, y, z, yaw, pitch]) = args.at.filter(|_| *stage >= 1) {
+        if player.sim.pos.distance(Vec3::new(x, y, z)) > 3.0 {
+            player.teleport(Vec3::new(x, y, z), yaw.to_radians());
+        }
+        (player.yaw, player.pitch) = (yaw.to_radians(), pitch.to_radians());
     }
     if *stage >= 1
         && let Some(scene) = args.ui.as_deref()
@@ -487,4 +508,16 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
     player.yaw = -FRAC_PI_2 + yaw;
     player.pitch = pitch;
     held.iter().map(|(a, ..)| (*a, held.iter().any(|(h, from, to)| h == a && (*from..*to).contains(&k)))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_inside_a_building_is_noticed() {
+        let city = shared::city::City::generate(shared::DEFAULT_SEED);
+        assert!(buried(&city, Vec3::new(-25.0, 1.8, 40.0)));
+        assert!(!buried(&city, Vec3::new(-39.0, 1.8, 56.0)));
+    }
 }

@@ -118,20 +118,21 @@ mod tests {
     use crate::harness::Game;
     use crate::rays::{self, Able, ForRays};
     use crate::sky::{self, Skies};
+    use bevy::post_process::auto_exposure::AutoExposureCompensationCurve;
 
     /// The same switching without a graphics card, so that every test run does it.
     #[test]
     fn switching_modes_forty_times_leaves_nothing_behind() {
         let mut g = Game::playing();
-        g.app.init_asset::<FacadeMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>();
+        g.app.init_asset::<FacadeMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>().init_resource::<rays::Strips>().init_asset::<AutoExposureCompensationCurve>();
         g.app.init_resource::<crate::upscale::Scale>().insert_resource(Able(true)).insert_resource(Skies::blank()).insert_resource(Quality::of(Preset::Low));
         g.app.add_systems(Update, (graphics::apply, city_view::make_materials, sky::apply, rays::switch, rays::furnish, rays::follow).chain().in_set(Phase::World));
         let count = |g: &mut Game| {
             let pieces = g.app.world_mut().query_filtered::<(), With<ForRays>>().iter(g.app.world()).count();
             let w = g.app.world();
-            ([w.resource::<Assets<Image>>().len(), w.resource::<Assets<Mesh>>().len(), w.resource::<Assets<StandardMaterial>>().len(), w.resource::<Assets<FacadeMaterial>>().len()], pieces)
+            ([w.resource::<Assets<Image>>().len(), w.resource::<Assets<Mesh>>().len(), w.resource::<Assets<StandardMaterial>>().len(), w.resource::<Assets<FacadeMaterial>>().len(), w.resource::<Assets<AutoExposureCompensationCurve>>().len()], pieces)
         };
-        let mut seen: Vec<([usize; 4], usize)> = vec![];
+        let mut seen: Vec<([usize; 5], usize)> = vec![];
         for k in 0..40 {
             let (preset, lighting) = ROUND[k % ROUND.len()];
             let mut s = g.app.world_mut().resource_mut::<Settings>();

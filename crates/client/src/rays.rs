@@ -6,7 +6,7 @@
 //! of their noise are ours; see `rays.wesl`.
 
 use crate::args::Args;
-use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, ray_batches};
+use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, look_of, neon_color, ray_batches};
 use crate::player::MainCamera;
 use crate::settings::{Lighting, Settings};
 use crate::sky::Skies;
@@ -16,14 +16,17 @@ use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
 use bevy::core_pipeline::prepass::{PreviousViewData, PreviousViewUniformOffset, PreviousViewUniforms, ViewPrepassTextures};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::pbr::Bluenoise;
 use bevy::pbr::deferred::{SkipDeferredLighting, deferred_lighting};
 use bevy::platform::collections::HashMap;
+use bevy::curve::cubic_splines::LinearSpline;
+use bevy::post_process::auto_exposure::{AutoExposure, AutoExposureCompensationCurve, AutoExposurePlugin};
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_cube, texture_depth_2d, texture_storage_2d, uniform_buffer, uniform_buffer_sized};
+use bevy::render::render_resource::binding_types::{sampler, storage_buffer_sized, texture_2d, texture_2d_array, texture_cube, texture_depth_2d, texture_storage_2d, uniform_buffer, uniform_buffer_sized};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_component::SyncComponent;
@@ -44,8 +47,67 @@ pub fn lighting(settings: &Settings, args: &Args, able: Able) -> Lighting {
     if able.0 { want } else { Lighting::Standard }
 }
 
+/// A tube is brighter than any screen can show it. This much of that goes into what it
+/// throws on the street.
+const GLOW: f32 = 2.5;
+
+/// Neon strips a frame knows of.
+const NEON: usize = 64;
+
+/// One strip of the city's neon: middle, half its length as a vector, breadth, colour.
+struct Strip {
+    at: Vec3,
+    along: Vec3,
+    broad: f32,
+    color: Vec3,
+}
+
+/// Every strip there is, found once for a city.
+#[derive(Resource, Default)]
+pub struct Strips(Vec<Strip>);
+
+impl Strips {
+    fn of(city: &shared::city::City) -> Self {
+        Self(
+            city.solids
+                .iter()
+                .filter_map(|s| {
+                    let c = neon_color(look_of(s.surface)?)?;
+                    let (x, y, z) = (s.half.x, s.half.y, s.half.z);
+                    let (along, broad) = if x >= y && x >= z { (Vec3::X * x, y.max(z)) } else if y >= z { (Vec3::Y * y, x.max(z)) } else { (Vec3::Z * z, x.max(y)) };
+                    Some(Strip { at: s.center, along: s.rot * along, broad: broad * 2.0, color: Vec3::new(c.red, c.green, c.blue) })
+                })
+                .collect(),
+        )
+    }
+
+    /// Fill in the ones that matter most from here.
+    fn nearest(&self, from: Vec3, gain: f32, u: &mut RaysUniform) {
+        let mut best: Vec<(f32, &Strip)> = self
+            .0
+            .iter()
+            .filter_map(|s| {
+                let along = s.along.length().max(0.01);
+                let k = ((from - s.at).dot(s.along) / (along * along)).clamp(-1.0, 1.0);
+                let far = from.distance(s.at + s.along * k);
+                (far < 90.0).then(|| (along * s.broad / (far * far + 4.0), s))
+            })
+            .collect();
+        let n = best.len().min(NEON);
+        if best.len() > NEON {
+            best.select_nth_unstable_by(NEON, |a, b| b.0.total_cmp(&a.0));
+        }
+        for (k, (_, s)) in best[..n].iter().enumerate() {
+            u.neon_at[k] = s.at.extend(s.broad);
+            u.neon_along[k] = s.along.extend(0.0);
+            u.neon[k] = (s.color * gain).extend(0.0);
+        }
+        u.more.y = n as f32;
+    }
+}
+
 /// What the shader is told about a frame.
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
+#[derive(Clone, Copy, Debug, ShaderType)]
 pub struct RaysUniform {
     pub sun: Vec4,
     pub sun_light: Vec4,
@@ -53,8 +115,21 @@ pub struct RaysUniform {
     pub ambient: Vec4,
     pub haze: Vec4,
     pub quality: Vec4,
+    pub more: Vec4,
+    /// Strips of neon close by: middle and breadth; half their length along the way they
+    /// run; and their light. `more.y` says how many.
+    pub neon_at: [Vec4; NEON],
+    pub neon_along: [Vec4; NEON],
+    pub neon: [Vec4; NEON],
     pub flash_at: [Vec4; 4],
     pub flash: [Vec4; 4],
+}
+
+impl Default for RaysUniform {
+    fn default() -> Self {
+        let no = Vec4::ZERO;
+        Self { sun: no, sun_light: no, sky: no, ambient: no, haze: no, quality: no, more: no, neon_at: [no; NEON], neon_along: [no; NEON], neon: [no; NEON], flash_at: [no; 4], flash: [no; 4] }
+    }
 }
 
 /// On the camera while rays do the lighting.
@@ -86,7 +161,8 @@ impl Plugin for RaysPlugin {
         embedded_asset!(app, "rays.wesl");
         app.init_resource::<Able>()
             .init_resource::<Scene>()
-            .add_plugins((RaytracingScenePlugin, ExtractComponentPlugin::<Traced>::default()))
+            .init_resource::<Strips>()
+            .add_plugins((RaytracingScenePlugin, AutoExposurePlugin, ExtractComponentPlugin::<Traced>::default()))
             .add_systems(PostUpdate, (furnish, follow).chain().after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
 
@@ -96,6 +172,7 @@ impl Plugin for RaysPlugin {
         if able {
             render
                 .init_resource::<RaysBuffer>()
+                .init_resource::<Table>()
                 .add_systems(RenderStartup, pipelines.after(init_gpu_resource::<RaytracingSceneBindings>))
                 .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
                 .add_systems(Core3d, light.after(deferred_lighting).before(main_opaque_pass_3d).in_set(Core3dSystems::MainPass));
@@ -116,6 +193,9 @@ pub struct Scene {
     /// How many of those there may be before the next look for ones nobody needs.
     kept: usize,
 }
+
+/// What marks the material of a neon strip for the shader: a shine nothing else has.
+const TUBE: f32 = 0.123;
 
 /// A piece of the city that only rays see.
 #[derive(Component)]
@@ -161,6 +241,9 @@ pub(crate) fn furnish(
         let mut m = if let Some(h) = mats.facades.get(&look) { facades.get(h)?.base.clone() } else { plain.get(mats.plain.get(&look)?)?.clone() };
         let c = m.base_color.to_linear();
         m.base_color = Color::linear_rgb(c.red * tint.x, c.green * tint.y, c.blue * tint.z);
+        if neon_color(look).is_some() {
+            m.reflectance = TUBE;
+        }
         Some(m)
     };
     if scene.city.is_empty() {
@@ -253,7 +336,9 @@ pub(crate) fn follow(
             continue;
         }
         let Some(m) = mats.get(&mat.0) else { continue };
-        if m.alpha_mode != AlphaMode::Opaque || m.unlit {
+        // One's own runner is as solid in a window as anybody else's, however
+        // see-through it is made for one's own eyes.
+        if (m.alpha_mode != AlphaMode::Opaque && !always) || m.alpha_mode == AlphaMode::Add || m.unlit {
             continue;
         }
         if !scene.meshes.contains_key(&mesh.id()) {
@@ -282,6 +367,21 @@ pub(crate) fn follow(
     }
 }
 
+/// Real light makes real darkness: a lane between towers has a tenth of the light of an
+/// open street. Eyes get used to that, and so does the camera while rays do the lighting.
+/// It never closes down below what the hour asks for, and opens up only so far: by day
+/// nearly five stops, after dark one and a half.
+fn eyes(hour: usize) -> AutoExposureCompensationCurve {
+    // The usual brightness of the hour, in stops; how much of what is missing below that
+    // is made up for; and at most.
+    let (usual, share, most) = [(-2.2, 0.86, 4.8), (-3.0, 0.76, 3.4), (-4.8, 0.50, 1.6)][hour.min(2)];
+    let knee = usual - most / share;
+    let line = [Vec2::new(-12.0, most - 12.0), Vec2::new(knee, knee + most), Vec2::new(usual, usual), Vec2::new(9.0, 9.0)];
+    // In sixty-fourths, which add up exactly: a gap of a rounding error counts as one.
+    let line = line.map(|p| (p * 64.0).round() / 64.0);
+    AutoExposureCompensationCurve::from_curve(LinearSpline::new(line)).unwrap_or_default()
+}
+
 /// Switch the camera between lamps of the old kind and rays.
 pub fn switch(
     mut commands: Commands,
@@ -292,13 +392,15 @@ pub fn switch(
     flashes: Query<(&GlobalTransform, &PointLight)>,
     mut traced: Query<&mut Traced>,
     skies: Res<Skies>,
-    mut frame: Local<u32>,
+    (mut frame, mut last): (Local<u32>, Local<Option<(Lighting, usize)>>),
+    (city, mut strips, from): (Res<CityRes>, ResMut<Strips>, Query<&GlobalTransform, With<MainCamera>>),
+    (mut curves, mut curve): (Option<ResMut<Assets<AutoExposureCompensationCurve>>>, Local<Option<Handle<AutoExposureCompensationCurve>>>),
 ) {
     let mode = lighting(&settings, &args, *able);
     for (e, has) in &camera {
         if mode == Lighting::Standard {
             if has {
-                commands.entity(e).remove::<(Traced, CameraMainTextureUsages)>();
+                commands.entity(e).remove::<(Traced, CameraMainTextureUsages, AutoExposure)>();
             }
             continue;
         }
@@ -306,12 +408,31 @@ pub fn switch(
         *frame = frame.wrapping_add(1);
         u.sky.w = (*frame % 4096) as f32;
         let full = mode == Lighting::PathTraced;
-        u.ambient.w = if full { 3.0 } else { 1.0 };
-        u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.62) } else { Vec4::new(1.0, 40.0, 0.0, 0.60) };
+        u.ambient.w = full as u8 as f32;
+        // Light from before a change of hour or mode is worth nothing.
+        let fresh = last.replace((mode, skies.current)) != Some((mode, skies.current));
+        u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.66) } else { Vec4::new(1.0, 40.0, 0.0, 0.60) };
+        u.quality.z = fresh as u8 as f32;
+        u.more.x = if full { 2.0 } else { 1.0 };
+        if full {
+            if city.is_changed() || strips.0.is_empty() {
+                *strips = Strips::of(&city.city);
+            }
+            // Signs and trims are lamps too.
+            strips.nearest(from.single().map_or(Vec3::ZERO, |t| t.translation()), skies.neon() * GLOW, &mut u);
+        }
         for (k, (at, l)) in flashes.iter().take(4).enumerate() {
             u.flash_at[k] = at.translation().extend(l.range);
             // Lumens into all directions.
             u.flash[k] = (l.color.to_linear().to_vec3() * l.intensity / (4.0 * std::f32::consts::PI) * u.sun_light.w).extend(0.0);
+        }
+        if (fresh || !has)
+            && let Some(curves) = &mut curves
+        {
+            // One curve, bent to the hour.
+            let h = curve.get_or_insert_with(|| curves.add(AutoExposureCompensationCurve::default())).clone();
+            let _ = curves.insert(&h, eyes(skies.current));
+            commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.15..=0.85, speed_brighten: 2.2, speed_darken: 3.2, compensation_curve: h, ..default() });
         }
         let now = Traced { uniform: u, sky_seen: seen, sky_light: light };
         if let Ok(mut t) = traced.get_mut(e) {
@@ -327,17 +448,80 @@ pub fn switch(
 #[derive(Resource, Default)]
 struct RaysBuffer(UniformBuffer<RaysUniform>);
 
-const PASSES: [&str; 6] = ["scatter", "gather", "settle", "mirror", "steady", "compose"];
-const LABELS: [&str; 9] = ["rays/scatter", "rays/gather", "rays/mirror", "rays/steady", "rays/compose", "rays/settle", "rays/settle", "rays/settle", "rays/settle"];
-/// Texels between the samples of each smoothing round.
-const STRIDES: [u32; 4] = [1, 2, 4, 8];
+/// Cells of the table that path traced light is remembered in; see the shader.
+const CELLS: u64 = 1 << 20;
+
+/// The table, on the card only.
+#[derive(Resource)]
+struct Table {
+    key: Buffer,
+    sum: Buffer,
+    mean: Buffer,
+    seen: Buffer,
+}
+
+impl FromWorld for Table {
+    fn from_world(world: &mut World) -> Self {
+        let device = world.resource::<RenderDevice>();
+        let make = |label: &'static str, each: u64| device.create_buffer(&BufferDescriptor { label: Some(label), size: CELLS * each, usage: BufferUsages::STORAGE, mapped_at_creation: false });
+        Self { key: make("rays_cell_key", 4), sum: make("rays_cell_sum", 16), mean: make("rays_cell_mean", 16), seen: make("rays_cell_seen", 4) }
+    }
+}
+
+/// Every pass, and with which distance between the samples it takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pass {
+    Scatter,
+    Gather,
+    Settle(u32),
+    Mirror,
+    Shadow,
+    Soften(u32),
+    Steady,
+    Compose,
+    Remember,
+}
+
+const PASSES: [Pass; 14] = [
+    Pass::Scatter,
+    Pass::Gather,
+    Pass::Settle(1),
+    Pass::Settle(2),
+    Pass::Settle(4),
+    Pass::Settle(8),
+    Pass::Mirror,
+    Pass::Shadow,
+    Pass::Soften(1),
+    Pass::Soften(2),
+    Pass::Soften(4),
+    Pass::Steady,
+    Pass::Compose,
+    Pass::Remember,
+];
+
+impl Pass {
+    /// Entry point, stride, name in measurements.
+    fn of(self) -> (&'static str, u32, &'static str) {
+        match self {
+            Self::Scatter => ("scatter", 1, "rays/scatter"),
+            Self::Gather => ("gather", 1, "rays/gather"),
+            Self::Settle(s) => ("settle", s, "rays/settle"),
+            Self::Mirror => ("mirror", 1, "rays/mirror"),
+            Self::Shadow => ("shadow", 1, "rays/shadow"),
+            Self::Soften(s) => ("soften", s, "rays/soften"),
+            Self::Steady => ("steady", 1, "rays/steady"),
+            Self::Compose => ("compose", 1, "rays/compose"),
+            Self::Remember => ("remember", 1, "rays/remember"),
+        }
+    }
+}
 
 #[derive(Resource)]
 struct RaysPipelines {
     common: BindGroupLayoutDescriptor,
     each: BindGroupLayoutDescriptor,
     sampler: Sampler,
-    /// By pass; smoothing has one for every stride.
+    /// In the order of [`PASSES`].
     ids: Vec<CachedComputePipelineId>,
 }
 
@@ -357,24 +541,32 @@ fn pipelines(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Rend
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
+                texture_2d_array(TextureSampleType::Float { filterable: true }),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
             ),
         ),
     );
     let read = || texture_2d(TextureSampleType::Float { filterable: true });
     let write = || texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly);
-    let each = BindGroupLayoutDescriptor::new("rays_each", &BindGroupLayoutEntries::sequential(ShaderStages::COMPUTE, (read(), read(), read(), read(), write(), write())));
+    let each = BindGroupLayoutDescriptor::new("rays_each", &BindGroupLayoutEntries::sequential(ShaderStages::COMPUTE, (read(), read(), read(), read(), read(), write(), write())));
     let shader: Handle<bevy::shader::Shader> = load_embedded_asset!(assets.as_ref(), "rays.wesl");
-    let queue = |entry: &'static str, stride: u32| {
-        cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some(format!("rays_{entry}_{stride}").into()),
-            layout: vec![scene.bind_group_layout.clone(), common.clone(), each.clone()],
-            shader: shader.clone(),
-            shader_defs: vec![ShaderDefVal::UInt("STRIDE".into(), stride)],
-            entry_point: Some(entry.into()),
-            ..default()
+    let ids = PASSES
+        .iter()
+        .map(|p| {
+            let (entry, stride, _) = p.of();
+            cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                label: Some(format!("rays_{entry}_{stride}").into()),
+                layout: vec![scene.bind_group_layout.clone(), common.clone(), each.clone()],
+                shader: shader.clone(),
+                shader_defs: vec![ShaderDefVal::UInt("STRIDE".into(), stride)],
+                entry_point: Some(entry.into()),
+                ..default()
+            })
         })
-    };
-    let ids = PASSES.iter().filter(|p| **p != "settle").map(|p| queue(p, 1)).chain(STRIDES.iter().map(|s| queue("settle", *s))).collect();
+        .collect();
     let sampler = device.create_sampler(&SamplerDescriptor { label: Some("rays"), mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, mipmap_filter: MipmapFilterMode::Linear, ..default() });
     commands.insert_resource(RaysPipelines { common, each, sampler, ids });
 }
@@ -383,15 +575,20 @@ fn pipelines(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Rend
 #[derive(Component)]
 pub struct Canvas {
     size: UVec2,
-    /// New light, gathered light twice, its two smoothing stages, the guide twice.
+    /// New light, gathered light twice, how it varies twice, two for smoothing it, the
+    /// guide twice.
     scattered: TextureView,
     gathered: [TextureView; 2],
+    moments: [TextureView; 2],
     settled: [TextureView; 2],
     guide: [TextureView; 2],
-    /// What is mirrored: new, and steadied twice; sun and flashes.
+    /// What is mirrored: new, and steadied twice.
     mirrored: TextureView,
     steadied: [TextureView; 2],
+    /// Sun and flashes: new; the sun over time twice, and two for smoothing it.
     direct: TextureView,
+    shadow: [TextureView; 2],
+    soft: [TextureView; 2],
     nothing: TextureView,
     unused: [TextureView; 2],
     odd: bool,
@@ -400,7 +597,12 @@ pub struct Canvas {
 fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut buffer: ResMut<RaysBuffer>, mut views: Query<(Entity, &Traced, &ExtractedCamera, Option<&mut Canvas>)>) {
     for (e, traced, camera, canvas) in &mut views {
         let Some(size) = camera.physical_viewport_size else { continue };
-        buffer.0.set(traced.uniform);
+        let mut uniform = traced.uniform;
+        if canvas.as_ref().is_none_or(|c| c.size != size) {
+            // Nothing in the new pictures yet.
+            uniform.quality.z = 1.0;
+        }
+        buffer.0.set(uniform);
         buffer.0.write_buffer(&device, &queue);
         if let Some(mut c) = canvas
             && c.size == size
@@ -422,17 +624,21 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
             t.create_view(&TextureViewDescriptor::default())
         };
         let half = size.map(|v| v.div_ceil(2));
+        let two = |name: &'static str, s: UVec2| [make(name, s), make(name, s)];
         commands.entity(e).insert(Canvas {
             size,
             scattered: make("rays_scattered", half),
-            gathered: [make("rays_gathered_a", half), make("rays_gathered_b", half)],
-            settled: [make("rays_settled_a", half), make("rays_settled_b", half)],
-            guide: [make("rays_guide_a", half), make("rays_guide_b", half)],
+            gathered: two("rays_gathered", half),
+            moments: two("rays_moments", half),
+            settled: two("rays_settled", half),
+            guide: two("rays_guide", half),
             mirrored: make("rays_mirrored", size),
-            steadied: [make("rays_steadied_a", size), make("rays_steadied_b", size)],
+            steadied: two("rays_steadied", size),
             direct: make("rays_direct", size),
+            shadow: two("rays_shadow", size),
+            soft: two("rays_soft", size),
             nothing: make("rays_nothing", UVec2::ONE),
-            unused: [make("rays_unused_a", UVec2::ONE), make("rays_unused_b", UVec2::ONE)],
+            unused: two("rays_unused", UVec2::ONE),
             odd: false,
         });
     }
@@ -443,8 +649,8 @@ fn light(
     pipes: Option<Res<RaysPipelines>>,
     cache: Res<PipelineCache>,
     scene: Res<RaytracingSceneBindings>,
-    (views, previous, buffer): (Res<ViewUniforms>, Res<PreviousViewUniforms>, Res<RaysBuffer>),
-    images: Res<RenderAssets<GpuImage>>,
+    (views, previous, buffer, table): (Res<ViewUniforms>, Res<PreviousViewUniforms>, Res<RaysBuffer>, Res<Table>),
+    (images, blue): (Res<RenderAssets<GpuImage>>, Res<Bluenoise>),
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
@@ -459,39 +665,72 @@ fn light(
     }
     let (Some(pipes), Some(world), Some(gbuffer), Some(depth), Some(motion)) = (pipes, &scene.bind_group, prepass.deferred_view(), prepass.depth_only_view(), prepass.motion_vectors_view()) else { return };
     let (Some(views), Some(previous), Some(rays)) = (views.uniforms.binding(), previous.uniforms.binding(), buffer.0.binding()) else { return };
-    let (Some(seen), Some(sky)) = (images.get(&traced.sky_seen), images.get(&traced.sky_light)) else { return };
+    let (Some(seen), Some(sky), Some(blue)) = (images.get(&traced.sky_seen), images.get(&traced.sky_light), images.get(&blue.texture)) else { return };
     let Some(ready) = pipes.ids.iter().map(|id| cache.get_compute_pipeline(*id)).collect::<Option<Vec<_>>>() else { return };
     let common = device.create_bind_group(
         "rays_common",
         &cache.get_bind_group_layout(&pipes.common),
-        &BindGroupEntries::sequential((gbuffer, depth, motion, views, previous, rays, &seen.texture_view, &sky.texture_view, &pipes.sampler)),
+        &BindGroupEntries::sequential((
+            gbuffer,
+            depth,
+            motion,
+            views,
+            previous,
+            rays,
+            &seen.texture_view,
+            &sky.texture_view,
+            &pipes.sampler,
+            &blue.texture_view,
+            table.key.as_entire_binding(),
+            table.sum.as_entire_binding(),
+            table.mean.as_entire_binding(),
+            table.seen.as_entire_binding(),
+        )),
     );
     let layout = cache.get_bind_group_layout(&pipes.each);
-    let group = |read: [&TextureView; 4], write: [&TextureView; 2]| device.create_bind_group("rays_each", &layout, &BindGroupEntries::sequential((read[0], read[1], read[2], read[3], write[0], write[1])));
-    let (now, last) = (c.odd as usize, !c.odd as usize);
     let (no, u) = (&c.nothing, &c.unused);
+    let group = |read: &[&TextureView], write: &[&TextureView]| {
+        let r = |k: usize| read.get(k).copied().unwrap_or(no);
+        let w = |k: usize| write.get(k).copied().unwrap_or(&u[k]);
+        device.create_bind_group("rays_each", &layout, &BindGroupEntries::sequential((r(0), r(1), r(2), r(3), r(4), w(0), w(1))))
+    };
+    let (now, last) = (c.odd as usize, !c.odd as usize);
     let half = c.size.map(|v| v.div_ceil(2));
-    let mut steps = vec![
-        (0, group([&c.gathered[last], &c.guide[last], no, no], [&c.scattered, &c.guide[now]]), half),
-        (1, group([&c.scattered, &c.guide[now], &c.gathered[last], &c.guide[last]], [&c.gathered[now], &u[1]]), half),
-    ];
-    let mut from = &c.gathered[now];
-    for k in 0..STRIDES.len() {
-        let to = &c.settled[k % 2];
-        steps.push((5 + k, group([from, &c.guide[now], no, no], [to, &u[1]]), half));
-        from = to;
-    }
-    steps.push((2, group([&c.gathered[last], &c.guide[last], no, no], [&c.mirrored, &c.direct]), c.size));
-    steps.push((3, group([&c.mirrored, &c.steadied[last], &c.guide[last], &c.direct], [&c.steadied[now], &u[1]]), c.size));
-    steps.push((4, group([from, &c.guide[now], &c.steadied[now], &c.direct], [target.main_texture_view(), &u[1]]), c.size));
+    let whole = traced.uniform.ambient.w > 0.5;
+    let mut light = &c.gathered[now];
+    let mut sun = &c.shadow[now];
+    let (mut k, mut j) = (0, 0);
 
     let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("rays"), timestamp_writes: None });
     pass.set_bind_group(0, world, &[]);
     pass.set_bind_group(1, &common, &[at.offset, before.offset]);
-    for (id, group, size) in &steps {
-        let span = timing.map(|t| t.time_span(&mut pass, LABELS[*id]));
-        pass.set_pipeline(ready[*id]);
-        pass.set_bind_group(2, group, &[]);
+    for (what, pipe) in PASSES.iter().zip(&ready) {
+        let (group, size) = match what {
+            Pass::Scatter => (group(&[&c.gathered[last], &c.guide[last]], &[&c.scattered, &c.guide[now]]), half),
+            Pass::Gather => (group(&[&c.scattered, &c.guide[now], &c.gathered[last], &c.guide[last], &c.moments[last]], &[&c.gathered[now], &c.moments[now]]), half),
+            Pass::Settle(_) => {
+                let to = &c.settled[k % 2];
+                let g = group(&[light, &c.guide[now], &c.moments[now]], &[to]);
+                (light, k) = (to, k + 1);
+                (g, half)
+            }
+            Pass::Mirror => (group(&[&c.gathered[last], &c.guide[last]], &[&c.mirrored, &c.direct]), c.size),
+            Pass::Shadow => (group(&[&c.direct, &c.shadow[last], &c.guide[last]], &[&c.shadow[now]]), c.size),
+            Pass::Soften(_) => {
+                let to = &c.soft[j % 2];
+                let g = group(&[sun], &[to]);
+                (sun, j) = (to, j + 1);
+                (g, c.size)
+            }
+            Pass::Steady => (group(&[&c.mirrored, &c.steadied[last], &c.guide[last]], &[&c.steadied[now]]), c.size),
+            Pass::Compose => (group(&[light, &c.guide[now], &c.steadied[now], &c.direct, sun], &[target.main_texture_view()]), c.size),
+            // Only path traced light has anything to remember.
+            Pass::Remember if whole => (group(&[], &[]), UVec2::new(CELLS as u32 / 256 * 8, 1)),
+            Pass::Remember => continue,
+        };
+        let span = timing.map(|t| t.time_span(&mut pass, what.of().2));
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(2, &group, &[]);
         pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
         if let Some(s) = span {
             s.end(&mut pass);
@@ -517,6 +756,15 @@ mod tests {
         assert!(convert(&painted).unwrap().1.abs_diff_eq(Vec3::new(0.5, 0.0, 0.5), 0.01));
         // Lines cannot be hit.
         assert!(convert(&Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::default())).is_none());
+    }
+
+    #[test]
+    fn eyes_open_in_the_dark_and_never_close_below_the_hour() {
+        for hour in 0..3 {
+            // A line that could not be made would come out as a flat one.
+            let line = format!("{:?}", eyes(hour));
+            assert!(!line.contains("min_log_lum: 0.0"), "{line}");
+        }
     }
 
     #[test]

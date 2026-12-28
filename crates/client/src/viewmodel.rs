@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use crate::models::{self, Form, Paint, Piece};
 use crate::rays::NotForRays;
 use crate::sculpt::chamfered;
+use crate::veil::{Veil, Veiled, cover};
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, skin};
 use shared::movement::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -680,21 +681,43 @@ pub fn body(
     }
 }
 
+/// Mark of everything on the floating hands, for shaders: the roughness of a clear coat
+/// that is not there. Rays and reflections treat the hands differently from the city; see
+/// `HAND` in `rays.wesl`.
+pub const HAND: f32 = 0.1;
+
 /// Fade the player's own body and arms as far as the settings say. Everything they
 /// are made of belongs to them alone, so nobody else fades along.
 pub fn see_through(
+    mut commands: Commands,
     (settings, player): (Res<Settings>, Res<Player>),
     roots: Query<(Entity, Has<OwnBody>), Or<(With<OwnBody>, With<Arm>)>>,
     children: Query<&Children>,
-    made_of: Query<&MeshMaterial3d<StandardMaterial>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
+    made_of: Query<(&MeshMaterial3d<StandardMaterial>, &Mesh3d)>,
+    veiled: Query<(Entity, &ChildOf), With<Veiled>>,
+    (mut mats, mut veils): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<Veil>>),
+    mut veil: Local<Option<Handle<Veil>>>,
 ) {
+    let veil = veil.get_or_insert_with(|| veils.add(Veil::default())).clone();
+    let covered: std::collections::HashMap<Entity, Entity> = veiled.iter().map(|(e, p)| (p.parent(), e)).collect();
     let (v, outside) = (&settings.visuals, player.seen_from_outside(&settings));
     for (root, is_body) in &roots {
         let gone = if is_body && outside { 0.0 } else if is_body { v.body_transparency } else { v.arms_transparency };
         let alpha = 1.0 - gone;
         for e in children.iter_descendants(root) {
-            let Ok(h) = made_of.get(e) else { continue };
+            let Ok((h, mesh)) = made_of.get(e) else { continue };
+            if !is_body && mats.get(&h.0).is_some_and(|m| m.clearcoat_perceptual_roughness != HAND)
+                && let Some(mut m) = mats.get_mut(&h.0)
+            {
+                m.clearcoat_perceptual_roughness = HAND;
+            }
+            // Only the nearest layer of something half there is ever seen.
+            let solid = mats.get(&h.0).is_some_and(|m| m.alpha_mode != AlphaMode::Add);
+            match (solid && (0.002..0.998).contains(&alpha), covered.get(&e)) {
+                (true, None) => cover(&mut commands, e, &mesh.0, &veil),
+                (false, Some(double)) => commands.entity(*double).despawn(),
+                _ => {}
+            }
             // What is only light stays as it is.
             if mats.get(&h.0).is_some_and(|m| m.alpha_mode != AlphaMode::Add && (m.base_color.alpha() - alpha).abs() > 0.002)
                 && let Some(mut m) = mats.get_mut(&h.0)
@@ -769,6 +792,67 @@ mod tests {
         g.app.world_mut().resource_mut::<Profile>().data.loadout.left = LeftGear::Pulse;
         g.frames(3);
         assert!(alphas(&mut g, false).iter().all(|a| (*a - 0.7).abs() < 0.01));
+    }
+
+    /// Every mesh that is half there has one double that hides what is behind it, and
+    /// solid ones have none, through any number of changes.
+    #[test]
+    fn half_there_means_one_layer() {
+        let mut g = Game::playing();
+        g.app.world_mut().resource_mut::<Profile>().data.sandbox = true;
+        let count = |g: &mut Game| {
+            let w = g.app.world_mut();
+            let doubles: Vec<Entity> = w.query_filtered::<&ChildOf, With<Veiled>>().iter(w).map(|c| c.parent()).collect();
+            let mut each = doubles.clone();
+            each.sort();
+            each.dedup();
+            assert_eq!(each.len(), doubles.len(), "two doubles for one mesh");
+            doubles.len()
+        };
+        // Meshes of the arms that are more than light.
+        let solid = |g: &mut Game| {
+            let w = g.app.world_mut();
+            let mut stack: Vec<Entity> = w.query_filtered::<Entity, With<Arm>>().iter(w).collect();
+            let mut n = 0;
+            while let Some(e) = stack.pop() {
+                stack.extend(w.get::<Children>(e).into_iter().flatten());
+                if let Some(m) = w.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                    n += (w.resource::<Assets<StandardMaterial>>().get(&m.0).unwrap().alpha_mode != AlphaMode::Add) as usize;
+                }
+            }
+            n
+        };
+        let set = |g: &mut Game, body: f32, arms: f32| {
+            let v = &mut g.app.world_mut().resource_mut::<Settings>().visuals;
+            (v.body_transparency, v.arms_transparency) = (body, arms);
+            g.frames(3);
+        };
+        set(&mut g, 0.0, 0.0);
+        assert_eq!(count(&mut g), 0);
+        set(&mut g, 0.0, 0.5);
+        let arms = count(&mut g);
+        assert_eq!(arms, solid(&mut g), "one for each mesh of the arms");
+        for left in [LeftGear::Grappler, LeftGear::Clamp, LeftGear::None, LeftGear::MagRail] {
+            g.app.world_mut().resource_mut::<Profile>().data.loadout.left = left;
+            g.frames(4);
+            assert!(count(&mut g) > 0);
+            assert_eq!(count(&mut g), solid(&mut g), "{left:?}");
+        }
+        set(&mut g, 0.5, 0.5);
+        assert!(count(&mut g) > arms);
+        set(&mut g, 1.0, 1.0);
+        assert_eq!(count(&mut g), 0);
+        set(&mut g, 0.0, 0.0);
+        assert_eq!(count(&mut g), 0);
+        // And every bit of the hands carries the mark that rays know them by.
+        let w = g.app.world_mut();
+        let mut stack: Vec<Entity> = w.query_filtered::<Entity, With<Arm>>().iter(w).collect();
+        while let Some(e) = stack.pop() {
+            stack.extend(w.get::<Children>(e).into_iter().flat_map(|c| c.iter()));
+            if let Some(m) = w.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                assert_eq!(w.resource::<Assets<StandardMaterial>>().get(&m.0).unwrap().clearcoat_perceptual_roughness, HAND);
+            }
+        }
     }
 
     #[test]
