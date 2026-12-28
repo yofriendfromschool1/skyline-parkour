@@ -1,5 +1,6 @@
 //! In-world time trials: gates, splits, personal bests and the ghost.
 
+use crate::corner::Sign;
 use crate::args::save_dir;
 use crate::city_view::CityRes;
 use crate::player::Player;
@@ -324,7 +325,7 @@ pub fn gates(
         let dir = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X);
         let rot = Quat::from_rotation_arc(Vec3::Y, dir);
         commands.spawn((
-            Gate { course, index },
+            (Gate { course, index }, Sign),
             Mesh3d(assets.ring.clone()),
             MeshMaterial3d(mat.clone()),
             Transform::from_translation(at).with_rotation(rot),
@@ -332,7 +333,7 @@ pub fn gates(
         ));
         if beam {
             commands.spawn((
-                Gate { course, index },
+                (Gate { course, index }, Sign),
                 Mesh3d(assets.beam.clone()),
                 MeshMaterial3d(assets.beam_mat.clone()),
                 Transform::from_translation(at + Vec3::Y * 2.4),

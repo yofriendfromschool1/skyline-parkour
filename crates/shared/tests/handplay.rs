@@ -486,7 +486,7 @@ fn a_ledge_speed_vault_dash_keeps_its_speed_into_a_slide() {
     l.until(2.0, |p| p.state == MoveState::Slide);
     println!("wallrun, kick, ledge speed vault, slide: {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::LedgeVault) && l.did(Trick::Slide), "{:?}", l.tricks());
-    assert!(l.p.speed() > before + 4.0 && l.p.pos.y > 39.9);
+    assert!(l.p.speed() > before - 0.3 && l.p.speed() < before + 3.0 && l.p.pos.y > 39.9, "{before} {}", l.p.speed());
 }
 
 #[test]
@@ -503,26 +503,27 @@ fn in_speed_mode_the_edge_underfoot_is_a_leap() {
         (l, v)
     };
     // From a stride before it up to the very edge.
-    for from in [1.4, 1.0, 0.6, 0.3] {
+    for from in [0.9, 0.6, 0.3] {
         let (l, (speed, up)) = leap(VaultMode::Speed, from);
-        println!("ledge speed vault {from} m before the edge: {speed:.1} m/s, {up:.1} up, lands at {:.1} m", -l.p.pos.z);
-        assert!(l.did(Trick::LedgeVault) && l.did(Trick::Slide), "{:?}", l.tricks());
-        assert!(speed > 14.0 && up < 6.0 && l.p.pos.z < -7.0 && l.p.pos.y > -1.1, "it has to clear what a jump clears");
+        println!("edge jump in speed mode {from} m before the edge: {speed:.1} m/s, {up:.1} up, lands at {:.1} m", -l.p.pos.z);
+        assert!(l.did(Trick::EdgeJump) && l.did(Trick::Slide), "{:?}", l.tricks());
+        assert!(speed > 18.0 && up < 6.0 && l.p.pos.z < -7.0 && l.p.pos.y > -1.1, "it has to clear what a jump clears");
     }
-    // In Monkey mode, and well back from the edge, Up is a jump.
-    assert!(!leap(VaultMode::Monkey, 0.6).0.did(Trick::LedgeVault));
+    // In Monkey mode the same speed goes higher, and there is no slide waiting.
+    let (l, (speed, up)) = leap(VaultMode::Monkey, 0.6);
+    assert!(speed > 18.0 && up > 7.0 && !l.did(Trick::Slide));
     let mut l = Lab::new(&gap, Vec3::new(0.0, 0.05, 25.0));
     l.p.vault_mode = VaultMode::Speed;
     l.forward().until(5.0, |p| p.pos.z < 6.0);
     l.tap_jump();
-    assert!(!l.did(Trick::LedgeVault) && l.p.vel.y > 7.0);
+    assert!(!l.did(Trick::EdgeJump) && l.p.vel.y > 7.0);
     // And a charge asks for the long jump.
     let mut l = Lab::new(&gap, Vec3::new(0.0, 0.05, 25.0));
     l.p.vault_mode = VaultMode::Speed;
     l.forward().until(5.0, |p| p.pos.z < 0.8);
     l.input.charge = true;
     l.tap_jump();
-    assert!(l.did(Trick::LongJump) && !l.did(Trick::LedgeVault));
+    assert!(l.did(Trick::LongJump) && !l.did(Trick::EdgeJump));
 }
 
 #[test]

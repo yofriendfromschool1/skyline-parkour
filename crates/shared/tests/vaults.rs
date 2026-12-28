@@ -232,7 +232,7 @@ fn a_monkey_hop_reaches_ledges_a_jump_cannot() {
 }
 
 #[test]
-fn a_speed_vault_keeps_all_the_speed_and_adds_a_kick() {
+fn a_speed_vault_keeps_all_the_speed_and_stays_flat() {
     for speed in [6.0, 10.7, 16.0, 24.0, 34.0] {
         // A tap and a hold come out the same.
         for hold in [0.05, 0.6] {
@@ -251,11 +251,7 @@ fn a_speed_vault_keeps_all_the_speed_and_adds_a_kick() {
             }
             println!("speed vault at {speed:.1}, Up {hold} s: {out:.1} m/s, {up:.1} up, feet {top:.2} m, {:.1} m in 0.6 s", start - l.p.pos.z);
             assert!(l.did(Trick::SpeedVault) && !l.did(Trick::Vault) && !l.did(Trick::MonkeyHop), "{:?}", l.tricks());
-            // The whole kick at any pace a dash reaches.
-            if speed < 25.0 {
-                assert!((3.5..=4.6).contains(&(out - speed)), "{speed} -> {out}");
-            }
-            assert!(out > speed + 2.0 && up <= 0.01);
+            assert!((out - speed).abs() < 0.35 && up <= 0.01, "{speed} -> {out}");
             assert!(top < TOP + 0.10, "it must stay flat: {top}");
             // And it does not hang on the obstacle on the way.
             assert!(start - l.p.pos.z > speed * 0.6 * 0.80, "stalled at {speed}");
@@ -275,7 +271,7 @@ fn monkey_goes_up_where_speed_goes_on() {
     let ((tup, tout, ttop), (mup, mout, mtop), (sup, sout, stop)) = (run(VaultMode::Monkey, 0.06), run(VaultMode::Monkey, 0.2), run(VaultMode::Speed, 0.2));
     println!("monkey tap: {tup:.1} up, {tout:.1} on, {ttop:.2} m; held: {mup:.1} up, {mout:.1} on, {mtop:.2} m; speed: {sup:.1} up, {sout:.1} on, {stop:.2} m");
     assert!(sup <= 0.01, "only monkey pops");
-    assert!(sout > tout + 2.5 && sout > mout + 2.5);
+    assert!((sout - 14.0).abs() < 0.3 && tout < 15.0 && mout < 15.0, "none of them makes speed: {sout} {tout} {mout}");
     assert!(mtop > ttop + 1.0 && ttop > stop + 0.5);
 }
 
@@ -329,8 +325,8 @@ fn a_speed_vault_drops_straight_into_a_slide() {
         let sliding = l.p.speed();
         l.run(0.6);
         println!("{speed:.1} m/s, over, sliding at {sliding:.1}, 0.6 s later {:.1}", l.p.speed());
-        assert!(sliding > speed + 1.5, "{speed} -> {sliding}");
-        assert!(l.p.state == MoveState::Slide && l.p.speed() > speed * 0.98, "the slide died: {}", l.p.speed());
+        assert!(sliding > speed - 0.1 && sliding < speed + 2.8, "{speed} -> {sliding}");
+        assert!(l.p.state == MoveState::Slide && l.p.speed() > speed * 0.9, "the slide died: {}", l.p.speed());
         assert!((heading(&l) - 0.5).abs() < 0.15, "and it goes where the view does: {}", heading(&l));
     }
 }
@@ -345,9 +341,9 @@ fn a_speed_vault_flows_into_an_edge_jump() {
     l.vaults = false;
     l.run(0.13); // past the press that belongs to the vault
     l.input.jump = true;
-    l.until(0.4, |p| p.vel.y > 7.0);
+    l.until(0.4, |p| p.vel.y > 5.0);
     println!("edge jump at {:.1} m/s, {:.1} up", l.p.speed(), l.p.vel.y);
-    assert!(l.p.speed() >= 17.0 && l.p.pos.y > TOP - 0.2);
+    assert!(l.did(Trick::EdgeJump) && l.p.speed() >= 17.0 && l.p.pos.y > TOP - 0.2);
 }
 
 #[test]

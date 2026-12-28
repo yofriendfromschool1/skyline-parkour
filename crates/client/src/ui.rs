@@ -23,6 +23,10 @@ pub const CYAN: Color = Color::srgb(0.30, 0.88, 0.98);
 /// Letters: what matters, what explains, and what only names.
 pub const PALE: Color = Color::srgb(0.95, 0.97, 1.0);
 pub const DIM: Color = Color::srgba(0.84, 0.90, 0.97, 0.86);
+/// How things stand: well, not well, badly.
+pub const GREEN: Color = Color::srgb(0.40, 1.0, 0.55);
+pub const AMBER: Color = Color::srgb(1.0, 0.78, 0.25);
+pub const RED: Color = Color::srgb(1.0, 0.38, 0.30);
 pub const FAINT: Color = Color::srgba(0.78, 0.86, 0.95, 0.62);
 
 pub const ROUND: f32 = 9.0;

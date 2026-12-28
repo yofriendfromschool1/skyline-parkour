@@ -117,6 +117,7 @@ actions! {
     CameraMode, "First / third person", [K(C::F5)];
     DebugOverlay, "Tools overlay", [K(C::F1)];
     LightingCycle, "Time of day", [K(C::F2)];
+    HideUi, "Hide all UIs", [K(C::F10), K(C::KeyH)];
     VelocityReadout, "Debug telemetry", [K(C::Equal), K(C::NumpadAdd)];
     Chat, "Chat", [K(C::KeyT)];
     Respawn, "Respawn", [K(C::Backspace)];
@@ -326,7 +327,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 25] = [
+    const LEGACY: [(Action, &str); 26] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -348,6 +349,7 @@ mod tests {
         (Action::CameraMode, "F5"),
         (Action::DebugOverlay, "F1"),
         (Action::LightingCycle, "F2"),
+        (Action::HideUi, "F10 / H"),
         (Action::VelocityReadout, "Equal / NumPlus"),
         (Action::Chat, "T"),
         (Action::Respawn, "Backspace"),

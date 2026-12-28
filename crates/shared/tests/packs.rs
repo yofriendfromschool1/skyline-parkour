@@ -226,7 +226,7 @@ fn the_sword_goes_through_a_building_with_its_speed() {
 fn held_it_slips_through_props_by_itself() {
     let run = |auto: bool, speed: f32| {
         let crate_ = slab([-3.0, 0.0, -32.0], [3.0, 3.0, -30.0]);
-        let mut l = Lab::new(&[runway(200.0), crate_], Vec3::new(0.0, 0.05, 5.0));
+        let mut l = Lab::new(&[runway(200.0), crate_], Vec3::new(0.0, 0.05, -4.0));
         wearing(&mut l, BackGear::Sword);
         if auto {
             l.input.back = true;

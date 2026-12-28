@@ -14,7 +14,7 @@ use crate::session::{Screen, Session};
 use crate::settings::Settings;
 use crate::trials::Trials;
 pub use crate::ui::{CYAN, ORANGE};
-use crate::ui::{DIM, FAINT, HAIR, PALE, SLATE, chip, fill, groove, panel, rule};
+use crate::ui::{AMBER, DIM, FAINT, GREEN, HAIR, PALE, RED, SLATE, chip, fill, groove, panel, rule};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -45,8 +45,7 @@ pub fn text(size: f32, weight: u16, color: Color) -> impl Bundle {
 /// Numbers change their width all the time: a line that only just fits must not break.
 const ONE_LINE: TextLayout = TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
 
-/// Width of the gauges in the middle, and of the panel with the speed.
-const GAUGE: f32 = 320.0;
+/// Width of the panel with the speed.
 const DIAL: f32 = 290.0;
 /// Where the bar under the speed is full, metres a second.
 const FAST: f32 = 40.0;
@@ -68,14 +67,26 @@ pub struct HudRoot;
 #[derive(Component)]
 pub struct Vignette;
 
-pub fn vignette(player: Res<Player>, pulse: Res<crate::audio::Pulse>, mut q: Query<(&mut BackgroundGradient, &mut Visibility), With<Vignette>>) {
+pub fn vignette(player: Res<Player>, pulse: Res<crate::audio::Pulse>, time: Res<Time>, mut hurt: Local<f32>, mut q: Query<(&mut BackgroundGradient, &mut Visibility), With<Vignette>>) {
     let used = player.sim.stim_used(&player.tune);
+    // How badly hurt, going out slowly as it gets better.
+    let bad = if player.sim.state == MoveState::Dead { 1.3 } else { (1.0 - player.sim.health / 100.0).clamp(0.0, 1.0) };
+    *hurt += (bad - *hurt) * (1.0 - (-if bad > *hurt { 14.0 } else { 3.0 } * time.delta_secs()).exp());
     for (mut g, mut v) in &mut q {
-        v.set_if_neq(if used.is_some() { Visibility::Inherited } else { Visibility::Hidden });
-        let Some(used) = used else { continue };
+        let shown = used.is_some() || *hurt > 0.02;
+        v.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        if !shown {
+            continue;
+        }
         let beat = (-pulse.0 * 7.0).exp();
-        let c = Color::srgb(0.10, 0.95, 0.75).mix(&Color::srgb(1.0, 0.05, 0.10), (used * 1.15).min(1.0));
-        *g = edge_glow(c, 0.10 + 0.14 * used + beat * (0.10 + 0.18 * used));
+        *g = if let Some(used) = used {
+            let c = Color::srgb(0.10, 0.95, 0.75).mix(&Color::srgb(1.0, 0.05, 0.10), (used * 1.15).min(1.0));
+            edge_glow(c, 0.10 + 0.14 * used + beat * (0.10 + 0.18 * used))
+        } else {
+            // A clean crimson edge that breathes, and only the edge: the way ahead stays
+            // clear.
+            edge_glow(Color::srgb(0.72, 0.01, 0.05), (*hurt * (0.42 + 0.16 * beat)).min(0.75))
+        };
     }
 }
 
@@ -97,19 +108,8 @@ pub enum Item {
     Tier,
     Moves,
     FlowBar,
-    HealthBar,
-    HealthTrack,
-    /// Charge: the bar, what it says, and the frame that lights up while it is on.
-    ChargeBar,
-    ChargeName,
-    ChargeText,
-    ChargeFrame,
-    /// Wings: the whole gauge, what is left in seconds, the bar, and its frame.
-    Flight,
-    FlightName,
-    FlightText,
-    FlightBar,
-    FlightFrame,
+    /// Everything about flow, which is only there while there is some.
+    FlowRow,
     /// One slot of the move feed, counted from the newest.
     Feed(u8),
     Arrow(u8),
@@ -128,6 +128,8 @@ pub enum Item {
     SlotKey(u8),
     SlotName(u8),
     SlotBar(u8),
+    /// The groove it is in: gone once it is full again.
+    SlotTrack(u8),
     /// How to open Gear & Gloves.
     GearKey,
     Level,
@@ -155,7 +157,6 @@ pub enum Item {
     /// Round frame and readout of the scope.
     Scope,
     ScopeText,
-    Hurt,
     Hint,
 }
 
@@ -171,6 +172,7 @@ pub enum Tele {
     Boosts,
     LastBoost,
     LastDash,
+    LastRoll,
     Power,
     State,
     Fall,
@@ -180,12 +182,13 @@ pub enum Tele {
 }
 
 impl Tele {
-    const ROWS: [(Tele, &'static str); 11] = [
+    const ROWS: [(Tele, &'static str); 12] = [
         (Tele::Speed, "Vel (H / V)"),
         (Tele::Arms, "Wallruns"),
         (Tele::Boosts, "WCB"),
         (Tele::LastBoost, "Last WCB"),
         (Tele::LastDash, "Last dash"),
+        (Tele::LastRoll, "Last roll"),
         (Tele::Power, "WC / WR power"),
         (Tele::State, "State"),
         (Tele::Fall, "Fall risk"),
@@ -195,15 +198,19 @@ impl Tele {
     ];
 }
 
-const GREEN: Color = Color::srgb(0.40, 1.0, 0.55);
-const AMBER: Color = Color::srgb(1.0, 0.78, 0.25);
-const RED: Color = Color::srgb(1.0, 0.38, 0.30);
-
 fn boost_color(g: BoostGrade) -> Color {
     match g {
         BoostGrade::Crisp => GREEN,
         BoostGrade::Good => AMBER,
         BoostGrade::Fail => RED,
+    }
+}
+
+fn roll_color(g: RollGrade) -> Color {
+    match g {
+        RollGrade::Crisp => GREEN,
+        RollGrade::Early => AMBER,
+        RollGrade::Late => RED,
     }
 }
 
@@ -222,14 +229,16 @@ pub struct Feed {
     moves: Vec<(Trick, f32)>,
     /// The last climb boost and the last refusal, with their age.
     boost: Option<(Boost, f32)>,
-    denied: Option<(Denied, f32)>,
+    pub denied: Option<(Denied, f32)>,
+    /// The last roll out of a fall.
+    roll: Option<(RollTime, f32)>,
     /// The vault mode just switched to, and the last wallrun dash, with their age.
     vault: Option<(VaultMode, f32)>,
     dash: Option<(Dash, f32)>,
     /// Something the gear just did, in words.
     note: Option<(String, Color, f32)>,
     /// How long ago a vault filled the wings again.
-    refill: Option<f32>,
+    pub refill: Option<f32>,
 }
 
 /// From a warm start through white heat to cold blue at the very top.
@@ -244,21 +253,22 @@ fn vault_color(m: VaultMode) -> Color {
 
 /// One-line lessons, each gone for good once the move has been done.
 /// `{X}` is replaced by the key bound to action X.
-const TIPS: [(&str, &[Trick]); 14] = [
+const TIPS: [(&str, &[Trick]); 15] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
+    ("Press {UpMovement} right at the edge of a roof: it nearly doubles your speed", &[Trick::EdgeJump]),
     ("{Charge}, then {UpMovement} at a roof edge: long jump. Charge lasts half a second", &[Trick::LongJump]),
     ("Away from an edge, {Charge} + {UpMovement} is a high jump", &[Trick::HighJump]),
     ("Press {UpMovement} at a low wall to vault it. Hold it to be thrown high off the top", &[Trick::MonkeyHop]),
-    ("Press {VaultSwap} for speed vaults: low, fast, and they turn where you look", &[Trick::SpeedVault, Trick::DropdownDash, Trick::CoilVaultDash]),
+    ("Press {VaultSwap} for speed vaults: low, they keep all your speed and turn it where you look", &[Trick::SpeedVault, Trick::DropdownDash, Trick::CoilVaultDash]),
     ("Hold {UpMovement} against a wall to climb it", &[Trick::WallClimb, Trick::Ledge]),
     ("The moment you grab a wall, flick away, look up and tap {UpMovement}: climb boost. Faster is higher", &[Trick::Wcb, Trick::DoubleWcb]),
     ("Jump along a wall and keep {UpMovement} held to wallrun. Press it again to kick off", &[Trick::Wallrun]),
-    ("Tap {DownMovement} just before a hard landing to roll", &[Trick::Roll]),
+    ("Tap {DownMovement} a tenth of a second before a hard landing to roll. Too early, and it hurts", &[Trick::Roll]),
     ("In midair with a wall behind you, {Charge} + {UpMovement} kicks off it. No WASD goes straight up", &[Trick::Slj]),
     ("Tap {DownMovement} in midair to coil your legs over an edge", &[Trick::Coil]),
     ("Press {UpMovement} right after catching a wall: wallrun dash. Out of a charged jump or a downshift it is much faster", &[Trick::ChargedDash, Trick::DownshiftDash, Trick::WallrunDash, Trick::DoubleWallrunDash, Trick::CoilDash, Trick::DropDash]),
     ("Near a roof edge, press {DownMovement} to drop down the wall and land softer", &[Trick::Dropdown]),
-    ("In midair, {Charge} then {Crouch} slams you down at full speed. Hold {DownMovement} to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
+    ("In midair, {Charge} then {Crouch} slams you down at full speed. Tap {DownMovement} right before the ground to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
 ];
 
 /// Fill in the player's own keys.
@@ -332,7 +342,6 @@ pub fn setup(mut commands: Commands) {
         .spawn((HudRoot, Node { width: percent(100), height: percent(100), ..abs() }, Visibility::Hidden, Pickable::IGNORE))
         .with_children(|p| {
             p.spawn((Vignette, Node { width: percent(100), height: percent(100), ..abs() }, edge_glow(Color::NONE, 0.0), Visibility::Hidden, Pickable::IGNORE));
-            p.spawn((Item::Hurt, Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::NONE)));
             for i in 0..LABELS {
                 p.spawn((
                     WorldLabel(i),
@@ -422,31 +431,7 @@ pub fn setup(mut commands: Commands) {
                     text(21.0, 500, PALE),
                     chip(20.0, 10.0),
                 ));
-            // Health, just under the action.
-            p.spawn(Node { width: percent(100), bottom: px(158), justify_content: JustifyContent::Center, ..abs() })
-                .with_children(|p| {
-                    p.spawn((Item::HealthTrack, Node { width: px(GAUGE), ..groove(6.0).0 }, BackgroundColor(SLATE), Visibility::Hidden))
-                        .with_child((Item::HealthBar, fill(Color::srgb(1.0, 0.24, 0.20))));
-                });
-            // Gauges, one kind for all: wings while there are any, and charge. Name on the
-            // left, number on the right, bar under both.
-            p.spawn(Node { width: percent(100), bottom: px(40), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(8), ..abs() }).with_children(|p| {
-                for wings in [true, false] {
-                    let (all, name, value, frame, bar) = if wings { (Some(Item::Flight), Item::FlightName, Item::FlightText, Item::FlightFrame, Item::FlightBar) } else { (None, Item::ChargeName, Item::ChargeText, Item::ChargeFrame, Item::ChargeBar) };
-                    let (node, back, edge) = panel(16.0, 8.0, 7.0);
-                    let mut g = p.spawn((Node { width: px(GAUGE), ..node }, back, edge));
-                    if let Some(i) = all {
-                        g.insert((i, Visibility::Hidden));
-                    }
-                    g.with_children(|p| {
-                        p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Baseline, ..default() }).with_children(|p| {
-                            p.spawn((name, Text::default(), ONE_LINE, text(15.0, 500, DIM)));
-                            p.spawn((value, Text::default(), ONE_LINE, text(17.0, 600, PALE)));
-                        });
-                        p.spawn((frame, groove(6.0), Outline { width: px(1.5), offset: px(2.0), color: Color::NONE })).with_child((bar, fill(PALE)));
-                    });
-                }
-            });
+            crate::gauges::spawn(p);
             // Speed, what is next to vault, and flow.
             let (node, back, edge) = panel(20.0, 12.0, 8.0);
             p.spawn((Node { position_type: PositionType::Absolute, right: px(48), bottom: px(40), width: px(DIAL), ..node }, back, edge)).with_children(|p| {
@@ -462,12 +447,13 @@ pub fn setup(mut commands: Commands) {
                         p.spawn((Node { left: percent(k as f32 * 10.0 / FAST * 100.0), width: px(2), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.8))));
                     }
                 });
-                p.spawn(Node { height: px(1), ..default() });
-                p.spawn(row()).with_children(|p| {
-                    p.spawn((Item::Tier, Text::default(), ONE_LINE, text(18.0, 600, ORANGE)));
-                    p.spawn((Item::Moves, Text::default(), ONE_LINE, text(16.0, 500, FAINT)));
+                p.spawn((Item::FlowRow, Node { flex_direction: FlexDirection::Column, row_gap: px(8), padding: UiRect::top(px(2)), display: Display::None, ..default() })).with_children(|p| {
+                    p.spawn(row()).with_children(|p| {
+                        p.spawn((Item::Tier, Text::default(), ONE_LINE, text(18.0, 600, ORANGE)));
+                        p.spawn((Item::Moves, Text::default(), ONE_LINE, text(16.0, 500, FAINT)));
+                    });
+                    p.spawn(groove(5.0)).with_child((Item::FlowBar, fill(ORANGE)));
                 });
-                p.spawn(groove(5.0)).with_child((Item::FlowBar, fill(ORANGE)));
                 p.spawn(Node { height: px(1), ..default() });
                 p.spawn(rule(false));
                 p.spawn((Item::Vault, Text::default(), ONE_LINE, text(16.0, 600, CYAN), chip(8.0, 3.0)));
@@ -484,7 +470,7 @@ pub fn setup(mut commands: Commands) {
                             p.spawn((Item::Slot(i), Node { min_width: px(104), padding: UiRect::axes(px(10), px(4)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
                                 p.spawn((Item::SlotKey(i), Text::default(), ONE_LINE, text(13.0, 600, CYAN)));
                                 p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(17.0, 600, PALE)));
-                                p.spawn((Node { margin: UiRect::top(px(4)), ..groove(3.0).0 }, groove(3.0).1)).with_child((Item::SlotBar(i), fill(CYAN)));
+                                p.spawn((Item::SlotTrack(i), Node { margin: UiRect::top(px(4)), ..groove(3.0).0 }, groove(3.0).1, Visibility::Hidden)).with_child((Item::SlotBar(i), fill(CYAN)));
                             });
                         }
                     });
@@ -526,9 +512,9 @@ pub fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
     }
 }
 
-pub fn visibility(screen: Res<State<Screen>>, menu: Res<Menu>, args: Res<Args>, mut q: Query<&mut Visibility, With<HudRoot>>) {
+pub fn visibility(screen: Res<State<Screen>>, menu: Res<Menu>, args: Res<Args>, hidden: Res<crate::corner::Hidden>, mut q: Query<&mut Visibility, With<HudRoot>>) {
     for mut v in &mut q {
-        *v = if *screen.get() == Screen::Playing && menu.page == Page::Closed && args.views.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if *screen.get() == Screen::Playing && menu.page == Page::Closed && args.views.is_empty() && !hidden.0 { Visibility::Inherited } else { Visibility::Hidden };
     }
 }
 
@@ -575,7 +561,7 @@ pub fn update(
     chat: Res<ChatBox>,
     world: AvianWorld,
     mut feed: ResMut<Feed>,
-    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&mut BorderColor>, Option<&Children>, Option<&mut Outline>), Without<ChildOfInput>>,
+    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&mut BorderColor>, Option<&Children>), Without<ChildOfInput>>,
     mut inner: Query<&mut Text, Without<Item>>,
     time: Res<Time>,
     mut shown: Local<f32>,
@@ -594,6 +580,9 @@ pub fn update(
     }
     if let Some(b) = &mut feed.boost {
         b.1 += dt;
+    }
+    if let Some(r) = &mut feed.roll {
+        r.1 += dt;
     }
     if let Some(d) = &mut feed.denied {
         d.1 += dt;
@@ -617,6 +606,7 @@ pub fn update(
         match e {
             MoveEvent::Trick(t) => feed.moves.push((*t, 0.0)),
             MoveEvent::Boost(b) => feed.boost = Some((*b, 0.0)),
+            MoveEvent::Rolled(t) => feed.roll = Some((*t, 0.0)),
             MoveEvent::Denied(d) => feed.denied = Some((*d, 0.0)),
             MoveEvent::VaultMode(m) => feed.vault = Some((*m, 0.0)),
             MoveEvent::Powergrip(on) => feed.note = Some(if *on { ("POWERGRIP ON: look up or down to climb".into(), GREEN, 0.0) } else { ("POWERGRIP OFF".into(), PALE, 0.0) }),
@@ -644,18 +634,11 @@ pub fn update(
     *shown += (p.vel.length() - *shown) * (1.0 - (-14.0 * dt).exp());
     let fade = |age: f32, hold: f32| (1.0 - (age - hold) / 0.8).clamp(0.0, 1.0);
 
-    let flight = p.flight_left(&player.tune);
+    let slots = slot_shares(&player);
     if let Some(r) = &mut feed.refill {
         *r += dt;
     }
-    for (item, text, node, bg, color, vis, border, kids, outline) in &mut items {
-        let ring = |o: Option<Mut<Outline>>, c: Color| {
-            if let Some(mut o) = o
-                && o.color != c
-            {
-                o.color = c;
-            }
-        };
+    for (item, text, node, bg, color, vis, border, kids) in &mut items {
         let set = |t: Option<Mut<Text>>, s: String| {
             if let Some(mut t) = t
                 && t.0 != s
@@ -718,60 +701,12 @@ pub fn update(
                     b.0 = flow_color(p.flow.percent());
                 }
             }
-            Item::HealthBar => width(node, p.health / 100.0),
-            Item::HealthTrack => show(vis, p.health < 99.5),
-            Item::ChargeBar => {
-                let (left, back) = p.charge_bar(&player.tune);
-                width(node, if left > 0.0 { left } else { back });
-                if let Some(mut b) = bg {
-                    b.0 = if left > 0.0 { GREEN } else if back < 1.0 { AMBER.with_alpha(0.75) } else { PALE.with_alpha(0.55) };
-                }
-            }
-            Item::ChargeName => set(text, format!("CHARGE  [{}]", settings.binds.short(Action::Charge))),
-            Item::ChargeText => {
-                let (left, back) = p.charge_bar(&player.tune);
-                let wait = player.tune.charge_cooldown * (1.0 - back);
-                let (s, c) = match (left > 0.0, back < 1.0) {
-                    (true, _) => ("CHARGED".to_string(), GREEN),
-                    (_, true) => (format!("{wait:.1} s"), AMBER),
-                    _ => ("READY".to_string(), DIM),
-                };
-                set(text, s);
-                paint(color, c);
-            }
-            Item::Flight => show(vis, flight.is_some()),
-            Item::FlightName => set(text, format!("{}  [{}]", if player.loadout.back == BackGear::Glider { "GLIDE" } else { "WINGSUIT" }, settings.binds.short(Action::UseBackGear))),
-            Item::FlightText | Item::FlightBar | Item::FlightFrame => {
-                let Some((k, secs)) = flight else { continue };
-                let flash = feed.refill.map_or(0.0, |age| (1.0 - age / 0.7).clamp(0.0, 1.0));
-                // Blinks when there is hardly any left in the air.
-                let low = k < 0.18 && p.flying();
-                let c = if k < 0.18 { RED } else if k < 0.40 { AMBER } else { CYAN };
-                let blink = if low && (time.elapsed_secs() * 5.0).fract() < 0.4 { 0.35 } else { 1.0 };
-                let c = c.mix(&Color::WHITE, flash);
-                match item {
-                    Item::FlightText => {
-                        set(text, if flash > 0.0 { "REFILLED".into() } else { format!("{secs:.1} s") });
-                        paint(color, if flash > 0.0 { GREEN.mix(&Color::WHITE, flash) } else if k < 0.40 { c } else { PALE });
-                    }
-                    Item::FlightBar => {
-                        width(node, k);
-                        if let Some(mut b) = bg {
-                            b.set_if_neq(BackgroundColor(c.with_alpha(blink)));
-                        }
-                    }
-                    _ => ring(outline, if flash > 0.0 { GREEN.with_alpha(flash) } else if low { RED.with_alpha(0.9 * blink) } else { Color::NONE }),
-                }
-            }
-            Item::ChargeFrame => {
-                let on = p.charge_bar(&player.tune).0 > 0.0;
-                let early = matches!(feed.denied, Some((Denied::Charge, age)) if age < 0.25);
-                ring(outline, if on { GREEN } else if early { RED } else { Color::NONE });
-            }
-            Item::Hurt => {
-                if let Some(mut b) = bg {
-                    let k = if p.state == MoveState::Dead { 0.55 } else { (1.0 - p.health / 100.0) * 0.28 };
-                    b.0 = Color::srgba(0.45, 0.0, 0.02, k);
+            Item::FlowRow => {
+                let want = if p.flow.chain > 0 || p.flow.percent() > 0.5 { Display::Flex } else { Display::None };
+                if let Some(mut n) = node
+                    && n.display != want
+                {
+                    n.display = want;
                 }
             }
             Item::Feed(i) => {
@@ -820,6 +755,7 @@ pub fn update(
                     Tele::Boosts => (format!("{}/{}", p.wcb_charges, p.powers().boosts), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
                     Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
                     Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), if d.charged { GREEN } else { ORANGE })),
+                    Tele::LastRoll => p.last_roll.map_or(("-".into(), DIM), |r| (format!("{:.0} ms  {}  -{:.0}", r.lead * 1000.0, r.grade.label(), r.damage), roll_color(r.grade))),
                     Tele::Power => {
                         let k = p.powers();
                         (format!("{:.0}% / {:.0}%", k.climb * 100.0, k.wallrun * 100.0), CYAN)
@@ -845,7 +781,13 @@ pub fn update(
             Item::Boost => {
                 // Counting while the hands are on, then what it came to.
                 let live = p.boost_clock().filter(|_| p.state == MoveState::WallClimb && player.bot.is_none());
+                let roll = feed.roll.filter(|r| r.1 < 1.9 && feed.boost.is_none_or(|b| b.1 >= r.1));
                 let (s, c) = match (live, feed.boost) {
+                    _ if !settings.visuals.timing => (String::new(), Color::NONE),
+                    (None, _) if roll.is_some() => {
+                        let (r, age) = roll.expect("just checked");
+                        (format!("ROLL {:.0}ms", r.lead * 1000.0), roll_color(r.grade).with_alpha(fade(age, 1.1)))
+                    }
                     _ if player.loadout.glove == Glove::Mastery => (String::new(), Color::NONE),
                     (Some(t), _) => (format!("WCB {:.0}ms", t * 1000.0), boost_color(BoostGrade::of(t, &player.tune)).with_alpha(0.55)),
                     (None, Some((b, age))) if age < 1.9 => (format!("WCB {:.0}ms", b.ms), boost_color(b.grade).with_alpha(fade(age, 1.1))),
@@ -881,6 +823,7 @@ pub fn update(
                             Denied::LineBlocked => "No room for a cable from there to here",
                             Denied::Sword => "Nothing to cut through here",
                             Denied::Charge => "",
+                            Denied::Slide => "No legs left to slide on: they come back on your feet",
                             Denied::Downshift => "Downshift is set to need Impact Boots",
                         };
                         (s.to_string(), PALE.with_alpha(0.85 * fade(age, 0.9)))
@@ -889,9 +832,14 @@ pub fn update(
                         let (d, age) = feed.dash.expect("just checked");
                         (format!("{} {:.0}ms  +{:.1}", if d.charged { "CHARGED DASH" } else { "DASH" }, d.ms, d.to - d.from), if d.charged { GREEN } else { ORANGE }.with_alpha(fade(age, 0.8)))
                     }
+                    _ if feed.roll.is_some_and(|r| r.1 < 1.9 && feed.boost.is_none_or(|b| b.1 >= r.1)) && settings.visuals.timing => {
+                        let (r, age) = feed.roll.expect("just checked");
+                        let cost = if r.damage >= 1.0 { format!("{}  -{:.0} health", r.grade.label(), r.damage) } else { r.grade.label().to_string() };
+                        (cost, roll_color(r.grade).with_alpha(0.9 * fade(age, 1.1)))
+                    }
                     // One glove expects its owner to know.
                     _ if player.loadout.glove == Glove::Mastery => (String::new(), Color::NONE),
-                    (_, Some((b, age))) if age < 1.9 => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
+                    (_, Some((b, age))) if age < 1.9 && settings.visuals.timing => (format!("{}  +{:.1} m", b.grade.label(), b.height), boost_color(b.grade).with_alpha(0.9 * fade(age, 1.1))),
                     _ => (String::new(), Color::NONE),
                 };
                 back(bg, c.alpha());
@@ -952,8 +900,8 @@ pub fn update(
             }
             Item::Hint => {
                 let s = match p.state {
-                    MoveState::Dead => "Too far without a roll or a mat".to_string(),
-                    MoveState::Stagger => with_keys("Tap {DownMovement} just before landing to roll", &settings.binds),
+                    MoveState::Dead => "Too far without a crisp roll or a mat".to_string(),
+                    MoveState::Stagger => with_keys("Tap {DownMovement} right before the ground to roll", &settings.binds),
                     _ if trials.active.is_none() => with_keys(tip, &settings.binds),
                     _ => String::new(),
                 };
@@ -1003,8 +951,9 @@ pub fn update(
             Item::SlotKey(i) | Item::SlotName(i) => {
                 let l = &player.loadout;
                 let key = |a: Action| settings.binds.short(a);
-                // Charges as pips: full ones first.
-                let pips = |have: usize, of: usize| (0..of).map(|k| if k < have { '\u{25CF}' } else { '\u{25CB}' }).collect::<String>();
+                // They only say something once one is gone.
+                let pips = |have: usize, of: usize| if have >= of { String::new() } else { pips_of(have, of) };
+                let out = |n: usize, of: usize| if n == 0 { String::new() } else { pips_of(n, of) };
                 let name = match i {
                     0 if l.glove == Glove::AnchorHook => format!("{}  Hook  {:.0} m", key(Action::UseRightArmGear), p.tether_reach(&player.tune)),
                     0 => l.glove.name().to_string(),
@@ -1019,11 +968,11 @@ pub fn update(
                     2 => match l.back {
                         BackGear::None => "Free".to_string(),
                         _ if p.overdrive > 0.0 => format!("{}  PULL OUT  {:.0} s", key(Action::UseBackGear), p.overdrive.ceil()),
-                        BackGear::ZipPack => format!("{}  Cables {}", key(Action::UseBackGear), pips(p.lines.len(), shared::protocol::MAX_LINES)),
+                        BackGear::ZipPack => format!("{}  Cables {}", key(Action::UseBackGear), out(p.lines.len(), shared::protocol::MAX_LINES)),
                         BackGear::Sword if p.auto_phase => format!("{}  Sword  AUTO", key(Action::UseBackGear)),
                         BackGear::Deck if p.deck_armed => format!("{}  Deck  READY", key(Action::UseBackGear)),
                         BackGear::Uncapper => format!("{}  {}", key(Action::UseBackGear), if p.uncapped { "UNCAPPED" } else { "Cap 75 m/s" }),
-                        BackGear::Springs => format!("{}  Springs {}", key(Action::UseBackGear), pips(p.springs.len(), shared::protocol::MAX_SPRINGS)),
+                        BackGear::Springs => format!("{}  Springs {}", key(Action::UseBackGear), out(p.springs.len(), shared::protocol::MAX_SPRINGS)),
                         g => format!("{}  {}", key(Action::UseBackGear), g.name()),
                     },
                     3 => match l.leg {
@@ -1050,26 +999,8 @@ pub fn update(
                     paint(color, if press.is_empty() && *i > 0 { FAINT } else { PALE });
                 }
             }
-            Item::SlotBar(i) => width(
-                node,
-                match i {
-                    0 => 1.0,
-                    1 if player.loadout.left == LeftGear::None => 0.0,
-                    1 if player.loadout.left == LeftGear::Pulse => {
-                        let (n, k) = p.pulse_charges(&player.tune);
-                        (n as f32 + k) / player.tune.pulse_charges as f32
-                    }
-                    1 => 1.0 - p.left_cooldown(),
-                    2 if player.loadout.back == BackGear::None => 0.0,
-                    2 => p.back_charge(&player.tune),
-                    4 => if player.loadout.hip == HipGear::None { 0.0 } else { 1.0 - p.hip_cooldown() },
-                    _ => match player.loadout.leg {
-                        LegGear::None => 0.0,
-                        LegGear::Thrusters => p.jet_ready() as u8 as f32,
-                        _ => 1.0 - p.leg_cooldown(),
-                    },
-                },
-            ),
+            Item::SlotBar(i) => width(node, slots[*i as usize % 5].unwrap_or(1.0)),
+            Item::SlotTrack(i) => show(vis, slots[*i as usize % 5].is_some_and(|k| k < 0.999)),
             Item::GearKey => set(text, format!("{}  Gear & Gloves", settings.binds.short(Action::Loadout))),
             Item::Level => {
                 let sandbox = if profile.data.sandbox { "   Sandbox" } else { "" };
@@ -1142,6 +1073,31 @@ pub fn update(
             }
         }
     }
+}
+
+/// Charges as pips, full ones first.
+fn pips_of(have: usize, of: usize) -> String {
+    (0..of).map(|k| if k < have { '\u{25CF}' } else { '\u{25CB}' }).collect()
+}
+
+/// How far what is worn in each slot has come back, for whatever has a wait at all.
+fn slot_shares(player: &Player) -> [Option<f32>; 5] {
+    let (p, l) = (&player.sim, &player.loadout);
+    let left = match l.left {
+        LeftGear::None => None,
+        LeftGear::Pulse => {
+            let (n, k) = p.pulse_charges(&player.tune);
+            Some((n as f32 + k) / player.tune.pulse_charges as f32)
+        }
+        _ => Some(1.0 - p.left_cooldown()),
+    };
+    // Wings and the stim have a gauge of their own.
+    let back = (!matches!(l.back, BackGear::None | BackGear::Glider | BackGear::Wingsuit | BackGear::Overdrive)).then(|| p.back_charge(&player.tune));
+    let leg = match l.leg {
+        LegGear::None | LegGear::Thrusters => None,
+        _ => Some(1.0 - p.leg_cooldown()),
+    };
+    [None, left, back, leg, (l.hip != HipGear::None).then(|| 1.0 - p.hip_cooldown())]
 }
 
 /// Never constructed: only keeps the two `Text` queries above disjoint.
@@ -1269,7 +1225,7 @@ mod tests {
                 let all: Vec<(String, f32, f32)> = g.app.world_mut().query::<(&Text, &TextLayoutInfo, &ComputedNode, &Item)>().iter(g.app.world()).filter(|t| !t.0.0.is_empty()).map(|(t, l, n, _)| (t.0.clone(), l.size.y, n.content_box().height())).collect();
                 assert!(all.iter().any(|t| t.0.starts_with("WCB ")));
                 for (t, drawn, room) in all {
-                    assert!(drawn <= room * 1.3 + 1.0, "\"{t}\" takes {drawn} of {room} at {size}");
+                    assert!(drawn <= room * 1.3 + 1.0 || room == 0.0, "\"{t}\" takes {drawn} of {room} at {size}");
                 }
             }
         }

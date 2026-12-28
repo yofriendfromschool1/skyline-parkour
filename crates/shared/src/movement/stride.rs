@@ -1,0 +1,85 @@
+//! What running speed is good for: off an edge it becomes more of itself, in the open air
+//! it fades, and a slide lives on legs that have to rest.
+
+use super::*;
+
+impl PlayerSim {
+    /// Pace off the edge of a roof from a run at `speed`: a good part more, up to where
+    /// legs can make it, and never less than it was.
+    pub(super) fn off_edge(&self, speed: f32, tune: &Tuning) -> f32 {
+        let more = speed * tune.edge_jump;
+        if self.uncapped { more } else { more.min(tune.edge_cap.max(speed)) }
+    }
+
+    /// Whether a roof ends within reach of the next step: a storey deep, not a kerb.
+    fn at_edge(&self, world: &impl CollisionWorld, heading: Vec3, speed: f32, tune: &Tuning) -> bool {
+        let reach = tune.edge_near + speed * tune.edge_time;
+        (0..=4).any(|k| world.cast_ray(self.pos + heading * (reach * k as f32 / 4.0) + Vec3::Y * 0.5, Vec3::NEG_Y, 3.0).is_none())
+    }
+
+    /// Up right at the edge of a roof: the push goes into the way ahead. In Speed mode it
+    /// is flatter, follows the view, and lands in a slide.
+    pub(super) fn edge_jump(&mut self, world: &impl CollisionWorld, heading: Vec3, tune: &Tuning) -> bool {
+        let speed = self.speed();
+        let low = matches!(self.state, MoveState::Crouch | MoveState::Roll | MoveState::Stagger);
+        if low || speed < 5.5 || !self.at_edge(world, heading, speed, tune) {
+            return false;
+        }
+        let ramp = self.vel.y.max(0.0) * 0.6;
+        let to = self.off_edge(speed, tune);
+        let flat_out = self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed;
+        self.sliding_vault = self.state == MoveState::Slide;
+        if flat_out {
+            self.speedy(speed, Trick::EdgeJump);
+            self.vault_style = VaultMode::Speed;
+            self.redirecting = tune.vault_turn_time;
+            self.vel = heading * to + Vec3::Y * (tune.edge_vy + ramp);
+        } else {
+            self.trick(Trick::EdgeJump);
+            self.vel = heading * to + Vec3::Y * (tune.jump_vy + ramp);
+        }
+        self.leave_ground();
+        if flat_out {
+            self.mark(T::VaultStart);
+            self.mark(T::Vault);
+        }
+        true
+    }
+
+    /// Speed above a run fades in open air, the longer nothing has pushed the more. Not
+    /// with the limit off, nor in a dive, nor while a vault still turns it.
+    pub(super) fn air_drag(&mut self, tune: &Tuning, dt: f32) {
+        let pushed = [T::Kick, T::Mag, T::MagDash, T::Hook, T::Vault, T::Pulse, T::GlideKick, T::Pad, T::Jump].iter().any(|t| self.ago(*t) < dt * 1.5);
+        self.adrift = if pushed { 0.0 } else { self.adrift + dt };
+        if self.uncapped || self.dive.is_some() || self.redirecting > 0.0 {
+            return;
+        }
+        let (speed, run) = (self.speed(), tune.run_speed * self.stim(tune));
+        if speed <= run {
+            return;
+        }
+        let grown = ((self.adrift - tune.air_calm) / (2.0 * tune.air_calm)).clamp(0.0, 1.0);
+        let to = run + (speed - run) * (-tune.air_drag * grown * dt).exp();
+        (self.vel.x, self.vel.z) = (self.vel.x * to / speed, self.vel.z * to / speed);
+    }
+
+    /// How long these legs slide, in seconds: longer in better gloves, and with magnets
+    /// or claws to hold on by.
+    pub fn slide_length(&self, tune: &Tuning) -> f32 {
+        tune.slide_time * self.perks.wallrun
+    }
+
+    /// Legs left to slide on, 1 to 0.
+    pub fn slide_left(&self) -> f32 {
+        self.slide_fuel
+    }
+
+    /// Slides use the legs up, anything else rests them.
+    pub(super) fn rest(&mut self, tune: &Tuning, dt: f32) {
+        let step = if self.state == MoveState::Slide { -dt / self.slide_length(tune) } else { dt / tune.slide_rest };
+        self.slide_fuel = (self.slide_fuel + step).clamp(0.0, 1.0);
+        if !self.state.is_air() {
+            self.adrift = 0.0;
+        }
+    }
+}

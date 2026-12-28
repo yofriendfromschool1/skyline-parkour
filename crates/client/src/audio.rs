@@ -459,6 +459,8 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::Jump => out(Sfx::Jump, 0.5, vary),
             MoveEvent::Land { impact } => out(Sfx::Land, (impact * 0.055).clamp(0.15, 0.9), vary),
             MoveEvent::HardLanding { .. } => out(Sfx::Slam, 1.0, 1.0),
+            MoveEvent::Rolled(r) if r.damage <= 0.0 && r.grade == RollGrade::Crisp && r.lead > 0.0 => out(Sfx::Clean, 0.22, 1.25),
+            MoveEvent::Rolled(_) => {}
             MoveEvent::MatLanding => out(Sfx::Slam, 0.55, 1.35),
             MoveEvent::Died => out(Sfx::Slam, 1.0, 0.75),
             MoveEvent::Respawned => out(Sfx::Respawn, 0.7, 1.0),
@@ -534,6 +536,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::Banked { .. } => {}
             MoveEvent::Trick(t) => match t {
                 Trick::LongJump | Trick::Slj => out(Sfx::Boost, 0.75, vary),
+                Trick::EdgeJump => out(Sfx::Boost, 0.45, vary * 1.18),
                 Trick::HighJump | Trick::SlideJump => out(Sfx::Jump, 0.7, vary * 1.12),
                 Trick::Failboost => out(Sfx::Kick, 0.4, 0.8),
                 // Boosts climb in pitch as the combo grows.
@@ -616,7 +619,15 @@ impl Default for Pulse {
 /// It beats faster and louder the emptier the gauge gets.
 pub fn heartbeat(mut commands: Commands, player: Res<Player>, mut pulse: ResMut<Pulse>, sounds: Res<Sounds>, settings: Res<Settings>, time: Res<Time>) {
     pulse.0 += time.delta_secs();
-    let Some(used) = player.sim.stim_used(&player.tune) else { return };
+    let hurt = (1.0 - player.sim.health / 100.0).clamp(0.0, 1.0);
+    let Some(used) = player.sim.stim_used(&player.tune) else {
+        // Hurt badly, a heart is heard too: low, and slower the better it gets.
+        if hurt > 0.35 && player.sim.state != MoveState::Dead && pulse.0 > 1.0 / (0.9 + 0.8 * hurt) {
+            pulse.0 = 0.0;
+            play(&mut commands, &sounds, Sfx::Heart, settings.audio.master * settings.audio.sfx * 0.45 * hurt, 0.85);
+        }
+        return;
+    };
     let rate = 1.2 + 2.0 * used * used;
     if pulse.0 > 1.0 / rate {
         pulse.0 = 0.0;

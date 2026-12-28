@@ -224,7 +224,7 @@ pub fn look(
     player.stale &= settings.binds.pressed(Action::UseRightArmGear, &keys, &mouse);
     // With the tools open, the main keyboard's = belongs to live tuning.
     let tuning = tools.open && keys.just_pressed(KeyCode::Equal);
-    if (settings.binds.just_pressed(Action::VelocityReadout, &keys, &mouse) && !tuning) || (tools.open && keys.just_pressed(KeyCode::F10)) {
+    if settings.binds.just_pressed(Action::VelocityReadout, &keys, &mouse) && !tuning {
         settings.gameplay.telemetry = !settings.gameplay.telemetry;
         crate::menu::save(&settings, &args);
     }
@@ -758,14 +758,15 @@ mod tests {
     #[test]
     fn the_charge_bar_shows_the_window_and_the_wait() {
         let mut g = Game::playing();
-        assert!(g.sees("CHARGE  [MMB]"));
+        assert!(!g.sees("CHARGE"), "nothing to say yet");
         g.press_mouse(MouseButton::Middle);
         g.frames(2);
         assert!(g.sees("CHARGED"));
         g.frames(40);
         assert!(!g.sees("CHARGED") && !g.sees("READY"), "the wait shows its seconds instead");
-        g.frames(90);
         assert!(g.sees("CHARGE  [MMB]"));
+        g.frames(110);
+        assert!(!g.sees("CHARGE"), "back at one, and gone");
     }
 
     #[test]

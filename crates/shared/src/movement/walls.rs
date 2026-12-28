@@ -92,6 +92,8 @@ pub enum Denied {
     LineBlocked,
     /// Nothing for the sword to do here.
     Sword,
+    /// No legs left to slide on.
+    Slide,
 }
 
 /// The view has to have turned this far off the wall for a boost: about sixty
@@ -101,6 +103,8 @@ const AWAY: f32 = -0.5;
 const REGRAB: f32 = 1.7;
 /// Rising faster than this, Up held since the take-off does not catch a wall yet.
 const RISING: f32 = 3.0;
+/// How long after the winch has turned a deadly fall a wallrun still takes it.
+const CATCH_TURN: f32 = 0.75;
 /// How long a wall jump waits for the view to finish turning.
 const TURN_GRACE: f32 = 0.08;
 
@@ -450,6 +454,10 @@ impl PlayerSim {
         let moving = self.speed();
         let speed = moving.max(self.carry);
         // A dive is a fall on purpose: the wall takes it.
+        if self.hook_debt && self.ago(T::HookFall) > CATCH_TURN {
+            // Too late: the yank is over and the fall is not.
+            return false;
+        }
         if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.vel.y < -15.0 && !self.catches_falls(tune)) {
             return false;
         }
@@ -535,7 +543,7 @@ impl PlayerSim {
     /// just taken hold: the run catches it.
     fn catches_falls(&self, tune: &Tuning) -> bool {
         let rail = self.ago(T::Mag).min(self.ago(T::MagBlocked)) < 0.45 && -self.vel.y < tune.mag_limit * tune.mag_rescue;
-        self.dive.is_some() || rail || self.ago(T::Hook) < 0.7
+        self.dive.is_some() || rail || (self.ago(T::Hook) < 0.7 && !self.hook_debt)
     }
 
     fn begin_run(&mut self, side: usize, wall: Wall, ahead: Vec3, speed: f32, gap: f32, tune: &Tuning) {
@@ -548,10 +556,11 @@ impl PlayerSim {
         if self.ago(T::MagBlocked) < 0.45 {
             self.forget(T::MagBlocked);
             self.trick(Trick::MagFallCancel);
-        } else if self.ago(T::HookFall) < 1.2 {
-            self.forget(T::HookFall);
+        } else if self.hook_debt {
+            // The yank turned the fall, and the wall took it.
             self.trick(Trick::GrappleCancel);
         }
+        self.hook_debt = false;
         self.run_fall = if self.dive.take().is_some() { 0.0 } else { (-self.vel.y).max(0.0) };
         self.fall_peak = 0.0;
         self.run_held = 0.0;

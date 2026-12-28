@@ -422,8 +422,8 @@ mod tests {
                 assert!(count(&g) <= before + 2, "one picture, whatever its size: {before}, now {}", count(&g));
                 // The interface stays on the window, at its full size.
                 if screen == Screen::Playing {
-                    let at = g.find("CHARGE");
-                    assert!(at.center().y > 780.0 && (at.center().x - 800.0).abs() < 200.0, "{at:?}");
+                    let at = g.find("m/s");
+                    assert!(at.center().y > 600.0 && at.center().x > 1300.0, "{at:?}");
                 }
             }
             g.app.world_mut().resource_mut::<Settings>().graphics.upscaling = Upscaling::Off;

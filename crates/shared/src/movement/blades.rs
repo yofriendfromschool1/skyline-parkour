@@ -162,7 +162,7 @@ impl PlayerSim {
 
     /// Landing on a parry: the fall and the run add up like the sides of a triangle.
     pub(super) fn parried(&mut self, raw: f32, tune: &Tuning) -> bool {
-        if self.ago(T::Parry) > tune.parry_window + 0.1 || raw > tune.lethal_impact * std::f32::consts::SQRT_2 {
+        if self.ago(T::Parry) > tune.parry_window + 0.1 || raw > tune.deep_fall * std::f32::consts::SQRT_2 {
             return false;
         }
         self.forget(T::Parry);
@@ -199,7 +199,7 @@ impl PlayerSim {
     /// Landing with the board at the ready, or already on it.
     pub(super) fn ride_on(&mut self, raw: f32, tune: &Tuning) -> bool {
         let armed = std::mem::take(&mut self.deck_armed);
-        if raw > tune.lethal_impact || !(armed || (self.deck.is_some() && raw <= tune.safe_impact)) {
+        if raw > tune.deep_fall || !(armed || (self.deck.is_some() && raw <= tune.hard_fall)) {
             return false;
         }
         if armed {

@@ -20,7 +20,7 @@ fn tap_hip(l: &mut Lab) {
 fn a_tap_drinks_and_gets_back_on_both_feet() {
     let hurt = || {
         let floor = slab([-90.0, -2.0, -90.0], [90.0, 0.0, 90.0]);
-        let mut l = midair(&[floor], Vec3::Y * 15.0, Vec3::new(0.0, 0.0, -9.0));
+        let mut l = midair(&[floor], Vec3::Y * 24.0, Vec3::new(0.0, 0.0, -9.0));
         l.p.loadout.hip = HipGear::Can;
         l.forward().until(4.0, |p| p.grounded);
         l.run(0.15);

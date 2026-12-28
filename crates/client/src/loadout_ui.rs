@@ -182,6 +182,7 @@ fn stats(p: Pick, level: u32) -> String {
         },
         Pick::Hip(hip) => match hip {
             HipGear::None => "No extras".into(),
+            HipGear::Can if tune.can_heal >= 100.0 => "Full health, or a hop".into(),
             HipGear::Can => format!("+{:.0} health, or a hop", tune.can_heal),
             HipGear::CyberLeg => format!("{:.0} m straight up", tune.upshift),
         },
@@ -854,7 +855,7 @@ mod tests {
                 assert!(lines.len() > if only.is_none() { 120 } else { 20 });
                 if only.is_none() {
                     // Longest numbers next to the tag that says it is on: one line each.
-                    for t in ["10.5 to 18.5 m, once", "15 s in, wait 5-26 s", "+55 health, or a hop", "75 m/s or no limit"] {
+                    for t in ["14.5 to 24.0 m, once", "15 s in, wait 5-26 s", "Full health, or a hop", "75 m/s or no limit"] {
                         let r = lines.iter().find(|l| l.0 == t).unwrap_or_else(|| panic!("no \"{t}\"")).1;
                         assert!(r.height() < 22.0 * size.y as f32 / 1080.0, "\"{t}\" wraps at {size}: {r:?}");
                     }

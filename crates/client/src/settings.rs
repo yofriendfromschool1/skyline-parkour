@@ -302,6 +302,10 @@ pub struct Visuals {
     pub first_person_body: bool,
     /// Watch the runner from behind instead.
     pub third_person: bool,
+    /// Frames a second and the delay to the screen, in the corner.
+    pub show_fps: bool,
+    /// Milliseconds of climb boosts and rolls under the crosshair.
+    pub timing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +375,7 @@ impl Default for View {
 }
 impl Default for Visuals {
     fn default() -> Self {
-        Self { body_transparency: 0.0, arms_transparency: 0.0, first_person_body: true, third_person: false }
+        Self { body_transparency: 0.0, arms_transparency: 0.0, first_person_body: true, third_person: false, show_fps: false, timing: true }
     }
 }
 impl Default for Audio {
@@ -582,7 +586,7 @@ mod tests {
     fn visuals_are_kept_and_kept_in_range() {
         let mut s = Settings::default();
         assert_eq!((s.visuals.body_transparency, s.visuals.first_person_body, s.visuals.third_person), (0.0, true, false));
-        s.visuals = Visuals { body_transparency: 0.4, arms_transparency: 1.0, first_person_body: false, third_person: true };
+        s.visuals = Visuals { body_transparency: 0.4, arms_transparency: 1.0, first_person_body: false, third_person: true, show_fps: true, timing: false };
         assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
         let odd = Settings::parse("[visuals]\nbody_transparency = 7\narms_transparency = nan\n").unwrap();
         assert_eq!((odd.visuals.body_transparency, odd.visuals.arms_transparency), (1.0, 0.0));

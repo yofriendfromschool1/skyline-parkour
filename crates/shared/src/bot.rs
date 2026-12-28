@@ -155,6 +155,8 @@ impl Bot {
         match wp.leg {
             Leg::Land | Leg::Run if !p.grounded && (wp.leg == Leg::Land || p.pos.y > wp.pos.y + 2.0) => self.drop_onto(wp.pos, p, &mut input),
             Leg::Run | Leg::Pad | Leg::Land => {}
+            // Off an edge a jump carries far: brake what would be too much.
+            Leg::Jump | Leg::LongJump if !p.grounded && self.airborne && self.too_far(wp.pos, p) => self.drop_onto(wp.pos, p, &mut input),
             Leg::Jump => jump = at_edge,
             Leg::LongJump => {
                 jump = at_edge;
@@ -162,6 +164,8 @@ impl Bot {
             }
             // Held only while the edge is out of reach: into something low it
             // would mean a springboard.
+            // At the pace of a jump off an edge there is no catching hold of a wall.
+            Leg::Climb if !p.grounded && self.airborne && !self.held && p.speed() > 12.0 && dist < p.speed() * 0.6 => input.wish.y = -1.0,
             Leg::Climb => jump = at_edge || (!p.grounded && self.held && wp.pos.y - p.pos.y > 2.2) || (p.grounded && dist < 2.2),
             Leg::Ledge => {
                 let rise = wp.pos.y - p.pos.y;
@@ -304,23 +308,33 @@ impl Bot {
         input.jump = jump;
         self.held = jump;
 
-        // Time the roll: Down shortly before impact.
+        // Time the roll: Down right before impact.
         if !p.grounded && p.vel.y < -12.0 {
-            let look = -p.vel.y * 0.13;
+            let look = -p.vel.y * 0.07;
             input.down = world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, look + 0.2).is_some();
         }
         input.yaw = self.yaw;
         input
     }
 
-    /// Steer a fall onto a spot: turn to it, and carry no more speed than gets there.
-    fn drop_onto(&mut self, spot: Vec3, p: &PlayerSim, input: &mut MoveInput) {
+    /// Whether this flight goes well past a spot.
+    fn too_far(&self, spot: Vec3, p: &PlayerSim) -> bool {
         let to = flat(spot - p.pos);
+        flat(p.vel).dot(to.normalize_or_zero()) * Self::time_to(spot, p) > to.length() + 1.0
+    }
+
+    /// Seconds until a fall gets down to the height of a spot.
+    fn time_to(spot: Vec3, p: &PlayerSim) -> f32 {
         let rise = p.vel.y.max(0.0);
         let top = p.pos.y + rise * rise / 40.0;
         let fall = (-p.vel.y).max(0.0);
-        let left = rise / 20.0 + ((fall * fall + 46.0 * (top - spot.y).max(0.0)).sqrt() - fall) / 23.0;
-        let want = to / left.max(0.15);
+        rise / 20.0 + ((fall * fall + 46.0 * (top - spot.y).max(0.0)).sqrt() - fall) / 23.0
+    }
+
+    /// Steer a fall onto a spot: turn to it, and carry no more speed than gets there.
+    fn drop_onto(&mut self, spot: Vec3, p: &PlayerSim, input: &mut MoveInput) {
+        let to = flat(spot - p.pos);
+        let want = to / Self::time_to(spot, p).max(0.15);
         let off = want - flat(p.vel);
         if to.length() > 0.3 {
             self.yaw = yaw_of(to);

@@ -100,8 +100,8 @@ impl PlayerSim {
     // --- swinging ------------------------------------------------------------------
 
     fn tie_on(&mut self, anchor: Vec3, world: &impl CollisionWorld, tune: &Tuning) {
-        let fall = -self.vel.y;
-        if fall > tune.safe_impact && self.ago(T::DownPress) > CATCH {
+        let fall = self.falling();
+        if fall > tune.hard_fall && self.ago(T::DownPress) > CATCH {
             self.events.push(MoveEvent::Denied(Denied::Catch));
             return;
         }
@@ -134,7 +134,7 @@ impl PlayerSim {
         }
         self.enter(MoveState::Tether);
         self.events.push(MoveEvent::Roped(anchor));
-        self.trick(if fall > tune.lethal_impact { Trick::TetherCancel } else { Trick::Tether });
+        self.trick(if fall > tune.deep_fall { Trick::TetherCancel } else { Trick::Tether });
     }
 
     /// A pendulum: gravity and the legs push, the rope only ever pulls.

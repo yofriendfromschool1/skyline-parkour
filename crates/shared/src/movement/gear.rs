@@ -29,6 +29,12 @@ pub struct Senses {
     pub line: bool,
 }
 
+/// Aimed from this to this far below level, the yank turns a fall into speed. Anything
+/// flatter leaves it a fall, and anything steeper leads into the ground.
+const HOOK_TURNS: std::ops::RangeInclusive<f32> = -0.50..=-0.10;
+/// The winch takes the edge of a roof when it was aimed this little below it.
+const HOOK_LIP: f32 = 1.1;
+
 /// How far round the body is, `since` seconds after a discharge threw it off a
 /// wall: one full turn, fast at first, over in under half a second.
 pub fn mag_spin(since: f32) -> f32 {
@@ -133,7 +139,7 @@ impl PlayerSim {
                 LeftGear::IceAxe => self.throw_axe(world, tune),
                 LeftGear::Redirector => self.pierce(tune),
                 LeftGear::MagRail => self.use_mag(input, world, tune),
-                LeftGear::Grappler => self.fire_hook(world, features, tune),
+                LeftGear::Grappler => self.fire_hook(input.down, world, features, tune),
                 LeftGear::Pulse => self.pulse(world, tune),
                 // On a wallrun it switches how the hold works; elsewhere it holds.
                 LeftGear::Clamp if self.state.is_wallrun() => {
@@ -197,7 +203,7 @@ impl PlayerSim {
         // A hard fall has to be timed with Down. Past the limit the coils give up,
         // unless a wallrun follows at once.
         let fall = -self.vel.y;
-        if fall > tune.mag_limit || (fall > tune.safe_impact && self.ago(T::DownPress) > 0.35) {
+        if fall > tune.mag_limit || (fall > tune.hard_fall && self.ago(T::DownPress) > 0.35) {
             if fall > tune.mag_limit {
                 self.mark(T::MagBlocked);
             }
@@ -423,8 +429,13 @@ impl PlayerSim {
         let ahead = look_dir(self.yaw, self.pitch);
         let range = (tune.hook_range + tune.hook_range_speed * self.speed()).min(tune.hook_range_max);
         let cast = |d: Vec3| world.cast_ray(eye, d, range).filter(|h| h.dist > 3.0).map(|h| h.point);
-        if let Some(p) = cast(ahead) {
-            return Some(p);
+        if let Some(h) = world.cast_ray(eye, ahead, range).filter(|h| h.dist > 3.0) {
+            // Just under the top of a wall, the edge itself: from there one gets onto it.
+            let n = flat(h.normal);
+            let above = h.point - n * 0.15 + Vec3::Y * HOOK_LIP;
+            let lip = || world.cast_ray(above, Vec3::NEG_Y, HOOK_LIP).filter(|t| t.dist > 0.0 && t.normal.y > 0.7).map(|t| Vec3::new(h.point.x, above.y - t.dist - 0.05, h.point.z));
+            let edge = if n.length() > 0.9 { lip() } else { None };
+            return Some(edge.filter(|p| p.distance(eye) < range && world.cast_ray(eye, (*p - eye).normalize(), p.distance(eye) - 0.3).is_none()).unwrap_or(h.point));
         }
         // A cable close to the line of sight.
         let mut best: Option<(f32, Vec3)> = None;
@@ -454,8 +465,15 @@ impl PlayerSim {
         })
     }
 
-    fn fire_hook(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) {
-        if self.left_cd > 0.0 || self.hook.is_some() || self.path.is_some() || self.state == MoveState::Dead {
+    fn fire_hook(&mut self, down: bool, world: &impl CollisionWorld, features: &Features, tune: &Tuning) {
+        if self.hook.is_some() {
+            // One tap fires, another lets go. Nothing has to be held.
+            if self.state_t > 0.08 {
+                self.drop_hook(false, down, tune);
+            }
+            return;
+        }
+        if self.left_cd > 0.0 || self.path.is_some() || self.state == MoveState::Dead {
             return;
         }
         if !self.grounded && self.grapple_air_ammo == 0 {
@@ -467,14 +485,22 @@ impl PlayerSim {
             self.events.push(MoveEvent::HookMissed);
             return;
         };
-        if -self.vel.y > tune.safe_impact {
+        // A fall that would hurt is only turned by this, not taken: see `step_yank`.
+        self.hook_debt = self.softened(self.falling().max(0.0), tune) > tune.safe_impact;
+        if self.hook_debt {
+            self.fall_peak = self.fall_peak.max(-self.vel.y);
+            let eye = self.anchor() + Vec3::Y * self.eye_height();
+            self.hook_turns = HOOK_TURNS.contains(&(anchor - eye).normalize_or_zero().y);
             self.mark(T::HookFall);
         }
         if !self.grounded {
             self.grapple_air_ammo -= 1;
         }
-        // A slide keeps its kick for afterwards.
+        // A slide keeps its kick for afterwards, and gets its legs back.
         self.slide_cd = 0.0;
+        if self.state == MoveState::Slide {
+            self.slide_fuel = 1.0;
+        }
         self.let_loose();
         self.deck = None;
         self.hook = Some(Hook { anchor });
@@ -497,7 +523,10 @@ impl PlayerSim {
             self.enter(MoveState::Air);
             return;
         };
-        self.fall_peak = 0.0;
+        let owing = self.hook_debt;
+        if !owing {
+            self.fall_peak = 0.0;
+        }
         self.mark(T::Hook);
         if self.cap == COILED {
             self.uncoil(world);
@@ -509,7 +538,15 @@ impl PlayerSim {
         // Up right at the yank is the dash, or under something the high jump. Later it
         // only lets go, with nothing on top.
         let jump = self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.02;
-        let timed = jump && self.state_t < tune.hook_window;
+        if owing && jump && self.try_wallrun(world, tune) {
+            // What makes it a way out of a deadly fall: a wall under the feet at once, by a
+            // press of its own.
+            self.hook = None;
+            self.wait_left(0.7);
+            self.events.push(MoveEvent::HookReleased);
+            return;
+        }
+        let timed = jump && !owing && self.state_t < tune.hook_window;
         if timed && line.y > 0.8 {
             self.vel = flat(self.vel) * 0.7 + Vec3::Y * (self.vel.y.max(0.0) * 0.25 + tune.hook_high);
             self.unhook(Trick::GrappleHigh);
@@ -524,7 +561,13 @@ impl PlayerSim {
         // Straight along the line, whatever the body was doing. The winch leans into it:
         // it takes up what speed there is and hauls, it does not teleport.
         let pull = line * if crawl { tune.hook_crawl } else { tune.hook_speed.max(self.mag_from.0.min(tune.speed_limit) * 0.9) };
+        let fall = self.vel.y - tune.gravity_down * dt;
         self.vel += (pull - self.vel) * (1.0 - (-tune.hook_pull * dt).exp());
+        if owing && !self.hook_turns {
+            // Badly aimed, it only drags the body along: nothing turns the fall.
+            self.vel.y = fall.max(-tune.terminal);
+            self.fall_peak = self.fall_peak.max(-self.vel.y);
+        }
         let before = self.pos;
         self.slide_move(world, dt);
         let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(if crawl { 3.0 } else { 8.0 }) * dt * 0.3;
@@ -536,19 +579,29 @@ impl PlayerSim {
             self.events.push(MoveEvent::HookReleased);
             return;
         }
-        if jump || (dist < 2.6 && !crawl) || (blocked && !crawl) || self.state_t > time || (!input.left && self.state_t > 0.12) {
-            self.hook = None;
-            self.wait_left(0.7);
-            let most = self.mag_from.0.max(tune.hook_speed);
-            let level = flat(self.vel).clamp_length_max(most);
-            self.vel = level + Vec3::Y * (self.vel.y + if jump { 0.0 } else { 1.5 }).min(most);
-            self.events.push(MoveEvent::HookReleased);
-            self.leave_ground();
-            // Down held as it lets go: legs up, and the pace carried through.
-            if input.down && !self.coil_spent {
-                self.coil();
-                self.trick(Trick::GrappleCoil);
-            }
+        // Up pressed too soon for the wall that ends a deadly fall does not let go before.
+        if (jump && !owing) || (dist < 2.6 && !crawl) || (blocked && !crawl) || self.state_t > time {
+            self.drop_hook(jump, input.down, tune);
+        }
+    }
+
+    /// The winch lets go, with the pace it has given and a little lift.
+    fn drop_hook(&mut self, jump: bool, down: bool, tune: &Tuning) {
+        self.hook = None;
+        self.wait_left(0.7);
+        let most = self.mag_from.0.max(tune.hook_speed);
+        let level = flat(self.vel).clamp_length_max(most);
+        let (peak, lift) = (self.fall_peak, if jump || self.hook_debt { 0.0 } else { 1.5 });
+        self.vel = level + Vec3::Y * (self.vel.y + lift).min(most);
+        self.events.push(MoveEvent::HookReleased);
+        self.leave_ground();
+        if self.hook_debt {
+            self.fall_peak = peak;
+        }
+        // Down held as it lets go: legs up, and the pace carried through.
+        if down && !self.coil_spent {
+            self.coil();
+            self.trick(Trick::GrappleCoil);
         }
     }
 
@@ -588,6 +641,8 @@ impl PlayerSim {
         } else if press {
             if self.back_cd <= 0.0 {
                 self.overdrive = tune.overdrive_time;
+                self.health = 100.0;
+                self.forget(T::Hurt);
                 self.events.push(MoveEvent::StimIn);
             } else {
                 self.events.push(MoveEvent::GearDenied);
@@ -607,7 +662,7 @@ impl PlayerSim {
             return;
         }
         let fall = -self.vel.y;
-        if fall > tune.lethal_impact {
+        if fall > tune.deep_fall {
             // The canopy only takes this after the rail or the winch has caught some
             // of it.
             if self.ago(T::MagTry).min(self.ago(T::HookFall)) > 1.2 {

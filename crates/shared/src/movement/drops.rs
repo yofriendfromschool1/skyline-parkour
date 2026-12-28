@@ -245,7 +245,7 @@ impl PlayerSim {
     // --- landing -----------------------------------------------------------------
 
     /// Landing speed after what a dropdown and boots take off it.
-    fn softened(&self, impact: f32, tune: &Tuning) -> f32 {
+    pub(super) fn softened(&self, impact: f32, tune: &Tuning) -> f32 {
         (impact * impact - 2.0 * tune.gravity_down * (self.cushion + self.perks.landing)).max(0.0).sqrt()
     }
 
@@ -274,12 +274,7 @@ impl PlayerSim {
         let down = self.vel.y.min(0.0);
         let free = (down * down + 2.0 * tune.gravity_down * (drop + rise)).sqrt();
         let impact = self.judged(self.pos.y - drop, free, tune);
-        let risk = match impact {
-            v if v <= tune.safe_impact => FallRisk::Safe,
-            v if v < tune.lethal_impact => FallRisk::Roll,
-            v if v <= tune.roll_max_impact => FallRisk::RollOrDie,
-            _ => FallRisk::Deadly,
-        };
-        Some((risk, drop))
+        let owed = if self.hook_debt { self.softened(self.fall_peak, tune) } else { 0.0 };
+        Some((self.risk_of(impact.max(owed), tune), drop))
     }
 }

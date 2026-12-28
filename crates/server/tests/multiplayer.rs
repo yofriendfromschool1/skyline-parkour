@@ -259,7 +259,7 @@ fn every_new_move_is_seen_by_others() {
             i.wish.y = 1.0;
             i.jump = (0.0..0.22).contains(&t) || (0.26..0.4).contains(&t);
         }),
-        ("speed vault", rail, Vec3::new(24.0, 0.0, 0.0), east, &[MoveState::Vault, MoveState::Slide], 25.0, |p, t, i| {
+        ("speed vault", rail, Vec3::new(24.0, 0.0, 0.0), east, &[MoveState::Vault, MoveState::Slide], 23.0, |p, t, i| {
             i.wish.y = 1.0;
             i.swap = t < 0.05;
             i.jump = p.pos.x > 183.5 && p.state != MoveState::Vault;

@@ -8,11 +8,13 @@ mod binds;
 mod city_view;
 mod clouds;
 mod collision;
+mod corner;
 mod curtain;
 mod debug;
 mod dlss;
 mod fonts;
 mod fx;
+mod gauges;
 mod graphics;
 #[cfg(test)]
 mod harness;
@@ -169,6 +171,7 @@ fn interface(app: &mut App) {
         .init_resource::<player::Focus>()
         .init_resource::<trials::Trials>()
         .init_resource::<dlss::Support>()
+        .init_resource::<corner::Hidden>()
         .init_resource::<hud::Feed>()
         .init_resource::<hud::Sensed>()
         .init_resource::<hud::ChatBox>()
@@ -181,7 +184,7 @@ fn interface(app: &mut App) {
         .init_resource::<stash::Nearest>()
         .init_resource::<audio::Pulse>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
-        .add_systems(Startup, (hud::setup, debug::setup).chain())
+        .add_systems(Startup, (hud::setup, debug::setup, corner::setup).chain())
         .add_systems(Update, debug::real_places.run_if(resource_exists_and_changed::<city_view::CityRes>))
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
         .add_systems(OnEnter(Screen::Playing), menu::enter_game)
@@ -190,8 +193,8 @@ fn interface(app: &mut App) {
         .add_systems(
             Update,
             (
-                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, (hud::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build).in_set(Phase::Show),
+                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, corner::toggle, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::visibility, corner::signs, corner::pill, (hud::update, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build).in_set(Phase::Show),
                 player::clear_events.in_set(Phase::End),
             ),
         );

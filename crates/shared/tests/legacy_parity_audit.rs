@@ -76,7 +76,7 @@ fn winch_one_shot_real_reach_and_never_thin_air() {
     (l.p.pos, l.p.vel) = (Vec3::Y * UP, Vec3::ZERO);
     tap(&mut l, ARM);
     assert_eq!((count(&l, Trick::Grapple), l.p.grapple_air_ammo), (1, 0));
-    for (speed, reach) in [(0.0, 10.5), (10.0, 13.5), (20.0, 16.5), (40.0, 18.5)] {
+    for (speed, reach) in [(0.0, 14.5), (10.0, 19.0), (20.0, 23.5), (40.0, 24.0)] {
         let hits = |d: f32| {
             let l = air(left(LeftGear::Grappler), &[wall(d)], Vec3::ZERO, Vec3::NEG_Z * speed);
             l.p.senses(&l.world, &l.features, &l.tune).target.is_some()
@@ -392,7 +392,7 @@ fn every_way_out_of_a_deadly_fall() {
             l.until(2.0, |p| p.pos.y - UP < 3.0);
             tap(l, LEFT_LEG);
             // Up fifteen metres and down again: that takes a roll.
-            l.until(4.0, |p| p.vel.y < -24.0);
+            l.until(4.0, |p| p.vel.y < -26.8);
             l.input.down = true;
         }),
         ("thrusters", true, Loadout { leg: LegGear::Thrusters, ..Default::default() }, vec![floor], none(), |l| {

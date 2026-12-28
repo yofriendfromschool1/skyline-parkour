@@ -504,9 +504,12 @@ fn charge_jump_is_high_on_the_flat_and_long_at_an_edge() {
     let (l, v, z0, _) = jump(-13.0, true);
     println!("long jump {:.1} up, {:.1} forward, {:.1} m", v.y, -v.z, z0 - l.p.pos.z);
     assert!(l.did(Trick::LongJump) && !l.did(Trick::HighJump));
-    // The classic arc: 38 up for every 85 forward.
-    assert!((v.y / -v.z - 38.0 / 85.0).abs() < 0.02, "{v}");
-    assert!(z0 - l.p.pos.z > 9.0);
+    // The classic arc: 38 up for every 85 forward, until legs cannot lift more.
+    assert!((v.y - (-v.z * 38.0 / 85.0).min(l.tune.long_vy_max)).abs() < 0.1, "{v}");
+    let long = z0 - l.p.pos.z;
+    // Without the charge the edge gives a good jump too, lower and shorter.
+    let (l, plain, z0, _) = jump(-13.0, false);
+    assert!(l.did(Trick::EdgeJump) && plain.y < v.y && plain.z > v.z + 1.5 && z0 - l.p.pos.z < long - 2.0, "{plain} {v}");
 }
 
 #[test]
@@ -941,6 +944,10 @@ fn a_downshift_is_judged_by_the_fall_it_replaced() {
         press_crouch(&mut l);
         l.input.charge = false;
         l.input.crouch = false;
+        if hold {
+            // Down right before the ground: a crisp roll.
+            l.until(2.0, |p| p.pos.y / -p.vel.y < 0.07);
+        }
         l.input.down = hold;
         l.until(2.0, |p| p.grounded || p.state == MoveState::Dead);
         l.run(0.3);
@@ -949,8 +956,8 @@ fn a_downshift_is_judged_by_the_fall_it_replaced() {
     // From a safe height it never hurts, even let go of.
     assert_eq!(land(3.5, false).0, 100.0);
     assert!(land(3.5, false).1 > 10.5);
-    // From a deadly one it still needs Down held, or a roll.
-    assert!(land(30.0, false).0 <= 0.0, "{:?}", land(30.0, false));
+    // From a deadly one it still needs a roll.
+    assert!(land(33.0, false).0 <= 0.0, "{:?}", land(33.0, false));
     let (health, speed) = land(30.0, true);
     assert!(health == 100.0 && speed > 12.0, "{health} {speed}");
 }
@@ -1215,8 +1222,9 @@ fn fall_risk_says_what_the_landing_will_do() {
     let floor = Lab::new(&[runway(900.0)], Vec3::ZERO);
     let at = |h: f32| risk(h).fall_risk(&floor.world, &floor.tune).unwrap().0;
     assert_eq!(at(3.0), FallRisk::Safe);
-    assert_eq!(at(8.0), FallRisk::Roll);
-    assert_eq!(at(30.0), FallRisk::RollOrDie);
+    assert_eq!(at(12.0), FallRisk::Safe);
+    assert_eq!(at(20.0), FallRisk::Roll);
+    assert_eq!(at(40.0), FallRisk::RollOrDie);
     assert_eq!(at(80.0), FallRisk::Deadly);
     assert!(floor.p.fall_risk(&floor.world, &floor.tune).is_none(), "no risk on the ground");
 }

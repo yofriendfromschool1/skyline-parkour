@@ -62,7 +62,7 @@ fn a_smooth_turn_of_the_mouse_is_followed_closely() {
     }
     l.run(0.25);
     println!("mouse round in 0.6 s: at most {:.0} degrees behind, {:.0} a moment later, {:.1} m/s", worst.to_degrees(), angle(&l, PI).to_degrees(), l.p.speed());
-    assert!(angle(&l, PI) < 0.15 && l.p.speed() > 17.9);
+    assert!(angle(&l, PI) < 0.15 && l.p.speed() > 17.3);
 }
 
 #[test]

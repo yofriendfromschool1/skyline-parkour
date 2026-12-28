@@ -54,6 +54,8 @@ tricks! {
     /// Static long jump: off a wall behind the back.
     Slj, "SLJ", 21.0, Link;
     LongJump, "LONG JUMP", 25.0, Link;
+    /// Up right at the edge of a roof.
+    EdgeJump, "EDGE JUMP", 18.0, Link;
     Wallrun, "WALLRUN", 25.0, Link;
     WallKick, "WALL KICK", 28.0, Link;
     Roll, "ROLL", 25.0, Link;

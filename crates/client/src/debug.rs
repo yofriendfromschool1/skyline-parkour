@@ -40,7 +40,7 @@ pub struct PanelText;
 type Field = (&'static str, f32, fn(&mut Tuning) -> &mut f32);
 
 /// The handful of numbers worth playing with live: name, step, accessor.
-const FIELDS: [Field; 18] = [
+const FIELDS: [Field; 20] = [
     ("air_control", 2.0, |t| &mut t.air_control),
     ("air_strafe_turn", 0.25, |t| &mut t.air_strafe_turn),
     ("air speed from strafing", 0.5, |t| &mut t.air_speed),
@@ -56,7 +56,9 @@ const FIELDS: [Field; 18] = [
     ("wallrun gravity", 0.2, |t| &mut t.wallrun_gravity),
     ("bare dash", 0.2, |t| &mut t.dash_bare),
     ("charged dash", 0.2, |t| &mut t.dash_charged),
-    ("speed vault kick", 0.2, |t| &mut t.speed_vault),
+    ("edge jump", 0.05, |t| &mut t.edge_jump),
+    ("air drag", 0.05, |t| &mut t.air_drag),
+    ("slide seconds", 0.1, |t| &mut t.slide_time),
     ("wall kick out", 0.2, |t| &mut t.kick_out),
     ("roll window", 0.05, |t| &mut t.roll_window),
 ];

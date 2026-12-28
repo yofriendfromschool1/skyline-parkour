@@ -1,7 +1,7 @@
 //! Over waist-high things: two ways of doing it, and what each is good for.
 //!
-//! *Monkey* spends the obstacle on height, *Speed* on pace and direction. Neither
-//! happens by itself: without a press of Up an obstacle is just in the way.
+//! *Monkey* spends the obstacle on height. *Speed* keeps every bit of pace and only turns
+//! it to the view. Neither happens by itself: without a press of Up an obstacle is just in the way.
 
 use super::*;
 
@@ -209,53 +209,27 @@ impl PlayerSim {
         self.path.is_none() && self.state.is_air() && self.lip(world, tune).is_some()
     }
 
-    /// In Speed mode, Up at the edge of a roof puts a hand on it: a flat, fast leap
-    /// about as far as a jump, with a slide waiting where it lands.
-    pub(super) fn edge_vault(&mut self, world: &impl CollisionWorld, heading: Vec3, tune: &Tuning) -> bool {
-        let speed = self.speed();
-        let run = matches!(self.state, MoveState::Run | MoveState::Slide);
-        if self.vault_control != VaultControl::Toggle || self.vault_mode != VaultMode::Speed || !run || speed < 5.5 {
-            return false;
-        }
-        // A roof, not a step: the drop beyond it is a storey deep.
-        let reach = 0.6 + speed * 0.10;
-        let drop = |k: usize| world.cast_ray(self.pos + heading * (reach * k as f32 / 5.0) + Vec3::Y * 0.5, Vec3::NEG_Y, 3.0).is_none();
-        if !(0..=5).any(drop) {
-            return false;
-        }
-        self.sliding_vault = self.state == MoveState::Slide;
-        let to = self.speedy(speed, Trick::LedgeVault, tune);
-        self.vault_style = VaultMode::Speed;
-        self.vel = heading * to + Vec3::Y * tune.edge_vy;
-        self.redirecting = tune.vault_turn_time;
-        self.leave_ground();
-        self.mark(T::VaultStart);
-        self.mark(T::Vault);
-        true
-    }
-
-    /// Speed out of a speed vault that came in at `entry`, and its name: straight out of
-    /// a dash it is worth more, and has its own.
-    fn speedy(&mut self, entry: f32, plain: Trick, tune: &Tuning) -> f32 {
-        let (trick, extra) = if self.ago(T::Mag).min(self.ago(T::MagDash)) < 1.8 {
-            (Trick::MagVaultDash, 3.2)
+    /// Speed out of a speed vault that came in at `entry`: exactly that. Straight out of a
+    /// dash it has a name of its own.
+    pub(super) fn speedy(&mut self, entry: f32, plain: Trick) -> f32 {
+        let trick = if self.ago(T::Mag).min(self.ago(T::MagDash)) < 1.8 {
+            Trick::MagVaultDash
         } else if self.ago(T::Hook) < 2.8 {
-            (Trick::GrappleVaultDash, 3.0)
+            Trick::GrappleVaultDash
         } else if self.ago(T::Dropdown) < 7.0 && self.ago(T::Kick) < 3.5 {
             self.forget(T::Dropdown);
-            (Trick::DropdownDash, 2.6)
+            Trick::DropdownDash
         } else if self.ago(T::CoilDash) < 3.0 {
-            (Trick::CoilVaultDash, 2.4)
+            Trick::CoilVaultDash
         } else {
-            (plain, 0.0)
+            plain
         };
         self.trick(trick);
         self.mark(T::SpeedVault);
         self.vault_slide = true;
-        // Out of a slide it kicks harder, and there is longer to land back in one.
-        let (extra, window) = if self.sliding_vault { (extra + 1.6, 2.2) } else { (extra, 1.2) };
-        self.vault_slide_for = window;
-        (entry + self.burst(entry, tune) + self.gain(entry, extra)).max(7.0)
+        // Out of a slide there is longer to land back in one.
+        self.vault_slide_for = if self.sliding_vault { 2.2 } else { 1.2 };
+        entry
     }
 
     /// Settle what a vault is: its way out, its name.
@@ -271,18 +245,14 @@ impl PlayerSim {
                 self.trick(Trick::Vault);
                 (entry + self.gain(entry, tune.monkey_bump)).max(5.5)
             }
-            VaultMode::Speed => self.speedy(entry, if self.over_edge { Trick::LedgeVault } else { Trick::SpeedVault }, tune),
+            VaultMode::Speed => self.speedy(entry, if self.over_edge { Trick::LedgeVault } else { Trick::SpeedVault }),
         };
         path.exit = heading * speed;
-        path.speed[1] = speed;
-        path.speed[2] = speed;
+        // On the way over nobody is slower than a jog, whatever comes out of it.
+        let pace = speed.max(7.0);
+        path.speed[1] = pace;
+        path.speed[2] = pace;
         self.vel = path.exit;
-    }
-
-    /// What a speed vault adds: the whole kick at any pace legs and dashes reach, less
-    /// only beyond that.
-    fn burst(&self, entry: f32, tune: &Tuning) -> f32 {
-        if self.uncapped { tune.speed_vault } else { tune.speed_vault / (1.0 + (entry - 25.0).max(0.0) / 12.0) }
     }
 
     /// The part of a vault the player still has a say in. True when it ended in a

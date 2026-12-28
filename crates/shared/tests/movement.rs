@@ -40,9 +40,9 @@ fn two_roofs() -> [Solid; 2] {
     [slab([-30.0, -2.0, -14.0], [30.0, 0.0, 10.0]), slab([-30.0, -2.0, -300.0], [30.0, 0.0, -18.0])]
 }
 
-fn jump_stats(long: bool) -> (f32, f32) {
+fn jump_stats(long: bool, from: f32) -> (f32, f32) {
     let mut l = Lab::new(&two_roofs(), Vec3::new(0.0, 0.05, 5.0));
-    l.forward().until(4.0, |p| p.pos.z < -13.2);
+    l.forward().until(4.0, |p| p.pos.z < from);
     let z0 = l.p.pos.z;
     l.input.charge = long;
     l.input.jump = true;
@@ -59,20 +59,21 @@ fn jump_stats(long: bool) -> (f32, f32) {
 
 #[test]
 fn jump_arcs_match_design() {
-    let (d, h) = jump_stats(false);
-    let (ld, lh) = jump_stats(true);
-    println!("jump {d:.2} m / {h:.2} m high, long jump {ld:.2} m / {lh:.2} m high");
+    let (d, h) = jump_stats(false, -5.0);
+    let (ed, eh) = jump_stats(false, -13.2);
+    let (ld, lh) = jump_stats(true, -13.2);
+    println!("jump {d:.2} m / {h:.2} m high, off the edge {ed:.2} m / {eh:.2} m, long jump {ld:.2} m / {lh:.2} m high");
     assert!((6.6..8.2).contains(&d), "sprint jump {d}");
     assert!((1.3..1.7).contains(&h), "sprint apex {h}");
-    assert!((9.0..11.5).contains(&ld), "long jump {ld}");
-    assert!(lh < h, "long jump should be the lower arc");
+    assert!((12.5..15.0).contains(&ed) && (eh - h).abs() < 0.1, "edge jump {ed} {eh}");
+    assert!((16.0..19.0).contains(&ld) && lh > h, "long jump {ld} {lh}");
 }
 
 #[test]
 fn arc_height_agrees_with_ballistics() {
     let t = Tuning::default();
     let expect = t.jump_vy * t.jump_vy / (2.0 * t.gravity_up);
-    let (_, h) = jump_stats(false);
+    let (_, h) = jump_stats(false, -5.0);
     assert!((h - expect).abs() < 0.06, "{h} vs {expect}");
 }
 
@@ -359,7 +360,7 @@ fn roll_cancels_damage_and_keeps_speed() {
 
 #[test]
 fn missed_roll_staggers() {
-    let (l, before) = drop_from(12.0, None, false);
+    let (l, before) = drop_from(20.0, None, false);
     assert_eq!(l.p.state, MoveState::Stagger);
     assert!(l.p.health < 80.0 && l.p.health > 0.0, "{}", l.p.health);
     assert!(l.p.speed() < before * 0.4);
@@ -367,18 +368,19 @@ fn missed_roll_staggers() {
 
 #[test]
 fn roll_pressed_just_after_touchdown_still_counts() {
-    let (mut l, _) = drop_from(12.0, None, false);
+    let (mut l, _) = drop_from(20.0, None, false);
     assert!(!l.did(Trick::Roll));
+    let unrolled = l.p.health;
     // Same drop, Down 50 ms after impact.
-    let course = [slab([-5.0, -20.0, -10.0], [5.0, 0.0, 10.0]), slab([-50.0, -20.0, -200.0], [50.0, -12.0, -10.0])];
+    let course = [slab([-5.0, -30.0, -10.0], [5.0, 0.0, 10.0]), slab([-50.0, -30.0, -200.0], [50.0, -20.0, -10.0])];
     l = Lab::new(&course, Vec3::new(0.0, 0.05, 8.0));
     l.forward().until(4.0, |p| !p.grounded);
     l.until(3.0, |p| p.grounded);
     l.run(0.05);
     l.input.down = true;
     l.run(0.1);
-    assert!(l.did(Trick::Roll));
-    assert_eq!(l.p.health, 100.0);
+    // Better than none, worse than in time.
+    assert!(l.did(Trick::Roll) && l.p.health > unrolled + 5.0 && l.p.health < 95.0, "{} {unrolled}", l.p.health);
 }
 
 #[test]
@@ -390,14 +392,14 @@ fn holding_down_all_the_way_is_not_a_roll() {
 
 #[test]
 fn lethal_drop_respawns_on_last_safe_roof() {
-    let (mut l, _) = drop_from(30.0, None, false);
+    let (mut l, _) = drop_from(34.0, None, false);
     assert!(l.log.contains(&MoveEvent::Died));
     assert_eq!(l.p.state, MoveState::Dead);
     l.input = MoveInput::default();
     l.run(1.6);
     assert!(l.log.contains(&MoveEvent::Respawned));
     assert_eq!(l.p.health, 100.0);
-    assert!(l.p.pos.y > 29.5, "{}", l.p.pos);
+    assert!(l.p.pos.y > 33.5, "{}", l.p.pos);
 }
 
 #[test]
@@ -728,7 +730,7 @@ fn landing_frees_both_wallrun_sides() {
 }
 
 #[test]
-fn speed_vault_kicks_into_a_slide() {
+fn a_speed_vault_leads_into_a_slide() {
     let rail = slab([-5.0, 0.0, -20.4], [5.0, 0.9, -20.0]);
     let mut l = Lab::full_speed(&[runway(200.0), rail]);
     l.p.vault_mode = VaultMode::Speed;
@@ -739,38 +741,12 @@ fn speed_vault_kicks_into_a_slide() {
     l.until(1.0, |p| p.state == MoveState::Slide);
     println!("speed vault into slide {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::SpeedVault) && l.did(Trick::Slide));
-    assert!(l.p.speed() > before + 3.5);
+    // Nothing from the vault, only what any slide begins with.
+    assert!((1.0..3.0).contains(&(l.p.speed() - before)), "{before} {}", l.p.speed());
 }
 
 #[test]
-fn dash_chains_are_never_clamped() {
-    // Rails every 14 m: vault, slide, vault, slide. Speed only goes up.
-    let mut solids = vec![runway(400.0)];
-    for i in 0..9 {
-        let z = -20.0 - 15.0 * i as f32;
-        solids.push(slab([-5.0, 0.0, z - 0.3], [5.0, 0.9, z]));
-    }
-    let mut l = Lab::full_speed(&solids);
-    l.p.vault_mode = VaultMode::Speed;
-    l.vaults = true;
-    let mut peak = 0f32;
-    let mut at_vaults = vec![];
-    let mut last = MoveState::Idle;
-    while l.p.pos.z > -150.0 {
-        l.input.down = matches!(l.p.state, MoveState::Vault | MoveState::Slide | MoveState::Air);
-        l.tick();
-        peak = peak.max(l.p.speed());
-        if l.p.state == MoveState::Vault && last != MoveState::Vault {
-            at_vaults.push(l.p.speed());
-        }
-        last = l.p.state;
-        assert!(l.t < 30.0, "stuck at {}", l.p.pos);
-    }
-    println!("vault speeds {at_vaults:.1?}, peak {peak:.1}");
-    assert!(peak > 18.0, "{peak}");
-    assert!(at_vaults.windows(2).all(|w| w[1] > w[0] - 0.4), "{at_vaults:.1?}");
-
-    // And a very fast slide is not cut down to size.
+fn a_very_fast_slide_is_not_cut_down_to_size() {
     let mut l = Lab::full_speed(&[runway(400.0)]);
     l.p.vel = Vec3::NEG_Z * 34.0;
     l.input.down = true;
@@ -806,10 +782,10 @@ fn sprint_is_always_on_and_charge_changes_nothing_about_running() {
 /// Each key does its own job and none of the others'.
 #[test]
 fn down_crouch_and_charge_never_share_a_job() {
-    // Falling 12 m: only Down rolls.
+    // Falling 20 m: only Down rolls.
     let land = |f: fn(&mut MoveInput)| {
-        let course = [slab([-5.0, -5.0, -10.0], [5.0, 12.0, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
-        let mut l = Lab::new(&course, Vec3::new(0.0, 12.05, 8.0));
+        let course = [slab([-5.0, -5.0, -10.0], [5.0, 20.0, 10.0]), slab([-50.0, -5.0, -200.0], [50.0, 0.0, -10.0])];
+        let mut l = Lab::new(&course, Vec3::new(0.0, 20.05, 8.0));
         l.forward().until(4.0, |p| !p.grounded);
         l.until(4.0, |p| p.pos.y < 2.0);
         f(&mut l.input);

@@ -8,14 +8,17 @@ mod blades;
 mod drops;
 mod gear;
 mod kit;
+mod harm;
 mod legs;
 mod lines;
 mod ropes;
+mod stride;
 mod vaults;
 mod walls;
 pub use blades::Deck;
 pub use drops::{DownshiftMode, FallRisk};
 pub use gear::{Senses, mag_spin};
+pub use harm::{RollGrade, RollTime};
 pub use kit::SPRING_RADIUS;
 pub use legs::{Can, STATIONS};
 pub use lines::POLE;
@@ -136,6 +139,8 @@ pub enum MoveEvent {
     Step,
     Land { impact: f32 },
     HardLanding { damage: f32 },
+    /// A roll out of a fall that hurts, and how well it was timed.
+    Rolled(RollTime),
     MatLanding,
     Died,
     Respawned,
@@ -240,12 +245,20 @@ pub struct Tuning {
     pub long_min: f32,
     pub long_add: f32,
     pub long_vy: f32,
+    pub long_vy_max: f32,
+    /// In open air, speed above a run fades: by this share of itself each second, once
+    /// nothing has pushed for `air_calm` seconds, and in full `air_calm` twice over later.
+    pub air_drag: f32,
+    pub air_calm: f32,
     /// On foot above running speed without sliding: how fast the surplus goes, as a
     /// share of itself each second and on top of that in m/s each second, and what a
-    /// plain jump keeps of it.
+    /// plain jump keeps of it. What it gives up goes up: take-off speed for each m/s
+    /// above a run, and at most, which only the uncapper lifts.
     pub brake: f32,
     pub brake_least: f32,
     pub hop_keep: f32,
+    pub hop_lift: f32,
+    pub hop_lift_max: f32,
     pub climb_vy: f32,
     pub climb_time: f32,
     /// Climb boosts: height of a perfect one with bare hands, and how it is timed
@@ -366,8 +379,8 @@ pub struct Tuning {
     /// How much of the fall into a wallrun a dash turns into speed.
     pub drop_convert: f32,
     /// Vaults: how early Up may be pressed; the nudge a monkey vault gives, and its
-    /// take-off speed tapped and held; speed a speed vault adds, and how fast and how long it turns momentum
-    /// toward the view.
+    /// take-off speed tapped and held; and how fast and how long a speed vault, which adds
+    /// nothing, turns momentum toward the view.
     pub vault_buffer: f32,
     /// Edges of roofs, from the air: how early Up may be pressed, how far above the
     /// feet they may be in Speed and in Monkey mode, and how far below. And the leap
@@ -377,25 +390,46 @@ pub struct Tuning {
     pub lip_up_monkey: f32,
     pub lip_down: f32,
     pub edge_vy: f32,
+    /// Up right at the edge of a roof: what it multiplies speed by, up to which pace, and
+    /// how near the edge is (metres, and seconds of running).
+    pub edge_jump: f32,
+    pub edge_cap: f32,
+    pub edge_near: f32,
+    pub edge_time: f32,
     pub monkey_bump: f32,
     pub monkey_tap: f32,
     pub monkey_vy: f32,
-    pub speed_vault: f32,
     pub vault_turn: f32,
     pub vault_turn_time: f32,
     pub slide_boost: f32,
     pub slide_friction: f32,
     pub slide_steer: f32,
+    /// Seconds of sliding in full legs with the first glove, and how long they take to
+    /// come back.
+    pub slide_time: f32,
+    pub slide_rest: f32,
     /// Extra take-off speed per m/s of slide, and at most.
     pub slide_jump: f32,
     pub slide_jump_max: f32,
     /// Take-off speed from an obstacle kicked in midair.
     pub spring_vy: f32,
+    /// Rolls: how early Down may come at all, until when that is worth everything, and
+    /// how long after touching down it still helps a little.
     pub roll_window: f32,
+    pub roll_crisp: f32,
     pub roll_late: f32,
+    /// Landing speeds: hurting from here, deadly without a roll from there. A crisp roll
+    /// takes as much off a fall as kills without one.
     pub safe_impact: f32,
     pub lethal_impact: f32,
-    pub roll_max_impact: f32,
+    /// Falls that hands only stop when they were ready for them, and that gear calls deep.
+    pub hard_fall: f32,
+    pub deep_fall: f32,
+    /// Share of the pace that is gone with the last of the health, how long after a blow
+    /// healing begins, and how much comes back each second.
+    pub limp: f32,
+    pub heal_after: f32,
+    pub heal_rate: f32,
     pub zip_speed: f32,
     /// What a mag rail drives along any cable at.
     pub zip_rail: f32,
@@ -510,9 +544,14 @@ impl Default for Tuning {
             long_min: 15.0,
             long_add: 3.6,
             long_vy: 6.7,
+            long_vy_max: 8.5,
             brake: 8.0,
             brake_least: 8.0,
             hop_keep: 0.5,
+            hop_lift: 0.34,
+            hop_lift_max: 4.6,
+            air_drag: 0.45,
+            air_calm: 0.45,
             climb_vy: 7.4,
             climb_time: 0.70,
             wcb_height: 5.1,
@@ -569,7 +608,7 @@ impl Default for Tuning {
             deck_steer: 2.6,
             deck_ollie: 8.2,
             speed_cap: 75.0,
-            can_heal: 55.0,
+            can_heal: 100.0,
             can_cd: 8.0,
             can_throw: 8.0,
             can_reach: 2.0,
@@ -599,29 +638,41 @@ impl Default for Tuning {
             lip_up_monkey: 1.45,
             lip_down: 0.65,
             edge_vy: 5.6,
+            edge_jump: 1.75,
+            edge_cap: 18.7,
+            edge_near: 0.35,
+            edge_time: 0.060,
             monkey_bump: 0.6,
             monkey_tap: 6.0,
             monkey_vy: 10.4,
-            speed_vault: 4.2,
             vault_turn: 7.0,
             vault_turn_time: 0.45,
             slide_boost: 2.6,
             slide_friction: 3.4,
             slide_steer: 4.2,
+            slide_time: 1.5,
+            slide_rest: 2.2,
             slide_jump: 0.32,
             slide_jump_max: 4.2,
             spring_vy: 10.8,
-            roll_window: 0.35,
+            roll_window: 0.38,
+            roll_crisp: 0.110,
             roll_late: 0.10,
-            safe_impact: 14.5,
-            lethal_impact: 29.0,
-            roll_max_impact: 47.0,
+            // Thirteen metres and thirty-one and a half: forty-three and a hundred and five
+            // studs.
+            safe_impact: 24.45,
+            lethal_impact: 38.07,
+            hard_fall: 14.5,
+            deep_fall: 29.0,
+            limp: 0.5,
+            heal_after: 3.0,
+            heal_rate: 9.0,
             zip_speed: 21.0,
             zip_rail: 19.0,
-            // Thirty-five studs standing, sixty-two at full speed.
-            hook_range: 10.5,
-            hook_range_speed: 0.30,
-            hook_range_max: 18.5,
+            // Forty-eight studs standing, eighty at full speed.
+            hook_range: 14.5,
+            hook_range_speed: 0.45,
+            hook_range_max: 24.0,
             hook_snap: 0.13,
             hook_speed: 14.0,
             hook_pull: 7.0,
@@ -801,6 +852,18 @@ pub struct PlayerSim {
     pub grounded: bool,
     pub ground_normal: Vec3,
     pub health: f32,
+    /// Share of the usual pace that the legs have, eased after `health`.
+    vigor: f32,
+    /// Legs left to slide on, 1 to 0.
+    slide_fuel: f32,
+    /// Seconds in open air since anything last pushed.
+    adrift: f32,
+    /// A winch turned a fall that kills: until a wallrun has taken it, it still does.
+    hook_debt: bool,
+    /// Whether that shot was aimed well enough to turn it at all.
+    hook_turns: bool,
+    /// The last roll out of a fall.
+    pub last_roll: Option<RollTime>,
     pub flow: Flow,
     pub loadout: Loadout,
     /// For gear that grows with the player.
@@ -1028,6 +1091,8 @@ enum T {
     Parry,
     /// A line was too fast to catch.
     ZipSlip,
+    /// Wanted to slide with no legs left for it.
+    Tired,
     Count,
 }
 
@@ -1121,6 +1186,12 @@ impl PlayerSim {
             grounded: false,
             ground_normal: Vec3::Y,
             health: 100.0,
+            vigor: 1.0,
+            slide_fuel: 1.0,
+            adrift: 0.0,
+            hook_debt: false,
+            hook_turns: false,
+            last_roll: None,
             flow: Flow::default(),
             loadout: Loadout::default(),
             level: 1,
@@ -1306,11 +1377,12 @@ impl PlayerSim {
 
     /// What a gain is worth at this speed: ever less, unless the cap is off.
     fn gain(&self, speed: f32, gain: f32) -> f32 {
-        if self.uncapped { gain } else { soft_gain(speed, gain) }
+        (if self.uncapped { gain } else { soft_gain(speed, gain) }) * self.vigor
     }
 
     /// The same for dashes.
     fn kicked(&self, tune: &Tuning, speed: f32, gain: f32) -> f32 {
+        let gain = gain * self.vigor;
         if self.uncapped { speed + gain } else { walls::kick(tune, speed, gain) }
     }
 
@@ -1359,7 +1431,7 @@ impl PlayerSim {
     }
 
     fn run_cap(&self, tune: &Tuning) -> f32 {
-        (tune.run_speed + tune.flow_speed * self.flow.tier as f32) * self.stim(tune)
+        (tune.run_speed + tune.flow_speed * self.flow.tier as f32) * self.stim(tune) * self.vigor
     }
 
     /// Advance one fixed tick.
@@ -1457,12 +1529,13 @@ impl PlayerSim {
             _ => self.step_air(input, wish, world, features, tune, dt),
         }
 
-        self.late_landing(tune);
+        self.late_landing(world, tune);
         self.check_pads(features, tune);
         self.check_springs(tune);
         self.check_doors(features, dt);
         self.settle_gear(tune);
-        self.heal(dt);
+        self.heal(tune, dt);
+        self.rest(tune, dt);
         if matches!(self.state, MoveState::Glide | MoveState::Wingsuit) {
             // Flying is part of the run, not a pause in it.
             self.flow.idle = 0.0;
@@ -1770,7 +1843,8 @@ impl PlayerSim {
             MoveState::Roll if self.state_t > 0.42 => self.enter(MoveState::Run),
             MoveState::Stagger if self.state_t > 0.75 && self.pending.is_none() => self.enter(MoveState::Run),
             MoveState::Slide => {
-                let up = !input.down && self.state_t > 0.22;
+                // Let go, too slow, or no legs left for it: up on the feet.
+                let up = (!input.down && self.state_t > 0.22) || self.slide_fuel <= 0.0;
                 if (up && self.set_stance(world, false)) || speed < 3.4 {
                     self.enter(if input.crouch { MoveState::Crouch } else { MoveState::Run });
                 }
@@ -1818,8 +1892,17 @@ impl PlayerSim {
     fn start_slide(&mut self, tune: &Tuning) {
         let speed = self.speed();
         let boots = self.dive.take().is_some_and(|d| d.boots);
-        // Out of a speed vault the slide always kicks: that is the dash chain.
-        if self.slide_cd <= 0.0 || self.vault_slide || boots {
+        if self.slide_fuel < harm::SLIDE_LEAST {
+            // Nothing left to slide on.
+            if self.ago(T::Tired) > 0.4 {
+                self.events.push(MoveEvent::Denied(Denied::Slide));
+            }
+            self.mark(T::Tired);
+            self.vault_slide = false;
+            self.enter(MoveState::Run);
+            return;
+        }
+        if self.slide_cd <= 0.0 || boots {
             let dir = flat(self.vel).normalize_or_zero();
             let slam = if boots { 3.2 } else { 0.0 };
             self.vel += dir * self.gain(speed, tune.slide_boost + slam);
@@ -1995,15 +2078,19 @@ impl PlayerSim {
         let coil_add = if coiled { 1.0 } else { 0.0 };
         let heading = if speed > 4.0 { rotate_toward(flat(self.vel) / speed, facing_wish, 0.5) } else { facing_wish };
         let primed = self.primed();
-        if !primed && self.edge_vault(world, heading, tune) {
+        if !primed && self.edge_jump(world, heading, tune) {
             return true;
         }
         if primed && self.near_edge(world, heading, 0.9 + speed * 0.1) {
-            // Charge then jump at an edge: all the speed at once, and more.
-            let target = (speed + self.gain(speed, tune.long_add + coil_add)).max(tune.long_min + coil_add);
+            // Charge then jump at an edge: all that an edge gives at any pace, and more.
+            let from = self.off_edge(speed, tune);
+            let target = (from + self.gain(from, tune.long_add + coil_add)).max(tune.long_min + coil_add);
             // With the stim in and Crouch held it goes twice as high.
             let leap = self.overdrive > 0.0 && input.crouch;
-            self.vel = heading * target + Vec3::Y * (tune.long_vy + ramp) * if leap { std::f32::consts::SQRT_2 } else { 1.0 };
+            // The classic arc: thirty-eight up for every eighty-five forward, as far as legs
+            // can lift that.
+            let up = (target * 38.0 / 85.0).clamp(tune.long_vy, tune.long_vy_max);
+            self.vel = heading * target + Vec3::Y * (up + ramp) * if leap { std::f32::consts::SQRT_2 } else { 1.0 };
             self.trick(if leap { Trick::StimLeap } else { Trick::LongJump });
             self.kinetic(tune);
             self.spend_charge(tune);
@@ -2019,17 +2106,25 @@ impl PlayerSim {
             self.spend_charge(tune);
         } else if sliding {
             // Speed becomes height, and the longer flight becomes distance.
-            let extra = ((speed - 5.0) * tune.slide_jump).clamp(0.6, tune.slide_jump_max);
+            let extra = ((speed - 5.0) * tune.slide_jump).max(0.6).min(if self.uncapped { f32::INFINITY } else { tune.slide_jump_max });
             self.vel.y = tune.jump_vy + ramp + extra;
             self.trick(Trick::SlideJump);
         } else {
-            // Hopping along is running: it does not carry more than that either.
+            // Hopping along is running: it does not carry more than that either. What it
+            // gives up is height.
             let cap = self.run_cap(tune);
+            let mut lift = 0.0;
             if speed > cap && matches!(self.state, MoveState::Run | MoveState::Idle | MoveState::Crouch) {
-                let k = (cap + (speed - cap) * tune.hop_keep) / speed;
+                let over = speed - cap;
+                let k = (cap + over * tune.hop_keep) / speed;
                 (self.vel.x, self.vel.z) = (self.vel.x * k, self.vel.z * k);
+                lift = over * tune.hop_lift;
+                if !self.uncapped {
+                    // Ever less for ever more speed.
+                    lift = tune.hop_lift_max * (1.0 - (-lift / tune.hop_lift_max).exp());
+                }
             }
-            self.vel.y = tune.jump_vy + ramp + if self.overdrive > 0.0 { 1.1 } else { 0.0 };
+            self.vel.y = tune.jump_vy + ramp + lift + if self.overdrive > 0.0 { 1.1 } else { 0.0 };
             self.events.push(MoveEvent::Jump);
         }
         self.stim_hop(tune);
@@ -2144,6 +2239,7 @@ impl PlayerSim {
         self.finish_hop(input, tune, dt);
 
         self.air_steer(input, wish, tune, dt);
+        self.air_drag(tune, dt);
 
         if self.state == MoveState::Skydive && wish.length() > 0.1 {
             // Lying on the air there is something to push against.
@@ -2160,16 +2256,18 @@ impl PlayerSim {
         if pressed && self.deck.is_none() && self.onward() && self.try_wallrun(world, tune) {
             return;
         }
+        // A fall that a winch has only turned is not over: hands find nothing to hold.
+        let owing = self.hook_debt;
         // Over whatever is ahead, if Up was pressed for it. A hook also catches edges
         // the view is not on.
-        if self.deck.is_none() && (self.onward() || self.perks.vault_hook) {
+        if self.deck.is_none() && !owing && (self.onward() || self.perks.vault_hook) {
             let way = if self.perks.vault_hook { flat(self.vel).normalize_or(facing) } else { facing };
             if self.try_vault(way, world, tune) {
                 return;
             }
         }
         // The edge of a roof beside, above or just below: over it the same way.
-        if self.deck.is_none() && self.try_lip(world, tune) {
+        if self.deck.is_none() && !owing && self.try_lip(world, tune) {
             // That an arm is spent is no news to somebody already going over the top.
             let mut k = 0;
             self.events.retain(|e| {
@@ -2186,7 +2284,7 @@ impl PlayerSim {
             if input.jump && !pressed && self.try_wallrun(world, tune) {
                 return;
             }
-        } else if self.onward() {
+        } else if self.onward() && !owing {
             // Ledge first, then climb, then wallrun: whichever fits. Without a
             // direction held it takes Up to say so.
             if self.ago(T::Kick) > 0.12 && (hug.is_none() || fresh) && (forward || input.jump) {
@@ -2309,7 +2407,7 @@ impl PlayerSim {
             }
         }
         // Down along a wall there is less to push off from.
-        let pace = if self.state == MoveState::Dropdown { 6.0 } else { tune.air_speed } * stim * amount;
+        let pace = if self.state == MoveState::Dropdown { 6.0 } else { tune.air_speed } * stim * amount * self.vigor;
         let limit = speed.max(pace);
         let short = (pace - v.dot(dir)).max(0.0);
         // Pushing sideways or on, never against what the turn above is keeping.
@@ -2353,6 +2451,7 @@ impl PlayerSim {
 
     fn land(&mut self, normal: Vec3, features: &Features, input: &MoveInput, tune: &Tuning, world: &impl CollisionWorld) {
         let raw = self.fall_peak;
+        self.hook_debt = false;
         let impact = self.judged(self.pos.y, raw, tune);
         self.fall_peak = 0.0;
         self.grounded = true;
@@ -2392,7 +2491,7 @@ impl PlayerSim {
                 }
                 return;
             }
-            if (input.down || self.ago(T::DownPress) < tune.roll_window) && impact <= tune.roll_max_impact {
+            if (input.down || self.ago(T::DownPress) < tune.roll_window) && impact <= tune.safe_impact {
                 // Down on the way in: roll, then slide, with nothing lost.
                 if self.speed() > 3.4 {
                     self.start_roll(flat(self.vel), world);
@@ -2403,9 +2502,9 @@ impl PlayerSim {
                 return;
             }
         }
-        let rolled = self.ago(T::DownPress) < tune.roll_window && impact > ROLL_FROM;
-        if rolled && impact <= tune.roll_max_impact {
-            self.start_roll(flat(self.vel), world);
+        let lead = self.ago(T::DownPress);
+        if lead < tune.roll_window && impact > ROLL_FROM {
+            self.roll_out(flat(self.vel), impact, lead, tune, world);
         } else if impact > tune.safe_impact {
             self.pending = Some((flat(self.vel), impact));
             self.enter(MoveState::Stagger);
@@ -2427,29 +2526,18 @@ impl PlayerSim {
 
     /// A hard landing is judged a few frames late so a roll pressed just after
     /// touching down still counts.
-    fn late_landing(&mut self, tune: &Tuning) {
+    fn late_landing(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         let Some((vel, impact)) = self.pending else { return };
-        if self.ago(T::DownPress) < self.state_t && impact <= tune.roll_max_impact {
+        if self.ago(T::DownPress) < self.state_t {
             self.pending = None;
-            self.vel = vel + vel.normalize_or_zero() * 0.3;
-            self.forget(T::DownPress);
-            self.cap = LOW;
-            self.enter(MoveState::Roll);
-            self.trick(Trick::Roll);
+            let late = self.ago(T::DownPress) - self.state_t;
+            self.roll_out(vel, impact, late, tune, world);
         } else if self.state_t >= tune.roll_late {
             self.pending = None;
-            let mut damage = (impact - tune.safe_impact) / (tune.lethal_impact - tune.safe_impact) * 100.0;
-            if self.overdrive > 0.0 && damage < 100.0 {
-                damage *= tune.overdrive_hurt;
-            }
-            self.health -= damage;
-            self.mark(T::Hurt);
             self.vel = vel * 0.22;
             self.flow.reset();
-            self.events.push(MoveEvent::HardLanding { damage });
-            if self.health <= 0.0 {
-                self.die();
-            }
+            let damage = self.fall_damage(impact, 0.0, tune);
+            self.take_blow(damage);
         }
     }
 
@@ -2530,8 +2618,8 @@ impl PlayerSim {
             return false;
         }
         // A deadly fall only stops for hands that were ready for it.
-        let fall = -self.vel.y;
-        let deadly = fall > tune.lethal_impact;
+        let fall = self.falling();
+        let deadly = fall > tune.deep_fall;
         if deadly && self.ago(T::DownPress) > CATCH {
             if self.ago(T::ZipSlip) > 1.0 {
                 self.events.push(MoveEvent::Denied(Denied::Catch));
@@ -2644,11 +2732,16 @@ impl PlayerSim {
 
     // --- upkeep ----------------------------------------------------------------
 
-    fn heal(&mut self, dt: f32) {
-        let stim = self.overdrive > 0.0;
-        if stim || self.ago(T::Hurt) > 2.5 {
-            self.health = (self.health + if stim { 40.0 } else { 22.0 } * dt).min(100.0);
+    fn heal(&mut self, tune: &Tuning, dt: f32) {
+        // The stim goes on mending what it mended when it went in.
+        if self.overdrive > 0.0 {
+            self.health = (self.health + 40.0 * dt).min(100.0);
+        } else if self.ago(T::Hurt) > tune.heal_after {
+            self.health = (self.health + tune.heal_rate * dt).min(100.0);
         }
+        // Hurt legs are slow legs, until they are better.
+        let want = 1.0 - tune.limp * (1.0 - self.health / 100.0).clamp(0.0, 1.0);
+        self.vigor += (want - self.vigor) * (1.0 - (-7.0 * dt).exp());
     }
 
     /// Remember the last solid footing, well away from edges.

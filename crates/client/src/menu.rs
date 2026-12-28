@@ -64,6 +64,8 @@ enum Knob {
     Boots,
     Vault,
     Telemetry,
+    Timing,
+    ShowFps,
     BodyFade,
     ArmsFade,
     OwnBody,
@@ -174,6 +176,8 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
             VaultControl::Auto => "Auto".into(),
         },
         Knob::Telemetry => onoff(s.gameplay.telemetry),
+        Knob::Timing => onoff(s.visuals.timing),
+        Knob::ShowFps => onoff(s.visuals.show_fps),
         Knob::BodyFade => pct(s.visuals.body_transparency),
         Knob::ArmsFade => pct(s.visuals.arms_transparency),
         Knob::OwnBody => onoff(s.visuals.first_person_body),
@@ -229,6 +233,8 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Boots => s.gameplay.downshift_requires_boots = !s.gameplay.downshift_requires_boots,
         Knob::Vault => s.gameplay.vault_control = cycle(&VaultControl::ALL, s.gameplay.vault_control, d),
         Knob::Telemetry => s.gameplay.telemetry = !s.gameplay.telemetry,
+        Knob::Timing => s.visuals.timing = !s.visuals.timing,
+        Knob::ShowFps => s.visuals.show_fps = !s.visuals.show_fps,
         Knob::BodyFade => step(&mut s.visuals.body_transparency, 0.1),
         Knob::ArmsFade => step(&mut s.visuals.arms_transparency, 0.1),
         Knob::OwnBody => s.visuals.first_person_body = !s.visuals.first_person_body,
@@ -310,6 +316,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Thrusters, "Thrusters input"),
             k(Knob::IceAxe, "Tap to Ice Axe"),
             k(Knob::Quickturn, "Quickturn"),
+            k(Knob::Timing, "Timing readouts (ms)"),
             k(Knob::Telemetry, "Debug telemetry"),
             k(Knob::Time, "Time of day"),
             back,
@@ -342,6 +349,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Sync, "Display sync"),
             k(Knob::LowLatency, "Low latency mode"),
             k(Knob::FpsCap, "Frame rate limit"),
+            k(Knob::ShowFps, "Show FPS & Delay (ms)"),
             back,
         ],
         Page::Sound => vec![k(Knob::Master, "Master volume"), k(Knob::Wind, "Wind"), k(Knob::Sfx, "Effects"), k(Knob::Radio, "Pocket radio"), back],
@@ -599,6 +607,8 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
             Sync::Mailbox => "The newest frame at each refresh: no tearing, a little later",
             Sync::Fifo => "Every frame waits its turn: no tearing, the latest",
         }),
+        Some(Act::Adjust(Knob::Timing)) => Some("Milliseconds of climb boosts and landing rolls, briefly under the crosshair"),
+        Some(Act::Adjust(Knob::ShowFps)) => Some("Frames a second, and milliseconds from the mouse to the screen, in the top left corner"),
         Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
         Some(Act::Adjust(Knob::OwnBody)) => Some("Your own chest and legs when you look down"),
         Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
@@ -1243,7 +1253,7 @@ mod tests {
             g.app.world_mut().resource_mut::<Profile>().data.loadout = Loadout { back, ..Default::default() };
             g.app.world_mut().resource_mut::<Player>().sim.grounded = true;
             g.frames(220);
-            assert!(g.sees(name) && g.sees(full), "{:?}", g.texts().iter().map(|t| &t.1).collect::<Vec<_>>());
+            assert!(!g.sees(name), "full wings have nothing to say");
             let mut p = g.app.world_mut().resource_mut::<Player>();
             let at = p.sim.pos + Vec3::Y * 150.0;
             p.teleport(at, 0.0);
@@ -1252,7 +1262,7 @@ mod tests {
             g.tap(KeyCode::KeyR);
             assert!(g.player().sim.flying());
             g.frames(60);
-            assert!(!g.sees(full) && g.player().sim.flying());
+            assert!(g.sees(name) && !g.sees(full) && g.player().sim.flying());
             g.app.world_mut().resource_mut::<Player>().respawn_here();
         }
     }
