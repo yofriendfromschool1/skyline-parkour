@@ -144,7 +144,7 @@ pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Pan
         }
         if purpose == Use::Light {
             let grey = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-            c = c.lerp(Vec3::new(1.05, 1.0, 0.95) * grey, if city.is_some() { 0.34 } else { 0.40 });
+            c = c.lerp(Vec3::new(1.05, 1.0, 0.95) * grey, if city.is_some() { 0.56 } else { 0.52 });
         }
         c
     };

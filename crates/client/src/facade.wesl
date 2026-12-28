@@ -191,6 +191,59 @@ fn bare(p0: vec3<f32>, d: vec3<f32>, id: vec2<f32>, lamp: vec3<f32>, lit: f32) -
     return day * rooms.power.y * 1.35 + work * rooms.power.x;
 }
 
+// A balcony let into the wall: a parapet or bars in front, and at the back the glass door of
+// whoever lives there. `p` on the face of the wall, metres right and down in its bay.
+fn balcony(p: vec3<f32>, d: vec3<f32>, id: vec2<f32>, own: f32, lamp: vec3<f32>, lit: f32, size: f32) -> vec3<f32> {
+    let lo = vec3<f32>(0.34, 0.30, 0.0);
+    let hi = vec3<f32>(2.86, 3.16, 1.55);
+    let safe = select(d, vec3<f32>(1e-4), abs(d) < vec3<f32>(1e-4));
+    let t3 = (select(lo, hi, safe > vec3<f32>(0.0)) - p) / safe;
+    var t = min(t3.x, min(t3.y, t3.z));
+    var hit = p + d * t;
+    let h = hash(id + own * 53.0);
+    let stone = mix(vec3<f32>(0.42, 0.41, 0.39), vec3<f32>(0.34, 0.30, 0.26), step(0.6, own));
+    var c = stone;
+    var glow = vec3<f32>(0.0);
+    if t3.z < t3.x && t3.z < t3.y {
+        // The door, a curtain in half of it, and the room behind when somebody is home.
+        let q = vec2<f32>(hit.x - lo.x, hit.y - lo.y) / (hi.xy - lo.xy);
+        let frame = max(step(abs(q.x - 0.5), 0.014), max(step(q.y, 0.07), step(0.975, abs(q.x - 0.5) * 2.0)));
+        let drape = step(abs(q.x - 0.25 - 0.5 * step(0.5, h)), 0.22) * (0.72 + 0.28 * sin(hit.x * 44.0));
+        c = mix(vec3<f32>(0.035, 0.040, 0.045), vec3<f32>(0.30, 0.28, 0.25), clamp(drape, 0.0, 1.0));
+        c = mix(c, vec3<f32>(0.10), frame);
+        glow = lamp * lit * mix(0.55, 0.30, clamp(drape, 0.0, 1.0)) * (1.0 - frame) * (1.15 - 0.6 * q.y);
+    } else if t3.y < t3.x && d.y < 0.0 {
+        glow = lamp * lit * 1.8 * (1.0 - smoothstep(0.09, 0.13, length(hit.xz - vec2<f32>(1.6, 0.8))));
+    }
+    // A chair, a box of flowers, or the washing.
+    let s1 = 0.75 / max(safe.z, 1e-3);
+    let q1 = p + d * s1;
+    if s1 < t {
+        let chair = step(abs(q1.x - 0.95 - 1.2 * h), 0.24) * step(2.35, q1.y) * step(q1.y, 3.16);
+        let shirts = step(0.62, h) * step(abs(q1.y - 1.35), 0.30) * step(abs(fract(q1.x * 1.7) - 0.5), 0.33) * step(0.6, q1.x) * step(q1.x, 2.5);
+        if chair + shirts > 0.5 {
+            t = s1;
+            hit = q1;
+            let hue = hash(vec2<f32>(floor(q1.x * 1.7), id.y));
+            c = mix(vec3<f32>(0.10, 0.075, 0.055), mix(vec3<f32>(0.36, 0.35, 0.33), vec3<f32>(0.10, 0.16, 0.24), hue), shirts);
+            glow = vec3<f32>(0.0);
+        }
+    }
+    // In front: concrete to the hip, or bars.
+    let front = p + d * (0.06 / max(safe.z, 1e-3));
+    let solid = step(0.5, fract(own * 9.0));
+    let bars = max(step(abs(fract(front.x / 0.115) - 0.5), 0.10 + size * 1.5), step(abs(front.y - 2.10), 0.028));
+    if front.y > 2.07 && mix(bars, 1.0, solid) > 0.5 {
+        hit = vec3<f32>(front.xy, 0.05);
+        c = mix(vec3<f32>(0.055, 0.057, 0.060), stone * 0.92, solid);
+        glow = vec3<f32>(0.0);
+    }
+    let sky = (0.16 + 0.84 * exp(-hit.z * 1.15)) * (0.45 + 0.55 * smoothstep(0.2, 1.6, hit.y));
+    // The lamp is behind the parapet: from the street its front is dark.
+    let within = step(0.055, hit.z);
+    return c * vec3<f32>(0.80, 0.90, 1.0) * sky * rooms.power.y * 1.7 + (glow + c * lamp * (lit * 0.22 * within + 0.012)) * rooms.power.x;
+}
+
 // --- shops ---------------------------------------------------------------------------
 
 // One thing among many on a shelf: how high it stands in its place, and its colour.
@@ -444,68 +497,174 @@ fn line(v: f32, every: f32, wide: f32, pixel: f32) -> f32 {
     return (1.0 - smoothstep(w * 0.5, w * 0.5 + pixel * 0.75 + 0.001, d)) * min(wide / w, 1.0) * (1.0 - smoothstep(every * 0.25, every * 0.6, pixel));
 }
 
+// How far it is, in the units of `q`, to the line where the noise is a half. By its slope, or
+// a line would run out into a lake wherever the noise lies flat.
+fn to_line(q: vec2<f32>) -> f32 {
+    let n = value_noise(q);
+    let e = 0.04;
+    let g = vec2<f32>(value_noise(q + vec2<f32>(e, 0.0)) - n, value_noise(q + vec2<f32>(0.0, e)) - n) / e;
+    return abs(n - 0.5) / max(length(g), 0.28);
+}
+
 // Thin wandering cracks.
 fn cracks(w: vec2<f32>, pixel: f32) -> f32 {
-    let bent = w + (vec2<f32>(value_noise(w * 1.9), value_noise(w * 1.9 + 31.0)) - 0.5) * 0.5;
-    let d = abs(value_noise(bent * 0.33 + 7.0) - 0.5);
-    let some = smoothstep(0.55, 0.75, value_noise(w * 0.11 + 3.0));
-    return (1.0 - smoothstep(0.003, 0.007 + pixel * 0.25, d)) * some * (1.0 - smoothstep(0.03, 0.15, pixel));
+    let some = smoothstep(0.55, 0.75, value_noise(w * 0.11 + 3.0)) * (1.0 - smoothstep(0.03, 0.15, pixel));
+    if some <= 0.0 {
+        return 0.0;
+    }
+    let bent = w + (vec2<f32>(value_noise(w * 1.9), value_noise(w * 1.9 + 31.0)) - 0.5) * 0.5 + (vec2<f32>(value_noise(w * 7.3), value_noise(w * 7.3 + 5.0)) - 0.5) * 0.09;
+    let d = to_line(bent * 0.33 + 7.0) / 0.33;
+    return (1.0 - smoothstep(0.0022, 0.0050 + pixel * 0.7, d)) * some;
 }
 
 fn tilt(id: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(hash(id + 5.0), hash(id + 91.0)) - 0.5;
 }
 
-// How a roof is laid at `w`, by kind: 1 gravel in tar, 2 rolls of bitumen, 3 screed with
-// joints, 4 a pale membrane. `own` is a number of the roof's own, 0 to 1.
-fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32) -> Floor {
-    var f: Floor;
-    let turned = select(w, w.yx, own > 0.5);
-    let near = 1.0 - smoothstep(0.02, 0.09, pixel);
-    if kind < 1.5 {
-        let stone = floor(w * 34.0);
-        let one = mix(0.5, hash(stone), near);
-        let some = mix(0.5, value_noise(w * 11.0), 1.0 - smoothstep(0.05, 0.25, pixel));
-        f.color = mix(vec3<f32>(0.115, 0.112, 0.108), vec3<f32>(0.215, 0.200, 0.178), own) * (0.62 + 0.42 * one + 0.34 * some);
-        // Where wind has swept the stones away, tar shows.
-        let bare = smoothstep(0.66, 0.74, value_noise(w * 0.42 + own * 50.0) * 0.75 + value_noise(w * 2.1) * 0.25);
-        f.color = mix(f.color, vec3<f32>(0.035, 0.034, 0.036), bare * 0.75);
-        f.rough = mix(0.96, 0.62, bare);
-        f.lean = tilt(stone) * 0.75 * near * (1.0 - bare);
-    } else if kind < 2.5 {
-        let roll = floor(turned.x / 1.04);
-        let along = turned.y + hash(vec2<f32>(roll, own * 60.0)) * 9.0;
-        let tone = hash(vec2<f32>(roll, floor(along / 9.0) + own * 70.0));
-        let grit = mix(0.5, hash(floor(w * 52.0)), near);
-        f.color = mix(vec3<f32>(0.066, 0.068, 0.073), vec3<f32>(0.098, 0.092, 0.086), own) * (0.80 + 0.30 * tone + 0.24 * grit);
-        let tar = max(line(turned.x, 1.04, 0.055, pixel), line(along, 9.0, 0.075, pixel));
-        f.color = mix(f.color, vec3<f32>(0.016, 0.016, 0.018), tar * 0.85);
-        f.rough = mix(0.90, 0.42, tar);
-        // One roll laps over the next.
-        let lap = line(turned.x + 0.05, 1.04, 0.030, pixel) * 0.35;
-        f.lean = select(vec2<f32>(lap, 0.0), vec2<f32>(0.0, lap), own > 0.5) + tilt(floor(w * 52.0)) * 0.20 * near;
-    } else if kind < 3.5 {
-        let bay = floor(w / 5.5);
-        let fine = mix(0.5, value_noise(w * 23.0), 1.0 - smoothstep(0.02, 0.12, pixel));
-        let float_marks = value_noise(vec2<f32>(turned.x * 0.9, turned.y * 5.5) + own * 30.0);
-        f.color = mix(vec3<f32>(0.285, 0.282, 0.272), vec3<f32>(0.365, 0.350, 0.325), own) * (0.86 + 0.14 * hash(bay + own * 40.0) + 0.10 * fine + 0.07 * float_marks);
-        let joint = max(line(w.x, 5.5, 0.030, pixel), line(w.y, 5.5, 0.030, pixel));
-        // Chipped and dirty along the joints.
-        let edge = max(line(w.x, 5.5, 0.34, pixel), line(w.y, 5.5, 0.34, pixel)) * smoothstep(0.35, 0.8, value_noise(w * 3.1));
-        f.color = f.color * (1.0 - 0.20 * edge) * (1.0 - 0.80 * joint) * (1.0 - 0.60 * cracks(w + own * 90.0, pixel));
-        f.rough = 0.80 + 0.12 * fine;
-    } else {
-        let sheet_ = floor(turned.x / 2.1);
-        f.color = mix(vec3<f32>(0.47, 0.475, 0.48), vec3<f32>(0.40, 0.415, 0.435), own) * (0.95 + 0.07 * hash(vec2<f32>(sheet_, own * 80.0)));
-        let weld = max(line(turned.x, 2.1, 0.045, pixel), line(turned.y + hash(vec2<f32>(sheet_, 3.0)) * 12.0, 12.0, 0.045, pixel));
-        // Dust gathers along the welds and runs with the rain.
-        let dust = line(turned.x + 0.10, 2.1, 0.40, pixel) * value_noise(vec2<f32>(turned.x * 2.0, turned.y * 0.6));
-        let runs = smoothstep(0.45, 0.95, value_noise(vec2<f32>(turned.x * 1.3, turned.y * 0.16) + own * 20.0));
-        f.color *= (1.0 - 0.20 * weld) * (1.0 - 0.34 * dust) * (1.0 - 0.22 * runs);
-        f.rough = 0.55 + 0.25 * runs + 0.1 * dust;
-        let lap = weld * 0.22;
-        f.lean = select(vec2<f32>(lap, 0.0), vec2<f32>(0.0, lap), own > 0.5);
+// Joints that somebody laid by eye: about `every` metres apart but never the same, so that
+// no grid comes of it. How far off the nearest is, and the number of the bay.
+fn joints(v: f32, every: f32, salt: f32) -> vec2<f32> {
+    let q = v / every;
+    let i = floor(q);
+    var near = 1e3;
+    var bay = i;
+    for (var k = 0; k < 3; k++) {
+        let n = i + f32(k) - 0.0;
+        let at = n + 0.32 * (hash(vec2<f32>(n, salt)) - 0.5);
+        near = min(near, abs(q - at) * every);
+        if q >= at {
+            bay = n;
+        }
     }
+    return vec2<f32>(near, bay);
+}
+
+// 1 on a line `wide` across at this distance from it; never thinner than a pixel, but paler.
+fn stroke(d: f32, wide: f32, pixel: f32) -> f32 {
+    let w = max(wide, pixel);
+    return (1.0 - smoothstep(w * 0.5, w * 0.5 + pixel * 0.75 + 0.002, d)) * min(wide / w, 1.0);
+}
+
+// Cracks that somebody has gone after with a can of tar: wide, black, shiny, and lumpy.
+fn tarred(w: vec2<f32>, pixel: f32) -> f32 {
+    let some = smoothstep(0.44, 0.56, value_noise(w * 0.075 + 3.0));
+    if some <= 0.0 {
+        return 0.0;
+    }
+    let bent = w + (vec2<f32>(value_noise(w * 0.9), value_noise(w * 0.9 + 31.0)) - 0.5) * 1.1;
+    let a = to_line(bent * 0.21 + 7.0) / 0.21;
+    let b = to_line(bent.yx * 0.17 + 23.0) / 0.17 + 10.0 * step(value_noise(w * 0.06 + 71.0), 0.5);
+    let wide = 0.028 + 0.026 * value_noise(w * 2.7);
+    return (1.0 - smoothstep(wide, wide + 0.008 + pixel * 0.7, min(a, b))) * some;
+}
+
+// How a roof is laid at `w`, by kind: 1 gravel in tar, 2 rolls of bitumen, 3 poured
+// concrete, 4 a membrane that was white once, 5 mastic asphalt. `own` is a number of the
+// roof's own, 0 to 1; `grain` its own material close up, around 1 on average, and `shine`
+// how rough that is.
+fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32, grain: vec3<f32>, shine: f32) -> Floor {
+    var f: Floor;
+    f.lean = vec2<f32>(0.0);
+    let turned = select(w, w.yx, fract(own * 7.0) > 0.5);
+    // Silt that rain has carried together, and what it leaves around the gullies.
+    let silt = smoothstep(0.52, 0.80, value_noise(w * 0.16 + own * 31.0) * 0.6 + value_noise(w * 0.61 + 9.0) * 0.4);
+    // Gullies: one for so many metres of roof, a grate as wide as two hands.
+    let cell = floor(w / 13.0);
+    let gully = (cell + 0.5 + 0.55 * (vec2<f32>(hash(cell + own * 90.0), hash(cell + own * 90.0 + 47.0)) - 0.5)) * 13.0 - w;
+    let off_ = length(gully);
+    let round_ = (1.0 - smoothstep(0.2, 2.3 + 1.2 * value_noise(w * 1.1), off_));
+    if kind < 1.5 {
+        f.color = mix(vec3<f32>(0.150, 0.143, 0.133), vec3<f32>(0.215, 0.198, 0.172), own) * grain;
+        f.rough = shine;
+        // Where wind and feet have swept the stones away, tar shows, cracked by the sun.
+        let bare = smoothstep(0.60, 0.72, value_noise(w * 0.31 + own * 50.0) * 0.72 + value_noise(w * 1.7) * 0.28);
+        f.color = mix(f.color, vec3<f32>(0.030, 0.029, 0.031) * (0.7 + 0.6 * grain), bare * 0.86);
+        f.rough = mix(f.rough, 0.50, bare);
+        // Paths where people go to the machines.
+        let path = 1.0 - smoothstep(0.42, 0.62, abs(turned.x - (own - 0.5) * 9.0 + 0.7 * sin(turned.y * 0.21)) + 0.12 * value_noise(w * 3.0));
+        f.color *= 1.0 - 0.22 * path;
+    } else if kind < 2.5 {
+        let roll = joints(turned.x, 1.02, own * 60.0);
+        let along = joints(turned.y + hash(vec2<f32>(roll.y, own * 60.0)) * 9.0, 8.4, roll.y);
+        let tone = hash(vec2<f32>(roll.y, along.y + own * 70.0));
+        let grit = dot(grain, vec3<f32>(0.33));
+        f.color = mix(vec3<f32>(0.074, 0.074, 0.077), vec3<f32>(0.098, 0.090, 0.082), own) * (0.72 + 0.22 * tone + 0.30 * grit);
+        let tar = max(stroke(roll.x, 0.045, pixel), stroke(along.x, 0.060, pixel)) * (0.55 + 0.45 * value_noise(w * 2.3));
+        // Squares of newer felt where it has leaked.
+        let spot = floor(w / 5.3);
+        let at = abs(w / 5.3 - spot - 0.5 - 0.3 * (vec2<f32>(hash(spot + 3.0), hash(spot + 19.0)) - 0.5)) * 5.3;
+        let size = vec2<f32>(0.35 + 0.7 * hash(spot + 41.0), 0.35 + 0.9 * hash(spot + 57.0));
+        let patch_ = step(0.72, hash(spot + own * 40.0)) * step(at.x, size.x) * step(at.y, size.y);
+        let rim_ = patch_ * smoothstep(0.10, 0.02, min(size.x - at.x, size.y - at.y));
+        f.color = mix(f.color, vec3<f32>(0.046, 0.046, 0.050) * (0.7 + 0.5 * grit), patch_ * 0.8);
+        f.color = mix(f.color, vec3<f32>(0.017, 0.017, 0.019), max(tar * 0.8, rim_ * 0.8));
+        f.rough = mix(0.88, 0.44, max(tar, rim_));
+        // Blisters where the sun has lifted it.
+        let blister = smoothstep(0.76, 0.84, value_noise(w * 1.3 + own * 17.0));
+        f.color *= 1.0 + 0.10 * blister;
+        f.lean = (vec2<f32>(value_noise(w * 1.3 + vec2<f32>(0.1, 0.0) + own * 17.0), value_noise(w * 1.3 + vec2<f32>(0.0, 0.1) + own * 17.0)) - value_noise(w * 1.3 + own * 17.0)) * -1.4 * smoothstep(0.60, 0.80, value_noise(w * 1.3 + own * 17.0));
+    } else if kind < 3.5 {
+        // Bays as they were poured, each off_ another mix. The joints do not run through.
+        let row = joints(turned.x, 6.7, own * 40.0);
+        let bay = joints(turned.y + 3.1 * hash(vec2<f32>(row.y, own * 9.0)), 7.9, row.y + own * 13.0);
+        let mix_ = hash(vec2<f32>(row.y * 3.0 + own * 40.0, bay.y));
+        f.color = mix(vec3<f32>(0.215, 0.210, 0.200), vec3<f32>(0.290, 0.278, 0.255), own) * (0.88 + 0.20 * mix_) * grain;
+        f.rough = shine;
+        let edge = min(row.x, bay.x);
+        // Sealed once; gone in places, and there it is green.
+        let sealed = value_noise(w * 1.4 + 50.0);
+        let joint = stroke(edge, 0.016, pixel);
+        f.color *= 1.0 - joint * mix(0.42, 0.72, sealed);
+        let chipped = smoothstep(0.10, 0.0, edge) * smoothstep(0.55, 0.75, value_noise(w * 4.3));
+        f.color *= 1.0 - 0.22 * chipped;
+        let crack = cracks(w + own * 90.0, pixel);
+        f.color *= 1.0 - 0.62 * crack;
+        let moss = smoothstep(0.55, 0.78, value_noise(w * 0.23 + own * 70.0)) * (smoothstep(0.16, 0.01, edge) * smoothstep(0.42, 0.62, value_noise(w * 5.1)) + 0.7 * crack + 0.35 * smoothstep(0.66, 0.80, value_noise(w * 2.2 + 13.0)));
+        f.color = mix(f.color, vec3<f32>(0.070, 0.088, 0.040) * (0.6 + 0.8 * grain.g), clamp(moss, 0.0, 1.0) * 0.72);
+        f.rough = mix(f.rough, 0.97, clamp(moss, 0.0, 1.0));
+        // Oil under machines that are long gone: a dark heart, a wide stain.
+        let place = floor(w / 9.0);
+        let to = w - (place + 0.5 + 0.6 * (vec2<f32>(hash(place + own * 60.0), hash(place + own * 60.0 + 13.0)) - 0.5)) * 9.0;
+        let r = length(to) + 0.5 * value_noise(w * 1.9) - 0.25;
+        let oil = step(0.62, hash(place + 7.0 + own * 20.0)) * (1.0 - smoothstep(0.12, 0.95, r));
+        f.color *= 1.0 - 0.62 * oil * oil - 0.18 * oil;
+        f.rough = mix(f.rough, 0.46, oil * oil);
+    } else if kind < 4.5 {
+        let sheet_ = joints(turned.x, 2.05, own * 80.0);
+        let across = joints(turned.y + hash(vec2<f32>(sheet_.y, 3.0)) * 12.0, 11.0, sheet_.y);
+        let fine = 0.72 + 0.28 * dot(grain, vec3<f32>(0.33));
+        f.color = mix(vec3<f32>(0.300, 0.302, 0.300), vec3<f32>(0.245, 0.250, 0.258), own) * (0.94 + 0.08 * hash(vec2<f32>(sheet_.y, own * 80.0))) * fine;
+        let weld = max(stroke(sheet_.x, 0.05, pixel), stroke(across.x, 0.05, pixel));
+        // Dust gathers along the welds and runs with the rain.
+        let dust = (1.0 - smoothstep(0.0, 0.34, sheet_.x)) * value_noise(vec2<f32>(turned.x * 2.0, turned.y * 0.6));
+        let runs = smoothstep(0.40, 0.90, value_noise(vec2<f32>(turned.x * 1.3, turned.y * 0.16) + own * 20.0));
+        f.color *= (1.0 - 0.14 * weld) * (1.0 - 0.40 * dust) * (1.0 - 0.30 * runs);
+        f.rough = 0.58 + 0.24 * runs + 0.1 * dust;
+    } else {
+        // Laid hot, driven on, mended.
+        f.color = mix(vec3<f32>(0.104, 0.103, 0.102), vec3<f32>(0.138, 0.131, 0.122), own) * (0.55 + 0.45 * grain);
+        f.rough = 0.80 + 0.12 * shine;
+        let tar = tarred(w + own * 140.0, pixel);
+        f.color = mix(f.color, vec3<f32>(0.017, 0.017, 0.018), tar * 0.90);
+        f.rough = mix(f.rough, 0.34, tar);
+        // Tracks of whatever was wheeled about here, in wide bends.
+        let bend = turned.x + 1.6 * sin(turned.y * 0.17 + own * 20.0) + (own - 0.5) * 8.0;
+        let track = (1.0 - smoothstep(0.05, 0.13, abs(abs(bend) - 0.72))) * smoothstep(0.35, 0.7, value_noise(w * 0.4 + 4.0)) * (0.55 + 0.45 * step(0.35, fract(turned.y * 7.0)));
+        f.color *= 1.0 - 0.34 * track;
+        // Paint for a landing or a store, long since walked off: grit is left of it.
+        let line_ = stroke(abs(turned.x - 5.2 + own * 3.0), 0.11, pixel);
+        let left = smoothstep(0.42, 0.66, value_noise(w * 3.4) * 0.6 + value_noise(w * 13.0) * 0.4) * step(0.45, fract(own * 13.0));
+        f.color = mix(f.color, mix(vec3<f32>(0.40, 0.385, 0.35), vec3<f32>(0.42, 0.27, 0.045), step(0.7, fract(own * 29.0))) * (0.6 + 0.4 * grain), line_ * left * 0.62);
+        let crack = cracks(w.yx + own * 60.0, pixel);
+        f.color *= 1.0 - 0.5 * crack;
+    }
+    f.color *= mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.58, 0.52), silt * 0.45);
+    // Whatever drains there leaves a dark ring, and the grate itself is iron.
+    f.color *= 1.0 - 0.46 * round_ * (0.6 + 0.4 * value_noise(w * 4.0));
+    let iron = 1.0 - smoothstep(0.155, 0.165 + pixel, off_);
+    let slot = step(0.45, fract(gully.x * 26.0)) * step(off_, 0.135);
+    f.color = mix(f.color, mix(vec3<f32>(0.085, 0.080, 0.078), vec3<f32>(0.004), slot), iron * (1.0 - smoothstep(0.02, 0.10, pixel)));
+    f.rough = mix(f.rough, 0.55, iron);
     return f;
 }
 
@@ -811,13 +970,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let code = u32(round(in.color.a * 255.0));
             own = f32(code & 31u) / 31.0;
             let kind = f32(code >> 5u);
-            if rooms.power.w < 1.5 && kind > 0.5 && kind < 5.5 {
-                let f = laid(kind, own, w, pixel);
+            if rooms.power.w < 1.5 {
+                // Its picture twice, at another size and turned, one or the other by turns:
+                // so nobody ever sees it repeat.
+                let again = vec2<f32>(in.uv.x * 0.527 - in.uv.y * 0.341, in.uv.x * 0.341 + in.uv.y * 0.527) + own * 3.7;
+                let other = textureSample(glow_texture, glow_sampler, again).rgb;
+                let part = smoothstep(0.38, 0.62, value_noise(w * 0.47 + own * 80.0));
+                let mean = select(vec3<f32>(0.375, 0.366, 0.350), vec3<f32>(0.165, 0.155, 0.143), rooms.sky_top.w > 0.5);
+                let grain = mix(pbr.material.base_color.rgb, other, part) / mean;
+                let f = laid(kind, own, w, pixel, clamp(grain, vec3<f32>(0.0), vec3<f32>(2.4)), pbr.material.perceptual_roughness);
                 pbr.material.base_color = vec4<f32>(f.color, 1.0);
                 pbr.material.perceptual_roughness = f.rough;
                 pbr.material.metallic = 0.0;
-                pbr.N = normalize(vec3<f32>(f.lean.x, 1.0, f.lean.y));
-                pbr.diffuse_occlusion = vec3<f32>(1.0);
+                pbr.N = normalize(pbr.N + vec3<f32>(f.lean.x, 0.0, f.lean.y));
             }
 }
             var worn = weather(w + own * 700.0, pixel);
@@ -854,7 +1019,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let damp = smoothstep(0.50, 0.70, broad - dry) * level * far;
         let pool = smoothstep(0.665, 0.700, broad - dry) * level * far;
         let rough = mix(pbr.material.perceptual_roughness, 0.42, damp * 0.55);
-        pbr.material.perceptual_roughness = mix(rough, 0.06, pool);
+        // Water has an edge: half wet is not half as smooth.
+        pbr.material.perceptual_roughness = mix(rough, 0.06, smoothstep(0.55, 0.95, pool));
         pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * mix(1.0, 0.80, damp) * mix(1.0, 0.70, pool), pbr.material.base_color.a);
         let up = normalize(in.world_normal);
         pbr.N = normalize(mix(pbr.N, up, pool));
@@ -894,7 +1060,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let foot = (1.0 - smoothstep(0.3, 7.0, p.y)) * (0.5 + 0.5 * value_noise(vec2<f32>(side * 0.6, p.y * 0.9)));
         let washed = (1.0 + (broad - 0.5) * 0.30) * (1.0 - 0.30 * smoothstep(0.30, 0.70, runs) * fine) * (1.0 - 0.30 * foot);
         pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * washed, pbr.material.base_color.a);
-        if glass > 0.01 {
+        // A balcony reaches past the glass that the picture knows of.
+        var wide = glass;
+@if(VERTEX_COLORS) {
+        if ((u32(round(in.color.a * 255.0)) >> 5u) & 1u) == 1u {
+            wide = 1.0;
+        }
+}
+        if wide > 0.01 {
             let n = normalize(in.world_normal);
             let tangent = normalize(in.world_tangent.xyz);
             let down = cross(n, tangent) * in.world_tangent.w;
@@ -903,8 +1076,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // The smallest useful mip holds one average colour per window.
             let lamp_raw = textureSampleLevel(glow_texture, glow_sampler, (id + 0.5) / CELLS, rooms.power.z).rgb;
             let level = max(lamp_raw.r, max(lamp_raw.g, lamp_raw.b));
-            let lit = smoothstep(0.02, 0.10, level);
-            let lamp = lamp_raw / max(level, 0.001);
+            var lit = smoothstep(0.02, 0.10, level);
+            var lamp = lamp_raw / max(level, 0.001);
+            // Every house has habits: people live in it or work in it, one kind of lamp was
+            // bought for all of it, some floors are to let and on some the cleaners are in.
+            var own = 0.5;
+            var homes = 0.0;
+@if(VERTEX_COLORS) {
+            let code = u32(round(in.color.a * 255.0));
+            own = f32(code & 31u) / 31.0;
+            homes = f32((code >> 5u) & 1u);
+            let sort = f32(code >> 6u);
+            let storey = hash(vec2<f32>(id.y + own * 311.0, 5.0 + own * 17.0));
+            let here = hash(id * 1.7 + own * 77.0);
+            let office = (1.0 - homes) * step(0.80, storey);
+            lit = max(lit * step(here, 0.42 + 0.50 * fract(own * 5.0)) * step(0.24, storey + homes), office * step(0.08, here));
+            let warm = mix(vec3<f32>(1.0, 0.64, 0.33), vec3<f32>(1.0, 0.80, 0.58), here);
+            let cool = mix(vec3<f32>(1.0, 0.93, 0.82), vec3<f32>(0.78, 0.90, 1.0), step(0.35, own));
+            lamp = mix(select(cool, warm, homes > 0.5 || sort < 1.0), lamp, 0.16);
+            // Now and then a screen, a tank of fish, a bar.
+            lamp = mix(lamp, select(vec3<f32>(0.30, 0.72, 0.70), vec3<f32>(1.0, 0.46, 0.14), here > 0.985), step(0.965, here) * (1.0 - office));
+}
             let mood = 0.65 + 0.7 * hash(id + 7.7);
             // A room from far away: its light, its walls, some blinds.
             let hue = max(mix(vec3<f32>(dot(lamp, vec3<f32>(0.33))), lamp, 1.7), vec3<f32>(0.0));
@@ -925,7 +1117,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let loose = 0.030 * (1.0 - smoothstep(0.45, 1.3, grain));
             let pane = normalize(n + (tangent * (hash(id + 23.0) - 0.5) + down * (hash(id + 57.0) - 0.5)) * loose);
             let open = rooms.power.w < -0.5;
-            if open {
+            // Whole columns of bays are balconies, in houses people live in.
+            let recessed = homes > 0.5 && hash(vec2<f32>(id.x + own * 53.0, 3.0)) < 0.34;
+            if recessed {
+                let q = fract(cells) * ROOM.xy;
+                let inside_ = step(0.34, q.x) * step(q.x, 2.86) * step(0.30, q.y) * step(q.y, 3.16);
+                var deep = vec3<f32>(0.10, 0.10, 0.105) * rooms.power.y + lamp * lit * 0.24 * rooms.power.x;
+                if near > 0.0 {
+                    let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down), max(-dot(ray, n), 0.02)));
+                    deep = mix(deep, balcony(vec3<f32>(q, 0.0), d, id, own, lamp, lit, size), near);
+                }
+                let k = mix(glass, inside_, near);
+                pbr.material.emissive = vec4<f32>(mix(pbr.material.emissive.rgb, deep, k), pbr.material.emissive.a);
+                pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * (1.0 - k), pbr.material.base_color.a);
+                pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, 1.0, k);
+                pbr.material.reflectance = mix(vec3<f32>(0.35), vec3<f32>(0.0), k);
+                pbr.material.metallic *= 1.0 - k;
+            } else if open {
                 // No pane at all.
                 seen = vec3<f32>(0.13, 0.14, 0.15) * rooms.power.y + lamp * lit * 0.30 * rooms.power.x;
                 if near > 0.0 {

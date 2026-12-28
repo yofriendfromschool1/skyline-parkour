@@ -869,6 +869,151 @@ impl Person {
         both(sheet, across.min(heel).min(ball), 0.0018).max(q.z - 0.001)
     }
 
+    // --- sewn and screwed on ------------------------------------------------------------------
+
+    /// Half way across a strap of the pack at this height, from the middle of the chest.
+    fn strap_line(y: f32) -> f32 {
+        0.104 + 0.030 * step(1.36, 1.14, y) + 0.056 * step(1.380, 1.475, y)
+    }
+
+    /// Hard parts of the harness: the clip on the chest, sliders on both straps, and loops
+    /// of webbing to hang something from.
+    pub fn buckle(&self, p: Vec3) -> f32 {
+        let d = self.outside(p);
+        let sheet = |low: f32, high: f32| both(d - high, low - d, 0.0012);
+        let flat_ = |c: Vec2, h: Vec2, r: f32| slab(Vec3::new(p.x, p.y, 0.0), c.extend(0.0), h.extend(1.0), r);
+        // The clip: a body, two prongs one can see through its windows, a ridge to press.
+        let c = Vec2::new(Self::zip_line(1.300), 1.300);
+        let mut clip = both(sheet(0.0035, 0.0102), flat_(c, Vec2::new(0.0225, 0.0128), 0.0050), 0.0016);
+        for s in [-1.0f32, 1.0] {
+            clip = carve(clip, flat_(c + Vec2::new(s * 0.0125, 0.0), Vec2::new(0.0030, 0.0066), 0.0012).max(0.0072 - d), 0.0010);
+        }
+        clip = melt(clip, both(sheet(0.008, 0.0118), flat_(c, Vec2::new(0.0052, 0.0088), 0.0024), 0.0012), 0.0014);
+        let m = Vec3::new(p.x.abs(), p.y, p.z);
+        let mut rest = f32::MAX;
+        for y in [1.405f32, 1.205] {
+            let at = Vec2::new(Self::strap_line(y), y);
+            let q = Vec3::new(m.x, m.y, 0.0);
+            let frame = slab(q, at.extend(0.0), Vec3::new(0.0245, 0.0098, 1.0), 0.0030);
+            let hole = slab(q, at.extend(0.0) + Vec3::Y * 0.0048, Vec3::new(0.0195, 0.0020, 1.0), 0.0008).min(slab(q, at.extend(0.0) - Vec3::Y * 0.0048, Vec3::new(0.0195, 0.0020, 1.0), 0.0008));
+            rest = rest.min(carve(both(sheet(0.0060, 0.0118), frame, 0.0014), hole, 0.0008));
+        }
+        for y in [1.345f32, 1.318, 1.262, 1.235] {
+            let at = Vec2::new(Self::strap_line(y), y);
+            let band = slab(Vec3::new(m.x, m.y, 0.0), at.extend(0.0), Vec3::new(0.0200, 0.0058, 1.0), 0.0010);
+            // Sewn down at three places, standing off between them.
+            let off = 0.0014 * ((m.x - at.x) * TAU / 0.0195).cos().abs();
+            rest = rest.min(both(both(d - 0.0104 - off, 0.0074 - d, 0.0008), band, 0.0008));
+        }
+        clip.min(rest).max(p.z + 0.02)
+    }
+
+    /// Down onto a cloth from outside of it, along `way`.
+    fn settle(f: Field, mut p: Vec3, way: Vec3) -> Option<(Vec3, Vec3)> {
+        for _ in 0..34 {
+            let d = f(p);
+            if d.abs() < 0.0002 {
+                return Some((p, slope(f, p, 0.002).normalize_or(-way)));
+            }
+            p += way * d.clamp(-0.02, 0.03) * 0.85;
+        }
+        None
+    }
+
+    /// Every seam that is sewn with a thread one can see: where it runs, on which cloth, and
+    /// the colour of the thread.
+    fn sewn(&self) -> Vec<(Vec<(Vec3, Vec3)>, Vec3)> {
+        let v = Vec3::new;
+        let (coat, legs) = (|p: Vec3| self.jacket(p), |p: Vec3| self.trousers(p));
+        let (pale, dark, loud) = (v(0.56, 0.54, 0.50), v(0.20, 0.215, 0.24), v(0.62, 0.20, 0.055));
+        let mut out: Vec<(Vec<(Vec3, Vec3)>, Vec3)> = vec![];
+        let run = |n: usize, f: Field, at: &dyn Fn(f32) -> (Vec3, Vec3)| (0..=n).filter_map(|k| { let (p, way) = at(k as f32 / n as f32); Self::settle(f, p, way) }).collect::<Vec<_>>();
+        for s in [-1.0f32, 1.0] {
+            // Either side of the front zip.
+            out.push((run(60, &coat, &|t| { let y = 0.935 + 0.565 * t; (v(Self::zip_line(y) + s * 0.0150, y, -0.24), Vec3::Z) }), dark));
+            // Round the pockets, close beside their zips.
+            for side in [-1.0f32, 1.0] {
+                out.push((run(14, &coat, &|t| (v(s * (0.128 - 0.028 * t) + side * 0.0100, 1.066 - 0.110 * t, -0.24), Vec3::Z)), pale));
+            }
+            // Down the outside of both legs, twice, and all round the cargo pockets.
+            let b = pick(s > 0.0, Bone::ThighL, Bone::ThighR);
+            let rest = bones::rest()[b as usize];
+            let on = |y: f32, z: f32| (rest.transform_point3(v(s * 0.170, y, z)), rest.transform_vector3(v(-s, 0.0, 0.0)));
+            for z in [-0.0035f32, 0.0115] {
+                out.push((run(40, &legs, &|t| on(-0.060 - 0.070 * t, z)), dark));
+                out.push((run(30, &legs, &|t| on(-0.302 - 0.180 * t, z)), dark));
+            }
+            let (top, low, wide) = (-0.146, -0.284, 0.051);
+            out.push((run(20, &legs, &|t| on(low, 0.004 - wide + 2.0 * wide * t)), pale * 0.62));
+            out.push((run(20, &legs, &|t| on(top - 0.028, 0.004 - wide + 2.0 * wide * t)), loud));
+            for side in [-1.0f32, 1.0] {
+                out.push((run(26, &legs, &|t| on(top - 0.034 + (low - top + 0.034) * t, 0.004 + side * wide)), pale * 0.62));
+            }
+        }
+        // Along the yoke, below the piping, in front and behind; and round the hem.
+        for z in [-1.0f32, 1.0] {
+            out.push((run(56, &coat, &|t| { let x = -0.138 + 0.276 * t; let y = if z < 0.0 { 1.372 - (x.abs() - 0.02).max(0.0) * 0.20 } else { 1.392 - x.abs() * 0.12 }; (v(x, y - 0.0105, z * 0.24), v(0.0, 0.0, -z)) }), pale));
+        }
+        for y in [0.934f32, 0.9405] {
+            out.push((run(190, &coat, &|t| { let a = t * TAU; let way = v(a.sin(), 0.0, a.cos()); (v(0.0, y, 0.01) + way * 0.27, -way) }), pale));
+        }
+        out
+    }
+
+    /// The threads themselves, stitch by stitch, and a woven label on the chest.
+    fn threads(&self) -> Skin {
+        let mut s = Skin::default();
+        let mut put = |c: Vec3, along: Vec3, up: Vec3, h: Vec3, color: Vec3| {
+            let side = along.cross(up).normalize_or(Vec3::X);
+            let first = s.pos.len() as u32;
+            for k in 0..8 {
+                let g = Vec3::new(if k & 1 == 0 { -1.0 } else { 1.0 }, if k & 2 == 0 { -1.0 } else { 1.0 }, if k & 4 == 0 { -1.0 } else { 1.0 });
+                // Narrower on top, as a thread is round.
+                let slim = if g.y > 0.0 { 0.62 } else { 1.0 };
+                s.pos.push(c + along * g.x * h.x * (if g.y > 0.0 { 0.80 } else { 1.0 }) + up * g.y * h.y + side * g.z * h.z * slim);
+                s.nor.push((along * g.x * 0.35 + up * (0.55 + 0.45 * g.y) + side * g.z * 0.8).normalize_or(up));
+                s.color.push([color.x, color.y, color.z, 1.0]);
+            }
+            const FACES: [[u32; 4]; 6] = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+            let out = along.cross(up).dot(side) > 0.0;
+            for f in FACES {
+                for t in [[f[0], f[1], f[2]], [f[0], f[2], f[3]]] {
+                    s.idx.extend(if out { [t[0], t[2], t[1]] } else { t }.map(|i| first + i));
+                }
+            }
+        };
+        for (line, color) in self.sewn() {
+            // Evenly, however the line was found.
+            let mut left = 0.0;
+            for w in line.windows(2) {
+                let ((p, n), (q, _)) = (w[0], w[1]);
+                let long = p.distance(q);
+                if long > 0.05 || long < 1e-5 {
+                    continue;
+                }
+                let way = (q - p) / long;
+                let mut t = left;
+                while t < long {
+                    put(p + way * t + n * 0.0003, way, n, Vec3::new(0.0018, 0.00055, 0.00050), color * (0.88 + 0.24 * hash((t * 9e4) as i32, (p.x * 9e3) as i32, (p.y * 9e3) as i32)));
+                    t += 0.0050;
+                }
+                left = t - long;
+            }
+        }
+        // The label: a bar of silver, one of colour, sewn on over the heart.
+        let coat = |p: Vec3| self.jacket(p);
+        for (k, (x, w, color)) in [(-0.0885f32, 0.0200f32, Vec3::new(0.60, 0.61, 0.62)), (-0.0610, 0.0062, Vec3::new(0.62, 0.20, 0.055))].into_iter().enumerate() {
+            for i in 0..4 {
+                let u = x + w * (i as f32 - 1.5) * 0.5;
+                if let Some((p, n)) = Self::settle(&coat, Vec3::new(u, 1.318, -0.24), Vec3::Z) {
+                    let along = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+                    put(p + n * 0.0004, along, n, Vec3::new(w * 0.255 / 0.80, 0.0007, 0.0100 / 0.62 * 0.8), color * (1.0 - 0.06 * k as f32));
+                }
+            }
+        }
+        s
+    }
+
     // --- everything near ----------------------------------------------------------------------
 
     /// Whatever is there at rest, to see what keeps the light off a place.
@@ -1373,8 +1518,11 @@ pub enum Part {
     Frame,
     Sling,
     Pouch,
-    /// Of whatever is worn on the back.
+    /// Of whatever is worn on the back, and what holds it together.
     Straps,
+    Buckle,
+    /// What everything is sewn with.
+    Thread,
     Upper,
     Midsole,
     Outsole,
@@ -1390,15 +1538,15 @@ pub enum Part {
     Sleeve,
 }
 
-pub const PARTS: [Part; 25] = [
-    Part::Jacket, Part::Vest, Part::Zip, Part::Cords, Part::Trousers, Part::Face, Part::Hair, Part::Gaiter, Part::Lens, Part::Frame, Part::Sling, Part::Pouch, Part::Straps, Part::Upper, Part::Midsole, Part::Outsole, Part::Laces, Part::Sock, Part::Hand, Part::HalfGlove, Part::Glove, Part::Strap, Part::Guard, Part::Grip, Part::Sleeve,
+pub const PARTS: [Part; 27] = [
+    Part::Jacket, Part::Vest, Part::Zip, Part::Cords, Part::Trousers, Part::Face, Part::Hair, Part::Gaiter, Part::Lens, Part::Frame, Part::Sling, Part::Pouch, Part::Straps, Part::Buckle, Part::Thread, Part::Upper, Part::Midsole, Part::Outsole, Part::Laces, Part::Sock, Part::Hand, Part::HalfGlove, Part::Glove, Part::Strap, Part::Guard, Part::Grip, Part::Sleeve,
 ];
 
 /// The second cloth of the jacket, as a share of the first.
 const SLATE: Vec3 = Vec3::new(0.270, 0.330, 0.430);
 
-/// Size of a tile of the weave, metres.
-pub const TILE: f32 = 0.068;
+/// Size of a tile of the cloth, metres.
+pub const TILE: f32 = 0.24;
 
 impl Part {
     /// Worn on both sides.
@@ -1417,11 +1565,13 @@ impl Part {
         let around = |p: Vec3| who.all(p);
         let one = Vec3::ONE;
         // Cloth lightens where it rubs and is never one even tone.
-        let worn = |p: Vec3| 1.0 + noise(p * 7.0) * 0.045 + noise(p * 31.0) * 0.030;
+        let worn = |p: Vec3| 1.0 + noise(p * 5.0) * 0.075 + noise(p * 23.0) * 0.045;
+        // Elbows and knees are rubbed pale, hems and cuffs have picked up the city.
+        let rubbed = |b: [Bone; 2], p: Vec3, r: f32| { let q = who.at.local(pick(p.x > 0.0, b[0], b[1]), p); (1.0 - (q / Vec3::new(1.0, 1.25, 1.0)).length() / r).clamp(0.0, 1.0) };
         let foot = |q: Vec3| Person::upper(q).min(Person::midsole(q));
         let hand = |q: Vec3| Person::hand(q);
-        let round = |p: Vec3| (0u8, p.x.atan2(p.z) / TAU + 0.5, 6.0, p.y / TILE);
-        let lying = |q: Vec3| (0u8, q.x.atan2(q.y + 0.045) / TAU + 0.5, 5.0, q.z / TILE);
+        let round = |p: Vec3| (0u8, p.x.atan2(p.z) / TAU + 0.5, 2.0, p.y / TILE);
+        let lying = |q: Vec3| (0u8, q.x.atan2(q.y + 0.045) / TAU + 0.5, 2.0, q.z / TILE);
         let (foot_lo, foot_hi) = (v(-0.064, -0.092, -0.232), v(0.064, 0.055, 0.084));
         let (hand_lo, hand_hi) = (v(-0.078, -0.084, -0.082), v(0.056, 0.205, 0.034));
         match self {
@@ -1430,7 +1580,9 @@ impl Part {
                     // The inside of the hood is in another cloth, and dark.
                     let c = v(0.0, p.y.clamp(1.50, 1.70), 0.012);
                     let inside = p.y > 1.48 && n.dot(p - c) < -0.006 && (p - c).length() < 0.16;
-                    one * worn(p) * if inside { 0.30 } else { 1.0 }
+                    let elbow = rubbed([Bone::ForeL, Bone::ForeR], p, 0.085) * step(-0.01, 0.02, p.z);
+                    let dirt = near(p.y, 0.900, 0.035) * 0.20 * step(-0.2, 0.5, noise(p * 13.0));
+                    one * worn(p) * (1.0 + 0.16 * elbow - dirt) * if inside { 0.30 } else { 1.0 }
                 })
                 .dyed(&|p| who.slate(p), SLATE)
                 .tied(|p| who.tie_coat(p))
@@ -1459,7 +1611,11 @@ impl Part {
                     who.trousers(p).max(gap)
                 },
                 v(-0.225, 0.085, -0.185), v(0.225, 1.030, 0.185), 0.0064 * coarse,
-            ).painted(&around, |p, _| one * worn(p)).tied(|p| who.tie_legs(p)).woven(|p| who.weave_legs(p, TILE)),
+            ).painted(&around, |p, _| {
+                let knee = rubbed([Bone::ShinL, Bone::ShinR], p, 0.095) * step(0.0, -0.02, p.z);
+                let mud = step(0.300, 0.150, p.y) * step(-0.35, 0.5, noise(p * 11.0));
+                one * worn(p) * (1.0 + 0.85 * knee * (0.7 + 0.3 * noise(p * 60.0))) + v(0.62, 0.50, 0.36) * 0.55 * mud
+            }).tied(|p| who.tie_legs(p)).woven(|p| who.weave_legs(p, TILE)),
             Part::Face => net(&|p| both(who.head(p), 1.60 - p.y, 0.004), v(-0.105, 1.590, -0.125), v(0.105, 1.830, 0.125), 0.0040 * coarse)
                 .painted(&around, |p, _| {
                     // A little red on the cheeks.
@@ -1473,10 +1629,12 @@ impl Part {
             Part::Sling => net(&|p| who.sling(p, false), v(-0.225, 0.935, -0.200), v(0.225, 1.560, 0.210), 0.0020 * coarse.min(1.9)).painted(&|p| who.jacket(p).min(who.sling(p, true)), |p, _| one * worn(p)).tied(|p| who.tie_coat(p)).woven(round),
             Part::Pouch => net(&|p| who.sling(p, true), v(-0.150, 1.120, 0.040), v(0.120, 1.400, 0.215), 0.0045 * coarse).painted(&|p| who.jacket(p).min(who.sling(p, true)), |p, _| one * worn(p)).tied(|p| who.tie_coat(p)).woven(round),
             Part::Straps => net(&|p| who.straps(p), v(-0.225, 1.115, -0.200), v(0.225, 1.600, 0.200), 0.0021 * coarse.min(1.9)).painted(&|p| who.jacket(p).min(who.straps(p)), |p, _| one * worn(p)).tied(|p| who.tie_coat(p)).woven(round),
+            Part::Buckle => net(&|p| who.buckle(p), v(-0.225, 1.160, -0.205), v(0.225, 1.450, -0.030), 0.0015 * coarse.min(1.4)).painted(&|p| who.jacket(p).min(who.buckle(p)), |_, _| one).tied(|p| who.tie_coat(p)).woven(round),
+            Part::Thread => who.threads().tied(|p| if p.y > 0.90 { who.tie_coat(p) } else { who.tie_legs(p) }).woven(round),
             Part::Sleeve => net(&Person::own_sleeve, v(-0.068, -0.575, -0.066), v(0.068, -0.006, 0.076), 0.0040 * coarse)
                 .painted(&|q| Person::own_sleeve(q).min(Person::hand(q)), |q, _| one * worn(q))
                 .dyed(&|q| -0.063 - q.y, SLATE)
-                .tied(|_| vec![(Bone::HandR, 1.0)]).woven(|q| (0, q.x.atan2(q.z) / TAU + 0.5, 4.0, q.y / TILE)),
+                .tied(|_| vec![(Bone::HandR, 1.0)]).woven(|q| (0, q.x.atan2(q.z) / TAU + 0.5, 1.0, q.y / TILE)),
             Part::Upper => net(&Person::upper, foot_lo, foot_hi, 0.0038 * coarse)
                 .painted(&foot, |p, _| one * (1.0 + noise(p * 40.0) * 0.03))
                 .dyed(

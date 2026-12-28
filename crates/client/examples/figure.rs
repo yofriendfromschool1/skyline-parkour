@@ -248,6 +248,7 @@ fn step(n: Vec3, to: Vec3) -> f32 {
 pub fn paint(p: Part) -> (Vec3, f32) {
     let v = Vec3::new;
     match p {
+        Part::Thread => (Vec3::ONE, 0.30),
         Part::Jacket | Part::Vest => (v(0.42, 0.405, 0.375), 0.04),
         Part::Zip => (v(0.035, 0.037, 0.042), 0.35),
         Part::Cords => (v(0.36, 0.20, 0.13), 0.10),
@@ -267,7 +268,7 @@ pub fn paint(p: Part) -> (Vec3, f32) {
         Part::Laces => (v(0.62, 0.60, 0.56), 0.06),
         Part::Sock => (v(0.050, 0.052, 0.058), 0.03),
         Part::HalfGlove | Part::Glove => (v(0.045, 0.048, 0.055), 0.12),
-        Part::Strap | Part::Guard | Part::Grip => (v(0.022, 0.023, 0.026), 0.22),
+        Part::Strap | Part::Guard | Part::Grip | Part::Buckle => (v(0.022, 0.023, 0.026), 0.22),
     }
 }
 

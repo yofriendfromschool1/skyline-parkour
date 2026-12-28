@@ -77,6 +77,11 @@ enum Glow {
     Ceiling(usize),
 }
 
+/// Lamps that go about, of the nearest cars: middle, half the length as a vector, breadth,
+/// and light.
+#[derive(Resource, Default)]
+pub struct Moving(pub Vec<(Vec3, Vec3, f32, Vec3)>);
+
 /// Every strip there is, found once for a city.
 #[derive(Resource, Default)]
 pub struct Strips(Vec<Strip>);
@@ -106,7 +111,7 @@ impl Strips {
 
     /// Fill in the ones that matter most from here.
     /// `home` is the house one is in; with `ceilings` only lamps of houses count.
-    fn nearest(&self, from: Vec3, [gain, lamps]: [f32; 2], home: Option<usize>, ceilings: bool, u: &mut RaysUniform) {
+    fn nearest(&self, from: Vec3, [gain, lamps]: [f32; 2], home: Option<usize>, ceilings: bool, moving: &Moving, u: &mut RaysUniform) {
         let gain = |s: &Strip| match s.kind {
             Glow::Ceiling(_) => PANEL_LIGHT,
             _ if ceilings => 0.0,
@@ -135,12 +140,20 @@ impl Strips {
         if best.len() > NEON {
             best.select_nth_unstable_by(NEON, |a, b| b.0.total_cmp(&a.0));
         }
-        for (k, (_, s)) in best[..n].iter().enumerate() {
+        // Those of cars first, few as they are.
+        let cars = if ceilings { 0 } else { moving.0.len().min(NEON / 4) };
+        for (k, (at, along, broad, light)) in moving.0[..cars].iter().enumerate() {
+            u.neon_at[k] = at.extend(*broad);
+            u.neon_along[k] = along.extend(0.0);
+            u.neon[k] = light.extend(0.0);
+        }
+        let n = n.min(NEON - cars);
+        for (k, (_, s)) in best[..n].iter().enumerate().map(|(k, s)| (k + cars, s)) {
             u.neon_at[k] = s.at.extend(s.broad);
             u.neon_along[k] = s.along.extend(0.0);
             u.neon[k] = (s.color * gain(s)).extend(0.0);
         }
-        u.more.y = n as f32;
+        u.more.y = (n + cars) as f32;
     }
 }
 
@@ -207,6 +220,7 @@ impl Plugin for RaysPlugin {
         app.init_resource::<Able>()
             .init_resource::<Scene>()
             .init_resource::<Strips>()
+            .init_resource::<Moving>()
             .add_plugins((RaytracingScenePlugin, AutoExposurePlugin, ExtractComponentPlugin::<Traced>::default()))
             .add_systems(PostUpdate, (furnish, follow).chain().after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
@@ -463,7 +477,7 @@ pub fn switch(
     mut traced: Query<&mut Traced>,
     skies: Res<Skies>,
     (mut frame, mut last): (Local<u32>, Local<Option<(Lighting, usize)>>),
-    (city, mut strips, from): (Res<CityRes>, ResMut<Strips>, Query<&GlobalTransform, With<MainCamera>>),
+    (city, mut strips, moving, from): (Res<CityRes>, ResMut<Strips>, Res<Moving>, Query<&GlobalTransform, With<MainCamera>>),
     (mut curves, mut curve): (Option<ResMut<Assets<AutoExposureCompensationCurve>>>, Local<Option<Handle<AutoExposureCompensationCurve>>>),
     (lens, scale, mut bent): (Query<(Entity, Has<AutoExposure>), With<Lens>>, Res<Scale>, Local<Vec3>),
 ) {
@@ -505,7 +519,7 @@ pub fn switch(
         // Signs and trims are lamps too; and in a room, or right before one, those on its
         // ceiling are most of the light there is.
         if full || city.city.interiors.iter().any(|i| eye.distance(eye.clamp(i.min, i.max)) < 30.0) {
-            strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, !full, &mut u);
+            strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, !full, &moving, &mut u);
         }
         for (k, (at, l)) in flashes.iter().take(4).enumerate() {
             u.flash_at[k] = at.translation().extend(l.range);

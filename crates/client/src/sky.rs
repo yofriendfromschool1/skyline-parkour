@@ -275,7 +275,7 @@ fn preset(i: usize) -> TimeOfDay {
             },
             sky_brightness: 3000.0,
             backdrop: 1500.0,
-            env: 1650.0,
+            env: 2350.0,
             sun_color: rgb(1.0, 0.955, 0.87),
             sun_lux: 8_600.0,
             space_lux: 9_600.0,
@@ -314,7 +314,7 @@ fn preset(i: usize) -> TimeOfDay {
             },
             sky_brightness: 1500.0,
             backdrop: 900.0,
-            env: 1050.0,
+            env: 1350.0,
             sun_color: rgb(1.0, 0.62, 0.33),
             sun_lux: 7_800.0,
             space_lux: 21_000.0,
@@ -599,14 +599,19 @@ fn sea() -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
+/// Water carries the view on to the horizon. Rays have a sea of their own. After the
+/// materials have been made, for it wears one of them.
+pub fn flood(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<CityMaterials>) {
+    commands.spawn((Sea, crate::rays::NotForRays, Mesh3d(meshes.add(sea())), MeshMaterial3d(mats.facades[&Look::Water].clone()), Transform::from_xyz(0.0, shared::city::WATER, 0.0), NotShadowCaster, NoFrustumCulling));
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut media: ResMut<Assets<ScatteringMedium>>,
-    mut meshes: ResMut<Assets<Mesh>>,
     room: Res<Room>,
-    (city, city_mats): (Res<CityRes>, Res<CityMaterials>),
+    city: Res<CityRes>,
 ) {
     let around = Arc::new(Panorama::new(&city.city));
     let t = TimeOfDay::at(room.hour, &room.air);
@@ -632,8 +637,6 @@ pub fn setup(
     // What a stroke of lightning throws on the city, for the few pictures it lasts.
     commands.spawn((Flash, DirectionalLight { illuminance: 0.0, color: Color::srgb(0.78, 0.86, 1.0), shadow_maps_enabled: false, ..default() }, Transform::default(), Visibility::Hidden));
     commands.spawn((Planet, Atmosphere::earth(media.add(ScatteringMedium::earth(256, 256)))));
-    // Water carries the view on to the horizon. Rays have a sea of their own.
-    commands.spawn((Sea, crate::rays::NotForRays, Mesh3d(meshes.add(sea())), MeshMaterial3d(city_mats.facades[&Look::Water].clone()), Transform::from_xyz(0.0, shared::city::WATER, 0.0), NotShadowCaster, NoFrustumCulling));
     // Thick at street level, gone by the rooftops, and thinning out sideways.
     const LAYERS: u32 = 64;
     const ACROSS: u32 = 24;
@@ -808,6 +811,12 @@ pub fn apply(
         } else if *look == Look::Skylight {
             // Shops and halls have their lights on at any hour.
             LinearRgba::WHITE * (t.windows * 1.3).max(0.60)
+        } else if *look == Look::Holo {
+            if let Some(mut m) = assets.get_mut(handle) {
+                // By day a breath of colour, after dark the brightest thing in the street.
+                m.base_color = Color::linear_rgb(0.10, 0.10, 0.10).mix(&Color::linear_rgb(1.15, 1.15, 1.15), ((t.neon - 2.4) / 4.6).clamp(0.0, 1.0));
+            }
+            continue;
         } else if *look == Look::Pool {
             if let Some(mut m) = assets.get_mut(handle) {
                 // Path traced light comes from the lamps themselves.
@@ -846,7 +855,8 @@ pub fn apply(
         };
         m.extension.scene = Scene {
             power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, if *look == Look::Frame { -1.0 } else if *look == Look::Shop { -3.0 } else if *look == Look::Vista { -4.0 } else if *look == Look::Clad { -5.0 } else { floor.unwrap_or(0.0) }),
-            sky_top: top.extend(0.0),
+            // For roofs: whether theirs is the dark picture.
+            sky_top: top.extend((*look == Look::RoofDark) as u8 as f32),
             sky_low: low.extend(0.0),
             sun: t.sky.sun_dir.extend(glint),
             sun_color: sun.extend(0.0),

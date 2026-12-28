@@ -145,7 +145,7 @@ fn main() {
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
-                (build_city, weather::setup, trials::setup, contest::setup, (fx::setup, fx::blow), kit_fx::setup, toys::setup, doors::setup, viewmodel::setup, fx::rope, light_layers),
+                ((build_city, sky::flood), weather::setup, trials::setup, contest::setup, (fx::setup, fx::blow, life::hang_lights), kit_fx::setup, toys::setup, doors::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
@@ -165,7 +165,7 @@ fn main() {
                     (toys::furnish, doors::hang, toys::near, (toys::orbs, doors::work, doors::shards, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::lod, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
-                    (city_view::tidy, city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
+                    (city_view::tidy, city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::throw, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,

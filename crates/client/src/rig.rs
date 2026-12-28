@@ -101,7 +101,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
         let who = Person::new(coarse);
         PARTS.into_iter().filter(|p| which(*p)).map(|p| (p, if worn { p.worn(&p.make(&who, coarse)) } else { p.make(&who, coarse) })).collect::<HashMap<_, _>>()
     };
-    let far = made(2.6 * fine.min(1.6), &|p| !matches!(p, Part::Sleeve | Part::Vest | Part::Zip | Part::Cords | Part::Frame | Part::Outsole | Part::Laces | Part::Sock | Part::Strap | Part::Guard | Part::Grip), true);
+    let far = made(2.6 * fine.min(1.6), &|p| !matches!(p, Part::Sleeve | Part::Vest | Part::Zip | Part::Buckle | Part::Thread | Part::Cords | Part::Frame | Part::Outsole | Part::Laces | Part::Sock | Part::Strap | Part::Guard | Part::Grip), true);
     let shade = [(Part::Jacket, 0.0060), (Part::Trousers, 0.0060), (Part::Face, 0.0040), (Part::Upper, 0.0025), (Part::Midsole, 0.0020), (Part::Hand, 0.0015)].map(|(p, by)| far[&p].clone().shrunk(by));
     Wardrobe {
         shade: shade.into_iter().reduce(|a, b| a.with(&b)).unwrap_or_default(),
@@ -168,6 +168,7 @@ pub struct RigMeshes {
     ghost: Handle<StandardMaterial>,
     weave: Handle<Image>,
     wear: Handle<Image>,
+    dye: Handle<Image>,
     carbon: Handle<Image>,
     carbon_bumps: Handle<Image>,
 }
@@ -178,6 +179,7 @@ impl RigMeshes {
         if metal < 0.3 {
             m.normal_map_texture = Some(self.weave.clone());
             m.metallic_roughness_texture = Some(self.wear.clone());
+            m.base_color_texture = Some(self.dye.clone());
             // Bodies count in tiles already.
             m.uv_transform = bevy::math::Affine2::IDENTITY;
         }
@@ -216,18 +218,21 @@ impl RigMeshes {
 fn stuff(p: Part) -> (Color, f32, f32, f32, bool) {
     let c = |r: f32, g: f32, b: f32| Color::linear_rgb(r, g, b);
     match p {
-        Part::Jacket | Part::Vest | Part::Sleeve => (c(0.440, 0.420, 0.385), 0.90, 0.0, 0.30, true),
+        // As dyed: the dye in the picture takes a quarter off again.
+        Part::Jacket | Part::Vest | Part::Sleeve => (c(0.560, 0.530, 0.480), 0.92, 0.0, 0.30, true),
         Part::Zip => (c(0.035, 0.037, 0.042), 0.42, 0.55, 0.5, false),
         Part::Cords => (c(0.35, 0.33, 0.30), 0.80, 0.0, 0.3, false),
-        Part::Trousers => (c(0.058, 0.063, 0.076), 0.93, 0.0, 0.30, true),
+        Part::Trousers => (c(0.074, 0.079, 0.092), 0.95, 0.0, 0.28, true),
         Part::Face | Part::Hand => (c(0.420, 0.245, 0.165), 0.52, 0.0, 0.42, false),
         Part::Hair => (c(0.020, 0.015, 0.012), 0.46, 0.0, 0.45, false),
         Part::Gaiter => (c(0.026, 0.028, 0.034), 0.95, 0.0, 0.25, true),
-        Part::Lens => (c(0.010, 0.011, 0.014), 0.09, 0.20, 0.9, false),
+        Part::Lens => (c(0.012, 0.010, 0.009), 0.045, 0.0, 1.0, false),
         Part::Frame => (c(0.018, 0.019, 0.022), 0.55, 0.0, 0.4, false),
         Part::Sling | Part::Straps => (c(0.052, 0.055, 0.064), 0.82, 0.0, 0.35, true),
         Part::Pouch => (c(0.072, 0.079, 0.094), 0.86, 0.0, 0.32, true),
-        Part::Upper => (c(0.500, 0.485, 0.455), 0.84, 0.0, 0.32, true),
+        Part::Buckle => (c(0.020, 0.021, 0.023), 0.38, 0.0, 0.50, false),
+        Part::Thread => (c(1.0, 1.0, 1.0), 0.70, 0.0, 0.40, false),
+        Part::Upper => (c(0.640, 0.620, 0.580), 0.86, 0.0, 0.32, true),
         Part::Midsole => (c(0.700, 0.685, 0.650), 0.72, 0.0, 0.36, false),
         Part::Outsole => (c(0.045, 0.046, 0.050), 0.86, 0.0, 0.35, false),
         Part::Laces => (c(0.620, 0.600, 0.560), 0.88, 0.0, 0.3, false),
@@ -239,7 +244,7 @@ fn stuff(p: Part) -> (Color, f32, f32, f32, bool) {
 
 /// Gloves are dressed by `attire`; the rest of the body is always there.
 fn of_the_body(p: Part) -> bool {
-    !p.on_hand() && !matches!(p, Part::Sleeve | Part::Sling | Part::Pouch | Part::Straps)
+    !p.on_hand() && !matches!(p, Part::Sleeve | Part::Sling | Part::Pouch | Part::Straps | Part::Buckle)
 }
 
 /// Double-sided cloth in the plane of the chest, as if the arms were held out: taut at
@@ -277,7 +282,7 @@ fn suit_mesh() -> Mesh {
 
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, mut binds: ResMut<Assets<SkinnedMeshInverseBindposes>>) {
     let c = crate::textures::cloths();
-    let (weave, wear, carbon, carbon_bumps) = (images.add(c.weave), images.add(c.wear), images.add(c.carbon), images.add(c.carbon_bumps));
+    let (weave, wear, dye, carbon, carbon_bumps) = (images.add(c.weave), images.add(c.wear), images.add(c.dye), images.add(c.carbon), images.add(c.carbon_bumps));
     let w = &*WARDROBE;
     let mut add = |m: Mesh| meshes.add(m);
     // Rays meet the coarse one, in stiff pieces, without what is too small to matter.
@@ -296,7 +301,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
             let (color, rough, metal, shine, cloth) = stuff(p);
             let mut m = StandardMaterial { base_color: color, perceptual_roughness: rough, metallic: metal, reflectance: shine, ..default() };
             if cloth {
-                (m.normal_map_texture, m.metallic_roughness_texture) = (Some(weave.clone()), Some(wear.clone()));
+                (m.normal_map_texture, m.metallic_roughness_texture, m.base_color_texture) = (Some(weave.clone()), Some(wear.clone()), Some(dye.clone()));
             }
             (p, mats.add(m))
         })
@@ -342,6 +347,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         stuff,
         weave,
         wear,
+        dye,
         carbon,
         carbon_bumps,
         ghost: mats.add(StandardMaterial {
@@ -853,7 +859,12 @@ pub fn attire(
                 fit.skin(shapes, Part::Sling, &sling);
                 fit.skin(shapes, Part::Pouch, &pouch);
             }
-            _ => fit.skin(shapes, Part::Straps, &straps),
+            _ => {
+                fit.skin(shapes, Part::Straps, &straps);
+                if let Some(shape) = shapes.stuff.get(&Part::Buckle).cloned() {
+                    fit.skin(shapes, Part::Buckle, &shape);
+                }
+            }
         }
         match l.back {
             BackGear::None => {}

@@ -12,7 +12,7 @@ use shared::rng::Rng;
 use std::path::{Path, PathBuf};
 
 /// Bump when any surface changes, so old cache files are ignored.
-const VERSION: u32 = 9;
+const VERSION: u32 = 14;
 
 /// Windows per facade tile, and the tile's size in metres.
 pub const CELLS: usize = 8;
@@ -229,8 +229,8 @@ impl Painter {
             Kind::Cue => self.cue(u, v),
             Kind::Steel => self.steel(u, v),
             Kind::Duct => self.duct(u, v),
-            Kind::RoofLight => self.pavers(u, v),
-            Kind::RoofDark => self.bitumen(u, v),
+            Kind::RoofLight => self.poured(u, v),
+            Kind::RoofDark => self.gravel(u, v),
             Kind::Asphalt => self.asphalt(u, v),
             Kind::Sidewalk => self.sidewalk(u, v),
             Kind::Grass => self.grass(u, v),
@@ -551,13 +551,17 @@ impl Painter {
     }
 
     /// Smooth render in light grey; vertex colours set the hue.
+    /// Paint on metal, wood and render, years old: chalky where the sun has been, runs of
+    /// dirt, chips down to the primer.
     fn paint(&self, u: f32, v: f32) -> Texel {
-        let g = self.noise.fbm(u, v, 12.0);
-        let s = self.fine.fbm(u, v, 128.0);
-        let (x, y) = (u * 5.0, v * 5.0);
-        let seam = smooth(0.005, 0.014, grid(x, 2.5).min(grid(y, 1.25)));
-        let k = (0.86 + 0.15 * g + 0.05 * s) * (0.72 + 0.28 * seam);
-        Texel { color: [k; 3], rough: 0.58 + 0.16 * s, ao: 0.7 + 0.3 * seam, height: -0.007 * (1.0 - seam) + 0.0010 * s + 0.0018 * g, ..default() }
+        let g = self.noise.fbm(u, v, 7.0);
+        let s = self.fine.fbm(u, v, 160.0);
+        let runs = self.noise.tile(u * 38.0, v * 3.0, 38, 3) * self.noise.tile(u * 11.0 + 4.0, v * 2.0, 11, 2);
+        let dirt = smooth(0.30, 0.62, runs) * 0.16 + smooth(0.55, 0.78, self.noise.fbm(u + 0.3, v + 0.6, 5.0)) * 0.10;
+        let (d, id) = self.stones(u + 0.2, v + 0.5, 190.0);
+        let chip = smooth(0.42 + 0.25 * s, 0.20, d) * (id > 0.975) as u8 as f32;
+        let k = (0.84 + 0.13 * g + 0.04 * s) * (1.0 - dirt);
+        Texel { color: mix3([k, k, k * 0.992], [0.42, 0.40, 0.38], chip * 0.8), rough: 0.60 + 0.14 * s + 0.10 * g + 0.1 * chip, height: 0.0007 * s + 0.0010 * g - 0.0009 * chip, ..default() }
     }
 
     /// Runner paint: satin, scuffed at random, with anti-slip dots.
@@ -577,8 +581,8 @@ impl Painter {
         // Brushed along v.
         let brushed = self.fine.tile(u * 256.0, v * 6.0, 256, 6) * 0.6 + self.fine.tile(u * 128.0, v * 4.0 + 9.0, 128, 4) * 0.4;
         let g = self.noise.fbm(u, v, 8.0);
-        let k = 0.82 + 0.16 * brushed + 0.08 * g;
-        Texel { color: [k; 3], rough: 0.26 + 0.20 * brushed + 0.10 * g, metal: 0.92, height: 0.00035 * brushed, ..default() }
+        let k = 0.84 + 0.07 * brushed + 0.12 * g;
+        Texel { color: [k; 3], rough: 0.32 + 0.14 * brushed + 0.16 * g, metal: 0.90, height: 0.00035 * brushed, ..default() }
     }
 
     /// Galvanised duct: spangle, standing seams, a flange every metre.
@@ -601,51 +605,88 @@ impl Painter {
         Texel { color: [k, k * 1.01, k * 1.03], rough: 0.30 + 0.22 * best.1, metal: 0.88, ao: 1.0 - 0.25 * rib, height: 0.016 * flange + 0.006 * rib, ..default() }
     }
 
-    fn pavers(&self, u: f32, v: f32) -> Texel {
-        let (x, y) = (u * 4.8, v * 4.8);
-        let (i, j) = ((x / 0.6) as i32, (y / 0.6) as i32);
-        let gap = grid(x, 0.6).min(grid(y, 0.6));
-        let face = smooth(0.0045, 0.013, gap);
-        let (one, two) = (self.fine.cell(i * 3 + 7, j * 5), self.fine.cell(i + 60, j + 90));
-        let g = self.noise.fbm(u, v, 10.0);
-        let s = self.fine.fbm(u, v, 160.0);
-        let damp = smooth(0.52, 0.74, self.noise.fbm(u, v + 0.3, 5.0));
-        let k = (0.84 + 0.13 * one + 0.10 * g + 0.10 * s) * (1.0 - 0.20 * damp);
-        let stone = mul3([0.50, 0.495, 0.478], k);
+    /// Concrete as it was poured and floated: sand and pebbles just under the skin, pits
+    /// where air came out, sweeps of the trowel, and a net of hairlines.
+    fn poured(&self, u: f32, v: f32) -> Texel {
+        let sand = self.fine.fbm(u, v, 256.0);
+        let g = self.noise.fbm(u, v, 5.0);
+        let blot = self.noise.fbm(u + 0.41, v + 0.13, 11.0);
+        // Pebbles show where the skin has worn off.
+        let bare = smooth(0.50, 0.66, self.noise.fbm(u + 0.7, v + 0.2, 6.0));
+        let (d, id) = self.stones(u, v, 170.0);
+        let pebble = smooth(0.42, 0.20, d) * bare * (id > 0.45) as u8 as f32;
+        let (p, pid) = self.stones(u + 0.3, v + 0.6, 230.0);
+        let pit = smooth(0.26, 0.12, p) * (pid > 0.90) as u8 as f32;
+        // Sweeps: arcs of a blade as wide as an arm.
+        let sweep = self.noise.tile(u * 6.0 + 1.5 * self.noise.tile(u * 3.0, v * 3.0, 3, 3), v * 42.0, 6, 42);
+        // Hairlines that wander, and are gone again.
+        let bend = self.noise.fbm(u, v, 9.0) * 0.045;
+        let c = (self.noise.fbm(u + bend, v + 0.31, 4.0) - self.noise.fbm(u + 0.63, v + bend, 4.0)).abs();
+        let hair = (1.0 - smooth(0.0006, 0.0030, c)) * smooth(0.46, 0.66, self.noise.fbm(u + 0.2, v + 0.9, 3.0));
+        let k = (0.80 + 0.16 * g + 0.10 * blot + 0.10 * sand + 0.05 * sweep) * (1.0 - 0.26 * pit) * (1.0 - 0.34 * hair);
+        let stone = mix3([0.44, 0.43, 0.41], mix3([0.30, 0.29, 0.28], [0.56, 0.52, 0.46], id), pebble * 0.75);
         Texel {
-            color: mix3([0.17, 0.168, 0.150], stone, face),
-            rough: 0.80 + 0.14 * s - 0.22 * damp,
-            ao: 0.55 + 0.45 * face,
-            // Pavers sit slightly uneven, each tipped its own way.
-            height: 0.010 * face + 0.0024 * two * face + ((x % 0.6 - 0.3) * (one - 0.5) + (y % 0.6 - 0.3) * (two - 0.5)) * 0.007 * face + 0.0009 * s,
+            color: mul3(stone, k),
+            rough: 0.84 + 0.10 * sand - 0.10 * sweep * (1.0 - bare) - 0.06 * pebble,
+            ao: (1.0 - 0.45 * pit) * (1.0 - 0.30 * hair),
+            height: 0.0010 * sand + 0.0007 * sweep - 0.0016 * pit - 0.0012 * hair + 0.0010 * pebble + 0.0022 * g,
             ..default()
         }
     }
 
-    fn bitumen(&self, u: f32, v: f32) -> Texel {
-        let y = v * 4.8;
-        let lap = smooth(0.0, 0.020, y.rem_euclid(1.2));
-        let grit = self.fine.fbm(u, v, 256.0);
-        let g = self.noise.fbm(u, v, 9.0);
-        let patch = smooth(0.60, 0.66, self.noise.fbm(u + 0.6, v + 0.2, 4.0));
-        let k = (0.175 + 0.085 * grit + 0.06 * g) * (1.0 - 0.25 * patch) * (0.62 + 0.38 * lap);
+    /// Pebbles rolled into tar: each with a colour and a height of its own, and black
+    /// between them.
+    fn gravel(&self, u: f32, v: f32) -> Texel {
+        let sand = self.fine.fbm(u, v, 256.0);
+        let g = self.noise.fbm(u, v, 4.0);
+        let (a, ia) = self.stones(u, v, 210.0);
+        let (b, ib) = self.stones(u + 0.37, v + 0.71, 330.0);
+        let (top, small) = (smooth(0.60, 0.16, a) * (ia > 0.16) as u8 as f32, smooth(0.62, 0.20, b));
+        let tone = |i: f32| mix3(mix3([0.20, 0.19, 0.18], [0.46, 0.43, 0.38], (i * 7.3).fract()), [0.36, 0.27, 0.20], ((i * 3.7).fract() > 0.84) as u8 as f32 * 0.7);
+        let low = mix3([0.030, 0.029, 0.030], mul3(tone(ib), 0.72), small);
+        let c = mix3(low, tone(ia), smooth(0.10, 0.45, top));
+        let cover = top.max(small * 0.7);
         Texel {
-            color: [k, k * 1.01, k * 1.05],
-            rough: 0.90 - 0.28 * patch,
-            ao: 0.8 + 0.2 * lap,
-            height: 0.0030 * grit + 0.006 * (1.0 - y.rem_euclid(1.2) / 1.2) + 0.002 * g,
+            color: mul3(c, (0.76 + 0.24 * g + 0.12 * sand) * (0.55 + 0.45 * cover)),
+            rough: 0.62 + 0.30 * cover,
+            ao: 0.45 + 0.55 * cover,
+            height: 0.0085 * top + 0.0038 * small + 0.0008 * sand,
             ..default()
         }
+    }
+
+    /// Distance to the nearest of `n` by `n` scattered points, in cells, and that point's
+    /// number, 0 to 1.
+    fn stones(&self, u: f32, v: f32, n: f32) -> (f32, f32) {
+        let (x, y) = (u.rem_euclid(1.0) * n, v.rem_euclid(1.0) * n);
+        let (i, j) = (x.floor() as i32, y.floor() as i32);
+        let wrap = |v: i32| v.rem_euclid(n as i32);
+        let (mut best, mut id) = (9.0f32, 0.0);
+        for a in -1..=1 {
+            for b in -1..=1 {
+                let (c, d) = (wrap(i + a), wrap(j + b));
+                let at = (self.fine.cell(c * 3 + 1, d * 7 + 5), self.fine.cell(c * 5 + 90, d * 3 + 41));
+                let (dx, dy) = ((i + a) as f32 + 0.15 + 0.7 * at.0 - x, (j + b) as f32 + 0.15 + 0.7 * at.1 - y);
+                let q = dx * dx + dy * dy;
+                if q < best {
+                    (best, id) = (q, self.fine.cell(c * 11 + 7, d * 13 + 3));
+                }
+            }
+        }
+        (best.sqrt(), id)
     }
 
     fn asphalt(&self, u: f32, v: f32) -> Texel {
         let stone = self.fine.fbm(u, v, 256.0);
         let g = self.noise.fbm(u, v, 6.0);
         // Thin wandering cracks where two noise fields cross.
-        let c = (self.noise.fbm(u, v, 7.0) - self.noise.fbm(u + 0.31, v + 0.77, 7.0)).abs();
-        let crack = 1.0 - smooth(0.0025, 0.010, c);
-        let k = (0.070 + 0.055 * stone + 0.040 * g) * (1.0 - 0.55 * crack);
-        Texel { color: [k, k * 1.01, k * 1.05], rough: 0.88 - 0.14 * g, height: 0.004 * stone - 0.006 * crack, ..default() }
+        let c = (self.noise.fbm(u, v, 9.0) - self.noise.fbm(u + 0.31, v + 0.77, 9.0)).abs();
+        let crack = (1.0 - smooth(0.0008, 0.0040, c)) * smooth(0.50, 0.64, self.noise.fbm(u + 0.5, v + 0.2, 4.0));
+        // Stones of the mix, a few of them pale where tyres have polished them.
+        let (d, id) = self.stones(u, v, 300.0);
+        let grit = smooth(0.55, 0.20, d) * (id > 0.35) as u8 as f32;
+        let k = (0.060 + 0.040 * stone + 0.038 * g + grit * (0.030 + 0.050 * (id > 0.88) as u8 as f32)) * (1.0 - 0.45 * crack);
+        Texel { color: [k, k * 1.01, k * 1.05], rough: 0.90 - 0.14 * g - 0.08 * grit, height: 0.0011 * stone + 0.0015 * grit - 0.003 * crack, ..default() }
     }
 
     fn sidewalk(&self, u: f32, v: f32) -> Texel {
@@ -1056,49 +1097,72 @@ fn image(level0: &[u8], n: usize, is_color: bool, clamp: bool) -> Image {
 
 /// Surfaces of clothes and gear, small and tiling.
 pub struct Cloths {
-    /// Bumps of ripstop: a plain weave with a stronger thread every eighth, that lies in
-    /// shallow folds.
+    /// Threads, the stronger ones of ripstop among them, and the creases of something that
+    /// has been worn for a year.
     pub weave: Image,
     /// Where it has been worn smooth, scuffed or rubbed bare, in the channel for roughness.
     pub wear: Image,
+    /// Its dye: pale along the creases, uneven, spotted here and there.
+    pub dye: Image,
     /// Diagonal carbon fibre: shade and bumps.
     pub carbon: Image,
     pub carbon_bumps: Image,
 }
 
 /// Size of one tile of cloth and of carbon fibre, metres.
-pub const CLOTH_TILE: f32 = 0.068;
+pub const CLOTH_TILE: f32 = crate::flesh::TILE;
 pub const FIBRE_TILE: f32 = 0.0085;
 
+/// How high a piece of cloth lies at a place of its tile: creases and slack, in millimetres,
+/// and how much of a crease there is, 0 to 1.
+fn creased(noise: &Noise, u: f32, v: f32) -> (f32, f32) {
+    // Sharp where the cloth was folded, soft between: bent by a slower field so that no two
+    // run alike.
+    let bend = Vec2::new(noise.fbm(u, v, 3.0), noise.fbm(u + 0.37, v + 0.71, 3.0)) * 0.20;
+    let fold = |n: f32, o: f32| {
+        let f = noise.fbm(u + bend.x + o, v + bend.y + o * 0.7, n);
+        1.0 - ((f - 0.5).abs() * 9.0).min(1.0)
+    };
+    let (broad, fine) = (fold(3.0, 0.0), fold(7.0, 0.43));
+    let some = smooth(0.38, 0.62, noise.fbm(u + 0.2, v + 0.5, 2.0));
+    let sharp = broad.powi(3) * 0.75 + fine.powi(3) * 0.40 * some;
+    (noise.fbm(u, v, 5.0) * 1.5 + sharp * 0.75, sharp.min(1.0))
+}
+
 pub fn cloths() -> Cloths {
-    const N: usize = 128;
-    let bumps = |h: &(dyn Fn(f32, f32) -> f32 + Sync), n: usize, deep: f32| {
+    // Bumps from a height in millimetres on a tile of this size.
+    let bumps = |h: &(dyn Fn(f32, f32) -> f32 + Sync), n: usize, tile: f32| {
         let mut high = vec![0f32; n * n];
         rows(&mut high, n, 8, |y, row| row.iter_mut().enumerate().for_each(|(x, v)| *v = h(x as f32 / n as f32, y as f32 / n as f32)));
         let at = |x: usize, y: usize| high[(y % n) * n + x % n];
-        let mut out = Vec::with_capacity(n * n * 4);
-        for y in 0..n {
+        // Millimetres over two texels.
+        let k = 1.0 / (2.0 * tile * 1000.0 / n as f32);
+        let mut out = vec![0u8; n * n * 4];
+        rows(&mut out, n * 4, 8, |y, row| {
             for x in 0..n {
-                let v = Vec3::new((at(x + n - 1, y) - at(x + 1, y)) * deep, (at(x, y + n - 1) - at(x, y + 1)) * deep, 1.0).normalize();
-                out.extend([byte(v.x * 0.5 + 0.5), byte(v.y * 0.5 + 0.5), byte(v.z * 0.5 + 0.5), 255]);
+                let v = Vec3::new(((at(x + n - 1, y) - at(x + 1, y)) * k).clamp(-1.4, 1.4), ((at(x, y + n - 1) - at(x, y + 1)) * k).clamp(-1.4, 1.4), 1.0).normalize();
+                row[x * 4..x * 4 + 4].copy_from_slice(&[byte(v.x * 0.5 + 0.5), byte(v.y * 0.5 + 0.5), byte(v.z * 0.5 + 0.5), 255]);
             }
-        }
+        });
         image(&out, n, false, false)
     };
-    let noise = Noise::new(64, 4711);
+    let (noise, grain) = (Noise::new(64, 4711), Noise::new(256, 1147));
+    const THREADS: f32 = 224.0;
     // A thread is highest where it crosses over another.
     let thread = |a: f32, along: f32| (a.fract() * std::f32::consts::PI).sin().powf(0.7) * (0.55 + 0.45 * (along.fract() * std::f32::consts::PI).sin());
-    // Eight times as many threads as the fibre has, over eight times the size.
     let weave = |u: f32, v: f32| {
-        let (x, y) = (u * 64.0, v * 64.0);
+        let (x, y) = (u * THREADS, v * THREADS);
         let plain = if (x as i32 + y as i32) % 2 == 0 { thread(x, y) } else { thread(y, x) };
         let strong = (x as i32 % 8 == 0) as u8 as f32 * (x.fract() * std::f32::consts::PI).sin() + (y as i32 % 8 == 0) as u8 as f32 * (y.fract() * std::f32::consts::PI).sin();
-        plain + strong.min(1.0) * 0.62 + noise.fbm(u, v, 4.0) * 5.0
+        // Some threads are thicker for a stretch.
+        let slub = smooth(0.70, 0.86, grain.tile(x * 0.03125 * 32.0 / 28.0 * 7.0 / 8.0, y * 0.25, 7 * 8, 56));
+        plain * 0.16 + strong.min(1.0) * 0.13 + slub * 0.05 + creased(&noise, u, v).0
     };
     let twill = |u: f32, v: f32| {
         let (x, y) = (u * 8.0, v * 8.0);
         if (x as i32 + y as i32).rem_euclid(4) < 2 { (x.fract() * std::f32::consts::PI).sin().sqrt() } else { (y.fract() * std::f32::consts::PI).sin().sqrt() }
     };
+    const N: usize = 128;
     let mut shade = Vec::with_capacity(N * N * 4);
     for y in 0..N {
         for x in 0..N {
@@ -1108,19 +1172,34 @@ pub fn cloths() -> Cloths {
             shade.extend([g, g, g, 255]);
         }
     }
-    const W: usize = 512;
+    const W: usize = 1024;
     let mut worn = vec![0u8; W * W * 4];
+    let mut dyed = vec![0u8; W * W * 4];
     rows(&mut worn, W * 4, 8, |y, row| {
         for x in 0..W {
             let (u, v) = (x as f32 / W as f32, y as f32 / W as f32);
             // Broad patches rubbed smooth, fine scuffs across them, and grime in between.
-            let rubbed = smooth(0.52, 0.74, noise.fbm(u, v, 4.0));
-            let scuff = smooth(0.60, 0.82, noise.tile(u * 48.0, v * 6.0, 48, 6) * 0.55 + noise.tile(u * 24.0 + 7.0, v * 24.0, 24, 24) * 0.45);
-            let rough = 0.90 - 0.30 * rubbed + 0.18 * scuff;
+            let rubbed = smooth(0.52, 0.74, noise.fbm(u, v, 5.0));
+            let scuff = smooth(0.60, 0.82, noise.tile(u * 60.0, v * 12.0, 60, 12) * 0.55 + noise.tile(u * 32.0 + 7.0, v * 32.0, 32, 32) * 0.45);
+            let rough = 0.90 - 0.24 * rubbed + 0.18 * scuff - 0.10 * creased(&noise, u, v).1;
             row[x * 4..x * 4 + 4].copy_from_slice(&[255, byte(rough), 255, 255]);
         }
     });
-    Cloths { weave: bumps(&weave, 1024, 1.1), wear: image(&worn, W, false, false), carbon: image(&shade, N, true, false), carbon_bumps: bumps(&twill, N, 1.6) }
+    rows(&mut dyed, W * 4, 8, |y, row| {
+        for x in 0..W {
+            let (u, v) = (x as f32 / W as f32, y as f32 / W as f32);
+            let (a, b) = (u * THREADS, v * THREADS);
+            // Warp and weft were never dyed quite alike, nor any two threads.
+            let over = (a as i32 + b as i32) % 2 == 0;
+            let one = if over { grain.cell(a as i32, 3) } else { grain.cell(b as i32, 91) };
+            let edge = creased(&noise, u, v).1;
+            let cloud = noise.fbm(u + 0.6, v + 0.1, 4.0);
+            let spot = smooth(0.70, 0.84, noise.fbm(u + 0.11, v + 0.83, 6.0));
+            let k = (0.70 + 0.11 * one + 0.05 * over as u8 as f32 + 0.22 * edge + 0.16 * (cloud - 0.5)) * (1.0 - 0.13 * spot);
+            row[x * 4..x * 4 + 4].copy_from_slice(&[srgb(k), srgb(k * (1.0 - 0.02 * spot)), srgb(k * (1.0 - 0.05 * spot)), 255]);
+        }
+    });
+    Cloths { weave: bumps(&weave, 2048, CLOTH_TILE), wear: image(&worn, W, false, false), dye: image(&dyed, W, true, false), carbon: image(&shade, N, true, false), carbon_bumps: bumps(&|u, v| twill(u, v) * 0.11, N, FIBRE_TILE) }
 }
 
 fn cache_file(dir: &Path, kind: Kind, n: usize) -> PathBuf {

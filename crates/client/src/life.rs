@@ -284,10 +284,11 @@ pub fn populate(
     // What cars are painted in: mostly no colour at all, and never a loud one.
     let paints: Vec<_> = [[0.74, 0.75, 0.76], [0.42, 0.44, 0.46], [0.15, 0.16, 0.175], [0.022, 0.024, 0.028], [0.030, 0.060, 0.130], [0.190, 0.018, 0.020], [0.055, 0.085, 0.070], [0.36, 0.31, 0.24], [0.80, 0.46, 0.030]]
         .iter()
-        .map(|c| mats.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.24, metallic: 0.15, reflectance: 0.62, ..default() }))
+        // Two layers, as in life: flakes of metal in the colour, and clear lacquer over it.
+        .map(|c| mats.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.42, metallic: 0.45, reflectance: 0.5, clearcoat: 1.0, clearcoat_perceptual_roughness: 0.035, ..default() }))
         .collect();
     let taxi_paint = paints.len() - 1;
-    let pane = mats.add(StandardMaterial { base_color: Color::linear_rgb(0.012, 0.016, 0.019), perceptual_roughness: 0.07, reflectance: 0.6, ..default() });
+    let pane = mats.add(StandardMaterial { base_color: Color::linear_rgb(0.008, 0.011, 0.013), perceptual_roughness: 0.035, reflectance: 0.85, ..default() });
     let trim = mats.add(StandardMaterial { perceptual_roughness: 0.52, metallic: 0.25, ..default() });
     let part = |m: &Handle<Mesh>, h: &Handle<StandardMaterial>| (Mesh3d(m.clone()), MeshMaterial3d(h.clone()));
     let paint_of = |k: usize| {
@@ -473,6 +474,77 @@ pub fn drive(
                 v.set_if_neq(Visibility::Hidden);
             }
         }
+    }
+}
+
+/// Light that a car throws, in front or behind; lent to whichever cars are nearest.
+#[derive(Component)]
+pub struct Throw {
+    rank: usize,
+    front: bool,
+}
+
+/// This many cars light the road for real. For the rest the painted light has to do.
+const THROWS: usize = 7;
+
+pub fn hang_lights(mut commands: Commands) {
+    for rank in 0..THROWS {
+        commands.spawn((Throw { rank, front: true }, SpotLight { intensity: 0.0, range: 34.0, radius: 0.10, inner_angle: 0.20, outer_angle: 0.58, color: Color::srgb(1.0, 0.95, 0.86), shadow_maps_enabled: false, ..default() }, Transform::default(), Visibility::Hidden));
+        commands.spawn((Throw { rank, front: false }, SpotLight { intensity: 0.0, range: 7.5, radius: 0.20, inner_angle: 0.5, outer_angle: 1.25, color: Color::srgb(1.0, 0.07, 0.035), shadow_maps_enabled: false, ..default() }, Transform::default(), Visibility::Hidden));
+    }
+}
+
+/// Head and tail lights of the nearest cars on the road, on walls and on each other; and for
+/// rays the strips themselves, wherever they are just now.
+pub fn throw(
+    (streets, fleet): (Option<Res<Streets>>, Option<Res<Fleet>>),
+    (room, skies, args): (Res<Room>, Res<Skies>, Res<Args>),
+    cam: Query<&GlobalTransform, With<MainCamera>>,
+    traced: Query<(), With<crate::rays::Traced>>,
+    mut moving: ResMut<crate::rays::Moving>,
+    mut q: Query<(&Throw, &mut SpotLight, &mut Transform, &mut Visibility)>,
+) {
+    let (Some(streets), Some(fleet)) = (streets, fleet) else { return };
+    let eye = cam.single().map_or(Vec3::ZERO, |t| t.translation());
+    let on = (skies.beams() / 0.24).clamp(0.0, 1.2);
+    let mut near: Vec<(f32, Transform, Model, bool)> = vec![];
+    if on > 0.02 && eye.y < 90.0 {
+        for (k, model) in fleet.models.iter().enumerate() {
+            let mut p = streets.0.pose(k, room.clock);
+            if let Some(at) = parked(&args, k) {
+                p = Pose { pos: at, yaw: 0.0, speed: 0.0, braking: true, signs: 0, rolled: 0.0 };
+            }
+            let far = p.pos.distance(eye);
+            if far < 75.0 {
+                near.push((far, place(&p), *model, p.braking));
+            }
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(THROWS);
+    }
+    let rays = !traced.is_empty();
+    moving.0.clear();
+    if rays {
+        for (_, t, m, braking) in &near {
+            let (half, wide) = (m.length() * 0.5, m.girth().0 * 0.80);
+            let y = if *m == Model::Bus { 0.72 } else { 0.64 };
+            let side = t.rotation * Vec3::X * wide;
+            moving.0.push((t.transform_point(Vec3::new(0.0, y, -half - 0.10)), side, 0.05, Vec3::new(1.0, 0.95, 0.86) * 48.0 * on));
+            moving.0.push((t.transform_point(Vec3::new(0.0, y + 0.18, half + 0.10)), side, 0.03, Vec3::new(1.0, 0.045, 0.025) * if *braking { 34.0 } else { 15.0 } * on));
+        }
+    }
+    for (th, mut l, mut t, mut v) in &mut q {
+        let Some((far, at, m, braking)) = near.get(th.rank).filter(|_| !rays) else {
+            v.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        v.set_if_neq(Visibility::Inherited);
+        // The last in the row fades, so that nobody sees it handed on.
+        let share = on * (1.0 - ((far - 55.0) / 20.0).clamp(0.0, 1.0));
+        let half = m.length() * 0.5;
+        let (z, way) = if th.front { (-half - 0.05, Vec3::new(0.0, -0.115, -1.0)) } else { (half + 0.05, Vec3::new(0.0, -0.75, 1.0)) };
+        l.intensity = if th.front { 520_000.0 } else if *braking { 95_000.0 } else { 42_000.0 } * share;
+        *t = Transform::from_translation(at.transform_point(Vec3::new(0.0, 0.68, z))).looking_to(at.rotation * way, Vec3::Y);
     }
 }
 

@@ -148,7 +148,13 @@ fn surface(pixel: vec2<i32>) -> Surface {
     s.reflectance = props.r;
     s.metallic = props.g;
     s.occlusion = props.b;
+    let coat = u32(round(props.a * 255.0));
     s.hand = abs(props.a * 255.0 - HAND) < 1.5;
+    if (coat & 15u) > 7u {
+        // Lacquer over paint: what one sees mirrored is on the lacquer.
+        s.roughness = f32(coat >> 4u) / 30.0 + 0.02;
+        s.metallic *= 0.35;
+    }
     let flags = mesh_material_flags_from_deferred_flags(unpack_flags(g.a));
     s.unlit = (flags.y & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u;
     return s;

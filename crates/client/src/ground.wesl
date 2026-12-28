@@ -42,9 +42,11 @@ fn soaked(s: Soaked, p: vec3<f32>, n: vec3<f32>, air: vec4<f32>, t: f32, pixel: 
         o.color = s.color * mix(1.0, 0.58, wet * soaks);
         // Water stands in every dip now, not only in the usual ones.
         let dip = value_noise(w * 0.33 + 5.0) * 0.6 + value_noise(w * 1.15 + 41.0) * 0.4;
-        let film = flat_ * smoothstep(0.62 - 0.34 * air.x, 0.78 - 0.30 * air.x, dip);
-        o.rough = mix(mix(s.rough, max(s.rough * 0.42, 0.16), wet), 0.045, film);
-        o.shine = max(s.shine, 0.62 * film + 0.40 * wet);
+        // Miles away there is no puddle to be seen, only wet ground, and that is dull.
+        let close = 1.0 - smoothstep(0.35, 2.2, pixel);
+        let film = flat_ * smoothstep(0.62 - 0.34 * air.x, 0.78 - 0.30 * air.x, dip) * close;
+        o.rough = mix(mix(s.rough, max(s.rough * 0.42, 0.16), wet * close), 0.045, film);
+        o.shine = max(s.shine * (0.4 + 0.6 * close), 0.62 * film + 0.40 * wet * close);
         o.metal = s.metal * (1.0 - 0.5 * film);
         let near = 1.0 - smoothstep(0.012, 0.07, pixel);
         var lean = vec2<f32>(value_noise(w * 5.0 + t * 0.6), value_noise(w * 5.0 + 37.0 - t * 0.5)) * 0.03 - 0.015;

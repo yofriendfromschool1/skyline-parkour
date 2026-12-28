@@ -28,6 +28,7 @@ impl CityRes {
 }
 
 mod cells;
+mod holo;
 mod house;
 mod shore;
 mod street;
@@ -88,9 +89,12 @@ pub enum Look {
     Carpet,
     LampWarm,
     LampCool,
+    /// Pictures made of light before the houses.
+    Holo,
 }
 
-const LOOKS: [Look; 43] = [
+const LOOKS: [Look; 44] = [
+    Look::Holo,
     Look::Clad,
     Look::Vista,
     Look::Plaster,
@@ -160,7 +164,7 @@ impl Look {
             Look::Mat => Kind::Mat,
             Look::Skylight => Kind::Skylight,
             Look::Solar => Kind::Solar,
-            Look::Sign => Kind::Signs,
+            Look::Sign | Look::Holo => Kind::Signs,
             Look::Clad => Kind::Paint,
             Look::Plaster => Kind::Plaster,
             Look::Marble => Kind::Marble,
@@ -193,7 +197,7 @@ impl Look {
 
     /// Plain things out in the weather. Lamps and shadows are not things.
     pub fn outdoor(self) -> bool {
-        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign | Look::Plate | Look::LampWarm | Look::LampCool) && !self.open()
+        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign | Look::Plate | Look::LampWarm | Look::LampCool | Look::Holo) && !self.open()
     }
 
     /// One sees through it: only drawn from close by, and nothing to rays.
@@ -363,13 +367,13 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::FacadeGlass => (Look::Glass, Vec3::new(0.86 + 0.2 * tint, 0.95, 1.08 - 0.12 * tint)),
         Surface::FacadeBrick => (Look::Brick, warm * (0.92 + 0.2 * tint)),
         Surface::FacadePanel => (Look::Panel, warm * v),
-        Surface::Concrete => (Look::Paint, Vec3::new(0.50, 0.505, 0.52)),
-        Surface::White => (Look::Paint, Vec3::new(0.80, 0.81, 0.82)),
+        Surface::Concrete => (Look::Paint, Vec3::new(0.42, 0.415, 0.40)),
+        Surface::White => (Look::Paint, Vec3::new(0.60, 0.595, 0.58)),
         Surface::Grass => (Look::Grass, Vec3::new(0.16, 0.34, 0.10)),
         Surface::MatRed => (Look::Mat, Vec3::new(0.62, 0.030, 0.026)),
         // Indoors it comes in black, grey and bright.
         Surface::Metal => (Look::Steel, Vec3::new(0.46, 0.48, 0.51) * (tint * 2.0).clamp(0.12, 1.5)),
-        Surface::Duct => (Look::Duct, Vec3::new(0.82, 0.84, 0.86)),
+        Surface::Duct => (Look::Duct, Vec3::new(0.60, 0.61, 0.62)),
         Surface::RunnerRed => (Look::CueRed, Vec3::ONE),
         Surface::RunnerOrange => (Look::CueOrange, Vec3::ONE),
         Surface::RunnerCyan => (Look::CueCyan, Vec3::ONE),
@@ -482,7 +486,8 @@ pub fn make_materials(
                 rooms = Some(Rooms { glow: glow.clone().expect("facades glow"), orm: orm.clone(), scene: Scene::default() });
             }
             if l.floor().is_some() || l == Look::Clad {
-                rooms = Some(Rooms { glow: orm.clone(), orm: orm.clone(), scene: Scene::default() });
+                // Floors have no light of their own; they look at their picture twice instead.
+                rooms = Some(Rooms { glow: color.clone(), orm: orm.clone(), scene: Scene::default() });
             }
             if l == Look::Skylight {
                 mat.reflectance = 0.9;
@@ -521,6 +526,10 @@ pub fn make_materials(
         if let Some(c) = lamp_glow(l) {
             mat.base_color = Color::LinearRgba(c);
             mat.emissive = LinearRgba { alpha: 1.0, ..c * LAMP };
+        }
+        if l == Look::Holo {
+            // Nothing but light: added to whatever is behind it.
+            mat = StandardMaterial { base_color: Color::BLACK, base_color_texture: mat.emissive_texture.take(), unlit: true, alpha_mode: AlphaMode::Add, cull_mode: None, double_sided: true, ..default() };
         }
         if matches!(l, Look::Marble | Look::Wood) {
             mat.reflectance = 0.5;
@@ -811,11 +820,11 @@ fn relief(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
 }
 
 /// The way a roof is laid, in the top three bits, and a number of its own below them;
-/// see `laid` in the shader. Pale roofs are pavers, screed or membrane, dark ones gravel
-/// or rolls.
+/// see `laid` in the shader. Pale roofs are concrete, membrane or mastic, dark ones gravel,
+/// rolls of bitumen or mastic.
 fn laid(look: Look, index: u64) -> u8 {
     let mut r = Rng::new(index ^ 0x0700_F1E5);
-    let kinds: &[u8] = if look == Look::RoofLight { &[0, 3, 3, 4, 4] } else { &[1, 1, 2, 2] };
+    let kinds: &[u8] = if look == Look::RoofLight { &[3, 3, 3, 4, 5] } else { &[1, 1, 1, 2, 2, 5] };
     kinds[r.below(kinds.len())] << 5 | r.below(32) as u8
 }
 
@@ -1014,7 +1023,14 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
                     // Billboards have art on their two broad faces only.
                     let atlas = matches!(s.surface, Surface::Sign | Surface::Plate);
                     let art = atlas && s.half[axis] == s.half.min_element();
-                    let (look, color, scale) = if top {
+                    let slab = matches!(s.surface, Surface::Concrete | Surface::White) && matches!(s.part, Part::City | Part::Clutter);
+                    let (look, color, scale) = if slab && wn.y > 0.93 && hu.min(hv) > 0.95 {
+                        // Large enough to walk about on: poured like a roof, not painted.
+                        (Look::RoofLight, Vec3::ONE, scale_of(Look::RoofLight))
+                    } else if slab && s.rot == Quat::IDENTITY && axis != 1 && hu.min(hv) > 1.1 && grade != Grade::Ray {
+                        // And a wall of that size shows the boards it was cast between.
+                        (Look::Clad, color, scale_of(Look::Clad))
+                    } else if top {
                         let l = if s.tint > 0.45 { Look::RoofLight } else { Look::RoofDark };
                         (l, Vec3::ONE, scale_of(l))
                     } else if atlas && !art {
@@ -1052,6 +1068,23 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
                     let inner = [p[0] + ua * off + va * off, p[1] - ua * off + va * off, p[2] - ua * off - va * off, p[3] + ua * off - va * off];
                     let b = batches.entry((cx, cz, lay, look)).or_default();
                     b.quad(inner.map(|q| s.center + r3 * q), wn, dirs, within(uv), color);
+                    if facade && !top {
+                        // The habits of the house: a number, whether people live there, and
+                        // what kind of lamps they have; see the shader.
+                        let mut r = Rng::new(index as u64 ^ 0x7E11_0A57);
+                        let homes = match look {
+                            Look::Brick => r.chance(0.75),
+                            Look::Concrete => r.chance(0.55),
+                            Look::Panel => r.chance(0.15),
+                            _ => false,
+                        };
+                        let code = r.below(32) as u8 | (homes as u8) << 5 | (r.below(4) as u8) << 6;
+                        b.col.iter_mut().rev().take(4).for_each(|c| c[3] = code as f32 / 255.0);
+                    }
+                    if look == Look::Clad {
+                        let own = Rng::new(index as u64 ^ 0x51AB).below(32) as u8;
+                        b.col.iter_mut().rev().take(4).for_each(|c| c[3] = own as f32 / 255.0);
+                    }
                     if look.is_roof() {
                         // How this roof is laid travels where nobody looks: in the alpha.
                         let code = laid(look, index as u64);
@@ -1199,7 +1232,7 @@ fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
 pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City, cleared: bool) {
     let began = std::time::Instant::now();
     cells::spawn(commands, meshes, mats, city, cleared);
-    for (look, b) in shore::build(city.seed) {
+    for (look, b) in shore::build(city.seed).into_iter().chain(holo::build(city)) {
         let mut e = commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
         cells::dress(&mut e, mats, look);
     }

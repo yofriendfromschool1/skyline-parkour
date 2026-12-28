@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn switching_modes_forty_times_leaves_nothing_behind() {
         let mut g = Game::playing();
-        g.app.init_asset::<FacadeMaterial>().init_asset::<city_view::OutdoorMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>().init_resource::<rays::Strips>().init_asset::<AutoExposureCompensationCurve>();
+        g.app.init_asset::<FacadeMaterial>().init_asset::<city_view::OutdoorMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>().init_resource::<rays::Strips>().init_resource::<rays::Moving>().init_asset::<AutoExposureCompensationCurve>();
         g.app.init_resource::<crate::upscale::Scale>().insert_resource(Able(true)).insert_resource(Skies::blank()).insert_resource(Quality::of(Preset::Low));
         g.app.add_systems(Update, (graphics::apply, city_view::make_materials, sky::follow, sky::apply, rays::switch, rays::furnish, rays::follow).chain().in_set(Phase::World));
         let count = |g: &mut Game| {
@@ -175,6 +175,34 @@ mod tests {
             if k >= 2 * ROUND.len() {
                 assert_eq!(now, seen[k - ROUND.len()], "after {k} switches, {preset:?} {lighting:?}");
             }
+            seen.push(now);
+        }
+    }
+
+    /// Everything that only stands about, away and back again, over and over: the same city
+    /// each time, and not one mesh more on the card.
+    #[test]
+    fn clearing_props_again_and_again_leaves_nothing_behind() {
+        let mut g = Game::playing();
+        g.app.init_asset::<FacadeMaterial>().init_asset::<city_view::OutdoorMaterial>().init_resource::<CityMaterials>().insert_resource(Quality::of(Preset::Low));
+        g.app.add_systems(Update, (city_view::make_materials, build.run_if(run_once), city_view::tidy).chain().in_set(Phase::World));
+        fn build(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<CityMaterials>, city: Res<city_view::CityRes>) {
+            city_view::spawn_city(&mut commands, &mut meshes, &mats, &city.city, false);
+        }
+        let mut seen: Vec<(usize, usize)> = vec![];
+        for k in 0..10 {
+            g.app.world_mut().resource_mut::<Settings>().gameplay.disable_props = k % 2 == 1;
+            g.frames(4);
+            let drawn = g.app.world_mut().query::<&Mesh3d>().iter(g.app.world()).count();
+            let now = (g.app.world().resource::<Assets<Mesh>>().len(), drawn);
+            if k == 1 {
+                assert!(now.0 < seen[0].0, "nothing was cleared: {now:?} of {:?}", seen[0]);
+            }
+            if k >= 2 {
+                assert_eq!(now, seen[k - 2], "after {k} times");
+            }
+            // The rules know as well, in the same moment.
+            assert_eq!(g.app.world().resource::<city_view::CityRes>().world.clutter_cleared(), k % 2 == 1);
             seen.push(now);
         }
     }

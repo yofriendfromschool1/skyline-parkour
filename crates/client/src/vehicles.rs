@@ -40,6 +40,8 @@ const TYRE: [f32; 3] = [0.018, 0.018, 0.020];
 const DARK: [f32; 3] = [0.030, 0.031, 0.034];
 const RIM: [f32; 3] = [0.52, 0.53, 0.55];
 const CHROME: [f32; 3] = [0.62, 0.63, 0.65];
+const PIT: [f32; 3] = [0.007, 0.007, 0.008];
+const STEEL: [f32; 3] = [0.30, 0.30, 0.31];
 
 /// The same mesh with one colour all over.
 fn dyed(m: Mesh, c: [f32; 3]) -> Mesh {
@@ -140,33 +142,137 @@ fn smooth(st: &[Station], fine: usize) -> Vec<Station> {
     out
 }
 
-/// The painted lower body: sills tucked in, a crease along the doors, a shoulder, and a
-/// gently domed top.
-fn body(st: &[Station]) -> Mesh {
+/// The side of a car from the sill to the shoulder: how high, as a share, and how far out.
+/// Tucked in below, hollow along the doors, a crease that catches the light, and a shoulder.
+const SIDE: [(f32, f32); 11] = [(0.0, 0.925), (0.07, 0.962), (0.22, 0.984), (0.40, 0.976), (0.56, 0.972), (0.67, 0.990), (0.705, 1.0), (0.708, 1.0), (0.82, 0.984), (0.93, 0.948), (1.0, 0.896)];
+
+/// How far out the side is at a share of its height.
+fn side_of(v: f32) -> f32 {
+    let k = SIDE.iter().position(|p| p.0 >= v).unwrap_or(SIDE.len() - 1).max(1);
+    let (a, b) = (SIDE[k - 1], SIDE[k]);
+    a.1 + (b.1 - a.1) * ((v - a.0) / (b.0 - a.0).max(1e-4)).clamp(0.0, 1.0)
+}
+
+/// Where wheels go: the axles, and how large a wheel is.
+#[derive(Clone, Copy)]
+struct Wheels {
+    axles: [f32; 2],
+    radius: f32,
+}
+
+impl Wheels {
+    /// Radius of the opening round a wheel.
+    fn open(&self) -> f32 {
+        self.radius * 1.155
+    }
+
+    /// Lower edge of the body where an opening is cut into it.
+    fn edge(&self, z: f32) -> Option<f32> {
+        self.axles.iter().map(|a| self.open().powi(2) - (z - a).powi(2)).filter(|h| *h > 0.0).map(|h| self.radius + h.sqrt()).reduce(f32::max)
+    }
+
+    /// How much wider the body is over the wheels.
+    fn flare(&self, z: f32) -> f32 {
+        self.axles.iter().map(|a| 0.022 * (-((z - a) / (self.radius * 1.35)).powi(2)).exp()).sum()
+    }
+}
+
+/// The body at any place along it.
+fn at(st: &[Station], z: f32) -> Station {
+    let k = st.iter().position(|s| s.0 >= z).unwrap_or(st.len() - 1).max(1);
+    let (a, b) = (Vec4::from(st[k - 1]), Vec4::from(st[k]));
+    a.lerp(b, ((z - a.x) / (b.x - a.x).max(1e-4)).clamp(0.0, 1.0)).into()
+}
+
+/// A point on the side of the body: along it, and at a share of its height.
+fn on_side(st: &[Station], wheels: &Wheels, z: f32, v: f32) -> Vec3 {
+    let (_, w, low, top) = at(st, z);
+    let swell = (v * 1.6).min(1.0) * (1.0 - v * 0.6);
+    Vec3::new(w * side_of(v) + wheels.flare(z) * swell, low + (top - low) * v, z)
+}
+
+/// The painted lower body, open over the wheels.
+fn body(st: &[Station], wheels: &Wheels) -> Mesh {
+    let fine = smooth(st, 5);
+    let (z0, z1) = (fine[0].0, fine[fine.len() - 1].0);
+    // Every hand's breadth, closer at the ends and exactly where the openings begin.
+    let mut zs: Vec<f32> = fine.iter().map(|s| s.0).filter(|z| *z < z0 + 0.35 || *z > z1 - 0.35).collect();
+    let n = ((z1 - z0) / 0.095) as i32;
+    zs.extend((1..n).map(|k| z0 + (z1 - z0) * k as f32 / n as f32).filter(|z| (z0 + 0.35..z1 - 0.35).contains(z)));
+    for a in wheels.axles {
+        let r = wheels.open();
+        zs.extend([-1.0f32, -0.999, -0.97, -0.90, -0.78, -0.62, 0.62, 0.78, 0.90, 0.97, 0.999, 1.0].map(|k| a + r * k));
+    }
+    zs.sort_by(f32::total_cmp);
+    zs.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
     hull(
-        smooth(st, 3)
-            .iter()
-            .map(|&(z, w, low, top)| {
+        zs.iter()
+            .map(|&z| {
+                let (_, w, low, top) = at(&fine, z);
+                let edge = wheels.edge(z).map_or(low, |e| e.max(low));
+                let inner = w * 0.70;
+                let mut half = vec![(0.0, low + 0.03), (inner, low), (inner, edge)];
+                let lip = on_side(&fine, wheels, z, ((edge - low) / (top - low)).clamp(0.0, 1.0)).x;
+                // Twice, or the light would run round the edge.
+                half.extend([(lip - 0.012, edge), (lip, edge + 0.004)]);
+                half.extend(SIDE.iter().map(|(v, _)| {
+                    let p = on_side(&fine, wheels, z, *v);
+                    if p.y < edge + 0.006 { (lip, edge + 0.006 + v * 0.002) } else { (p.x, p.y) }
+                }));
                 let h = top - low;
-                across(
-                    z,
-                    &[
-                        (0.0, low),
-                        (w * 0.82, low),
-                        (w * 0.95, low + h * 0.10),
-                        (w * 0.985, low + h * 0.34),
-                        (w * 0.975, low + h * 0.52),
-                        (w, low + h * 0.60),
-                        (w * 0.985, low + h * 0.80),
-                        (w * 0.945, low + h * 0.93),
-                        (w * 0.86, top),
-                        (w * 0.45, top + h * 0.035),
-                        (0.0, top + h * 0.045),
-                    ],
-                )
+                half.extend([(w * 0.80, top + h * 0.012), (w * 0.795, top + h * 0.012), (w * 0.52, top + h * 0.040), (0.0, top + h * 0.052)]);
+                across(z, &half)
             })
             .collect(),
     )
+}
+
+/// A thin line on the side of a body, through these places (along it, share of its height).
+fn seam(st: &[Station], wheels: &Wheels, path: &[(f32, f32)], wide: f32) -> Mesh {
+    let fine = smooth(st, 5);
+    let mut rows: Vec<(Vec3, f32, f32)> = vec![];
+    for (k, w) in path.windows(2).enumerate() {
+        for i in 0..=5 {
+            if i == 0 && k > 0 {
+                continue;
+            }
+            let t = i as f32 / 5.0;
+            rows.push((on_side(&fine, wheels, w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t), wide, 0.0035));
+        }
+    }
+    let upright = (path[0].0 - path[path.len() - 1].0).abs() < 0.3;
+    both(sweep(&rows, if upright { Vec3::Z } else { Vec3::Y }, 5, 2.0))
+}
+
+/// The inside of an opening: a dark sleeve over the wheel, and a wall behind it.
+fn well(st: &[Station], wheels: &Wheels, z: f32) -> Vec<Mesh> {
+    let (_, w, low, _) = at(st, z);
+    let (r, deep) = (wheels.open() * 0.994, w * 0.145);
+    let rows: Vec<(Vec3, f32, f32)> = (0..=9)
+        .map(|k| {
+            let a = -0.10 + k as f32 / 9.0 * (std::f32::consts::PI + 0.20);
+            (Vec3::new(w * 0.835, (wheels.radius + a.sin() * r).max(low * 0.8), z + a.cos() * r), deep, 0.006)
+        })
+        .collect();
+    let back = hull(
+        [(0.0, 1.0), (0.02, 1.0)]
+            .iter()
+            .map(|(x, k)| {
+                (0..=18)
+                    .map(|i| {
+                        let a = (i % 18) as f32 / 18.0 * TAU;
+                        Vec3::new(w * 0.69 + x, (wheels.radius + a.sin() * r * k).max(0.12), z + a.cos() * r * k)
+                    })
+                    .collect()
+            })
+            .collect(),
+    );
+    vec![dyed(both(sweep(&rows, Vec3::X, 4, 8.0)), PIT), dyed(both(back), PIT)]
+}
+
+/// A plain painted body without openings, for the cab of a van.
+fn shell(st: &[Station]) -> Mesh {
+    hull(smooth(st, 3).iter().map(|&(z, w, low, top)| { let h = top - low; let mut half = vec![(0.0, low), (w * 0.82, low)]; half.extend(SIDE.iter().map(|(v, k)| (w * k, low + h * v))); half.extend([(w * 0.45, top + h * 0.035), (0.0, top + h * 0.045)]); across(z, &half) }).collect())
 }
 
 /// The house on top of it: `low` is the waistline, narrower at the roof by `lean`.
@@ -218,23 +324,41 @@ fn both(m: Mesh) -> Mesh {
     joined([m, other])
 }
 
-/// Two wheels on an axle at the origin: tyre with a shoulder, a dished rim, spokes.
+/// Two wheels on an axle at the origin: a tyre with grooves and a bulging side, a rim with
+/// spokes in pairs, and behind them the disc and a caliper.
 fn axle(track: f32, radius: f32, width: f32, spokes: usize) -> Mesh {
     let (w, r) = (width * 0.5, radius);
-    let rim = r * 0.66;
-    let tyre = turned(Vec3::X * track, &[(-w, rim * 0.6), (-w, r * 0.90), (-w * 0.70, r), (w * 0.70, r), (w, r * 0.90), (w * 0.94, rim), (w * 0.55, rim * 0.97)], 20);
-    let dish = turned(Vec3::X * track, &[(-w * 0.2, rim), (w * 0.50, rim * 0.99), (w * 0.48, rim * 0.25)], 16);
-    let hub = turned(Vec3::X * track, &[(w * 0.3, r * 0.17), (w * 0.86, r * 0.15), (w * 0.92, r * 0.08)], 10);
-    let lip = turned(Vec3::X * track, &[(w * 0.70, rim * 1.02), (w * 0.99, rim * 1.02), (w * 0.97, rim * 0.90), (w * 0.70, rim * 0.88)], 20);
-    let mut parts = vec![dyed(tyre, TYRE), dyed(dish, DARK), dyed(hub, RIM), dyed(lip, RIM)];
+    let rim = r * 0.735;
+    let groove = |x: f32| [(x - 0.010, r), (x - 0.007, r - 0.010), (x + 0.007, r - 0.010), (x + 0.010, r)];
+    let mut line = vec![(-w * 0.80, rim * 0.96), (-w * 0.98, rim * 1.06), (-w, r * 0.90), (-w * 0.80, r * 0.988)];
+    for x in [-w * 0.42, 0.0, w * 0.42] {
+        line.extend(groove(x));
+    }
+    line.extend([(w * 0.80, r * 0.988), (w, r * 0.90), (w * 0.99, rim * 1.07), (w * 0.86, rim * 0.985)]);
+    let tyre = turned(Vec3::X * track, &line, 24);
+    // The rim is a drum with a lip; one sees right into it.
+    let drum = turned(Vec3::X * track, &[(-w * 0.10, rim * 0.90), (w * 0.10, rim * 0.93)], 18);
+    let lip = turned(Vec3::X * track, &[(w * 0.62, rim * 0.995), (w * 0.93, rim * 1.0), (w * 0.95, rim * 0.965), (w * 0.86, rim * 0.930), (w * 0.62, rim * 0.925)], 24);
+    let disc = turned(Vec3::X * track, &[(w * 0.16, rim * 0.72), (w * 0.24, rim * 0.72), (w * 0.24, rim * 0.40), (w * 0.38, rim * 0.36)], 18);
+    let hub = turned(Vec3::X * track, &[(w * 0.30, r * 0.16), (w * 0.72, r * 0.145), (w * 0.80, r * 0.10), (w * 0.82, r * 0.04)], 10);
+    let mut parts = vec![dyed(tyre, TYRE), dyed(drum, DARK), dyed(lip, RIM), dyed(disc, STEEL), dyed(hub, RIM)];
     for k in 0..spokes {
-        let a = k as f32 / spokes as f32 * TAU;
-        let out = Vec3::new(0.0, a.sin(), a.cos());
-        let m = sweep(&[(Vec3::X * (track + w * 0.78) + out * r * 0.10, r * 0.085, w * 0.13), (Vec3::X * (track + w * 0.84) + out * rim * 0.55, r * 0.065, w * 0.11), (Vec3::X * (track + w * 0.80) + out * rim * 0.93, r * 0.09, w * 0.11)], out.cross(Vec3::X), 6, 3.0);
-        parts.push(dyed(m, RIM));
+        for lean in [-1.0f32, 1.0] {
+            let a = k as f32 / spokes as f32 * TAU;
+            let (near, far) = (a + lean * 0.10, a + lean * TAU / spokes as f32 * 0.17);
+            let out = |a: f32| Vec3::new(0.0, a.sin(), a.cos());
+            let m = sweep(&[(Vec3::X * (track + w * 0.70) + out(near) * r * 0.12, r * 0.050, w * 0.10), (Vec3::X * (track + w * 0.78) + out((near + far) * 0.5) * rim * 0.52, r * 0.034, w * 0.10), (Vec3::X * (track + w * 0.76) + out(far) * rim * 0.955, r * 0.040, w * 0.12)], out(a).cross(Vec3::X), 5, 3.0);
+            parts.push(dyed(m, RIM));
+        }
     }
     parts.push(dyed(turned(Vec3::ZERO, &[(0.0, 0.05), (track, 0.05)], 6), DARK));
     both(joined(parts))
+}
+
+/// The caliper that grips a disc. It does not turn, so it belongs to the body.
+fn caliper(track: f32, radius: f32, z: f32) -> Mesh {
+    let c = Vec3::new(track + 0.022, radius + radius * 0.16, z + radius * 0.40);
+    dyed(both(slab(c, Vec3::new(0.030, 0.085, 0.040), 0.012)), [0.30, 0.018, 0.014])
 }
 
 /// Dark well behind a wheel, and a lip around it, both a finger proud of the body.
@@ -276,27 +400,6 @@ fn lamp(x0: f32, x1: f32, y: f32, z: f32, turn: f32, tall: f32) -> Mesh {
     both(sweep(&[(Vec3::new(x0, y, z), 0.02, tall * 0.7), (Vec3::new((x0 + x1) * 0.5, y + tall * 0.1, z + back * 0.02), 0.03, tall), (Vec3::new(x1, y + tall * 0.25, z + back * turn * 0.35), 0.03, tall), (Vec3::new(x1 + 0.035, y + tall * 0.4, z + back * turn), 0.02, tall * 0.6)], Vec3::Z, 8, 3.0))
 }
 
-/// The same on the skin of a body, wherever that is: as far out as it is `x` from the
-/// middle and `y` up.
-fn lamp_on(st: &[Station], front: bool, (x0, x1, y): (f32, f32, f32), tall: f32) -> Mesh {
-    let mut rows = smooth(st, 3);
-    if !front {
-        rows.reverse();
-    }
-    let out = if front { -1.0 } else { 1.0 };
-    let on = |x: f32| {
-        let k = rows.iter().position(|(_, w, low, top)| w * 0.97 >= x && *top >= y + tall * 0.6 && *low <= y - tall).unwrap_or(rows.len() / 4);
-        Vec3::new(x, y, rows[k].0 + out * 0.012)
-    };
-    let end = on(x1);
-    let mut path: Vec<(Vec3, f32, f32)> = (0..=3).map(|k| (on(x0 + (x1 - x0) * k as f32 / 3.0), 0.022, tall * if k == 0 { 0.6 } else { 1.0 })).collect();
-    // And round the corner.
-    let side = |z: f32| rows.iter().min_by(|a, b| (a.0 - z).abs().total_cmp(&(b.0 - z).abs())).map_or(x1, |r| r.1);
-    let z = end.z - out * 0.20;
-    path.push((Vec3::new(side(z) + 0.006, y + tall * 0.2, z), 0.016, tall * 0.55));
-    both(sweep(&path, Vec3::Z, 8, 3.0))
-}
-
 /// What sedans, coupes and hatchbacks have in common.
 struct Shell<'a> {
     body: &'a [Station],
@@ -318,58 +421,128 @@ struct Shell<'a> {
     middle: Option<f32>,
 }
 
+/// Front and back of a car, as far out as the body is there: something flat bent round it.
+/// `x` from and to, `y`, half its height; `proud` metres before the skin.
+fn wrap(st: &[Station], front: bool, x: (f32, f32), y: f32, tall: f32, proud: f32) -> Mesh {
+    let fine = smooth(st, 5);
+    let rows: Vec<&Station> = if front { fine.iter().collect() } else { fine.iter().rev().collect() };
+    let out = if front { -1.0 } else { 1.0 };
+    let on = |x: f32| {
+        let k = rows.iter().position(|(_, w, low, top)| w * side_of(((y - low) / (top - low)).clamp(0.0, 1.0)) >= x.abs() && *top >= y - 0.02).unwrap_or(rows.len() / 3);
+        // Between two rows, or it would go round the corner in steps.
+        let z = if k == 0 { rows[0].0 } else {
+            let reach = |s: &Station| s.1 * side_of(((y - s.2) / (s.3 - s.2)).clamp(0.0, 1.0));
+            let (a, b) = (rows[k - 1], rows[k]);
+            let t = ((x.abs() - reach(a)) / (reach(b) - reach(a)).max(1e-4)).clamp(0.0, 1.0);
+            a.0 + (b.0 - a.0) * t
+        };
+        Vec3::new(x, y, z + out * proud)
+    };
+    let path: Vec<(Vec3, f32, f32)> = (0..=9).map(|k| (on(x.0 + (x.1 - x.0) * k as f32 / 9.0), tall, 0.010)).collect();
+    sweep(&path, Vec3::Y, 6, 6.0)
+}
+
 fn car(s: &Shell) -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
-    let (z0, z1) = (s.body[0].0, s.body[s.body.len() - 1].0);
-    let mut paint = vec![body(s.body)];
+    let st = s.body;
+    let wheels = Wheels { axles: s.axles, radius: s.radius };
+    let (z0, z1) = (st[0].0, st[st.len() - 1].0);
+    let mut paint = vec![body(st, &wheels)];
     let glass = vec![cabin(s.cabin, s.lean)];
     let mut trim = Vec::new();
-    // Roof skin and the rails that carry it.
+    // Roof skin and the pillars that carry it.
     let (r0, r1, rw, ry) = s.roof;
     let mid = (r0 + r1) * 0.5;
-    paint.push(hull([(r0, 0.90, 0.0), (r0 + 0.10, 1.0, 0.012), (mid, 1.02, 0.030), (r1 - 0.10, 1.0, 0.012), (r1, 0.92, -0.004)].iter().map(|(z, k, up)| across(*z, &[(0.0, ry - 0.030 + up), (rw * k, ry - 0.045 + up), (rw * k + 0.018, ry - 0.022 + up), (rw * k * 0.86, ry + 0.010 + up), (0.0, ry + 0.022 + up)])).collect()));
+    paint.push(hull([(r0, 0.90, 0.0), (r0 + 0.10, 1.0, 0.012), (mid, 1.02, 0.030), (r1 - 0.10, 1.0, 0.012), (r1, 0.92, -0.004)].iter().map(|(z, k, up)| across(*z, &[(0.0, ry - 0.030 + up), (rw * k, ry - 0.045 + up), (rw * k + 0.020, ry - 0.022 + up), (rw * k * 0.88, ry + 0.009 + up), (rw * k * 0.86, ry + 0.010 + up), (0.0, ry + 0.022 + up)])).collect()));
     let rail = |from: Vec3, to: Vec3, a: f32, b: f32| both(sweep(&[(from, a, b), ((from + to) * 0.5 + Vec3::Y * 0.025, a * 0.9, b), (to, a, b)], Vec3::Z, 8, 3.0));
-    paint.push(rail(s.feet[0], Vec3::new(rw + 0.005, ry - 0.030, r0 + 0.05), 0.038, 0.022));
-    paint.push(rail(s.feet[1], Vec3::new(rw + 0.005, ry - 0.030, r1 - 0.05), 0.085, 0.024));
+    paint.push(rail(s.feet[0], Vec3::new(rw + 0.005, ry - 0.030, r0 + 0.05), 0.040, 0.026));
+    // The one behind is as wide as a hand is long, and runs out under the roof.
+    let (foot, head) = (s.feet[1], Vec3::new(rw - 0.004, ry - 0.050, r1 - 0.10));
+    paint.push(both(sweep(&[(foot, 0.105, 0.024), (foot.lerp(head, 0.5) + Vec3::Y * 0.018, 0.085, 0.024), (foot.lerp(head, 0.86), 0.055, 0.020), (head, 0.030, 0.012)], Vec3::Z, 8, 3.0)));
     if let Some(z) = s.middle {
         let foot = s.feet[0].x.max(s.feet[1].x) + 0.005;
-        trim.push(dyed(rail(Vec3::new(foot, s.feet[0].y + 0.02, z), Vec3::new(rw + 0.012, ry - 0.045, z + 0.04), 0.045, 0.012), DARK));
+        trim.push(dyed(rail(Vec3::new(foot, s.feet[0].y + 0.02, z), Vec3::new(rw + 0.012, ry - 0.045, z + 0.04), 0.050, 0.012), PIT));
     }
-    // Mirrors on short arms.
-    let m = s.feet[0] + Vec3::new(0.12, 0.09, 0.20);
-    paint.push(both(slab(m, Vec3::new(0.095, 0.060, 0.050), 0.03)));
-    trim.push(dyed(both(slab(m - Vec3::new(0.09, 0.05, 0.0), Vec3::new(0.05, 0.015, 0.025), 0.01)), DARK));
-    // Gaps between doors, and their handles.
-    let side = |z: f32| s.body.windows(2).find(|w| w[0].0 <= z && z <= w[1].0).map_or((s.wide, 0.25, 0.9), |w| {
-        let t = (z - w[0].0) / (w[1].0 - w[0].0);
-        (w[0].1 + (w[1].1 - w[0].1) * t, w[0].2 + (w[1].2 - w[0].2) * t, w[0].3 + (w[1].3 - w[0].3) * t)
-    });
+    // Rubber and a bright line where the windows meet the doors, and a fin on the roof.
+    let belt = |t: f32| s.feet[0].lerp(s.feet[1], t) + Vec3::new(0.020, 0.006 - 0.05 * (t - 0.5).powi(2), 0.0);
+    trim.push(dyed(both(sweep(&(0..=6).map(|k| (belt(k as f32 / 6.0), 0.009, 0.010)).collect::<Vec<_>>(), Vec3::Y, 5, 3.0)), CHROME));
+    paint.push(sweep(&[(Vec3::new(0.0, ry + 0.030, r1 - 0.26), 0.022, 0.012), (Vec3::new(0.0, ry + 0.062, r1 - 0.16), 0.014, 0.024), (Vec3::new(0.0, ry + 0.070, r1 - 0.09), 0.006, 0.010)], Vec3::X, 6, 2.0));
+    // Mirrors on short arms: painted caps, black below, glass behind.
+    let m = s.feet[0] + Vec3::new(0.135, 0.095, 0.21);
+    paint.push(both(slab(m + Vec3::Y * 0.012, Vec3::new(0.105, 0.050, 0.055), 0.035)));
+    trim.push(dyed(both(slab(m - Vec3::Y * 0.030, Vec3::new(0.100, 0.022, 0.050), 0.016)), DARK));
+    trim.push(dyed(both(slab(m + Vec3::new(0.0, 0.004, 0.054), Vec3::new(0.086, 0.044, 0.004), 0.003)), [0.10, 0.12, 0.14]));
+    trim.push(dyed(both(slab(m - Vec3::new(0.095, 0.050, 0.0), Vec3::new(0.05, 0.012, 0.022), 0.01)), DARK));
+    // Shut lines: down the ends of the doors, along the sill, over the bonnet and the boot.
+    let gap = |path: &[(f32, f32)]| dyed(seam(st, &wheels, path, 0.0042), PIT);
+    let clear = |z: f32| s.axles.iter().all(|a| (z - a).abs() > wheels.open() + 0.03);
     for (k, z) in s.doors.iter().enumerate() {
-        let (w, low, top) = side(*z);
-        trim.push(dyed(both(slab(Vec3::new(w * 0.985, (low + top) * 0.5 + 0.04, *z), Vec3::new(0.010, (top - low) * 0.5 - 0.09, 0.006), 0.003)), [0.012, 0.012, 0.013]));
+        // Behind the last door it follows the wheel.
+        let foot = if clear(*z) { 0.10 } else { 0.62 };
+        trim.push(gap(&[(*z - 0.03, foot), (*z, 0.45f32.max(foot)), (*z + 0.02, 0.98)]));
         if k > 0 {
-            trim.push(dyed(both(slab(Vec3::new(w + 0.004, low + (top - low) * 0.74, z - 0.16), Vec3::new(0.014, 0.014, 0.085), 0.008)), CHROME));
+            let p = on_side(&smooth(st, 5), &wheels, z - 0.20, 0.80);
+            paint.push(both(slab(p + Vec3::X * 0.004, Vec3::new(0.012, 0.013, 0.080), 0.008)));
+            trim.push(dyed(both(slab(p - Vec3::new(0.0, 0.016, 0.0), Vec3::new(0.006, 0.006, 0.070), 0.003)), PIT));
         }
     }
-    // Sills, the lower half of both bumpers, the mouth, and plates.
-    let (a0, a1) = (s.axles[0] + s.radius * 1.2, s.axles[1] - s.radius * 1.2);
-    trim.push(dyed(both(slab(Vec3::new(s.wide * 0.955, 0.265, (a0 + a1) * 0.5), Vec3::new(0.035, 0.055, (a1 - a0) * 0.5), 0.02)), DARK));
-    let (fw, bw) = (s.body[0].1, s.body[s.body.len() - 1].1);
-    trim.push(dyed(slab(Vec3::new(0.0, 0.345, z0 + 0.03), Vec3::new(fw * 0.86, 0.085, 0.075), 0.03), DARK));
-    trim.push(dyed(slab(Vec3::new(0.0, 0.52, z0 + 0.015), Vec3::new(fw * 0.52, 0.045, 0.040), 0.02), [0.014, 0.014, 0.016]));
-    trim.push(dyed(slab(Vec3::new(0.0, 0.36, z1 - 0.03), Vec3::new(bw * 0.88, 0.090, 0.080), 0.03), DARK));
-    trim.extend(plate(z0 - 0.052, 0.44));
-    trim.extend(plate(z1 + 0.012, 0.60));
+    let (first, last) = (s.doors[0], s.doors[s.doors.len() - 1]);
+    let (a0, a1) = (s.axles[0] + wheels.open() + 0.05, s.axles[1] - wheels.open() - 0.05);
+    trim.push(gap(&[(first.max(a0), 0.105), (last.min(a1), 0.105)]));
+    let top = |z: f32, x: f32| {
+        let (_, w, low, top) = at(&smooth(st, 5), z);
+        Vec3::new(w * x, top + (top - low) * (0.052 - 0.042 * x * x) + 0.001, z)
+    };
+    for (from, to) in [(z0 + 0.20, s.feet[0].z - 0.04), (s.feet[1].z + 0.10, z1 - 0.10)] {
+        if to - from > 0.12 {
+            let edge: Vec<(Vec3, f32, f32)> = (0..=5).map(|k| (top(from + (to - from) * k as f32 / 5.0, 0.80), 0.0042, 0.003)).collect();
+            trim.push(dyed(both(sweep(&edge, Vec3::X, 5, 2.0)), PIT));
+            let end = if from < 0.0 { from } else { to };
+            let line: Vec<(Vec3, f32, f32)> = (-4..=4).map(|k| (top(end, k as f32 / 5.0), 0.0042, 0.003)).collect();
+            trim.push(dyed(sweep(&line, Vec3::Z, 5, 2.0), PIT));
+        }
+    }
+    // Two folds along the bonnet.
+    let fold: Vec<(Vec3, f32, f32)> = (0..=5).map(|k| { let t = k as f32 / 5.0; (top(z0 + 0.30 + (s.feet[0].z - z0 - 0.42) * t, 0.42 + 0.16 * t) - Vec3::Y * 0.004, 0.030, 0.007) }).collect();
+    paint.push(both(sweep(&fold, Vec3::X, 6, 2.0)));
+    // Sills, and dark plastic low on both ends: splitter, mouth, diffuser.
+    trim.push(dyed(both(slab(Vec3::new(s.wide * 0.930, at(st, 0.0).2 + 0.012, (a0 + a1) * 0.5), Vec3::new(0.045, 0.040, (a1 - a0) * 0.5), 0.02)), DARK));
+    let (low, fw) = (st[1].2, st[1].1);
+    let y = |k: f32| st[1].2 + (st[1].3 - st[1].2) * k;
+    trim.push(dyed(wrap(st, true, (-fw * 0.93, fw * 0.93), low + 0.045, 0.030, 0.020), DARK));
+    trim.push(dyed(wrap(st, true, (-fw * 0.60, fw * 0.60), y(0.36), 0.075, 0.004), PIT));
+    for k in 0..4 {
+        trim.push(dyed(wrap(st, true, (-fw * 0.58, fw * 0.58), y(0.36) - 0.050 + k as f32 * 0.033, 0.0045, 0.014), STEEL));
+    }
+    for x in [(-fw * 0.94, -fw * 0.68), (fw * 0.68, fw * 0.94)] {
+        trim.push(dyed(wrap(st, true, x, y(0.30), 0.060, 0.004), PIT));
+    }
+    let bw = st[st.len() - 2].1;
+    let ry0 = st[st.len() - 2].2;
+    trim.push(dyed(wrap(st, false, (-bw * 0.90, bw * 0.90), ry0 + 0.075, 0.075, 0.008), DARK));
+    for x in [-0.42, -0.21, 0.0, 0.21, 0.42] {
+        trim.push(dyed(slab(Vec3::new(x, ry0 + 0.030, z1 - 0.10), Vec3::new(0.008, 0.045, 0.13), 0.005), PIT));
+    }
+    trim.extend(plate(z0 - 0.030, y(0.36)));
+    trim.extend(plate(z1 + 0.016, ry0 + 0.26));
     let axles: Vec<Vec3> = s.axles.iter().map(|z| Vec3::new(0.0, s.radius, *z)).collect();
+    let track = s.wide - 0.108;
     for a in &axles {
-        let (w, ..) = side(a.z);
-        for m in arch(w * 0.985, *a, s.radius) {
-            trim.push(both(m));
-        }
+        trim.extend(well(st, &wheels, a.z));
+        trim.push(caliper(track, s.radius, a.z));
     }
-    let wheels = axle(s.wide - 0.115, s.radius, 0.23, s.spokes);
-    let front = lamp_on(s.body, true, s.front_lamp, 0.045);
-    let back = lamp_on(s.body, false, s.back_lamp, 0.042);
-    (paint, glass, trim, wheels, axles, front, back)
+    // Lamps: a housing of black glass with a line of light over all of the front, two
+    // small lenses on either side, and a ribbon of red from edge to edge behind.
+    let (fx0, fx1, fy) = s.front_lamp;
+    trim.push(dyed(both(wrap(st, true, (fx0, fx1 + 0.05), fy - 0.018, 0.040, 0.010)), PIT));
+    let mut front = vec![wrap(st, true, (-fx1 - 0.05, fx1 + 0.05), fy + 0.026, 0.0095, 0.022)];
+    for k in 0..2 {
+        let x = fx0 + (fx1 - fx0) * (0.30 + 0.42 * k as f32);
+        front.push(both(wrap(st, true, (x - 0.050, x + 0.050), fy - 0.020, 0.018, 0.020)));
+    }
+    let (bx0, bx1, by) = s.back_lamp;
+    trim.push(dyed(wrap(st, false, (-bx1 - 0.03, bx1 + 0.03), by, 0.036, 0.008), PIT));
+    let back = vec![wrap(st, false, (-bx1 - 0.02, bx1 + 0.02), by + 0.008, 0.0115, 0.020), both(wrap(st, false, (bx0.max(0.42), bx1), by - 0.014, 0.0085, 0.020))];
+    (paint, glass, trim, axle(track, s.radius, 0.225, s.spokes), axles, joined(front), joined(back))
 }
 
 fn sedan(taxi: bool) -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
@@ -383,8 +556,8 @@ fn sedan(taxi: bool) -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh,
         radius: 0.335,
         wide: 0.925,
         spokes: 5,
-        front_lamp: (0.42, 0.78, 0.640),
-        back_lamp: (0.34, 0.80, 0.800),
+        front_lamp: (0.40, 0.78, 0.625),
+        back_lamp: (0.34, 0.80, 0.820),
         doors: &[-0.98, 0.10, 1.02],
         middle: Some(0.12),
     });
@@ -409,7 +582,7 @@ fn coupe() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
         axles: [-1.36, 1.30],
         radius: 0.345,
         wide: 0.955,
-        spokes: 7,
+        spokes: 6,
         front_lamp: (0.46, 0.84, 0.530),
         back_lamp: (0.08, 0.86, 0.735),
         doors: &[-0.76, 0.52],
@@ -445,7 +618,7 @@ fn hatch() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
 fn van() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     let r = 0.385;
     let axles = vec![Vec3::new(0.0, r, -2.15), Vec3::new(0.0, r, 1.75)];
-    let cab = body(&[(-3.13, 0.80, 0.42, 0.86), (-3.02, 0.94, 0.34, 1.02), (-2.60, 0.99, 0.30, 1.19), (-2.10, 1.00, 0.30, 1.27), (-1.40, 1.00, 0.30, 1.28), (-1.12, 1.00, 0.30, 1.28)]);
+    let cab = shell(&[(-3.13, 0.80, 0.42, 0.86), (-3.02, 0.94, 0.34, 1.02), (-2.60, 0.99, 0.30, 1.19), (-2.10, 1.00, 0.30, 1.27), (-1.40, 1.00, 0.30, 1.28), (-1.12, 1.00, 0.30, 1.28)]);
     let upper = cabin(&[(-2.62, 0.90, 1.18, 1.185), (-2.30, 0.92, 1.24, 1.66), (-1.98, 0.93, 1.26, 2.06), (-1.60, 0.93, 1.27, 2.14), (-1.14, 0.93, 1.27, 2.14)], 0.10);
     let mut paint = vec![cab, slab(Vec3::new(0.0, 2.145, -1.55), Vec3::new(0.82, 0.045, 0.45), 0.03)];
     let rail = |a: Vec3, b: Vec3, w: f32| both(sweep(&[(a, w, 0.022), ((a + b) * 0.5 + Vec3::Y * 0.01, w, 0.022), (b, w, 0.022)], Vec3::Z, 8, 3.0));
@@ -477,7 +650,7 @@ fn van() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     }
     let front = lamp(0.50, 0.86, 0.80, -3.145, 0.26, 0.060);
     let back = both(slab(Vec3::new(1.00, 0.86, 3.12), Vec3::new(0.055, 0.15, 0.020), 0.015));
-    (paint, vec![upper], trim, axle(0.90, r, 0.26, 8), axles, front, back)
+    (paint, vec![upper], trim, axle(0.90, r, 0.26, 5), axles, front, back)
 }
 
 /// A city bus: a long box of glass over a painted skirt.
@@ -525,7 +698,7 @@ fn bus() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     }
     let front = joined([lamp(0.66, 1.00, 0.68, -5.78, 0.14, 0.060), slab(Vec3::new(0.0, 2.50, -5.795), Vec3::new(0.62, 0.030, 0.006), 0.003)]);
     let back = both(joined([slab(Vec3::new(1.03, 0.82, 5.79), Vec3::new(0.060, 0.17, 0.018), 0.012), slab(Vec3::new(0.80, 2.82, 5.72), Vec3::new(0.11, 0.022, 0.016), 0.01)]));
-    (vec![skirt, roof], vec![glass], trim, axle(1.10, r, 0.29, 10), axles, front, back)
+    (vec![skirt, roof], vec![glass], trim, axle(1.10, r, 0.29, 5), axles, front, back)
 }
 
 pub fn build(m: Model) -> Parts {
@@ -568,10 +741,10 @@ mod tests {
             for part in [&p.paint, &p.glass, &p.axle, &p.front_lamps, &p.back_lamps] {
                 assert!(volume(part) > 0.0, "{m:?} is inside out");
             }
-            assert!(p.far[0].count_vertices() < 14_000, "{m:?}: {}", p.far[0].count_vertices());
+            assert!(p.far[0].count_vertices() < 18_000, "{m:?}: {}", p.far[0].count_vertices());
             // Further away it is the same car, to the width of a pixel, for far less work.
             let faces = |m: &Mesh| m.indices().map_or(0, |i| i.len() / 3);
-            for (k, most) in [(1, 3500), (2, 950)] {
+            for (k, most) in [(1, 4600), (2, 1250)] {
                 let (a, b) = bounds(&p.far[k]);
                 assert!((a - lo).abs().max_element() < CELL[k - 1] && (b - hi).abs().max_element() < CELL[k - 1], "{m:?} {k}: {a} {b} for {lo} {hi}");
                 assert!(faces(&p.far[k]) < most, "{m:?} {k}: {} faces of {}", faces(&p.far[k]), faces(&p.far[0]));
