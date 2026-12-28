@@ -399,7 +399,8 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Shop => (Look::Shop, Vec3::ONE),
         Surface::Water => (Look::Water, Vec3::new(0.018, 0.045, 0.052)),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
-        Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
+        // Not the paint of walls outside: that has rain and chips in it.
+        Surface::Cloth => (Look::Plaster, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
         Surface::Plaster => (Look::Plaster, PAINT[((tint * PAINTS as f32) as usize).min(PAINTS - 1)]),
         // Black granite, travertine, pale terrazzo, sealed concrete.
         Surface::Marble => (Look::Marble, pick([[0.085, 0.088, 0.095], [0.66, 0.585, 0.485], [0.70, 0.70, 0.69], [0.33, 0.33, 0.325]], tint)),
