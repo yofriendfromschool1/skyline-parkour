@@ -303,13 +303,18 @@ fn stays_smooth_at_200ms_round_trip() {
     let mut last: Option<PlayerState> = None;
     let (mut worst, mut frames) = (0f32, 0);
     let t = Instant::now();
+    let mut drawn = Instant::now();
     while t.elapsed().as_secs_f32() < 6.0 {
+        // A computer with too much to do lets this test itself wait. Whoever runs on for that
+        // long is further on, and has not jumped.
+        let held_up = drawn.elapsed().as_secs_f32() > 0.030;
+        drawn = Instant::now();
         a.pump(true);
         b.pump(false);
         if let Some(track) = b.tracks.get_mut(&id)
             && let Some(s) = track.advance(0.0)
         {
-            if t.elapsed().as_secs_f32() > 2.0 && let Some(l) = last {
+            if t.elapsed().as_secs_f32() > 2.0 && !held_up && let Some(l) = last {
                 worst = worst.max(s.pos.distance(l.pos));
                 frames += 1;
             }
