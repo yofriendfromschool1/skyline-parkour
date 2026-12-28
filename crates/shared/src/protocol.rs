@@ -9,7 +9,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 10;
+pub const PROTOCOL: u16 = 11;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
@@ -95,7 +95,8 @@ impl From<WireState> for PlayerState {
 pub enum ClientEvent {
     Chat(String),
     /// Finished a course. The server checks this against what it saw.
-    Finish { course: u8, ms: u32 },
+    Finish { course: u8, geared: bool, ms: u32 },
+    Race(RaceAsk),
     /// Where the player's spring pads are now, all of them.
     Springs(Vec<Vec3>),
     /// The same for the cables of a zipline pack, end to end.
@@ -104,6 +105,50 @@ pub enum ClientEvent {
     Door(u16),
     /// Another hour or another weather, for everybody.
     Climate(Choice),
+}
+
+/// What somebody wants with a race.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RaceAsk {
+    Join(u8),
+    Ready(bool),
+    /// Gear for everybody, or for nobody. Whoever came first decides.
+    Geared(bool),
+    Leave,
+}
+
+/// Times are on the clock of the world, in milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    /// Waiting until everybody is ready.
+    #[default]
+    Open,
+    /// Everybody is, and off they go at this time.
+    Set { go: u32 },
+    Running { go: u32 },
+    /// The result, until this time.
+    Over { until: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Racer {
+    pub id: PlayerId,
+    pub ready: bool,
+    /// The ring that is next, and how long after GO the last one was passed.
+    pub next: u8,
+    pub ms: u32,
+    pub done: bool,
+    /// Given up, left behind, or somewhere they cannot have run to.
+    pub out: bool,
+}
+
+/// One race as everybody sees it, whoever is first first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaceState {
+    pub race: u8,
+    pub phase: Phase,
+    pub geared: bool,
+    pub racers: Vec<Racer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,7 +163,9 @@ pub enum ServerEvent {
     Left { id: PlayerId },
     Chat { from: PlayerId, text: String },
     Notice(String),
-    Board { course: u8, top: Vec<BoardEntry> },
+    /// Those with gear have a board of their own.
+    Board { course: u8, geared: bool, top: Vec<BoardEntry> },
+    Race(RaceState),
     Springs { owner: PlayerId, at: Vec<Vec3> },
     Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
     Door { by: PlayerId, index: u16 },

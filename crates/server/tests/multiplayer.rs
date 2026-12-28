@@ -2,7 +2,7 @@
 
 use server::{Config, Hosted};
 use shared::bot::Bot;
-use shared::city::{City, District};
+use shared::city::City;
 use shared::glam::Vec3;
 use shared::interp::Track;
 use shared::loadout::{Active, BackGear, Glove, LeftGear, LegGear, Loadout, Outfit};
@@ -41,6 +41,8 @@ struct Peer {
     ticks: u64,
     warp: u8,
     level: u32,
+    /// Stamp of the last packet of a run played fast.
+    last_sent: u32,
     /// Newest raw state heard from each player.
     last: HashMap<PlayerId, PlayerState>,
     /// Held inputs over time, instead of the bot.
@@ -66,6 +68,7 @@ impl Peer {
             ticks: 0,
             warp: 0,
             level: 1,
+            last_sent: 0,
             last: HashMap::new(),
             script: None,
             script_t: 0.0,
@@ -355,17 +358,36 @@ fn leaderboard_accepts_real_runs_and_rejects_claims() {
     let mut a = Peer::join(&host, "Racer", 0, Weather::default());
     wait(5.0, "join", &mut [&mut a], false, |p| p[0].net.players.len() == 1);
     // A made-up time is ignored.
-    a.net.finish(0, 1_000);
-    // A real run, timed the way the game does it but fast-forwarded: packets are
-    // stamped with simulated time, a few of them per real millisecond.
+    a.net.finish(0, false, 1_000);
+    let (c, _) = city();
+    let of = |name: &str| c.courses.iter().position(|c| c.name == name).unwrap();
+    // One without gear, one that cannot be done without, and that first one in gloves
+    // with a rail on: three boards, or rather two courses with a board for either kind.
+    let (alley, rail) = (of("Downtown Wallrun Alley"), of("Rail Works"));
+    let bare = fast_run(&mut a, alley, Loadout::default());
+    let kit = Loadout { left: LeftGear::MagRail, ..Default::default() };
+    let geared = fast_run(&mut a, rail, kit);
+    let both = fast_run(&mut a, alley, kit);
+    let top = |a: &Peer, k: usize, g: bool| a.log.iter().rev().find_map(|e| if let NetEvent::Board { course, geared, top } = e { (*course == k as u8 && *geared == g).then(|| top.clone()) } else { None });
+    for (k, g, ms) in [(alley, false, bare), (rail, true, geared), (alley, true, both)] {
+        let board = top(&a, k, g).unwrap_or_else(|| panic!("no board for {} geared {g}", c.courses[k].name));
+        assert_eq!((board[0].name.as_str(), board[0].ms), ("Racer", ms));
+    }
+    assert!(top(&a, rail, false).is_none(), "nobody can have done that without a rail");
+    assert!(!a.heard(|e| matches!(e, NetEvent::Board { course: 0, .. })), "fake time was accepted");
+}
+
+/// A real run, timed the way the game does it but fast-forwarded: packets are stamped
+/// with simulated time, a few of them per real millisecond. Gives back the time.
+fn fast_run(a: &mut Peer, index: usize, worn: Loadout) -> u32 {
     let (c, w) = city();
-    let index = c.courses.iter().position(|c| c.district == District::Downtown).unwrap();
     let course = &c.courses[index];
     let path = course.path.clone();
     a.sim = PlayerSim::new(path[0].pos + Vec3::Y * 0.05, yaw_of(path[1].pos - path[0].pos));
+    a.sim.loadout = worn;
     a.bot = Bot::new(path.clone(), path[0].pos);
     a.warp += 1;
-    let base = a.net.clock_ms() + 50;
+    let base = a.last_sent.max(a.net.clock_ms()) + 50;
     let (mut run, mut done, mut ticks) = (Run::default(), None, 0u32);
     while done.is_none() {
         let before = a.sim.pos;
@@ -377,7 +399,8 @@ fn leaderboard_accepts_real_runs_and_rejects_claims() {
             done = Some(t);
         }
         if ticks.is_multiple_of(2) || done.is_some() {
-            a.net.send_at(Some(a.state()), base + (ticks as f32 * SIM_DT * 1000.0) as u32);
+            a.last_sent = base + (ticks as f32 * SIM_DT * 1000.0) as u32;
+            a.net.send_at(Some(a.state()), a.last_sent);
         }
         if ticks.is_multiple_of(16) {
             a.log.extend(a.net.poll().into_iter().filter(|e| !matches!(e, NetEvent::State { .. })));
@@ -386,18 +409,70 @@ fn leaderboard_accepts_real_runs_and_rejects_claims() {
         assert!(a.bot.leg_t < 9.0 && !a.bot.done(), "bot stuck on leg {} at ring {}", a.bot.next, run.next);
     }
     let ms = (done.unwrap() * 1000.0) as u32;
-    a.net.finish(index as u8, ms);
+    let geared = !worn.trial_legal();
+    a.net.finish(index as u8, geared, ms);
     let t = Instant::now();
-    while !a.heard(|e| matches!(e, NetEvent::Board { course, .. } if *course == index as u8)) {
+    while !a.heard(|e| matches!(e, NetEvent::Board { course, geared: g, .. } if *course == index as u8 && *g == geared)) {
         a.net.send(None);
         a.log.extend(a.net.poll());
         std::thread::sleep(Duration::from_millis(5));
-        assert!(t.elapsed().as_secs_f32() < 3.0, "no leaderboard update");
+        assert!(t.elapsed().as_secs_f32() < 3.0, "no leaderboard update for {} geared {geared}", course.name);
     }
-    let top = a.log.iter().find_map(|e| if let NetEvent::Board { course, top } = e { (*course == index as u8).then(|| top.clone()) } else { None }).unwrap();
-    println!("board: {top:?}");
-    assert_eq!((top[0].name.as_str(), top[0].ms), ("Racer", ms));
-    assert!(!a.heard(|e| matches!(e, NetEvent::Board { course: 0, .. })), "fake time was accepted");
+    ms
+}
+
+/// Two players in one race, one of them on a bad line: in at the start, ready, off at the
+/// same moment, and both see the same places as they pass the rings.
+#[test]
+fn a_race_starts_for_all_at_once_and_everybody_sees_who_leads() {
+    use shared::protocol::{Phase, RaceAsk, RaceState};
+    let host = host();
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, Weather { delay: Duration::from_millis(40), jitter: Duration::from_millis(10), loss: 0.03 });
+    let race = |p: &Peer| -> RaceState { p.log.iter().rev().find_map(|e| if let NetEvent::Race(r) = e { Some(r.clone()) } else { None }).unwrap_or_default() };
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let (c, _) = city();
+    let line = &c.races[0];
+    for (k, p) in [&mut a, &mut b].into_iter().enumerate() {
+        p.net.race(RaceAsk::Join(0));
+        // To their places on the grid.
+        p.sim.teleport(line.grid(k) + Vec3::Y * 0.05, line.start_yaw);
+        p.bot = Bot::new(line.path.clone(), line.grid(k));
+        p.warp += 1;
+    }
+    wait(4.0, "both in the race", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| race(p).racers.len() == 2));
+    a.net.race(RaceAsk::Ready(true));
+    wait(4.0, "one of them ready", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| race(p).racers.iter().filter(|r| r.ready).count() == 1));
+    assert_eq!(race(&b).phase, Phase::Open);
+    b.net.race(RaceAsk::Ready(true));
+    wait(4.0, "the countdown", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| matches!(race(p).phase, Phase::Set { .. })));
+    let (Phase::Set { go }, Phase::Set { go: same }) = (race(&a).phase, race(&b).phase) else { panic!() };
+    assert_eq!(go, same, "one GO for both");
+    // Both count down by the clock of the world, and that is the same for both.
+    wait(6.0, "GO", &mut [&mut a, &mut b], false, |p| {
+        let (x, y) = (p[0].net.world_clock(), p[1].net.world_clock());
+        assert!((x - y).abs() < 0.04, "{x} {y}");
+        x.min(y) * 1000.0 >= go as f64
+    });
+    wait(25.0, "two rings each", &mut [&mut a, &mut b], true, |p| {
+        p.iter().all(|p| {
+            let r = race(p);
+            r.racers.len() == 2 && r.racers.iter().all(|r| r.next >= 3 && !r.out)
+        })
+    });
+    let r = race(&a);
+    println!("after two rings: {:?}", r.racers.iter().map(|r| (r.id, r.next, r.ms)).collect::<Vec<_>>());
+    assert!(matches!(r.phase, Phase::Running { go: g } if g == go));
+    assert!(r.racers.iter().all(|r| (2_000..25_000).contains(&r.ms)));
+    // In places: whoever has more rings, or had them sooner, is ahead.
+    assert!(r.racers.windows(2).all(|w| w[0].next > w[1].next || (w[0].next == w[1].next && w[0].ms <= w[1].ms)));
+    // One gives up; the other is alone, and out once they fly off.
+    b.net.race(RaceAsk::Leave);
+    wait(4.0, "Bo to have left", &mut [&mut a, &mut b], false, |p| race(p[0]).racers.len() == 1);
+    a.sim.teleport(line.gates[5], 0.0);
+    a.warp += 1;
+    wait(4.0, "the end of it", &mut [&mut a, &mut b], false, |p| matches!(race(p[0]).phase, Phase::Over { .. }) && race(p[0]).racers[0].out);
+    assert!(host.shutdown());
 }
 
 #[test]

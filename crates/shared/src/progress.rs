@@ -1,9 +1,10 @@
 //! XP, levels and what they unlock. Pure data; the client saves it.
 
 use crate::city::Rarity;
-use crate::loadout::{BackGear, Glove, HipGear, Item, LeftGear, LegGear, Loadout, SKINS};
+use crate::loadout::{BackGear, Glove, HipGear, Item, LeftGear, LegGear, Loadout, Need, SKINS};
+use crate::pace::Medal;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_LEVEL: u32 = 60;
 
@@ -35,6 +36,11 @@ pub fn combo_xp(score: f32, chain: u32) -> u32 {
     (score * 0.11 * long).round() as u32
 }
 
+/// XP for a medal won for the first time.
+pub fn medal_xp(level: crate::city::Level, medal: Medal) -> u32 {
+    [60, 100, 150, 220][level as usize] * (medal as u32 + 1)
+}
+
 /// XP for finishing a course of `gates` rings; a personal best doubles it.
 pub fn trial_xp(gates: usize, best: bool) -> u32 {
     let base = 60 + 25 * gates as u32;
@@ -62,8 +68,30 @@ pub struct Progress {
     pub common: u32,
     pub rare: u32,
     pub epic: u32,
+    /// Medals by what they are for, bronze 1 to master 4; see the `*_key` functions.
+    pub medals: BTreeMap<String, u8>,
     pub loadout: Loadout,
 }
+
+/// What a medal is for. Every city and every division has its own.
+pub fn trial_key(seed: u64, course: &str, geared: bool) -> String {
+    format!("trial/{seed}/{course}/{}", if geared { "geared" } else { "gearless" })
+}
+
+pub fn race_key(seed: u64, race: &str) -> String {
+    format!("race/{seed}/{race}")
+}
+
+pub fn mission_key(seed: u64, mission: &str) -> String {
+    format!("mission/{seed}/{mission}")
+}
+
+pub fn lesson_key(stage: &str, lesson: &str) -> String {
+    format!("lesson/{stage}/{lesson}")
+}
+
+/// Lessons in the school.
+pub const LESSONS: usize = 18;
 
 /// Something newly available, for the notification.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +122,42 @@ impl Progress {
     }
 
     pub fn has_skin(&self, i: usize) -> bool {
-        self.sandbox || SKINS.get(i).is_some_and(|s| s.needs.is_none_or(|(r, n)| self.found(r) >= n))
+        self.sandbox || self.earned_skin(i)
+    }
+
+    fn earned_skin(&self, i: usize) -> bool {
+        let count = |what: &str, least: u8| self.medals.iter().filter(|(k, v)| k.starts_with(what) && **v >= least).count() as u32;
+        SKINS.get(i).is_some_and(|s| match s.needs {
+            None => true,
+            Some(Need::Bags(r, n)) => self.found(r) >= n,
+            Some(Need::Golds(n)) => count("trial/", 3) + count("race/", 3) >= n,
+            Some(Need::Missions(n)) => count("mission/", 1) >= n,
+            Some(Need::School) => count("lesson/", 1) as usize >= LESSONS,
+        })
+    }
+
+    /// Colourways earned so far, to tell afterwards which are new.
+    fn skins(&self) -> Vec<bool> {
+        (0..SKINS.len()).map(|i| self.earned_skin(i)).collect()
+    }
+
+    pub fn medal(&self, key: &str) -> Option<Medal> {
+        self.medals.get(key).and_then(|m| Medal::ALL.get((*m as usize).checked_sub(1)?)).copied()
+    }
+
+    /// Hang up a medal. `None` if there is one as good already; else what that opens.
+    pub fn award(&mut self, key: String, medal: Medal) -> Option<Vec<Unlock>> {
+        let new = medal as u8 + 1;
+        if self.medals.get(&key).is_some_and(|m| *m >= new) {
+            return None;
+        }
+        let had = self.skins();
+        self.medals.insert(key, new);
+        Some(self.opened_since(&had))
+    }
+
+    fn opened_since(&self, had: &[bool]) -> Vec<Unlock> {
+        SKINS.iter().zip(had).zip(self.skins()).filter(|((_, had), now)| !**had && *now).map(|((s, _), _)| Unlock(format!("New colourway: {}", s.name))).collect()
     }
 
     /// Take off anything that is not (or no longer) unlocked.
@@ -147,18 +210,14 @@ impl Progress {
         if !self.bags.insert(format!("{seed}-{index}")) {
             return None;
         }
-        let had: Vec<bool> = SKINS.iter().map(|s| s.needs.is_none_or(|(r, n)| self.found(r) >= n)).collect();
+        let had = self.skins();
         match rarity {
             Rarity::Common => self.common += 1,
             Rarity::Rare => self.rare += 1,
             Rarity::Epic => self.epic += 1,
         }
         let mut out = self.earn(bag_xp(rarity));
-        for (s, had) in SKINS.iter().zip(had) {
-            if !had && s.needs.is_none_or(|(r, n)| self.found(r) >= n) {
-                out.push(Unlock(format!("New colourway: {}", s.name)));
-            }
-        }
+        out.extend(self.opened_since(&had));
         Some(out)
     }
 }
@@ -206,6 +265,37 @@ mod tests {
         p.repair();
         assert_eq!(p.loadout, Loadout::default());
         assert_eq!((p.xp, p.level(), p.gear_level()), (0, 1, 1));
+    }
+
+    #[test]
+    fn medals_only_get_better_and_open_colourways_too() {
+        let mut p = Progress::default();
+        let skin = |name: &str| SKINS.iter().position(|s| s.name == name).unwrap();
+        let k = trial_key(1, "A", false);
+        assert_eq!(p.award(k.clone(), Medal::Silver), Some(vec![]));
+        assert_eq!(p.award(k.clone(), Medal::Bronze), None);
+        assert_eq!((p.award(k.clone(), Medal::Gold), p.medal(&k)), (Some(vec![]), Some(Medal::Gold)));
+        // The same course with gear counts on its own.
+        assert_eq!(p.medal(&trial_key(1, "A", true)), None);
+        for c in ["B", "C", "D"] {
+            p.award(trial_key(1, c, true), Medal::Master);
+        }
+        assert!(!p.has_skin(skin("Podium")));
+        assert_eq!(p.award(race_key(1, "R"), Medal::Gold), Some(vec![Unlock("New colourway: Podium".into())]));
+        assert!(p.has_skin(skin("Podium")));
+        for m in 0..8 {
+            p.award(mission_key(1, &m.to_string()), Medal::Bronze);
+        }
+        assert!(p.has_skin(skin("Courier Line")) && !p.has_skin(skin("Graduate")));
+        // The school is as long as it says.
+        let city = crate::city::City::generate(crate::DEFAULT_SEED);
+        assert_eq!(city.stages.iter().map(|s| s.lessons.len()).sum::<usize>(), LESSONS);
+        for s in &city.stages {
+            for l in &s.lessons {
+                p.award(lesson_key(s.name, l.title), Medal::Gold);
+            }
+        }
+        assert!(p.has_skin(skin("Graduate")));
     }
 
     #[test]

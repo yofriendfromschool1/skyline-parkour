@@ -122,7 +122,10 @@ actions! {
     VelocityReadout, "Debug telemetry", [K(C::Equal), K(C::NumpadAdd)];
     Chat, "Chat", [K(C::KeyT)];
     Respawn, "Respawn", [K(C::Backspace)];
-    RestartTrial, "Restart trial", [K(C::F4)];
+    RestartTrial, "Restart trial / mission / race / lesson", [K(C::F4)];
+    TrialBoard, "Time trials", [K(C::KeyB)];
+    MissionBoard, "Missions", [K(C::KeyM)];
+    RaceBoard, "Races, and ready to start", [K(C::KeyN)];
 }
 
 impl Action {
@@ -328,7 +331,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 27] = [
+    const LEGACY: [(Action, &str); 30] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -356,6 +359,9 @@ mod tests {
         (Action::Chat, "T"),
         (Action::Respawn, "Backspace"),
         (Action::RestartTrial, "F4"),
+        (Action::TrialBoard, "B"),
+        (Action::MissionBoard, "M"),
+        (Action::RaceBoard, "N"),
     ];
 
     #[test]

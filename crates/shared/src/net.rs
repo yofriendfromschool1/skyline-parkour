@@ -31,7 +31,8 @@ pub enum NetEvent {
     State { id: PlayerId, time: f64, state: PlayerState },
     Chat { from: PlayerId, name: String, text: String },
     Notice(String),
-    Board { course: u8, top: Vec<BoardEntry> },
+    Board { course: u8, geared: bool, top: Vec<BoardEntry> },
+    Race(RaceState),
     /// Somebody else's spring pads, all of them.
     Springs { owner: PlayerId, at: Vec<Vec3> },
     /// Somebody else's cables, all of them, and a door somebody else went through.
@@ -164,8 +165,12 @@ impl NetClient {
         }
     }
 
-    pub fn finish(&mut self, course: u8, ms: u32) {
-        self.channel.push(ClientEvent::Finish { course, ms });
+    pub fn race(&mut self, ask: RaceAsk) {
+        self.channel.push(ClientEvent::Race(ask));
+    }
+
+    pub fn finish(&mut self, course: u8, geared: bool, ms: u32) {
+        self.channel.push(ClientEvent::Finish { course, geared, ms });
     }
 
     /// Tell everyone where our spring pads are.
@@ -339,7 +344,8 @@ impl NetClient {
             }
             ServerEvent::Chat { from, text } => out.push(NetEvent::Chat { from, name: who(self, from), text }),
             ServerEvent::Notice(t) => out.push(NetEvent::Notice(t)),
-            ServerEvent::Board { course, top } => out.push(NetEvent::Board { course, top }),
+            ServerEvent::Board { course, geared, top } => out.push(NetEvent::Board { course, geared, top }),
+            ServerEvent::Race(r) => out.push(NetEvent::Race(r)),
             ServerEvent::Springs { owner, at } => out.push(NetEvent::Springs { owner, at }),
             ServerEvent::Lines { owner, at } => out.push(NetEvent::Lines { owner, at }),
             ServerEvent::Door { by, index } if by != self.id => out.push(NetEvent::Door(index as usize)),

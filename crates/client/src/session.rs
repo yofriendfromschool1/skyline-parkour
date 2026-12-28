@@ -7,7 +7,6 @@ use crate::city_view::{CityMaterials, CityPart, CityRes, spawn_city};
 use crate::player::{MainCamera, Player};
 use crate::room::Room;
 use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
-use crate::trials::Trials;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -18,7 +17,7 @@ use shared::interp::Track;
 use shared::loadout::Outfit;
 use shared::movement::{MoveState, VAULT_POSE, VaultMode};
 use shared::net::{NetClient, NetEvent, Weather};
-use shared::protocol::{BoardEntry, PlayerId, PlayerState};
+use shared::protocol::{BoardEntry, PlayerId, PlayerState, RaceState};
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
@@ -73,7 +72,10 @@ pub struct Session {
     pub remotes: HashMap<PlayerId, Remote>,
     pub color: u8,
     pub feed: Vec<Line>,
-    pub boards: HashMap<u8, Vec<BoardEntry>>,
+    /// By course, and whether with gear.
+    pub boards: HashMap<(u8, bool), Vec<BoardEntry>>,
+    /// Every race anybody has a place in.
+    pub races: HashMap<u8, RaceState>,
     /// Doors others have just gone through.
     pub doors: Vec<usize>,
     /// Shown on the menu after a failed or lost connection.
@@ -94,12 +96,17 @@ impl Session {
         }
     }
 
+    pub fn name_of(&self, id: PlayerId) -> String {
+        self.remotes.get(&id).map_or_else(|| "Somebody".into(), |r| r.name.clone())
+    }
+
     /// Start a session. Solo and hosted games run the same server in-process.
     pub fn open(&mut self, launch: Launch, args: &Args, settings: &Settings) {
         self.problem = None;
         self.net = None;
         self.hosted = None;
         self.boards.clear();
+        self.races.clear();
         self.remote_address = None;
         let cfg = Config {
             seed: args.seed.unwrap_or(shared::DEFAULT_SEED),
@@ -220,7 +227,6 @@ pub fn receive(
     mut city: ResMut<CityRes>,
     parts: Query<Entity, With<CityPart>>,
     mut next: ResMut<NextState<Screen>>,
-    mut trials: ResMut<Trials>,
     time: Res<Time>,
     (args, mut room): (Res<Args>, ResMut<Room>),
     settings: Res<Settings>,
@@ -254,7 +260,6 @@ pub fn receive(
                     }
                     city.city = City::generate(seed);
                     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city);
-                    trials.load(&city.city);
                 }
                 if !again {
                     let sp = city.city.spawn(District::Starter);
@@ -363,8 +368,11 @@ pub fn receive(
                 room.clock = clock;
                 crate::room::hear(&mut room, c);
             }
-            NetEvent::Board { course, top } => {
-                s.boards.insert(course, top);
+            NetEvent::Board { course, geared, top } => {
+                s.boards.insert((course, geared), top);
+            }
+            NetEvent::Race(r) => {
+                s.races.insert(r.race, r);
             }
         }
     }

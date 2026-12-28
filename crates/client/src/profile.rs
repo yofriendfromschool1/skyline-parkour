@@ -1,14 +1,12 @@
 //! XP, unlocks and the current loadout, kept in `config/profile.toml`.
 
 use crate::args::Args;
-use crate::city_view::CityRes;
 use crate::player::Player;
 use crate::session::{NOTICE, Session};
 use crate::settings::home;
-use crate::trials::Trials;
 use bevy::prelude::*;
 use shared::movement::{MoveEvent, Tuning};
-use shared::progress::{Progress, Unlock, combo_xp, trial_xp};
+use shared::progress::{Progress, Unlock, combo_xp};
 use std::path::PathBuf;
 
 #[derive(Resource, Default)]
@@ -77,10 +75,9 @@ impl Profile {
     }
 }
 
-/// Turn finished combos and trials into XP.
-pub fn bank(mut profile: ResMut<Profile>, player: Res<Player>, mut trials: ResMut<Trials>, mut session: ResMut<Session>, city: Res<CityRes>) {
-    let finished = std::mem::take(&mut trials.finished);
-    if player.events.is_empty() && finished.is_empty() {
+/// Turn finished combos into XP.
+pub fn bank(mut profile: ResMut<Profile>, player: Res<Player>, mut session: ResMut<Session>) {
+    if player.events.is_empty() {
         return;
     }
     // Watching the built-in runner, or bending the physics, earns nothing.
@@ -95,10 +92,6 @@ pub fn bank(mut profile: ResMut<Profile>, player: Res<Player>, mut trials: ResMu
                 }
             }
         }
-    }
-    for (course, best) in finished {
-        let gates = city.city.courses[course].gates.len();
-        profile.earn(trial_xp(gates, best), if best { "personal best" } else { "time trial" }, &mut session);
     }
 }
 

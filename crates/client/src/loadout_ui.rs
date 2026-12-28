@@ -12,7 +12,7 @@ use crate::settings::Settings;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, SKINS};
+use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, Need, SKINS};
 use shared::movement::{Tuning, boost_height};
 use shared::progress::level_of;
 
@@ -60,6 +60,10 @@ impl Slot {
             Self::RightLeg => "RIGHT LEG",
             Self::LeftLeg => "LEFT LEG",
         }
+    }
+
+    fn icon(self) -> crate::icons::Icon {
+        crate::hud::SLOTS[Self::ALL.iter().position(|s| *s == self).unwrap_or(0)]
     }
 
     /// The key that uses what is worn there.
@@ -221,9 +225,7 @@ fn describe(p: Pick, level: u32) -> (String, String) {
         Pick::Hip(g) => about(g.text()),
         Pick::GloveSkin(i) | Pick::LeftSkin(i) => {
             let s = &SKINS[i];
-            let need = s.needs.map_or("Yours from the start.".to_string(), |(r, n)| {
-                format!("Find {n} {} stash bag{}.", format!("{r:?}").to_lowercase(), if n == 1 { "" } else { "s" })
-            });
+            let need = s.needs.map_or("Yours from the start.".to_string(), Need::text);
             (s.name.into(), need)
         }
         Pick::Only(_) | Pick::Clear => default(),
@@ -234,7 +236,7 @@ fn describe(p: Pick, level: u32) -> (String, String) {
     }
 }
 
-pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, settings: Res<Settings>, mut screen: ResMut<Screen>, old: Query<Entity, With<Root>>) {
+pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, (settings, icons): (Res<Settings>, Res<crate::icons::Icons>), mut screen: ResMut<Screen>, old: Query<Entity, With<Root>>) {
     let open = menu.page == Page::Loadout;
     if screen.built == open && !(open && (profile.is_changed() || screen.is_changed())) {
         return;
@@ -395,7 +397,10 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
             let grid = Node { width: percent(100), height: px(570), column_gap: px(10), align_items: AlignItems::FlexStart, ..default() };
             if let Some(slot) = screen.only {
                 root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..grid }).with_children(|r| {
-                    r.spawn((Text::new(title(slot)), text(15.0, 600, CYAN)));
+                    r.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                        r.spawn(icons.at(slot.icon(), 20.0, CYAN));
+                        r.spawn((Text::new(title(slot)), text(15.0, 600, CYAN)));
+                    });
                     r.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: percent(1.3), row_gap: px(8), align_content: AlignContent::FlexStart, ..default() }).with_children(|r| {
                         // Eighteen gloves do not fit with their texts.
                         let v = shown(slot);
@@ -414,16 +419,21 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                     let gloves = shown(Slot::RightArm);
                     let half = gloves.len().min(9);
                     let columns = [
-                        vec![(title(Slot::RightArm), gloves[..half].to_vec())],
-                        vec![("GLOVES & TOOLS".to_string(), gloves[half..].to_vec())],
-                        vec![(title(Slot::LeftArm), shown(Slot::LeftArm))],
-                        vec![(title(Slot::Back), shown(Slot::Back))],
-                        vec![(title(Slot::RightLeg), shown(Slot::RightLeg)), (title(Slot::LeftLeg), shown(Slot::LeftLeg))],
+                        vec![(Some(Slot::RightArm), gloves[..half].to_vec())],
+                        vec![(None, gloves[half..].to_vec())],
+                        vec![(Some(Slot::LeftArm), shown(Slot::LeftArm))],
+                        vec![(Some(Slot::Back), shown(Slot::Back))],
+                        vec![(Some(Slot::RightLeg), shown(Slot::RightLeg)), (Some(Slot::LeftLeg), shown(Slot::LeftLeg))],
                     ];
                     for column in columns {
                         r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|r| {
-                            for (n, (title, items)) in column.into_iter().filter(|c| !c.1.is_empty()).enumerate() {
-                                r.spawn((Text::new(title), text(15.0, 600, CYAN), Node { margin: UiRect::new(px(0), px(0), px(if n > 0 { 6 } else { 0 }), px(0)), ..default() }));
+                            for (n, (slot, items)) in column.into_iter().filter(|c| !c.1.is_empty()).enumerate() {
+                                r.spawn(Node { column_gap: px(7), align_items: AlignItems::Center, margin: UiRect::top(px(if n > 0 { 6 } else { 0 })), ..default() }).with_children(|r| {
+                                    if let Some(s) = slot {
+                                        r.spawn(icons.at(s.icon(), 18.0, CYAN));
+                                    }
+                                    r.spawn((Text::new(slot.map_or("GLOVES & TOOLS".into(), title)), text(15.0, 600, CYAN)));
+                                });
                                 items.into_iter().for_each(|i| one(r, i, false));
                             }
                         });
@@ -456,7 +466,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                                 let worn = if glove { l.glove_skin } else { l.left_skin } as usize == i;
                                 let have = p.has_skin(i);
                                 let c = |v: [f32; 3]| Color::linear_rgb(v[0], v[1], v[2]).with_alpha(if have { 1.0 } else { 0.16 });
-                                r.spawn((pick, Hovered(false), swatch(37.0), edge(pick, worn), BackgroundColor(c(s.base)))).with_children(|r| {
+                                r.spawn((pick, Hovered(false), swatch(34.0), edge(pick, worn), BackgroundColor(c(s.base)))).with_children(|r| {
                                     r.spawn((Node { width: percent(100), height: px(9), ..default() }, BackgroundColor(c(s.trim)), Pickable::IGNORE));
                                     r.spawn((Node { width: percent(100), height: px(5), ..default() }, BackgroundColor(c(s.glow)), Pickable::IGNORE));
                                 });

@@ -6,6 +6,7 @@ use crate::args::Args;
 use crate::binds::Action;
 use crate::profile::Profile;
 use crate::settings::{Settings, Thrusters};
+use crate::contest::{Contest, Now};
 use crate::trials::Trials;
 use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
@@ -44,6 +45,12 @@ pub struct Player {
     pub events: Vec<MoveEvent>,
     pub bot: Option<Bot>,
     pub loadout: Loadout,
+    /// Worn instead of one's own for a trial, a race or a lesson.
+    pub lent: Option<Loadout>,
+    /// Where the events of the last tick begin.
+    pub fresh: usize,
+    /// Held in place until the start of a race.
+    pub held: bool,
     level: u32,
     // Input latched between fixed ticks so quick taps are never missed.
     taps: Taps,
@@ -101,6 +108,9 @@ impl Player {
             events: Vec::new(),
             bot: None,
             loadout: Loadout::default(),
+            lent: None,
+            fresh: 0,
+            held: false,
             level: 1,
             taps: Taps::default(),
             turning: 0.0,
@@ -291,7 +301,7 @@ pub fn simulate(
     mouse: Res<ButtonInput<MouseButton>>,
     settings: Res<Settings>,
     profile: Res<Profile>,
-    trials: Res<Trials>,
+    (trials, contest): (Res<Trials>, Res<Contest>),
     mut settle: Local<u32>,
     (streets, room, fixed): (Option<Res<Streets>>, Res<Room>, Res<Time<Fixed>>),
     mut clock: Local<f64>,
@@ -326,7 +336,11 @@ pub fn simulate(
         hip: held(Action::UseLeftLeg) || taps.hip,
         quickturn: taps.quickturn,
     };
-    p.loadout = profile.data.loadout;
+    if p.held {
+        // On the grid: looking round is all one can do.
+        input = MoveInput { yaw: p.yaw, pitch: p.pitch, ..default() };
+    }
+    p.loadout = p.lent.unwrap_or(profile.data.loadout);
     p.sim.loadout = p.loadout;
     p.sim.level = profile.data.gear_level();
     p.sim.axe_tap = settings.gameplay.tap_to_ice_axe;
@@ -336,7 +350,7 @@ pub fn simulate(
     p.sim.thrusters_key = own_key;
     // The runner lets go of Up when it likes.
     p.sim.hold_to_wallrun = settings.gameplay.hold_to_wallrun && p.bot.is_none();
-    p.sim.even = trials.active.is_some();
+    p.sim.even = trials.active.is_some() || contest.now != Now::Free;
     p.level = profile.data.level();
 
     if let Some(bot) = &mut p.bot {
@@ -376,6 +390,7 @@ pub fn simulate(
         p.cam.punch = 1.0;
     }
     let mut ev = std::mem::take(&mut p.sim.events);
+    p.fresh = p.events.len();
     p.events.append(&mut ev);
 }
 

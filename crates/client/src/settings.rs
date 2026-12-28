@@ -233,6 +233,53 @@ pub struct Gameplay {
     /// `"original"` (Crouch and Up) or `"dedicated"` (a key of their own).
     #[serde(deserialize_with = "thrusters")]
     pub thrusters_input: Thrusters,
+    /// One's own best run, to run against.
+    pub best_ghost: bool,
+    /// And the built-in runner at the pace of a medal: `"off"`, `"gold"` or `"master"`.
+    #[serde(deserialize_with = "pacer")]
+    pub pacer: Pacer,
+}
+
+/// Who sets the pace in time trials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pacer {
+    Off,
+    #[default]
+    Gold,
+    Master,
+}
+
+impl Pacer {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Gold, Self::Master];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Gold => "Gold pace",
+            Self::Master => "Master pace",
+        }
+    }
+
+    pub fn medal(self) -> Option<shared::pace::Medal> {
+        match self {
+            Self::Off => None,
+            Self::Gold => Some(shared::pace::Medal::Gold),
+            Self::Master => Some(shared::pace::Medal::Master),
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Gold => "gold",
+            Self::Master => "master",
+        }
+    }
+}
+
+fn pacer<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Pacer, D::Error> {
+    forgiving(d, &Pacer::ALL, Pacer::word)
 }
 
 /// What fires the thrusters.
@@ -385,7 +432,7 @@ impl Default for Profile {
 }
 impl Default for Gameplay {
     fn default() -> Self {
-        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default() }
+        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default(), best_ghost: true, pacer: Pacer::default() }
     }
 }
 impl Default for Controls {

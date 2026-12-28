@@ -3,17 +3,16 @@
 use crate::args::{Args, Launch};
 use crate::audio::{Sfx, Sounds, play};
 use crate::binds::{Action, Bind, Rebind, SLOTS};
-use crate::city_view::CityRes;
 use crate::hud::{ChatBox, text};
 use crate::ui::{CYAN, DIM, FAINT, GLASS, HAIR, ORANGE, PAGE, PALE, rule};
-use crate::player::{Focus, MainCamera, Player};
-use crate::profile::Profile;
+use crate::player::{Focus, MainCamera};
 use crate::session::{Screen, Session};
 use crate::dlss::Support;
 use crate::settings::{DlssQuality, FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, UpscaleQuality, Upscaling, WindowKind};
 use crate::room::{self, Room, name_of};
 use crate::settings::DAY_MINUTES;
-use crate::trials::{self, Trials};
+use crate::board::{Board, Tab};
+use crate::trials::Trials;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::MouseButtonInput;
@@ -22,7 +21,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode};
 use shared::climate::{HOURS, Weather};
 use shared::movement::{DownshiftMode, VaultControl};
-use shared::protocol::{MAX_NAME, format_ms};
+use shared::protocol::MAX_NAME;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
@@ -39,7 +38,8 @@ pub enum Page {
     Graphics,
     Sound,
     Environment,
-    Courses,
+    /// Trials, missions, races and lessons; see `board.rs`.
+    Board,
     Loadout,
 }
 
@@ -55,7 +55,8 @@ enum Act {
     Quit,
     Resume,
     Leave,
-    Course(usize),
+    /// A page of the board, from the pause menu or from the main one.
+    Tab(Tab),
     Adjust(Knob),
     Bind(Action),
     ResetBinds,
@@ -297,14 +298,15 @@ fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
     s.repair();
 }
 
-fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Trials, room: &Room) -> Vec<Entry> {
+fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> {
     let r = |act: Act, label: &str, v: &str| Entry { act, label: label.into(), values: if v.is_empty() { vec![] } else { vec![v.into()] } };
     let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, room)] };
     let back = r(Act::Back, "Back", "");
     match page {
-        Page::Closed | Page::Loadout => vec![],
+        Page::Closed | Page::Loadout | Page::Board => vec![],
         Page::Main => vec![
             r(Act::Solo, "Play solo", ""),
+            r(Act::Tab(Tab::Lessons), "Tutorials", "three stages"),
             r(Act::Host, "Host a game", "UDP 7777"),
             r(Act::Join, "Join a game", ""),
             r(Act::Address, "Server address", &s.player.server),
@@ -314,10 +316,13 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
         ],
         Page::Pause => vec![
             r(Act::Resume, "Resume", ""),
+            r(Act::Tab(Tab::Trials), "Time trials", s.binds.short(Action::TrialBoard)),
+            r(Act::Tab(Tab::Missions), "Missions", s.binds.short(Action::MissionBoard)),
+            r(Act::Tab(Tab::Races), "Races", s.binds.short(Action::RaceBoard)),
+            r(Act::Tab(Tab::Lessons), "Tutorials", ""),
             r(Act::Open(Page::Loadout), "Gear & Gloves", s.binds.short(Action::Loadout)),
             r(Act::Open(Page::Keybinds), "Keybinds", ""),
             r(Act::Open(Page::Settings), "Settings", ""),
-            r(Act::Open(Page::Courses), "Time trials", ""),
             r(Act::Leave, "Leave to main menu", &session.label),
             r(Act::Quit, "Quit", ""),
         ],
@@ -389,24 +394,6 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             v.push(back);
             v
         }
-        Page::Courses => {
-            let mut v: Vec<_> = city
-                .city
-                .courses
-                .iter()
-                .enumerate()
-                .map(|(i, c)| {
-                    let best = trials.best.get(i).map_or(0, |b| b.ms);
-                    let mut t = if best > 0 { format!("best {}", format_ms(best)) } else { "no time yet".to_string() };
-                    if let Some(top) = session.boards.get(&(i as u8)).and_then(|b| b.first()) {
-                        t += &format!("   server {} {}", top.name, format_ms(top.ms));
-                    }
-                    r(Act::Course(i), c.name, &t)
-                })
-                .collect();
-            v.push(back);
-            v
-        }
     }
 }
 
@@ -417,11 +404,9 @@ pub fn build(
     old: Query<Entity, With<MenuRoot>>,
     settings: Res<Settings>,
     session: Res<Session>,
-    city: Res<CityRes>,
-    trials: Res<Trials>,
     room: Res<Room>,
 ) {
-    let want = rows(menu.page, &settings, &session, &city, &trials, &room);
+    let want = rows(menu.page, &settings, &session, &room);
     if want == menu.rows && !menu.dirty {
         return;
     }
@@ -430,7 +415,7 @@ pub fn build(
     for e in &old {
         commands.entity(e).despawn();
     }
-    if matches!(menu.page, Page::Closed | Page::Loadout) {
+    if matches!(menu.page, Page::Closed | Page::Loadout | Page::Board) {
         return;
     }
     let (title, sub) = match menu.page {
@@ -444,7 +429,7 @@ pub fn build(
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
-        _ => ("TIME TRIALS", "Pick one to go to its start line"),
+        Page::Closed | Page::Loadout | Page::Board => ("", ""),
     };
     // Long pages get tighter rows so everything fits at any resolution.
     let dense = menu.rows.len() > 12;
@@ -659,10 +644,9 @@ pub fn input(
     hovered: Query<(&Hit, &Hovered)>,
     mut settings: ResMut<Settings>,
     mut session: ResMut<Session>,
-    mut player: ResMut<Player>,
     mut trials: ResMut<Trials>,
     mut room: ResMut<Room>,
-    (city, args, sounds, mut profile): (Res<CityRes>, Res<Args>, Res<Sounds>, ResMut<Profile>),
+    (args, sounds, mut board): (Res<Args>, Res<Sounds>, ResMut<Board>),
     (screen, mut next, mut exit): (Res<State<Screen>>, ResMut<NextState<Screen>>, MessageWriter<AppExit>),
     mut chat: ResMut<ChatBox>,
     mut was_open: Local<bool>,
@@ -675,6 +659,13 @@ pub fn input(
     *pointer = if at != pointer.0 { (at, 3) } else { (at, pointer.1.saturating_sub(1)) };
     let moving = pointer.1 > 0;
     let playing = *screen.get() == Screen::Playing;
+    if menu.page == Page::Board {
+        // It listens for itself.
+        clicks.clear();
+        keys.clear();
+        *was_open = true;
+        return;
+    }
     if menu.page == Page::Closed {
         clicks.clear();
         for k in keys.read() {
@@ -849,9 +840,13 @@ pub fn input(
             trials.cancel();
             next.set(Screen::Menu);
         }
-        Act::Course(i) => {
-            trials::go(&mut player, &mut trials, &mut profile, &city.city, i);
-            menu.open(Page::Closed);
+        Act::Tab(t) if playing => {
+            board.turn_to(t);
+            menu.open(Page::Board);
+        }
+        Act::Tab(t) => {
+            board.wanted = Some(t);
+            session.open(Launch::Solo, &args, &settings);
         }
         Act::Quit => {
             session.close();
@@ -957,7 +952,10 @@ pub fn backdrop(mut menu: ResMut<Menu>, mut cam: Query<&mut Transform, With<Main
 mod tests {
     use super::*;
     use crate::binds::Binds;
+    use crate::city_view::CityRes;
     use crate::harness::Game;
+    use crate::player::Player;
+    use crate::profile::Profile;
     use shared::movement::MoveState;
 
     fn keybinds() -> Game {
@@ -1164,7 +1162,7 @@ mod tests {
         let mut after = vec![];
         for round in 0..36 {
             g.tap(KeyCode::Escape);
-            for page in [Page::Settings, Page::Graphics, Page::Gameplay, Page::Visuals, Page::Loadout, Page::Keybinds, Page::Courses] {
+            for page in [Page::Settings, Page::Graphics, Page::Gameplay, Page::Visuals, Page::Loadout, Page::Keybinds, Page::Board] {
                 g.app.world_mut().resource_mut::<Menu>().open(page);
                 // Long enough without new text for a font to be forgotten.
                 g.frames(9);

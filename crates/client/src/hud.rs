@@ -7,12 +7,17 @@ use crate::city_view::CityRes;
 use crate::collision::AvianWorld;
 use crate::pace::Pace;
 use crate::player::{Focus, MainCamera, Player};
+use crate::icons::{Icon, Icons};
 use crate::menu::{Menu, Page};
+use crate::missions::Jobs;
+use crate::races::Racing;
+use crate::school::School;
 use crate::profile::Profile;
 use crate::rig;
 use crate::session::{Screen, Session};
 use crate::settings::Settings;
-use crate::trials::Trials;
+use crate::contest::{Contest, Now};
+use crate::trials::{Ghosts, Trials};
 pub use crate::ui::{CYAN, ORANGE};
 use crate::ui::{AMBER, DIM, FAINT, GREEN, HAIR, PALE, RED, SLATE, chip, fill, groove, panel, rule};
 use bevy::input::ButtonState;
@@ -113,11 +118,6 @@ pub enum Item {
     /// One slot of the move feed, counted from the newest.
     Feed(u8),
     Arrow(u8),
-    /// The clock of a trial with all that goes with it.
-    Trial,
-    Clock,
-    Delta,
-    Goal,
     /// One line of chat, counted from the newest.
     Chat(u8),
     ChatInput,
@@ -337,7 +337,25 @@ fn abs() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
 }
 
-pub fn setup(mut commands: Commands) {
+/// Icons of the five places for gear, in the order of the slots.
+pub const SLOTS: [Icon; 5] = [Icon::Glove, Icon::Hook, Icon::Wing, Icon::Boot, Icon::Flask];
+
+/// Bright while something is worn there.
+#[derive(Component)]
+pub struct SlotIcon(u8);
+
+pub fn slot_icons(player: Res<Player>, mut q: Query<(&SlotIcon, &mut ImageNode)>) {
+    let l = &player.loadout;
+    let worn = [true, l.left != LeftGear::None, l.back != BackGear::None, l.leg != LegGear::None, l.hip != HipGear::None];
+    for (s, mut i) in &mut q {
+        let c = if worn[s.0 as usize % 5] { PALE } else { PALE.with_alpha(0.22) };
+        if i.color != c {
+            i.color = c;
+        }
+    }
+}
+
+pub fn setup(mut commands: Commands, icons: Res<Icons>) {
     commands
         .spawn((HudRoot, Node { width: percent(100), height: percent(100), ..abs() }, Visibility::Hidden, Pickable::IGNORE))
         .with_children(|p| {
@@ -369,15 +387,6 @@ pub fn setup(mut commands: Commands) {
                     p.spawn((Item::Lock, Node { width: px(34), height: px(34), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(8)), ..abs() }, BorderColor::all(Color::NONE)));
                     p.spawn((Item::Cue, Node { border: UiRect::all(px(3)), border_radius: BorderRadius::MAX, ..abs() }, BorderColor::all(Color::NONE)));
                 });
-            // Trial clock.
-            p.spawn(Node { width: percent(100), top: px(32), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
-                let (node, back, edge) = panel(30.0, 10.0, 0.0);
-                p.spawn((Item::Trial, Node { align_items: AlignItems::Center, min_width: px(300), ..node }, back, edge, Visibility::Hidden)).with_children(|p| {
-                    p.spawn((Item::Clock, Text::default(), ONE_LINE, text(50.0, 600, PALE)));
-                    p.spawn((Item::Delta, Text::default(), ONE_LINE, text(23.0, 600, CYAN)));
-                    p.spawn((Item::Goal, Text::default(), ONE_LINE, text(17.0, 500, DIM)));
-                });
-            });
             // Move feed.
             p.spawn(Node { width: percent(100), bottom: px(178), justify_content: JustifyContent::Center, align_items: AlignItems::Center, column_gap: px(6), ..abs() }).with_children(|p| {
                 for i in (0..FEED).rev() {
@@ -467,9 +476,14 @@ pub fn setup(mut commands: Commands) {
                             if i > 0 {
                                 p.spawn(rule(true));
                             }
-                            p.spawn((Item::Slot(i), Node { min_width: px(104), padding: UiRect::axes(px(10), px(4)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
-                                p.spawn((Item::SlotKey(i), Text::default(), ONE_LINE, text(13.0, 600, CYAN)));
-                                p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(17.0, 600, PALE)));
+                            p.spawn((Item::Slot(i), Node { min_width: px(112), padding: UiRect::axes(px(10), px(4)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
+                                p.spawn(Node { column_gap: px(9), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                                    p.spawn((SlotIcon(i), icons.at(SLOTS[i as usize], 27.0, FAINT)));
+                                    p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
+                                        p.spawn((Item::SlotKey(i), Text::default(), ONE_LINE, text(13.0, 600, CYAN)));
+                                        p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(17.0, 600, PALE)));
+                                    });
+                                });
                                 p.spawn((Item::SlotTrack(i), Node { margin: UiRect::top(px(4)), ..groove(3.0).0 }, groove(3.0).1, Visibility::Hidden)).with_child((Item::SlotBar(i), fill(CYAN)));
                             });
                         }
@@ -555,7 +569,7 @@ pub fn chat_input(mut chat: ResMut<ChatBox>, mut keys: MessageReader<KeyboardInp
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     player: Res<Player>,
-    trials: Res<Trials>,
+    (trials, contest): (Res<Trials>, Res<Contest>),
     session: Res<Session>,
     city: Res<CityRes>,
     chat: Res<ChatBox>,
@@ -902,37 +916,12 @@ pub fn update(
                 let s = match p.state {
                     MoveState::Dead => "Too far without a crisp roll or a mat".to_string(),
                     MoveState::Stagger => with_keys("Tap {DownMovement} right before the ground to roll", &settings.binds),
-                    _ if trials.active.is_none() => with_keys(tip, &settings.binds),
+                    _ if trials.active.is_none() && contest.now == Now::Free => with_keys(tip, &settings.binds),
                     _ => String::new(),
                 };
                 if let Some(mut b) = bg {
                     b.0 = if s.is_empty() { Color::NONE } else { SLATE };
                 }
-                set(text, s);
-            }
-            Item::Trial => show(vis, trials.active.is_some() || trials.result.as_ref().is_some_and(|r| r.1 < 7.0)),
-            Item::Clock => {
-                let s = match (trials.time(), &trials.result) {
-                    (Some(t), _) => format_ms((t * 1000.0) as u32),
-                    (None, Some((r, age))) if *age < 7.0 => r.clone(),
-                    _ => String::new(),
-                };
-                set(text, s);
-            }
-            Item::Delta => {
-                let d = trials.delta.filter(|d| d.1 < 3.0 && trials.active.is_some());
-                set(text, d.map_or(String::new(), |d| format!("{}{:.2}", if d.0 < 0.0 { "-" } else { "+" }, d.0.abs())));
-                if let Some(d) = d {
-                    paint(color, if d.0 < 0.0 { Color::srgb(0.35, 1.0, 0.5) } else { Color::srgb(1.0, 0.45, 0.35) });
-                }
-            }
-            Item::Goal => {
-                let s = trials.active.map_or(String::new(), |c| {
-                    let course = &city.city.courses[c];
-                    let best = trials.best[c].ms;
-                    let best = if best > 0 { format!("   best {}", format_ms(best)) } else { String::new() };
-                    format!("{}   ring {}/{}{best}", course.name, trials.next_gate(), course.gates.len() - 1)
-                });
                 set(text, s);
             }
             Item::Slot(i) => {
@@ -1108,8 +1097,8 @@ pub struct ChildOfInput;
 #[allow(clippy::too_many_arguments)]
 pub fn labels(
     session: Res<Session>,
-    trials: Res<Trials>,
-    city: Res<CityRes>,
+    (trials, contest, jobs, racing, school, ghosts): (Res<Trials>, Res<Contest>, Res<Jobs>, Res<Racing>, Res<School>, Res<Ghosts>),
+    (city, settings): (Res<CityRes>, Res<Settings>),
     player: Res<Player>,
     camera: Query<(&Camera, &Transform), With<MainCamera>>,
     ui: Res<UiScale>,
@@ -1130,29 +1119,40 @@ pub fn labels(
         let far = if d > 25.0 { format!("{name}\n{d:.0} m") } else { name };
         wanted.push((at, far, Color::LinearRgba(rig::accent(r.color)).mix(&Color::WHITE, 0.62)));
     }
-    match trials.active {
-        Some(c) => {
-            let g = &city.city.courses[c].gates;
-            if let Some(at) = g.get(trials.next_gate()) {
-                wanted.push((*at + Vec3::Y * (GATE_LIFT + 2.9), format!("{:.0} m", at.distance(player.sim.pos)), ORANGE));
-            }
+    for (at, on) in ghosts.at.iter().zip(&ghosts.on) {
+        if let (Some(at), Some((_, _, name))) = (at, on) {
+            wanted.push((*at + Vec3::Y * 2.15, name.clone(), Color::srgba(0.80, 0.90, 1.0, 0.75)));
         }
-        None => {
-            for (i, c) in city.city.courses.iter().enumerate() {
-                let at = c.gates[0];
-                let d = at.distance(player.sim.pos);
-                if d > 380.0 {
-                    continue;
+    }
+    let here = player.sim.pos;
+    let way = |at: Vec3| (at + Vec3::Y * (GATE_LIFT + 2.9), format!("{:.0} m", at.distance(here)), ORANGE);
+    let line = |at: Vec3, name: &str, near: String, c: Color| {
+        let d = at.distance(here);
+        (d < 380.0).then(|| (at + Vec3::Y * (GATE_LIFT + 3.1), format!("{name}\n{}", if d < 60.0 { near } else { format!("{d:.0} m") }), c))
+    };
+    const TRIAL: Color = Color::srgb(0.45, 1.0, 0.88);
+    const RACE: Color = Color::srgb(1.0, 0.55, 0.72);
+    let c = &city.city;
+    if let Some(k) = trials.active {
+        wanted.extend(c.courses[k].gates.get(trials.next_gate()).map(|g| way(*g)));
+    } else {
+        match contest.now {
+            Now::Trial(k, _) => wanted.push(way(c.courses[k].gates[0])),
+            Now::Mission(m) => wanted.extend(jobs.goal(&c.missions[m]).map(way)),
+            Now::Race(r) => wanted.extend(racing.time().and_then(|_| c.races[r].gates.get(racing.next_gate())).map(|g| way(*g))),
+            Now::Lesson(..) => wanted.extend(school.lesson(c).map(|l| way(l.ring))),
+            Now::Free => {
+                for (i, k) in c.courses.iter().enumerate() {
+                    let best = trials.best.get(i).map_or(0, |b| b[!player.loadout.trial_legal() as usize].ms);
+                    let near = if !k.kit.worn(&player.loadout) { format!("needs the {}", k.kit.name()) } else if best > 0 { format!("best {}", format_ms(best)) } else { k.blurb.into() };
+                    wanted.extend(line(k.gates[0], k.name, near, TRIAL));
                 }
-                let best = trials.best[i].ms;
-                let detail = if !player.loadout.trial_legal() && d < 60.0 {
-                    "put active gear away to race".to_string()
-                } else if d < 60.0 {
-                    if best > 0 { format!("best {}", format_ms(best)) } else { c.blurb.to_string() }
-                } else {
-                    format!("{d:.0} m")
-                };
-                wanted.push((at + Vec3::Y * (GATE_LIFT + 3.1), format!("{}\n{detail}", c.name), Color::srgb(0.45, 1.0, 0.88)));
+                for k in &c.races {
+                    wanted.extend(line(k.gates[0], k.name, format!("race   [{}]", settings.binds.short(Action::RaceBoard)), RACE));
+                }
+                for m in &c.missions {
+                    wanted.extend(line(m.start, m.name, format!("{}   [{}]", m.kind.name(), settings.binds.short(Action::MissionBoard)), AMBER));
+                }
             }
         }
     }

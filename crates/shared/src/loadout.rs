@@ -122,23 +122,51 @@ pub struct Skin {
     pub base: [f32; 3],
     pub trim: [f32; 3],
     pub glow: [f32; 3],
-    /// Stash bags of at least this rarity needed, and how many.
-    pub needs: Option<(crate::city::Rarity, u32)>,
+    /// What has to be done for it.
+    pub needs: Option<Need>,
+}
+
+/// What opens a colourway.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Need {
+    /// Stash bags of this rarity.
+    Bags(crate::city::Rarity, u32),
+    /// Medals of gold or better, from trials and races.
+    Golds(u32),
+    Missions(u32),
+    /// Every lesson there is.
+    School,
+}
+
+impl Need {
+    pub fn text(self) -> String {
+        let s = |n: u32| if n == 1 { "" } else { "s" };
+        match self {
+            Self::Bags(r, n) => format!("Find {n} {} stash bag{}.", format!("{r:?}").to_lowercase(), s(n)),
+            Self::Golds(n) => format!("Win {n} gold medal{} in time trials or races.", s(n)),
+            Self::Missions(n) => format!("Complete {n} mission{}.", s(n)),
+            Self::School => "Finish all three stages of the tutorials.".into(),
+        }
+    }
 }
 
 use crate::city::Rarity::{Common, Epic, Rare};
 
-pub const SKINS: [Skin; 10] = [
+pub const SKINS: [Skin; 14] = [
     Skin { name: "Signal Red", base: [0.62, 0.045, 0.03], trim: [0.05, 0.05, 0.06], glow: [1.0, 0.16, 0.06], needs: None },
     Skin { name: "Graphite", base: [0.045, 0.05, 0.06], trim: [0.35, 0.37, 0.40], glow: [0.55, 0.85, 1.0], needs: None },
-    Skin { name: "Harbor Blue", base: [0.025, 0.11, 0.42], trim: [0.75, 0.78, 0.82], glow: [0.12, 0.55, 1.0], needs: Some((Common, 3)) },
-    Skin { name: "Citrus", base: [0.95, 0.38, 0.02], trim: [0.08, 0.08, 0.09], glow: [1.0, 0.55, 0.05], needs: Some((Common, 8)) },
-    Skin { name: "Mint Static", base: [0.20, 0.72, 0.50], trim: [0.92, 0.94, 0.95], glow: [0.15, 1.0, 0.62], needs: Some((Common, 15)) },
-    Skin { name: "Night Violet", base: [0.13, 0.04, 0.32], trim: [0.55, 0.20, 0.85], glow: [0.62, 0.18, 1.0], needs: Some((Rare, 2)) },
-    Skin { name: "Rose Circuit", base: [0.72, 0.10, 0.30], trim: [0.95, 0.80, 0.84], glow: [1.0, 0.12, 0.45], needs: Some((Rare, 5)) },
-    Skin { name: "Ice Line", base: [0.78, 0.88, 0.94], trim: [0.10, 0.32, 0.46], glow: [0.35, 0.95, 1.0], needs: Some((Rare, 9)) },
-    Skin { name: "Gold Standard", base: [0.72, 0.42, 0.07], trim: [0.06, 0.05, 0.04], glow: [1.0, 0.70, 0.12], needs: Some((Epic, 2)) },
-    Skin { name: "Vanta Prism", base: [0.012, 0.012, 0.018], trim: [0.04, 0.04, 0.06], glow: [1.0, 0.25, 0.95], needs: Some((Epic, 5)) },
+    Skin { name: "Harbor Blue", base: [0.025, 0.11, 0.42], trim: [0.75, 0.78, 0.82], glow: [0.12, 0.55, 1.0], needs: Some(Need::Bags(Common, 3)) },
+    Skin { name: "Citrus", base: [0.95, 0.38, 0.02], trim: [0.08, 0.08, 0.09], glow: [1.0, 0.55, 0.05], needs: Some(Need::Bags(Common, 8)) },
+    Skin { name: "Mint Static", base: [0.20, 0.72, 0.50], trim: [0.92, 0.94, 0.95], glow: [0.15, 1.0, 0.62], needs: Some(Need::Bags(Common, 15)) },
+    Skin { name: "Night Violet", base: [0.13, 0.04, 0.32], trim: [0.55, 0.20, 0.85], glow: [0.62, 0.18, 1.0], needs: Some(Need::Bags(Rare, 2)) },
+    Skin { name: "Rose Circuit", base: [0.72, 0.10, 0.30], trim: [0.95, 0.80, 0.84], glow: [1.0, 0.12, 0.45], needs: Some(Need::Bags(Rare, 5)) },
+    Skin { name: "Ice Line", base: [0.78, 0.88, 0.94], trim: [0.10, 0.32, 0.46], glow: [0.35, 0.95, 1.0], needs: Some(Need::Bags(Rare, 9)) },
+    Skin { name: "Gold Standard", base: [0.72, 0.42, 0.07], trim: [0.06, 0.05, 0.04], glow: [1.0, 0.70, 0.12], needs: Some(Need::Bags(Epic, 2)) },
+    Skin { name: "Vanta Prism", base: [0.012, 0.012, 0.018], trim: [0.04, 0.04, 0.06], glow: [1.0, 0.25, 0.95], needs: Some(Need::Bags(Epic, 5)) },
+    Skin { name: "Podium", base: [0.90, 0.88, 0.84], trim: [0.62, 0.36, 0.05], glow: [1.0, 0.82, 0.30], needs: Some(Need::Golds(5)) },
+    Skin { name: "Master Class", base: [0.02, 0.16, 0.15], trim: [0.72, 0.74, 0.76], glow: [0.20, 1.0, 0.90], needs: Some(Need::Golds(15)) },
+    Skin { name: "Courier Line", base: [0.42, 0.24, 0.10], trim: [0.86, 0.80, 0.70], glow: [1.0, 0.60, 0.20], needs: Some(Need::Missions(8)) },
+    Skin { name: "Graduate", base: [0.06, 0.09, 0.20], trim: [0.80, 0.14, 0.10], glow: [1.0, 0.95, 0.85], needs: Some(Need::School) },
 ];
 
 pub fn skin(i: u8) -> &'static Skin {

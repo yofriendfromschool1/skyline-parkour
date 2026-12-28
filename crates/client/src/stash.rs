@@ -198,7 +198,7 @@ pub fn collect(
 mod tests {
     use super::*;
     use shared::city::City;
-    use shared::loadout::SKINS;
+    use shared::loadout::{Need, SKINS};
 
     #[test]
     fn bags_are_taken_by_touch_only() {
@@ -215,7 +215,7 @@ mod tests {
     fn one_city_holds_enough_bags_for_every_skin() {
         let city = City::generate(shared::DEFAULT_SEED);
         for s in &SKINS {
-            if let Some((r, n)) = s.needs {
+            if let Some(Need::Bags(r, n)) = s.needs {
                 let there = city.stashes.iter().filter(|b| b.rarity == r).count() as u32;
                 assert!(there >= n, "{} needs {n} {} bags, the city has {there}", s.name, name(r));
             }

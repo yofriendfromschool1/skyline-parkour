@@ -4,7 +4,10 @@
 //! the server's job is to relay it fairly: check it is plausible, stamp it, send
 //! compact snapshots, and own everything shared (names, chat, leaderboards).
 
-use shared::city::City;
+mod races;
+
+use races::Race;
+use shared::city::{City, Kit};
 use shared::climate::{Choice, Climate};
 use shared::glam::Vec3;
 use shared::loadout::{BackGear, Outfit};
@@ -57,6 +60,7 @@ const MAX_UNCAPPED: f32 = 500.0;
 /// Allowed gap between a claimed trial time and what the server measured.
 const TRIAL_SLACK: f32 = 0.6;
 const BOARD_SIZE: usize = 10;
+const GEARED: &str = "+gear";
 
 struct Player {
     id: PlayerId,
@@ -73,7 +77,9 @@ struct Player {
     /// When each current run started, by our clock.
     run_began: Vec<Instant>,
     /// Finishes measured here, waiting for the client's claim.
-    measured: HashMap<u8, f32>,
+    measured: HashMap<(u8, bool), f32>,
+    /// Whether gear was worn at any time during each current run.
+    run_geared: Vec<bool>,
     chat_tokens: f32,
     springs: Vec<Vec3>,
     lines: Vec<(Vec3, Vec3)>,
@@ -85,7 +91,10 @@ pub struct Server {
     players: Vec<Player>,
     gates: Vec<Vec<Vec3>>,
     course_names: Vec<&'static str>,
-    boards: Vec<Vec<BoardEntry>>,
+    kits: Vec<Kit>,
+    /// Without gear, and with.
+    boards: Vec<[Vec<BoardEntry>; 2]>,
+    races: Vec<Race>,
     next_id: PlayerId,
     tick: u32,
     began: Instant,
@@ -102,7 +111,9 @@ impl Server {
             players: Vec::new(),
             gates: city.courses.iter().map(|c| c.gates.clone()).collect(),
             course_names: city.courses.iter().map(|c| c.name).collect(),
-            boards: vec![Vec::new(); city.courses.len()],
+            kits: city.courses.iter().map(|c| c.kit).collect(),
+            boards: vec![Default::default(); city.courses.len()],
+            races: city.races.iter().enumerate().map(|(k, c)| Race::new(k as u8, c.gates.clone())).collect(),
             next_id: 1,
             tick: 0,
             began: Instant::now(),
@@ -245,8 +256,13 @@ impl Server {
         for p in &self.players {
             channel.push(ServerEvent::Joined { id: p.id, name: p.name.clone(), color: p.color });
         }
-        for (course, top) in self.boards.iter().enumerate().filter(|b| !b.1.is_empty()) {
-            channel.push(ServerEvent::Board { course: course as u8, top: top.clone() });
+        for (course, both) in self.boards.iter().enumerate() {
+            for (k, top) in both.iter().enumerate().filter(|b| !b.1.is_empty()) {
+                channel.push(ServerEvent::Board { course: course as u8, geared: k == 1, top: top.clone() });
+            }
+        }
+        for r in self.races.iter().filter(|r| !r.state.racers.is_empty()) {
+            channel.push(ServerEvent::Race(r.state.clone()));
         }
         let now = Instant::now();
         let token = secret();
@@ -264,6 +280,7 @@ impl Server {
             runs: vec![Run::default(); self.gates.len()],
             run_began: vec![now; self.gates.len()],
             measured: HashMap::new(),
+            run_geared: vec![false; self.gates.len()],
             chat_tokens: 4.0,
             springs: Vec::new(),
             lines: Vec::new(),
@@ -289,6 +306,7 @@ impl Server {
         let p = self.players.remove(i);
         self.say(format_args!("- {} (#{}) {why}", p.name, p.id));
         self.announce(ServerEvent::Left { id: p.id });
+        self.leave_races(p.id);
     }
 
     fn accept_state(&mut self, i: usize, time: u32, mut s: PlayerState) {
@@ -318,30 +336,52 @@ impl Server {
                     run.warped(&self.gates[c], s.pos, dt);
                 }
             } else {
-                // Active gear and timed runs do not mix.
-                let fair = active.loadout.trial_legal();
+                // Gear is timed apart, and one moment of it makes a run one with gear.
+                let geared = !active.loadout.trial_legal();
                 for (c, run) in p.runs.iter_mut().enumerate() {
-                    if !fair {
+                    if !self.kits[c].worn(&active.loadout) {
                         run.reset();
                         continue;
                     }
                     let event = run.update(&self.gates[c], last.pos, s.pos, dt);
                     if run.time == 0.0 {
                         p.run_began[c] = now;
+                        p.run_geared[c] = geared;
                     }
+                    p.run_geared[c] |= geared;
                     if let Some(TrialEvent::Finished(t)) = event {
                         // A slowed-down sender clock would shrink the time: the run
                         // cannot be shorter than what passed here.
                         let real = (now - p.run_began[c]).as_secs_f32();
                         if t > real * 0.97 - TRIAL_SLACK {
-                            p.measured.insert(c as u8, t);
+                            p.measured.insert((c as u8, p.run_geared[c]), t);
                         }
                     }
                 }
             }
         }
+        let (id, was) = (p.id, p.latest);
         p.latest = Some((time, s));
         p.latest_at = now;
+        if let Some((_, last)) = was {
+            let clock = self.clock_ms();
+            let legal = active.loadout.trial_legal();
+            let news: Vec<RaceState> = self
+                .races
+                .iter_mut()
+                .filter(|r| r.has(id))
+                .filter_map(|r| {
+                    let fair = legal || r.state.geared;
+                    r.moved(id, last.pos, s.pos, last.warp != s.warp, fair, clock).then(|| r.state.clone())
+                })
+                .collect();
+            news.into_iter().for_each(|r| self.announce(ServerEvent::Race(r)));
+        }
+    }
+
+    fn leave_races(&mut self, id: PlayerId) {
+        let left: Vec<RaceState> = self.races.iter_mut().filter_map(|r| r.leave(id).then(|| r.state.clone())).collect();
+        left.into_iter().for_each(|r| self.announce(ServerEvent::Race(r)));
     }
 
     fn tell_others(&mut self, i: usize, ev: ServerEvent) {
@@ -404,23 +444,49 @@ impl Server {
                 let ev = ServerEvent::Climate(self.climate);
                 self.announce(ev);
             }
-            ClientEvent::Finish { course, ms } => {
+            ClientEvent::Race(ask) => {
+                let id = self.players[i].id;
+                let changed = match ask {
+                    RaceAsk::Join(k) => {
+                        let Some(r) = self.races.get(k as usize) else { return };
+                        if !r.open() && !r.has(id) {
+                            self.players[i].channel.push(ServerEvent::Notice("That race is on. Wait for the finish".into()));
+                            return;
+                        }
+                        if !r.has(id) {
+                            self.leave_races(id);
+                        }
+                        self.races[k as usize].join(id).then_some(k as usize)
+                    }
+                    RaceAsk::Leave => {
+                        self.leave_races(id);
+                        None
+                    }
+                    RaceAsk::Ready(yes) => self.races.iter_mut().position(|r| r.ready(id, yes)),
+                    RaceAsk::Geared(yes) => self.races.iter_mut().position(|r| r.geared(id, yes)),
+                };
+                if let Some(k) = changed {
+                    let state = self.races[k].state.clone();
+                    self.announce(ServerEvent::Race(state));
+                }
+            }
+            ClientEvent::Finish { course, geared, ms } => {
                 let p = &mut self.players[i];
-                let Some(real) = p.measured.remove(&course) else { return };
+                let Some(real) = p.measured.remove(&(course, geared)) else { return };
                 if (real - ms as f32 / 1000.0).abs() > TRIAL_SLACK {
                     let name = p.name.clone();
                     self.say(format_args!("! {name}: claimed {ms} ms on course {course}, measured {real:.2} s"));
                     return;
                 }
                 let name = p.name.clone();
-                self.record(course as usize, name, ms);
+                self.record(course as usize, geared, name, ms);
             }
         }
     }
 
-    fn record(&mut self, course: usize, name: String, ms: u32) {
-        let label = self.course_names[course];
-        let board = &mut self.boards[course];
+    fn record(&mut self, course: usize, geared: bool, name: String, ms: u32) {
+        let label = format!("{}{}", self.course_names[course], if geared { " (geared)" } else { "" });
+        let board = &mut self.boards[course][geared as usize];
         let first = board.first().is_none_or(|b| ms < b.ms);
         match board.iter_mut().find(|b| b.name == name) {
             Some(b) if b.ms <= ms => return,
@@ -430,7 +496,7 @@ impl Server {
         board.sort_by_key(|b| b.ms);
         board.truncate(BOARD_SIZE);
         let top = board.clone();
-        self.announce(ServerEvent::Board { course: course as u8, top });
+        self.announce(ServerEvent::Board { course: course as u8, geared, top });
         let text = if first { format!("{name} set a new record on {label}: {}", format_ms(ms)) } else { format!("{name} finished {label} in {}", format_ms(ms)) };
         self.say(&text);
         self.announce(ServerEvent::Notice(text));
@@ -444,6 +510,8 @@ impl Server {
             self.drop_player(i, "timed out");
         }
         let clock = self.clock_ms();
+        let news: Vec<RaceState> = self.races.iter_mut().filter_map(|r| r.tick(clock).then(|| r.state.clone())).collect();
+        news.into_iter().for_each(|r| self.announce(ServerEvent::Race(r)));
         let refill = 1.0 / self.cfg.hz as f32;
         for p in &mut self.players {
             p.chat_tokens = (p.chat_tokens + refill).min(4.0);
@@ -479,20 +547,22 @@ impl Server {
         }
     }
 
-    // --- leaderboard file: one `course<TAB>ms<TAB>name` line per entry ---------
+    // --- leaderboard file: one `course<TAB>ms<TAB>name` line per entry, with ----
+    // --- `+gear` after the course where it was run with some ---------------------
 
     fn load_board(&mut self) {
         let Some(text) = self.cfg.board.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
         for line in text.lines() {
             let mut f = line.splitn(3, '\t');
             if let (Some(c), Some(ms), Some(name)) = (f.next(), f.next(), f.next())
+                && let (c, geared) = c.strip_suffix(GEARED).map_or((c, false), |c| (c, true))
                 && let Some(i) = self.course_names.iter().position(|n| *n == c)
                 && let Ok(ms) = ms.parse()
             {
-                self.boards[i].push(BoardEntry { name: clean(name, MAX_NAME), ms });
+                self.boards[i][geared as usize].push(BoardEntry { name: clean(name, MAX_NAME), ms });
             }
         }
-        for b in &mut self.boards {
+        for b in self.boards.iter_mut().flatten() {
             b.sort_by_key(|e| e.ms);
             b.truncate(BOARD_SIZE);
         }
@@ -502,8 +572,8 @@ impl Server {
         let Some(path) = &self.cfg.board else { return };
         let mut text = String::new();
         for (c, b) in self.course_names.iter().zip(&self.boards) {
-            for e in b {
-                text += &format!("{c}\t{}\t{}\n", e.ms, e.name);
+            for (k, e) in b.iter().enumerate().flat_map(|(k, b)| b.iter().map(move |e| (k, e))) {
+                text += &format!("{c}{}\t{}\t{}\n", if k == 1 { GEARED } else { "" }, e.ms, e.name);
             }
         }
         if let Err(e) = std::fs::write(path, text) {

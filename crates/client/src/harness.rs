@@ -10,7 +10,6 @@ use crate::profile::Profile;
 use crate::session::Screen;
 use crate::settings::Settings;
 use crate::sky::Skies;
-use crate::trials::Trials;
 use avian3d::prelude::*;
 use bevy::app::PluginGroupBuilder;
 use bevy::input::ButtonState;
@@ -72,8 +71,6 @@ impl Game {
                 Transform::from_translation(s.center).with_rotation(s.rot),
             ));
         }
-        // No times on record, whatever is on this computer.
-        app.world_mut().resource_mut::<Trials>().best = city.courses.iter().map(|_| default()).collect();
         app.insert_resource(CityRes { city });
         app.world_mut().spawn((MainCamera, crate::upscale::Lens, Camera3d::default()));
         // The player's own hands, dressed the way the game does it.
@@ -203,7 +200,9 @@ impl Game {
 
     /// Every visible line of text and where it is.
     pub fn texts(&mut self) -> Vec<(Entity, String, Rect)> {
-        let all: Vec<(Entity, String)> = self.app.world_mut().query::<(Entity, &Text)>().iter(self.app.world()).map(|(e, t)| (e, t.0.clone())).collect();
+        // With the pieces of another colour that belong to it.
+        let whole = |w: &World, t: &Text, kids: Option<&Children>| kids.into_iter().flatten().filter_map(|k| w.get::<TextSpan>(*k)).fold(t.0.clone(), |s, k| s + &k.0);
+        let all: Vec<(Entity, String)> = self.app.world_mut().query::<(Entity, &Text, Option<&Children>)>().iter(self.app.world()).map(|(e, t, k)| (e, whole(self.app.world(), t, k))).collect();
         all.into_iter().filter(|t| !t.1.is_empty()).filter_map(|(e, t)| self.place(e).map(|r| (e, t, r))).collect()
     }
 

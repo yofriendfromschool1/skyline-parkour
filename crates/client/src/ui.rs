@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 /// Behind words on the city, and behind whole pages.
-pub const SLATE: Color = Color::srgba(0.030, 0.042, 0.058, 0.74);
+pub const SLATE: Color = Color::srgba(0.030, 0.042, 0.058, 0.82);
 pub const PAGE: Color = Color::srgba(0.026, 0.036, 0.050, 0.90);
 /// Round panels and between their parts.
 pub const HAIR: Color = Color::srgba(0.72, 0.84, 1.0, 0.17);

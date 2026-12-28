@@ -41,6 +41,13 @@ mod stash;
 mod textures;
 mod toys;
 mod trials;
+mod board;
+mod card;
+mod contest;
+mod icons;
+mod missions;
+mod races;
+mod school;
 mod ui;
 mod upscale;
 mod vehicles;
@@ -122,17 +129,17 @@ fn main() {
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
-                (build_city, weather::setup, trials::setup, fx::setup, kit_fx::setup, toys::setup, viewmodel::setup, fx::rope, light_layers),
+                (build_city, weather::setup, trials::setup, contest::setup, fx::setup, kit_fx::setup, toys::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
         )
         .add_systems(OnEnter(Screen::Menu), session::leave)
-        .add_systems(FixedUpdate, (city_view::rest_physics, trials::tick.after(player::simulate).run_if(in_state(Screen::Playing))))
+        .add_systems(FixedUpdate, city_view::rest_physics)
         .add_systems(
             Update,
             (
-                (session::receive, room::tick, session::send, session::present, trials::gates, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
+                (session::receive, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
@@ -173,6 +180,13 @@ fn interface(app: &mut App) {
         .init_resource::<Session>()
         .init_resource::<player::Focus>()
         .init_resource::<trials::Trials>()
+        .init_resource::<trials::Ghosts>()
+        .init_resource::<contest::Contest>()
+        .init_resource::<missions::Jobs>()
+        .init_resource::<races::Racing>()
+        .init_resource::<school::School>()
+        .init_resource::<board::Board>()
+        .init_resource::<icons::Icons>()
         .init_resource::<dlss::Support>()
         .init_resource::<corner::Hidden>()
         .init_resource::<hud::Feed>()
@@ -191,17 +205,19 @@ fn interface(app: &mut App) {
         .init_resource::<audio::Pulse>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
         .add_systems(PreStartup, room::setup)
-        .add_systems(Startup, (hud::setup, debug::setup, corner::setup).chain())
+        .add_systems(PreStartup, contest::learn)
+        .add_systems(Startup, (icons::setup, hud::setup, card::setup, debug::setup, corner::setup).chain())
         .add_systems(Update, debug::real_places.run_if(resource_exists_and_changed::<city_view::CityRes>))
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
-        .add_systems(OnEnter(Screen::Playing), menu::enter_game)
-        .add_systems(FixedUpdate, player::simulate.run_if(in_state(Screen::Playing)))
+        .add_systems(OnEnter(Screen::Playing), (menu::enter_game, board::arrive).chain())
+        .add_systems(OnExit(Screen::Playing), |mut s: contest::Stage| s.table().clear())
+        .add_systems(FixedUpdate, (player::simulate, trials::tick, missions::tick, races::tick, school::tick).chain().run_if(in_state(Screen::Playing)))
         .add_systems(Last, fonts::hold)
         .add_systems(
             Update,
             (
-                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, corner::toggle, menu::focus, player::look, room::keys, debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, corner::signs, corner::pill, (hud::update, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build).in_set(Phase::Show),
+                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, (corner::toggle, contest::keys, board::input).chain(), menu::focus, player::look, room::keys, (contest::learn, contest::settle.run_if(in_state(Screen::Playing)), trials::cast).chain(), debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::visibility, corner::signs, corner::pill, (hud::update, hud::slot_icons, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build, (board::build, board::hover).chain(), card::update.run_if(in_state(Screen::Playing))).in_set(Phase::Show),
                 player::clear_events.in_set(Phase::End),
             ),
         );

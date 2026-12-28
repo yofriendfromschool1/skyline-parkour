@@ -4,19 +4,18 @@
 use crate::args::Args;
 use crate::binds::{Action, Bind};
 use crate::curtain::Curtain;
-use crate::city_view::CityRes;
 use crate::hud::{ChatBox, HudRoot, Tips, text};
 use crate::menu::{Menu, Page};
 use crate::player::{Focus, Player};
-use crate::profile::Profile;
-use crate::session::{Screen, Session};
+use crate::session::Screen;
 use crate::settings::{Latency, Lighting, Preset, Settings, Sync};
-use crate::trials::{self, Trials};
+use crate::board::{Board, Tab};
+use crate::contest::{Now, Stage};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use shared::bot::Bot;
-use shared::city::District;
+use shared::city::{District, Kit};
 use shared::loadout::{BackGear, Glove, HipGear, Item, LeftGear, LegGear, Loadout};
 use shared::movement::{Tuning, VaultMode};
 
@@ -89,11 +88,7 @@ pub fn overlay(
     mut o: ResMut<Overlay>,
     (keys, mouse, settings, chat): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>, Res<Settings>, Res<ChatBox>),
     focus: Res<Focus>,
-    mut player: ResMut<Player>,
-    mut trials: ResMut<Trials>,
-    mut profile: ResMut<Profile>,
-    session: Res<Session>,
-    city: Res<CityRes>,
+    mut stage: Stage,
     diag: Res<DiagnosticsStore>,
     mut panel: Query<&mut Visibility, With<Panel>>,
     mut label: Query<&mut Text, With<PanelText>>,
@@ -101,29 +96,18 @@ pub fn overlay(
     mut worst: Local<f32>,
 ) {
     let hit = |a: Action| settings.binds.just_pressed(a, &keys, &mouse);
+    let free = stage.contest.now == Now::Free && stage.trials.active.is_none();
     if hit(Action::DebugOverlay) && !chat.open {
         o.open = !o.open;
         o.timer = 0.0;
     }
     if focus.game && hit(Action::Respawn) {
+        let player = &mut stage.player;
         player.sim.respawn();
-        if trials.active.is_none() {
+        if free {
             let (p, y) = (player.sim.pos, player.sim.yaw);
             player.teleport(p, y);
         }
-    }
-    if focus.game && hit(Action::RestartTrial) {
-        // Restart the current course, or the nearest one.
-        let here = player.sim.pos;
-        let c = trials.active.unwrap_or_else(|| {
-            (0..city.city.courses.len())
-                .min_by(|a, b| {
-                    let d = |i: usize| city.city.courses[i].gates[0].distance(here);
-                    d(*a).total_cmp(&d(*b))
-                })
-                .unwrap_or(0)
-        });
-        trials::go(&mut player, &mut trials, &mut profile, &city.city, c);
     }
     for mut v in &mut panel {
         v.set_if_neq(if o.open { Visibility::Inherited } else { Visibility::Hidden });
@@ -135,17 +119,22 @@ pub fn overlay(
     if focus.game {
         for (k, d) in [KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9].into_iter().zip(District::ALL) {
             if keys.just_pressed(k) {
-                trials.cancel();
-                let s = city.city.spawn(d);
-                player.teleport(s.pos, s.yaw);
+                stage.table().clear();
+                let s = stage.city.city.spawn(d);
+                stage.player.teleport(s.pos, s.yaw);
             }
         }
         if keys.just_pressed(KeyCode::F11) {
             // Watch the built-in runner do the nearest course.
-            let here = player.sim.pos;
+            let here = stage.player.sim.pos;
+            stage.table().clear();
+            let city = &stage.city;
             if let Some(c) = city.city.courses.iter().min_by(|a, b| a.gates[0].distance(here).total_cmp(&b.gates[0].distance(here))) {
-                player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
-                player.bot = Some(Bot::new(c.path.clone(), c.path[0].pos));
+                let mut worn = stage.profile.data.loadout;
+                c.kit.wear(&mut worn);
+                stage.player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
+                stage.player.bot = Some(Bot::new(c.path.clone(), c.path[0].pos));
+                stage.player.lent = (c.kit != Kit::None).then_some(worn);
             }
         }
         let n = FIELDS.len();
@@ -158,12 +147,12 @@ pub fn overlay(
         let d = keys.just_pressed(KeyCode::Equal) as i32 - keys.just_pressed(KeyCode::Minus) as i32;
         if d != 0 {
             let (_, step, get) = FIELDS[o.pick];
-            let v = get(&mut player.tune);
+            let v = get(&mut stage.player.tune);
             *v = (*v + step * d as f32).max(0.0);
             o.timer = 0.0;
         }
         if keys.just_pressed(KeyCode::Digit0) {
-            player.tune = Tuning::default();
+            stage.player.tune = Tuning::default();
             o.timer = 0.0;
         }
     }
@@ -173,6 +162,8 @@ pub fn overlay(
     }
     o.timer = 0.2;
     let get = |p| diag.get(p).and_then(|d| d.smoothed()).unwrap_or(0.0);
+    let player = &mut *stage.player;
+    let (city, session) = (&stage.city, &stage.session);
     let p = &player.sim;
     let place = city.city.district_at(p.pos).map_or("Outskirts", District::name);
     let net = session.net.as_ref().map_or("offline".to_string(), |n| {
@@ -240,9 +231,7 @@ pub fn automate(
     mut commands: Commands,
     args: Res<Args>,
     screen: Res<State<Screen>>,
-    mut player: ResMut<Player>,
-    mut trials: ResMut<Trials>,
-    city: Res<CityRes>,
+    (mut stage_, mut board): (Stage, ResMut<Board>),
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
     (mut clock, mut stage, mut frames, mut unseen): (Local<f32>, Local<u32>, Local<Vec<f32>>, Local<u32>),
@@ -251,7 +240,6 @@ pub fn automate(
     mut laps: ResMut<crate::laps::Laps>,
     (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
     (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
-    mut profile: ResMut<Profile>,
     (mut pace, diag, curtain): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>),
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
@@ -270,8 +258,8 @@ pub fn automate(
         }
         if !args.gear.is_empty() {
             let g = |i: usize| args.gear.get(i).copied().unwrap_or(0);
-            profile.data.sandbox = true;
-            profile.data.loadout = Loadout {
+            stage_.profile.data.sandbox = true;
+            stage_.profile.data.loadout = Loadout {
                 glove: Glove::from_index(g(0)),
                 left: LeftGear::from_index(g(1)),
                 back: BackGear::from_index(g(2)),
@@ -285,15 +273,34 @@ pub fn automate(
             };
         }
         if let Some(b) = args.bot {
-            let c = &city.city.courses[b];
-            trials.cancel();
-            player.teleport(c.path[0].pos + Vec3::Y * 0.05, c.start_yaw);
-            player.bot = Some(Bot::new(c.path.clone(), c.path[0].pos));
+            // `--ui mission` and so on: the runner does that instead of a trial.
+            let now = match args.ui.as_deref() {
+                Some("mission") => Now::Mission(b),
+                Some("race") => Now::Race(b),
+                Some("lesson") => Now::Lesson(b / 10, b % 10),
+                _ => Now::Trial(b, false),
+            };
+            stage_.table().start(now);
+            let city = &stage_.city.city;
+            let path = match now {
+                Now::Mission(m) => Some(city.missions[m].path.clone()),
+                Now::Trial(c, _) => Some(city.courses[c].path.clone()),
+                _ => None,
+            };
+            stage_.player.bot = path.map(|p| Bot::new(p.clone(), p[0].pos));
         }
         match args.ui.as_deref() {
             Some("tools") => tools.open = true,
             Some("pause") => menu.open(Page::Pause),
-            Some("courses") => menu.open(Page::Courses),
+            Some(s @ ("courses" | "missions" | "races" | "lessons")) => {
+                board.turn_to(match s {
+                    "courses" => Tab::Trials,
+                    "missions" => Tab::Missions,
+                    "races" => Tab::Races,
+                    _ => Tab::Lessons,
+                });
+                menu.open(Page::Board);
+            }
             Some("settings") => menu.open(Page::Settings),
             Some("gameplay") => menu.open(Page::Gameplay),
             Some("visuals") => menu.open(Page::Visuals),
@@ -302,6 +309,21 @@ pub fn automate(
             Some("graphics") => menu.open(Page::Graphics),
             _ => {}
         }
+    }
+    let player = &mut *stage_.player;
+    if let Some("race") = args.ui.as_deref()
+        && *stage >= 1
+        && player.bot.is_none()
+        && let (Some(k), Some(t)) = (stage_.racing.mine, stage_.racing.time())
+        && t < 1.0
+    {
+        // Off with the others.
+        let line = &stage_.city.city.races[k];
+        player.bot = Some(Bot::new(line.path.clone(), player.sim.pos));
+    }
+    if stage_.racing.mine.is_some() && *stage >= 1 && *clock > 2.0 && *unseen == 0 && args.ui.as_deref() == Some("race") {
+        *unseen = 1;
+        stage_.racing.ready_key(&mut stage_.session);
     }
     if let Some([x, y, z, yaw, pitch]) = args.at.filter(|_| *stage >= 1) {
         if player.sim.pos.distance(Vec3::new(x, y, z)) > 3.0 {
@@ -312,7 +334,7 @@ pub fn automate(
     if *stage >= 1
         && let Some(scene) = args.ui.as_deref()
     {
-        let held = play_scene(scene, *clock - 0.6, &mut player, &mut focus);
+        let held = play_scene(scene, *clock - 0.6, player, &mut focus);
         for (action, down) in held {
             match (settings.binds.get(action).first(), down) {
                 (Some(Bind::Key(k)), true) => keys.press(*k),

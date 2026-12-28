@@ -664,6 +664,7 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             Cue::Start => out(Sfx::Start, 0.8, 1.0),
             Cue::Split(d) => out(Sfx::Ring, 0.8, if d.is_some_and(|d| d < 0.0) { 1.12 } else { 1.0 }),
             Cue::Finish { best } => out(Sfx::Finish, 0.9, if best { 1.0 } else { 0.84 }),
+            Cue::Count => out(Sfx::Ring, 0.8, 0.62),
         }
     }
 }
