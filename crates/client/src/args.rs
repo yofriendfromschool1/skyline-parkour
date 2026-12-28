@@ -52,7 +52,8 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
                           For --bench and --shot, in place of the settings
   --warp <on|off>         The same for Frame Warp
-  --flick <x[,y]>         A steady hand turns the mouse by this many counts a second
+  --flick <x[,y[,n]]>     A steady hand turns the mouse by this many counts a second, or
+                          swings it to and fro n times a second
   --help";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -111,7 +112,7 @@ pub struct Args {
     /// Turn finished pictures or not, in place of the setting.
     pub warp: Option<bool>,
     /// A steady hand on the mouse: counts a second, right and down.
-    pub flick: Option<Vec2>,
+    pub flick: Option<Vec3>,
     pub sync: Option<Sync>,
     pub cap: Option<u32>,
 }
@@ -205,7 +206,7 @@ pub fn parse() -> Args {
             }),
             "--flick" => {
                 let v: Vec<f32> = value().split(',').map(|v| num(&flag, v)).collect();
-                a.flick = Some(Vec2::new(v[0], v.get(1).copied().unwrap_or(0.0)));
+                a.flick = Some(Vec3::from_array([0, 1, 2].map(|k| v.get(k).copied().unwrap_or(0.0))));
             }
             "--sync" => {
                 let v = value();

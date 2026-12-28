@@ -158,7 +158,7 @@ fn main() {
             (
                 (session::receive, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
                 (
-                    player::camera.run_if(in_state(Screen::Playing)),
+                    (frame_warp::foresee, player::camera).chain().run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
                 )
                     .in_set(Phase::Camera),
@@ -181,7 +181,7 @@ fn main() {
         );
     app.add_systems(PreUpdate, hand::gather.after(bevy::input::InputSystems)).add_systems(Update, hand::keep.run_if(resource_changed::<Settings>));
     app.insert_resource(corner::Hidden(clear));
-    app.add_systems(Update, soak::run.in_set(Phase::End));
+    app.add_systems(Update, (frame_warp::forget, soak::run).in_set(Phase::End));
     if measured {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }

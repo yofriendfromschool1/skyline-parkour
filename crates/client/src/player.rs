@@ -129,6 +129,14 @@ impl Player {
         sensitivity * 0.01f32.to_radians() / self.cam.zoom.max(1.0)
     }
 
+    /// Turn the eyes by so many counts of the mouse.
+    pub fn glance(&mut self, counts: Vec2, c: &crate::settings::Controls) {
+        let k = self.count(c.sensitivity);
+        let flip = if c.invert_y { -1.0 } else { 1.0 };
+        self.yaw = (self.yaw - counts.x * k).rem_euclid(TAU);
+        self.pitch = (self.pitch - counts.y * k * flip).clamp(-STEEP, STEEP);
+    }
+
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
         self.sim.teleport(pos, yaw);
         self.prev = pos;
@@ -265,10 +273,7 @@ pub fn look(
             // The wheel zooms, by the same factor with every notch.
             player.cam.scope = (player.cam.scope.max(2.0) * 1.2f32.powf(wheel.delta.y.clamp(-4.0, 4.0))).clamp(2.0, 14.0);
         }
-        let k = player.count(settings.controls.sensitivity);
-        let flip = if settings.controls.invert_y { -1.0 } else { 1.0 };
-        player.yaw = (player.yaw - motion.delta.x * k).rem_euclid(TAU);
-        player.pitch = (player.pitch - motion.delta.y * k * flip).clamp(-STEEP, STEEP);
+        player.glance(motion.delta, &settings.controls);
         player.cam.sway += motion.delta * 0.0006;
         if hit(Action::Quickturn180) {
             player.taps.quickturn = true;

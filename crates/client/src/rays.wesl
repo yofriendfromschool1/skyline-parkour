@@ -1090,6 +1090,7 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
     var square = now.rgb * now.rgb;
     var smoothed = now.rgb;
     var total = 1.0;
+    var count = 1.0;
     let step = select(1, 2, a > 0.02);
     for (var j = 0; j < 9; j++) {
         if j == 4 {
@@ -1097,29 +1098,56 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let o = vec2<i32>(j % 3 - 1, j / 3 - 1);
         let v = textureLoad(in_a, clamp(pixel + o * step, vec2<i32>(0), size - 1), 0);
-        let q = select(now.rgb, v.rgb, v.a > 0.0);
-        mean += q;
-        square += q * q;
+        // Whoever had no ray this time has nothing to say.
+        if v.a <= 0.0 {
+            continue;
+        }
+        mean += v.rgb;
+        square += v.rgb * v.rgb;
+        count += 1.0;
         let w = rough * 0.8;
-        smoothed += q * w;
+        smoothed += v.rgb * w;
         total += w;
     }
-    mean /= 9.0;
-    smoothed /= total;
-    let wide = sqrt(max(square / 9.0 - mean * mean, vec3<f32>(0.0)));
-    var keep = 0.0;
+    mean /= count;
+    let wide = sqrt(max(square / count - mean * mean, vec3<f32>(0.0)));
+    var age = 0.0;
     var old = vec3<f32>(0.0);
     if rays.quality.z < 0.5 && c.w > 0.0 && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0)) {
         let g = textureLoad(in_c, vec2<i32>(uv * vec2<f32>(textureDimensions(in_c))), 0);
         let h = textureSampleLevel(in_b, smooth_sampler, uv, 0.0);
-        if h.a > 0.0 && abs(g.w - s.far) < 0.10 * s.far + 0.2 && dot(g.xyz, s.normal) > 0.8 {
-            let room = wide * mix(0.8, 1.5, rough) + 0.002;
+        if h.a > 0.5 && abs(g.w - s.far) < 0.10 * s.far + 0.2 && dot(g.xyz, s.normal) > 0.8 {
+            // On rough ones a few rays are a rough guess themselves.
+            let room = wide * mix(0.8, 3.2, rough) + 0.002;
             old = clamp(h.rgb, mean - room, mean + room);
-            // A true mirror is as sharp as the city itself: hardly any averaging.
-            keep = mix(0.30, 0.94, rough);
+            age = max(h.a, 1.0);
         }
     }
-    textureStore(out_a, pixel, vec4<f32>(mix(smoothed, old, keep), 1.0));
+    if age < 5.0 && rough > 0.3 {
+        // Just come into view, as in every fast turn: few pictures, so more of them from
+        // around, as long as it is the same surface.
+        for (var j = 0; j < 12; j++) {
+            let r = select(9.0, 5.0, j < 6);
+            let turn = f32(j) * (PI_2 / 6.0) + select(0.5, 0.0, j < 6);
+            let q = pixel + vec2<i32>(vec2<f32>(cos(turn), sin(turn)) * r);
+            if any(q < vec2<i32>(0)) || any(q >= size) {
+                continue;
+            }
+            let g = textureLoad(in_d, q / 2, 0);
+            let v = textureLoad(in_a, q, 0);
+            if v.a > 0.0 && abs(g.w - s.far) < 0.02 * s.far + 0.05 && dot(g.xyz, s.normal) > 0.95 {
+                let w = rough * 0.7 * (1.0 - age / 5.0);
+                smoothed += v.rgb * w;
+                total += w;
+            }
+        }
+    }
+    smoothed /= total;
+    // An even mean of all there were, up to a point; a fixed share would drag the first and
+    // noisiest along for a long time. A true mirror is as sharp as the city itself: hardly
+    // any averaging.
+    let keep = min(age / (age + 1.0), mix(0.30, 0.94, rough));
+    textureStore(out_a, pixel, vec4<f32>(mix(smoothed, old, keep), min(age + 1.0, 16.0)));
 }
 
 // Bounced light from the half-size texels that lie on the same surface.

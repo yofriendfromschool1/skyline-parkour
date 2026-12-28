@@ -5,8 +5,13 @@
 //! thread of its own keeps the sum of its movement in memory the card can look into
 //! (`hand.rs`), and when the picture is finished the card itself takes the newest number,
 //! turns the picture by what has been added since, and only then comes the display on top.
-//! No waiting is involved, and nothing is guessed: what is shown is the turn that the next
-//! pictures will be drawn with.
+//! No waiting is involved, and nothing about what is shown is guessed: it is the turn that the
+//! next pictures will be drawn with.
+//!
+//! What can be guessed is where that will be, and a hand on its way mostly goes on. So the
+//! city is drawn from the start as it will be seen when the picture is done, and only what
+//! the guess was off by is left to turn. Otherwise a strip along the edge would be missing
+//! in every picture of a fast turn, several degrees wide.
 //!
 //! This is our own. NVIDIA's Reflex 2 does the same with a library that is not in its public
 //! SDK; see the report. The shader says how hands stay in place and gaps are filled.
@@ -30,7 +35,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue, ViewQuery};
 use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex};
 
 /// What the shader needs to know of the picture; explained there.
@@ -58,6 +63,9 @@ pub struct Aim {
     look: Quat,
     /// Counts up when there is no going from the last picture to this one.
     cuts: u32,
+    /// What was foreseen in this picture, and how fast the hand was, counts a second.
+    ahead: IVec2,
+    pace: Vec2,
 }
 
 /// The view whose depth tells near from far.
@@ -72,6 +80,61 @@ pub struct Told {
     pub late: f32,
     /// Counts of the mouse that came after the picture was begun.
     pub added: IVec2,
+    /// Those of them that were not foreseen: what the finished picture was turned by.
+    pub turned: IVec2,
+}
+
+/// Seconds from asking the hand to asking it again, as pictures of late have taken; bits of
+/// an f32. The card tells, whenever the mouse is moving.
+static LEAD: AtomicU32 = AtomicU32::new(0);
+
+/// What a picture says about [`LEAD`]: so much came while it was made, at such a pace.
+fn learn(lead: f32, came: Vec2, pace: Vec2) -> f32 {
+    // From slow movement there is nothing to learn: one count more or less is a lot.
+    if pace.length() < 1500.0 {
+        return lead;
+    }
+    let took = (came.dot(pace) / pace.length_squared()).clamp(0.0, 0.050);
+    if lead == 0.0 { took } else { lead + (took - lead) * 0.06 }
+}
+
+/// Before the camera and the hands find their places: look where the mouse will be.
+pub fn foresee(mut hand: ResMut<Hand>, mut player: ResMut<Player>, settings: Res<Settings>, focus: Res<Focus>, mut kept: ResMut<Kept>, state: Res<State<crate::session::Screen>>) {
+    kept.0 = None;
+    hand.ahead = IVec2::ZERO;
+    if !settings.graphics.frame_warp || !hand::listening() || !turns(&player, &focus, &state) {
+        return;
+    }
+    let ahead = hand.after(f32::from_bits(LEAD.load(Acquire)));
+    if ahead == IVec2::ZERO {
+        return;
+    }
+    kept.0 = Some((player.yaw, player.pitch));
+    player.glance(ahead.as_vec2(), &settings.controls);
+    hand.ahead = ahead;
+    if player.pitch.abs() >= crate::player::STEEP {
+        // Straight up or down the view stops, however far the hand goes on.
+        let c = &settings.controls;
+        let k = player.count(c.sensitivity) * if c.invert_y { -1.0 } else { 1.0 };
+        let went = kept.0.map_or(0.0, |v| v.1 - player.pitch);
+        hand.ahead.y = (went / k).round() as i32;
+    }
+}
+
+/// The true view while [`foresee`]'s is in place.
+#[derive(Resource, Default)]
+pub struct Kept(Option<(f32, f32)>);
+
+/// When all pictures have taken what they need, the game gets its own view back, to the bit.
+pub fn forget(mut player: ResMut<Player>, mut kept: ResMut<Kept>) {
+    if let Some((yaw, pitch)) = kept.0.take() {
+        (player.yaw, player.pitch) = (yaw, pitch);
+    }
+}
+
+/// The mouse turns the view while running, and at no other time.
+fn turns(player: &Player, focus: &Focus, state: &State<crate::session::Screen>) -> bool {
+    focus.game && player.bot.is_none() && player.showroom.is_none() && *state.get() == crate::session::Screen::Playing
 }
 
 /// What comes back from the card, for whoever shows or checks it.
@@ -94,7 +157,7 @@ impl Plugin for FrameWarpPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "frame_warp.wesl");
         let reports = Reports::default();
-        app.init_resource::<Aim>().insert_resource(reports.clone()).add_plugins((ExtractResourcePlugin::<Aim>::default(), ExtractComponentPlugin::<Overlooks>::default()));
+        app.init_resource::<Aim>().init_resource::<Kept>().insert_resource(reports.clone()).add_plugins((ExtractResourcePlugin::<Aim>::default(), ExtractComponentPlugin::<Overlooks>::default()));
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render
             .insert_resource(reports)
@@ -138,10 +201,8 @@ pub fn aim(
     if !on {
         return;
     }
-    // The mouse turns the view while running, and at no other time.
-    let live = focus.game && player.bot.is_none() && player.showroom.is_none() && *state.get() == crate::session::Screen::Playing;
     let c = &settings.controls;
-    let k = if live { player.count(c.sensitivity) } else { 0.0 };
+    let k = if turns(&player, &focus, &state) { player.count(c.sensitivity) } else { 0.0 };
     let (back, tilt, bank) = taken_apart(at.rotation);
     let outside = player.seen_from_outside(&settings);
     let tall = (lens.fov * 0.5).tan();
@@ -189,13 +250,14 @@ pub fn aim(
         past: Mat4::IDENTITY,
         // Down is a smaller pitch; the lowest there is may be less than all of it away.
         rate: Vec4::new(k, k * flip, -room[1], -room[0]),
-        seen: IVec4::new(hand.seen.x, hand.seen.y, 0, 0),
+        seen: hand.seen.wrapping_add(hand.ahead).extend(0).extend(0),
         lens: Vec4::new(wide, tall, lens.near, 0.0),
         pivot,
         own,
         touch,
     };
     (aim.eye, aim.look) = (at.translation, at.rotation);
+    (aim.ahead, aim.pace) = (hand.ahead, hand.pace[0]);
 }
 
 // --- on the card -------------------------------------------------------------------------
@@ -451,18 +513,21 @@ fn over(view: ViewQuery<&ExtractedCamera>, (kit, aim): (Option<Res<Kit>>, Res<Ai
 }
 
 /// After the picture is handed over, ask for what it has to tell.
-fn collect(kit: Option<Res<Kit>>, reports: Res<Reports>) {
+fn collect(kit: Option<Res<Kit>>, reports: Res<Reports>, aim: Res<Aim>) {
     let Some(kit) = kit else { return };
     for slot in kit.slots.iter().filter(|s| s.state.load(Acquire) == 1) {
         slot.state.store(2, Release);
         let (buffer, state, reports, period) = (slot.buffer.clone(), slot.state.clone(), reports.0.clone(), kit.period);
+        let (ahead, pace) = (aim.ahead, aim.pace);
         slot.buffer.slice(..).map_async(MapMode::Read, move |ok| {
             if ok.is_ok() {
                 if let Ok(raw) = buffer.slice(..).get_mapped_range() {
                     let word = |k: usize| i64::from_le_bytes(raw[k * 8..k * 8 + 8].try_into().unwrap());
                     let half = |k: usize| i32::from_le_bytes(raw[k * 4..k * 4 + 4].try_into().unwrap());
                     let late = (word(1) - word(0)) as f32 * period * 1e-6;
-                    let told = Told { late: if (0.0..100.0).contains(&late) { late } else { 0.0 }, added: IVec2::new(half(4), half(5)).wrapping_sub(IVec2::new(half(6), half(7))) };
+                    let turned = IVec2::new(half(4), half(5)).wrapping_sub(IVec2::new(half(6), half(7)));
+                    let told = Told { late: if (0.0..100.0).contains(&late) { late } else { 0.0 }, added: turned.wrapping_add(ahead), turned };
+                    LEAD.store(learn(f32::from_bits(LEAD.load(Acquire)), told.added.as_vec2(), pace).to_bits(), Release);
                     let mut all = reports.lock().unwrap();
                     if all.len() < 4096 {
                         all.push(told);
@@ -678,6 +743,47 @@ mod tests {
 
     fn rgb(c: &[f32; 4]) -> Vec3 {
         Vec3::new(c[0], c[1], c[2])
+    }
+
+    /// How long pictures take is learnt from the hand, whichever way it goes, and never from
+    /// one that hardly moves.
+    #[test]
+    fn the_lead_is_learnt_from_what_came_too_late() {
+        let mut lead = 0.0;
+        for k in 0..200 {
+            let turn = k as f32 * 0.37;
+            let pace = Vec2::new(turn.cos(), turn.sin()) * 6000.0;
+            lead = learn(lead, (pace * 0.0125).round(), pace);
+        }
+        assert!((lead - 0.0125).abs() < 0.0002, "{lead}");
+        assert_eq!(learn(lead, Vec2::new(90.0, 0.0), Vec2::new(200.0, 0.0)), lead);
+        // Somebody turned round in the middle: no time runs backwards.
+        assert!(learn(0.0, Vec2::new(-50.0, 0.0), Vec2::new(9000.0, 0.0)) == 0.0);
+        // One hitch does not make all the next pictures look far ahead.
+        assert!(learn(lead, Vec2::new(9000.0, 0.0), Vec2::new(9000.0, 0.0)) < lead + 0.003);
+    }
+
+    /// Pictures look ahead, and the game does not hear of it, not by one bit.
+    #[test]
+    fn the_game_keeps_its_own_view() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut w = World::new();
+        w.insert_resource(Player::new(Vec3::ZERO, 0.0));
+        w.init_resource::<Kept>();
+        let c = crate::settings::Controls::default();
+        for (yaw, pitch) in [(0.1234567f32, 0.3f32), (6.2, 1.5399), (3.0, -1.54), (0.0, 0.0)] {
+            let mut p = w.resource_mut::<Player>();
+            (p.yaw, p.pitch) = (yaw, pitch);
+            p.glance(Vec2::new(-321.0, 77.0), &c);
+            assert!(p.yaw != yaw && p.pitch.abs() <= crate::player::STEEP);
+            w.resource_mut::<Kept>().0 = Some((yaw, pitch));
+            // Twice: the second time there is nothing left to give back.
+            for _ in 0..2 {
+                w.run_system_once(forget).unwrap();
+                let p = w.resource::<Player>();
+                assert_eq!((p.yaw.to_bits(), p.pitch.to_bits()), (yaw.to_bits(), pitch.to_bits()));
+            }
+        }
     }
 
     #[test]

@@ -450,7 +450,8 @@ pub fn switch(
         let fresh = last.replace((mode, skies.jumps as usize)) != Some((mode, skies.jumps as usize));
         u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.66) } else { Vec4::new(1.0, 40.0, 0.0, 0.60) };
         u.quality.z = fresh as u8 as f32;
-        u.more.x = if full { 2.0 } else { 1.0 };
+        // One is enough for the network of ray reconstruction, which is made for few.
+        u.more.x = if full && !scale.0.rays { 2.0 } else { 1.0 };
         // The network of ray reconstruction wants a ray for every pixel.
         u.more.z = !scale.0.rays as u8 as f32;
         if full {
@@ -830,7 +831,7 @@ fn light(
                 (sun, j) = (to, j + 1);
                 (g, c.size)
             }
-            Pass::Steady => (group(&[&c.mirrored, &c.steadied[last], &c.guide[last]], &[&c.steadied[now]]), c.size),
+            Pass::Steady => (group(&[&c.mirrored, &c.steadied[last], &c.guide[last], &c.guide[now]], &[&c.steadied[now]]), c.size),
             Pass::Compose => (group(&[light, &c.guide[now], &c.steadied[now], &c.direct, sun], &[target.main_texture_view()]), c.size),
             Pass::Remember => (group(&[], &[]), UVec2::new(CELLS as u32 / 256 * 8, 1)),
             raw => {

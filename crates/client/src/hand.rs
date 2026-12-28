@@ -63,8 +63,30 @@ pub unsafe fn show(place: *mut AtomicU64) {
 /// What the picture being made knows of it.
 #[derive(Resource, Default)]
 pub struct Hand {
-    /// The sum that went into the view of this picture.
+    /// The sum that went into the game for this picture.
     pub seen: IVec2,
+    /// How far on the hand is thought to be when the picture is done; see
+    /// [`crate::frame_warp::foresee`]. Pictures are drawn with that, the game never hears of it.
+    pub ahead: IVec2,
+    /// Counts a second lately, and before that.
+    pub pace: [Vec2; 2],
+    at: Option<std::time::Instant>,
+}
+
+impl Hand {
+    /// Where the hand will be after so many seconds: on as it went, by the slower of its last
+    /// two steps. Whoever sets off or slows down is not overtaken, and at rest nobody guesses.
+    pub fn after(&self, seconds: f32) -> IVec2 {
+        let [now, before] = self.pace;
+        let steady = |a: f32, b: f32| if a * b > 0.0 { a.signum() * a.abs().min(b.abs()) } else { 0.0 };
+        (Vec2::new(steady(now.x, before.x), steady(now.y, before.y)) * seconds).round().as_ivec2()
+    }
+
+    fn step(&mut self, by: Vec2) {
+        let now = std::time::Instant::now();
+        let took = self.at.replace(now).map_or(1.0, |t| (now - t).as_secs_f32());
+        self.pace = [by / took.max(1e-3), self.pace[0]];
+    }
 }
 
 /// Once a picture, before anybody looks: everything up to this moment.
@@ -76,6 +98,7 @@ pub fn gather(mut hand: ResMut<Hand>, mut motion: ResMut<AccumulatedMouseMotion>
             moved(motion.delta.round().as_ivec2());
         }
         hand.seen = total();
+        hand.pace = default();
         return;
     }
     if motion.delta != Vec2::ZERO && total() == hand.seen {
@@ -86,6 +109,7 @@ pub fn gather(mut hand: ResMut<Hand>, mut motion: ResMut<AccumulatedMouseMotion>
     let now = total();
     motion.delta = now.wrapping_sub(hand.seen).as_vec2();
     hand.seen = now;
+    hand.step(motion.delta);
 }
 
 /// Begin to listen, once. Pictures for checks turn at an even pace instead.
@@ -110,12 +134,15 @@ pub fn keep(settings: Res<crate::settings::Settings>, args: Res<Args>) {
     }
 }
 
-/// A hand as steady as a machine: so many counts a second, a thousand times a second.
-fn pretend(rate: Vec2) {
+/// A hand as steady as a machine: so many counts a second, a thousand times a second. Or, with
+/// a third number, to and fro so many times a second, that fast in the middle.
+fn pretend(rate: Vec3) {
     let began = std::time::Instant::now();
     let mut done = IVec2::ZERO;
     loop {
-        let want = (rate * began.elapsed().as_secs_f32()).as_ivec2();
+        let t = began.elapsed().as_secs_f32();
+        let round = rate.z * std::f32::consts::TAU;
+        let want = (rate.truncate() * if round > 0.0 { (t * round).sin() / round } else { t }).as_ivec2();
         if want != done {
             moved(want - done);
             done = want;
@@ -195,6 +222,18 @@ mod mouse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_is_overtaken() {
+        let after = |now: [f32; 2], before: [f32; 2]| Hand { pace: [now.into(), before.into()], ..default() }.after(0.010);
+        // Steady: right where it will be.
+        assert_eq!(after([6000.0, -900.0], [6000.0, -900.0]), IVec2::new(60, -9));
+        // Setting off, stopping and turning round: rather too little.
+        assert_eq!(after([6000.0, 0.0], [0.0, 0.0]), IVec2::ZERO);
+        assert_eq!(after([1000.0, 0.0], [6000.0, 0.0]), IVec2::new(10, 0));
+        assert_eq!(after([-4000.0, 300.0], [6000.0, 300.0]), IVec2::new(0, 3));
+        assert_eq!(after([0.0, 0.0], [9000.0, 9000.0]), IVec2::ZERO);
+    }
 
     #[test]
     fn movement_adds_up_in_one_number() {

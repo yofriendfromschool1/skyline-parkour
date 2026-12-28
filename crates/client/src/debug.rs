@@ -447,7 +447,8 @@ pub fn automate(
                 late.sort_by(f32::total_cmp);
                 let at = |q: f32| late[((late.len() - 1) as f32 * q) as usize];
                 let added = told.iter().map(|t| t.added.as_vec2().length()).sum::<f32>() / told.len() as f32;
-                println!("mouse to finished picture, warped: mean {:.2} ms, median {:.2}, 99% {:.2}, from {} frames; {added:.1} counts newer than the frame's own", late.iter().sum::<f32>() / late.len() as f32, at(0.5), at(0.99), late.len());
+                let turned = told.iter().map(|t| t.turned.as_vec2().length()).sum::<f32>() / told.len() as f32;
+                println!("mouse to finished picture, warped: mean {:.2} ms, median {:.2}, 99% {:.2}, from {} frames; {added:.1} counts newer than the frame's own, {turned:.1} of them not foreseen", late.iter().sum::<f32>() / late.len() as f32, at(0.5), at(0.99), late.len());
             }
             exit.write(AppExit::Success);
         }
