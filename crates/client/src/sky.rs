@@ -2,13 +2,13 @@
 
 use crate::args::Args;
 use crate::binds::Action;
-use crate::settings::Settings;
+use crate::settings::{Lighting, Settings};
 use crate::clouds::Air;
 use crate::city_view::{CityMaterials, CityRes, FacadeMaterial, Look, Scene, cue_color, neon_color};
 use crate::player::MainCamera;
 use crate::skybox::{Daylight, Panorama, SkyLook, Use, sky_cubemap};
 use crate::graphics::Quality;
-use crate::rays::RaysUniform;
+use crate::rays::{Able, RaysUniform, lighting};
 use bevy::asset::RenderAssetUsages;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -206,6 +206,11 @@ impl Skies {
     /// How brightly neon burns at this hour.
     pub fn neon(&self) -> f32 {
         preset(self.current).neon
+    }
+
+    /// How brightly street lamps burn, for light that comes from them.
+    pub fn lamps(&self) -> f32 {
+        [0.0, 220.0, 1200.0][self.current.min(2)]
     }
 
     /// What rays need to know about the time of day: the numbers, the sky as seen, and
@@ -409,6 +414,7 @@ pub fn apply(
     camera: Query<Entity, With<MainCamera>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut mist: Query<(&mut FogVolume, &mut Visibility), With<Mist>>,
+    (settings, args, able): (Res<Settings>, Res<Args>, Res<Able>),
     mats: Res<CityMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
     mut facades: ResMut<Assets<FacadeMaterial>>,
@@ -493,8 +499,9 @@ pub fn apply(
             LinearRgba::WHITE * (t.windows * 1.3).max(0.60)
         } else {
             if *look == Look::Pool {
-                let k = [0.0, 0.16, 1.0][skies.current];
-                m.base_color = Color::LinearRgba(LinearRgba::rgb(0.62, 0.34, 0.14) * k);
+                // Path traced light comes from the lamps themselves.
+                let k = if lighting(&settings, &args, *able) == Lighting::PathTraced { 0.0 } else { [0.0, 0.12, 0.70][skies.current] };
+                m.base_color = Color::LinearRgba(LinearRgba::rgb(0.58, 0.36, 0.18) * k);
             }
             continue;
         };

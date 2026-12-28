@@ -56,6 +56,7 @@ pub struct Gen {
     pub spire_climbs: Vec<(usize, Vec<Waypoint>)>,
     pub tower_stages: Vec<(usize, Vec<(f32, f32)>)>,
     pub fans: Vec<Fan>,
+    pub trees: Vec<Tree>,
     pub stashes: Vec<Stash>,
     /// Orbs to swing from, and doors to run through.
     pub anchors: Vec<Vec3>,
@@ -168,8 +169,8 @@ impl Gen {
                 let c = block_center(i, j);
                 let district = District::of_block(i, j);
                 self.solids.push(Solid::from_min_max(
-                    Vec3::new(c.x - 47.0, -0.5, c.y - 47.0),
-                    Vec3::new(c.x + 47.0, 0.18, c.y + 47.0),
+                    Vec3::new(c.x - KERB, -0.5, c.y - KERB),
+                    Vec3::new(c.x + KERB, 0.18, c.y + KERB),
                     Surface::Sidewalk,
                     Role::Ground,
                 ));
@@ -819,25 +820,28 @@ impl Gen {
                         }
                         let roof = bl.roof;
                         for s in [-(f.half - 2.6), f.half - 2.6] {
-                            let from = f.at(s, 5.9, 0.18);
+                            // On the pavement, between the wall and the road. The closer to
+                            // the wall, the steeper it has to go.
                             let to = f.at(s, -2.9, roof);
-                            let v = super::pieces::launch(from + Vec3::Y * 0.12, to, 6.0);
-                            let arc = launch_arc(from + Vec3::Y * 0.15, v, roof + 0.4);
-                            let clear = arc.windows(2).all(|w| {
-                                let d = w[1] - w[0];
-                                world.cast_capsule(STAND, w[0], d.normalize_or(Vec3::Y), d.length()).is_none()
-                            }) && !world.overlaps(STAND, to + Vec3::Y * 0.5);
-                            if !clear {
-                                continue;
-                            }
-                            self.pad(from, to, 6.0);
+                            let found = [(2.9, 6.0), (2.35, 6.0), (2.9, 8.5), (2.35, 8.5), (2.9, 12.0), (3.1, 16.0)].into_iter().find_map(|(out, high)| {
+                                let from = f.at(s, out, 0.18);
+                                let v = super::pieces::launch(from + Vec3::Y * 0.12, to, high);
+                                let arc = launch_arc(from + Vec3::Y * 0.15, v, roof + 0.4);
+                                let clear = arc.windows(2).all(|w| {
+                                    let d = w[1] - w[0];
+                                    world.cast_capsule(STAND, w[0], d.normalize_or(Vec3::Y), d.length()).is_none()
+                                });
+                                clear.then_some((from, high))
+                            });
+                            let Some((from, high)) = found.filter(|_| !world.overlaps(STAND, to + Vec3::Y * 0.5)) else { continue };
+                            self.pad(from, to, high);
                             self.mat(to, Vec2::splat(2.2));
                             let p = Vec2::new(to.x, to.z);
                             self.lanes[b].push(Lane { a: p, b: p, w: 3.4 });
                             let door = if side % 2 == 0 { to.z } else { to.x };
                             self.doors[b].push((side, door, 2.2));
                             let path = vec![
-                                Waypoint::new(f.at(s - s.signum() * 5.0, 5.0, 0.18), Leg::Run),
+                                Waypoint::new(f.at(s - s.signum() * 5.0, 2.0, 0.18), Leg::Run),
                                 Waypoint::new(from, Leg::Pad),
                                 Waypoint::new(to, Leg::Land),
                             ];
@@ -1032,6 +1036,7 @@ pub fn generate(seed: u64) -> City {
         spire_climbs: Vec::new(),
         tower_stages: Vec::new(),
         fans: Vec::new(),
+        trees: Vec::new(),
         stashes: Vec::new(),
         anchors: Vec::new(),
         way_doors: Vec::new(),
@@ -1051,12 +1056,14 @@ pub fn generate(seed: u64) -> City {
     g.backdrop();
     g.silhouettes();
     g.extras();
+    g.street_trees();
     g.courses.sort_by_key(|c| District::ALL.iter().position(|d| *d == c.district));
     let order = [District::Starter, District::Downtown, District::Industrial, District::Spire];
     g.spawns.sort_by_key(|s| order.iter().position(|d| *d == s.district));
     City {
         seed,
         fans: g.fans,
+        trees: g.trees,
         stashes: g.stashes,
         features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors),
         solids: g.solids,

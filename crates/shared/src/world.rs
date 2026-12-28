@@ -50,10 +50,12 @@ pub enum Surface {
     NeonAmber,
     NeonGreen,
     Beacon,
+    /// Awnings, bark, bins: quiet colours, and the solid's tint picks which.
+    Cloth,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 25] = [
+    pub const ALL: [Surface; 26] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -79,6 +81,7 @@ impl Surface {
         Surface::NeonAmber,
         Surface::NeonGreen,
         Surface::Beacon,
+        Surface::Cloth,
     ];
 
     pub fn is_facade(self) -> bool {
@@ -91,6 +94,11 @@ impl Surface {
         )
     }
 }
+
+/// How many colours [`Surface::Cloth`] comes in, and two that are not for awnings.
+pub const CLOTHS: usize = 8;
+pub const BARK: usize = 6;
+pub const BIN: usize = 7;
 
 /// What a solid is for. Drives LOD, tests and the debug overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

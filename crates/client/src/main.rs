@@ -37,6 +37,7 @@ mod textures;
 mod toys;
 mod trials;
 mod upscale;
+mod vehicles;
 mod veil;
 mod viewmodel;
 
@@ -134,7 +135,7 @@ fn main() {
                     (toys::furnish, toys::near, (toys::orbs, toys::doors, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
-                    (city_view::lod, life::populate, life::drive, life::spin, life::lights).chain(),
+                    (city_view::lod, city_view::furnish, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
@@ -170,6 +171,7 @@ fn interface(app: &mut App) {
         .init_resource::<menu::Menu>()
         .init_resource::<loadout_ui::Screen>()
         .init_resource::<debug::Overlay>()
+        .init_resource::<city_view::Signals>()
         .init_resource::<debug::ShotIndex>()
         .init_resource::<stash::Nearest>()
         .init_resource::<audio::Pulse>()

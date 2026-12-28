@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const BLOCKS: i32 = 12;
 pub const PITCH: f32 = 100.0;
 pub const HALF_EXTENT: f32 = BLOCKS as f32 * PITCH * 0.5;
+/// Middle of a block to its kerb. Between two of them run four lanes.
+pub const KERB: f32 = 43.7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum District {
@@ -122,6 +124,13 @@ pub enum Rarity {
     Epic,
 }
 
+/// A tree in its planter by the road: foot of the trunk, and how large it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Tree {
+    pub pos: Vec3,
+    pub size: f32,
+}
+
 /// A hidden stash bag. `pos` is the surface it sits on.
 #[derive(Clone, Copy, Debug)]
 pub struct Stash {
@@ -146,6 +155,7 @@ pub struct Fan {
 pub struct City {
     pub seed: u64,
     pub fans: Vec<Fan>,
+    pub trees: Vec<Tree>,
     pub stashes: Vec<Stash>,
     pub solids: Vec<Solid>,
     pub features: Features,

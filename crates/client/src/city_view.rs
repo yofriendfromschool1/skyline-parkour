@@ -11,7 +11,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use shared::city::City;
 use shared::rng::Rng;
-use shared::world::{Role, Shape, Solid, Surface};
+use shared::world::{CLOTHS, Role, Shape, Solid, Surface};
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
@@ -20,6 +20,9 @@ use std::f32::consts::TAU;
 pub struct CityRes {
     pub city: City,
 }
+
+mod street;
+pub use street::{Signals, furnish, furniture, switch_signals};
 
 /// Everything spawned for the current city, so it can be swapped for another seed.
 #[derive(Component)]
@@ -203,6 +206,18 @@ pub fn neon_color(l: Look) -> Option<LinearRgba> {
     })
 }
 
+/// Colours for [`Surface::Cloth`], in its order.
+const CLOTH: [Vec3; CLOTHS] = [
+    Vec3::new(0.050, 0.053, 0.060),
+    Vec3::new(0.560, 0.500, 0.400),
+    Vec3::new(0.035, 0.095, 0.060),
+    Vec3::new(0.030, 0.055, 0.120),
+    Vec3::new(0.150, 0.028, 0.035),
+    Vec3::new(0.130, 0.160, 0.190),
+    Vec3::new(0.105, 0.070, 0.045),
+    Vec3::new(0.040, 0.075, 0.055),
+];
+
 /// Material family, tint and texture scale (metres per repeat) of a surface.
 fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
     let v = 0.90 + 0.16 * tint;
@@ -234,6 +249,8 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::NeonAmber => (Look::NeonAmber, Vec3::ONE),
         Surface::NeonGreen => (Look::NeonGreen, Vec3::ONE),
         Surface::Beacon => (Look::Beacon, Vec3::ONE),
+        // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
+        Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
     };
     (look, color, scale_of(look))
 }
@@ -697,7 +714,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
 pub fn ray_batches(city: &City) -> Vec<((Look, Vec3), Mesh)> {
     let mut all: BTreeMap<(i32, i32, Look, [i32; 3]), Batch> = BTreeMap::new();
     let mut one = BTreeMap::new();
-    for (i, s) in city.solids.iter().enumerate() {
+    for (i, s) in city.solids.iter().chain(&furniture()).enumerate() {
         emit(&mut one, s, i);
         relief(&mut one, s);
         for ((_, _, _, look), b) in std::mem::take(&mut one) {
@@ -798,30 +815,6 @@ fn contact(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
     }
 }
 
-/// Lane markings and crossings: cheap life for the street far below.
-fn street_paint(batches: &mut BTreeMap<Key, Batch>) {
-    use shared::city::{BLOCKS, PITCH, block_center};
-    let mut strip = |c: Vec2, h: Vec2| {
-        let s = Solid::block(Vec3::new(c.x, 0.012, c.y), Vec3::new(h.x, 0.006, h.y), Surface::White, Role::Decor);
-        emit(batches, &s, 0);
-    };
-    for i in 0..BLOCKS {
-        for j in 0..BLOCKS {
-            let c = block_center(i, j);
-            for k in -4..=4 {
-                let d = k as f32 * 9.5;
-                strip(c + Vec2::new(PITCH * 0.5, d), Vec2::new(0.09, 2.2));
-                strip(c + Vec2::new(d, PITCH * 0.5), Vec2::new(2.2, 0.09));
-            }
-            for k in -2..=2 {
-                let d = k as f32 * 1.1;
-                strip(c + Vec2::new(PITCH * 0.5 + d, 45.2), Vec2::new(0.28, 1.4));
-                strip(c + Vec2::new(45.2, PITCH * 0.5 + d), Vec2::new(1.4, 0.28));
-            }
-        }
-    }
-}
-
 /// Glow without texture: corners with a brightness each.
 fn glow_quad(batches: &mut BTreeMap<Key, Batch>, p: [Vec3; 4], k: [f32; 4]) {
     let size = chunk(Layer::Main, Look::Pool);
@@ -856,51 +849,6 @@ fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
     }
 }
 
-/// Lamp posts along every avenue, each with a pool of light under it.
-fn street_lamps(batches: &mut BTreeMap<Key, Batch>) {
-    use shared::city::{BLOCKS, HALF_EXTENT, PITCH};
-    const EVERY: f32 = 25.0;
-    // Just above the pavement, so one flat disc covers road and kerb.
-    const POOL: f32 = 0.20;
-    let count = (HALF_EXTENT * 2.0 / EVERY) as i32;
-    for k in 0..=BLOCKS {
-        let avenue = (k as f32 - BLOCKS as f32 * 0.5) * PITCH;
-        for i in 0..count {
-            let along = -HALF_EXTENT + (i as f32 + 0.5) * EVERY;
-            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-            for swap in [false, true] {
-                let at = |a: f32, l: f32, y: f32| if swap { Vec3::new(l, y, a) } else { Vec3::new(a, y, l) };
-                let base = avenue + side * 4.3;
-                emit(batches, &Solid::cylinder(at(along, base, 3.4), 0.07, 3.4, Surface::Metal, Role::Decor), 0);
-                emit(batches, &Solid::block(at(along, base - side * 0.8, 6.75), at(0.10, 0.95, 0.05).abs(), Surface::Metal, Role::Decor), 0);
-                emit(batches, &Solid::block(at(along, base - side * 1.4, 6.68), at(0.12, 0.34, 0.03).abs(), Surface::NeonAmber, Role::Decor), 0);
-                let c = at(along, base - side * 1.4, POOL);
-                // The shaft of light under the lamp.
-                const SIDES: usize = 10;
-                let ring = |j: usize, r: f32, y: f32| {
-                    let a = j as f32 / SIDES as f32 * TAU;
-                    Vec3::new(c.x + a.cos() * r, y, c.z - a.sin() * r)
-                };
-                for j in 0..SIDES {
-                    for (y0, y1, r0, r1, a, b) in [(6.6, 4.2, 0.16, 1.1, 0.34, 0.13), (4.2, 0.4, 1.1, 2.6, 0.13, 0.0)] {
-                        glow_quad(batches, [ring(j, r1, y1), ring(j + 1, r1, y1), ring(j + 1, r0, y0), ring(j, r0, y0)], [b, b, a, a]);
-                    }
-                }
-                const N: usize = 14;
-                let rim = |j: usize, r: f32| {
-                    let a = j as f32 / N as f32 * TAU;
-                    c + Vec3::new(a.cos() * r, 0.0, -a.sin() * r)
-                };
-                for j in 0..N {
-                    for (r0, r1, a, b) in [(0.0, 2.6, 0.85, 0.52), (2.6, 5.6, 0.52, 0.14), (5.6, 10.0, 0.14, 0.0)] {
-                        glow_quad(batches, [rim(j, r0), rim(j, r1), rim(j + 1, r1), rim(j + 1, r0)], [a, b, b, a]);
-                    }
-                }
-            }
-        }
-    }
-}
-
 pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City) {
     let mut batches = BTreeMap::new();
     for (i, s) in city.solids.iter().enumerate() {
@@ -916,8 +864,11 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         let c = Solid::cylinder((z.a + z.b) * 0.5, 0.045, d.length() * 0.5, Surface::RunnerYellow, Role::Route).rotated(rot);
         emit(&mut batches, &c, 0);
     }
-    street_paint(&mut batches);
-    street_lamps(&mut batches);
+    street::road(&mut batches, city.seed);
+    street::pools(&mut batches);
+    for s in &furniture() {
+        emit(&mut batches, s, 0);
+    }
     for ((cx, cz, layer, look), b) in batches {
         let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY));
         if look.special() {
@@ -982,7 +933,7 @@ mod tests {
     fn rays_meet_the_same_city() {
         let city = City::generate(shared::DEFAULT_SEED);
         let mut drawn = BTreeMap::new();
-        for (i, s) in city.solids.iter().enumerate() {
+        for (i, s) in city.solids.iter().chain(&furniture()).enumerate() {
             emit(&mut drawn, s, i);
             relief(&mut drawn, s);
         }

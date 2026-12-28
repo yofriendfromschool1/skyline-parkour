@@ -6,7 +6,7 @@
 //! of their noise are ours; see `rays.wesl`.
 
 use crate::args::Args;
-use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, look_of, neon_color, ray_batches};
+use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, look_of, neon_color, furniture, ray_batches};
 use crate::clouds::{Maps, Overcast};
 use crate::player::MainCamera;
 use crate::settings::{Lighting, Settings};
@@ -51,6 +51,8 @@ pub fn lighting(settings: &Settings, args: &Args, able: Able) -> Lighting {
 /// A tube is brighter than any screen can show it. This much of that goes into what it
 /// throws on the street.
 const GLOW: f32 = 2.5;
+/// Colour of the street lamps' light.
+const LAMP: Vec3 = Vec3::new(1.0, 0.64, 0.32);
 
 /// Neon strips a frame knows of.
 const NEON: usize = 64;
@@ -61,6 +63,8 @@ struct Strip {
     along: Vec3,
     broad: f32,
     color: Vec3,
+    /// A street lamp: far brighter than a sign, and only after dark.
+    lamp: bool,
 }
 
 /// Every strip there is, found once for a city.
@@ -69,21 +73,25 @@ pub struct Strips(Vec<Strip>);
 
 impl Strips {
     fn of(city: &shared::city::City) -> Self {
+        let lamps = furniture();
         Self(
             city.solids
                 .iter()
-                .filter_map(|s| {
+                .map(|s| (s, false))
+                .chain(lamps.iter().map(|s| (s, true)))
+                .filter_map(|(s, lamp)| {
                     let c = neon_color(look_of(s.surface)?)?;
                     let (x, y, z) = (s.half.x, s.half.y, s.half.z);
                     let (along, broad) = if x >= y && x >= z { (Vec3::X * x, y.max(z)) } else if y >= z { (Vec3::Y * y, x.max(z)) } else { (Vec3::Z * z, x.max(y)) };
-                    Some(Strip { at: s.center, along: s.rot * along, broad: broad * 2.0, color: Vec3::new(c.red, c.green, c.blue) })
+                    Some(Strip { at: s.center, along: s.rot * along, broad: broad * 2.0, color: if lamp { LAMP } else { Vec3::new(c.red, c.green, c.blue) }, lamp })
                 })
                 .collect(),
         )
     }
 
     /// Fill in the ones that matter most from here.
-    fn nearest(&self, from: Vec3, gain: f32, u: &mut RaysUniform) {
+    fn nearest(&self, from: Vec3, [gain, lamps]: [f32; 2], u: &mut RaysUniform) {
+        let gain = |s: &Strip| if s.lamp { lamps } else { gain };
         let mut best: Vec<(f32, &Strip)> = self
             .0
             .iter()
@@ -91,7 +99,7 @@ impl Strips {
                 let along = s.along.length().max(0.01);
                 let k = ((from - s.at).dot(s.along) / (along * along)).clamp(-1.0, 1.0);
                 let far = from.distance(s.at + s.along * k);
-                (far < 90.0).then(|| (along * s.broad / (far * far + 4.0), s))
+                (far < 90.0 && gain(s) > 0.0).then(|| (along * s.broad * gain(s) / (far * far + 4.0), s))
             })
             .collect();
         let n = best.len().min(NEON);
@@ -101,7 +109,7 @@ impl Strips {
         for (k, (_, s)) in best[..n].iter().enumerate() {
             u.neon_at[k] = s.at.extend(s.broad);
             u.neon_along[k] = s.along.extend(0.0);
-            u.neon[k] = (s.color * gain).extend(0.0);
+            u.neon[k] = (s.color * gain(s)).extend(0.0);
         }
         u.more.y = n as f32;
     }
@@ -211,6 +219,11 @@ pub struct ForRays;
 #[derive(Component)]
 pub struct NotForRays;
 
+/// Part of the city, but not of the pieces made of it for rays: has a double like
+/// moving things do.
+#[derive(Component)]
+pub struct AlsoForRays;
+
 /// Met by rays even while the eyes do not see it: one's own head and arms.
 #[derive(Component)]
 pub struct AlwaysForRays;
@@ -307,7 +320,7 @@ fn convert(m: &Mesh) -> Option<(Mesh, Vec3)> {
 pub(crate) fn follow(
     mut commands: Commands,
     mut scene: ResMut<Scene>,
-    things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>), (Without<CityPart>, Without<NotForRays>)>,
+    things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>), (Or<(Without<CityPart>, With<AlsoForRays>)>, Without<NotForRays>)>,
     mut doubles: Query<(Entity, &Double, &mut Transform, &mut GlobalTransform), Without<Mesh3d>>,
     mut has: Local<HashMap<Entity, Entity>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -425,7 +438,7 @@ pub fn switch(
                 *strips = Strips::of(&city.city);
             }
             // Signs and trims are lamps too.
-            strips.nearest(from.single().map_or(Vec3::ZERO, |t| t.translation()), skies.neon() * GLOW, &mut u);
+            strips.nearest(from.single().map_or(Vec3::ZERO, |t| t.translation()), [skies.neon() * GLOW, skies.lamps()], &mut u);
         }
         for (k, (at, l)) in flashes.iter().take(4).enumerate() {
             u.flash_at[k] = at.translation().extend(l.range);

@@ -88,7 +88,7 @@ pub fn loft(rings: &[Ring], sides: usize, soft: f32) -> Mesh {
 
 /// Cover rows of points, each going once round and ending where it began, and close
 /// both ends.
-fn skin(rows: &[Vec<Vec3>], up: bool) -> Mesh {
+pub fn skin(rows: &[Vec<Vec3>], up: bool) -> Mesh {
     let wide = rows[0].len();
     let (mut pos, mut uv, mut idx, mut twins) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // The same width of cloth all the way along, or threads would fan out.

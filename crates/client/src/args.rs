@@ -72,6 +72,8 @@ pub struct Args {
     /// Camera distance for `--third`, metres.
     pub close: Option<f32>,
     pub fade: Vec<f32>,
+    /// One of each vehicle, parked side by side on the road at this place.
+    pub parade: Option<[f32; 2]>,
     /// Seconds the wind has blown already.
     pub sky_clock: f32,
     pub quality: Option<Preset>,
@@ -135,6 +137,10 @@ pub fn parse() -> Args {
             "--third" => a.third = true,
             "--orbit" => a.orbit = num::<f32>(&flag, &value()).to_radians(),
             "--close" => a.close = Some(num(&flag, &value())),
+            "--parade" => {
+                let v: Vec<f32> = value().split(',').map(|v| num(&flag, v)).collect();
+                a.parade = Some(v.try_into().unwrap_or_else(|_| fail("--parade wants x,z")));
+            }
             "--sky-clock" => a.sky_clock = num(&flag, &value()),
             "--fade" => a.fade = value().split(',').map(|v| num(&flag, v)).collect(),
             "--ui" => a.ui = Some(value()),

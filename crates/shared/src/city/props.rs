@@ -4,7 +4,7 @@ use super::r#gen::{Gen, Lane};
 use super::pieces::Face;
 use super::{Building, District, Fan, HALF_EXTENT};
 use crate::rng::Rng;
-use crate::world::{Role, Solid, Surface};
+use crate::world::{CLOTHS, Role, Solid, Surface};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -388,6 +388,13 @@ impl Gen {
 
     /// Street level: lit shop windows under awnings, seen from far above.
     fn shopfront(&mut self, bl: &Building, r: &mut Rng) {
+        // Charcoal and navy downtown, green and wine among the brick houses.
+        let own: &[usize] = match bl.district {
+            District::Starter => &[2, 4, 1, 0],
+            District::Downtown | District::Spire => &[0, 3, 5],
+            District::Industrial => &[0, 5],
+        };
+        let house = own[(bl.min.x * 7.0 + bl.min.y * 13.0).abs() as usize % own.len()];
         let (c, half) = (bl.center(), (bl.max - bl.min) * 0.5);
         for side in 0..4 {
             let f = Face::of(c, half, side);
@@ -396,10 +403,16 @@ impl Gen {
                 let w = r.range(2.6, 4.6).min(f.half - 1.0 - s);
                 if r.chance(0.72) {
                     self.solids.push(f.block([s, s + w], [0.10, 0.16], [0.6, 3.1], Surface::Skylight, Role::Decor));
-                    let cloth = *r.pick(&[Surface::RunnerRed, Surface::White, Surface::RunnerCyan, Surface::RunnerOrange, Surface::Concrete]);
-                    self.solids.push(f.block([s - 0.1, s + w + 0.1], [0.1, 1.25], [3.25, 3.37], cloth, Role::Decor));
+                    // One cloth for a whole house, now and then a paler one.
+                    let cloth = if r.below(5) == 0 { 1 } else { house };
+                    self.solids.push(f.block([s - 0.1, s + w + 0.1], [0.1, 1.25], [3.25, 3.37], Surface::Cloth, Role::Decor).tinted(cloth as f32 / CLOTHS as f32 + 0.01));
                     if r.chance(0.35) {
-                        let neon = *r.pick(&[Surface::NeonPink, Surface::NeonCyan, Surface::NeonAmber]);
+                        // Signs of a district are lit alike, but for a few.
+                        let own = match bl.district {
+                            District::Downtown | District::Spire => Surface::NeonCyan,
+                            _ => Surface::NeonAmber,
+                        };
+                        let neon = [own, own, Surface::NeonPink][r.below(3)];
                         self.solids.push(f.block([s + 0.2, s + w - 0.2], [0.2, 0.26], [3.5, 3.72], neon, Role::Decor));
                     }
                 }

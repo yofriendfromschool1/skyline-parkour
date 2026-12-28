@@ -3,10 +3,10 @@
 //! last, from its own random streams, wherever nothing else is.
 
 use super::r#gen::Gen;
-use super::{Building, District};
+use super::{BLOCKS, Building, District, KERB, Tree, block_center};
 use crate::rng::Rng;
-use crate::world::{Door, Pad, Role, Solid, Surface};
-use glam::{Vec2, Vec3};
+use crate::world::{BARK, BIN, CLOTHS, Door, Pad, Role, Solid, Surface};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 
 /// Radius of the orb at an anchor spot, for whoever draws it.
 pub const ORB: f32 = 0.42;
@@ -38,6 +38,56 @@ impl Gen {
                 && let Some(p) = self.clearing(b, &bl, &near, &taken, 1.6, &mut r)
             {
                 self.bounce_pyramid(&bl, p);
+            }
+        }
+    }
+
+    /// Trees in planters along the kerbs, half way between the lamps, with a bench or a
+    /// bin beside some of them.
+    pub fn street_trees(&mut self) {
+        let mut r = self.rng(0, 0, 92);
+        let cloth = |k: usize| (k as f32 + 0.5) / CLOTHS as f32;
+        // Whatever comes down to the street has to stay free.
+        let low: Vec<(Vec3, Vec3)> = self.solids.iter().filter(|s| s.collides() && !matches!(s.role, Role::Ground | Role::Building)).map(Solid::aabb).filter(|a| a.0.y < 8.0).collect();
+        const FLOOR: f32 = 0.18;
+        for i in 0..BLOCKS {
+            for j in 0..BLOCKS {
+                let share = match District::of_block(i, j) {
+                    District::Starter => 0.80,
+                    District::Downtown => 0.65,
+                    District::Industrial => 0.18,
+                    District::Spire => continue,
+                };
+                let c = block_center(i, j);
+                for side in 0..4 {
+                    let (out, along) = [(Vec2::X, Vec2::Y), (Vec2::NEG_X, Vec2::Y), (Vec2::Y, Vec2::X), (Vec2::NEG_Y, Vec2::X)][side];
+                    for k in [-25.0, 0.0, 25.0] {
+                        let (grows, size, seat) = (r.chance(share), r.range(0.82, 1.18), r.below(5));
+                        let p = c + out * (KERB - 1.35) + along * k;
+                        let pads = &self.pads;
+                        let free = |q: Vec2, room: f32| pads.iter().all(|p| p.pos.y > 8.0 || q.distance(p.pos.xz()) > room + 4.5) && low.iter().all(|(a, b)| q.clamp(Vec2::new(a.x, a.z), Vec2::new(b.x, b.z)).distance(q) > room);
+                        if !grows || !free(p, 2.4) {
+                            continue;
+                        }
+                        let at = |q: Vec2, y: f32| Vec3::new(q.x, FLOOR + y, q.y);
+                        let flat = |a: f32, y: f32, o: f32| (along.abs() * a + out.abs() * o).extend(y).xzy();
+                        self.solids.push(Solid::block(at(p, 0.24), Vec3::new(0.72, 0.24, 0.72), Surface::Concrete, Role::Prop));
+                        self.solids.push(Solid::block(at(p, 0.485), Vec3::new(0.62, 0.012, 0.62), Surface::Cloth, Role::Decor).tinted(cloth(BARK)));
+                        let tall = 1.35 * size;
+                        self.solids.push(Solid::cylinder(at(p, 0.45 + tall), 0.085 * size, tall, Surface::Cloth, Role::Prop).tinted(cloth(BARK)));
+                        self.trees.push(Tree { pos: at(p, 0.48), size });
+                        let q = p + along * 2.3;
+                        if seat < 2 && free(q, 1.6) {
+                            self.solids.push(Solid::block(at(q, 0.44), flat(0.85, 0.035, 0.22), Surface::Cloth, Role::Prop).tinted(cloth(BARK)));
+                            for e in [-0.62, 0.62] {
+                                self.solids.push(Solid::block(at(q + along * e, 0.20), flat(0.04, 0.20, 0.18), Surface::Metal, Role::Decor));
+                            }
+                        } else if seat == 2 && free(q, 1.0) {
+                            self.solids.push(Solid::cylinder(at(q, 0.45), 0.26, 0.45, Surface::Cloth, Role::Prop).tinted(cloth(BIN)));
+                            self.solids.push(Solid::cylinder(at(q, 0.93), 0.28, 0.035, Surface::Metal, Role::Decor));
+                        }
+                    }
+                }
             }
         }
     }
