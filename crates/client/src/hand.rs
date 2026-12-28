@@ -35,10 +35,9 @@ pub fn listening() -> bool {
     LISTENING.load(Acquire)
 }
 
-/// Only ever called from one thread.
 fn moved(by: IVec2) {
-    let now = pack(unpack(TOTAL.load(Relaxed)).wrapping_add(by));
-    TOTAL.store(now, Release);
+    let add = |v: u64| pack(unpack(v).wrapping_add(by));
+    let now = add(TOTAL.fetch_update(AcqRel, Acquire, |v| Some(add(v))).unwrap_or_default());
     let w = WINDOW.load(Acquire);
     if !w.is_null() {
         // SAFETY: `show` only takes places that stay for as long as the program runs.
@@ -78,6 +77,11 @@ pub fn gather(mut hand: ResMut<Hand>, mut motion: ResMut<AccumulatedMouseMotion>
         }
         hand.seen = total();
         return;
+    }
+    if motion.delta != Vec2::ZERO && total() == hand.seen {
+        // The window has heard something and the listener has not: somebody else asked for
+        // the mouse since. Looking round must work whatever happens.
+        moved(motion.delta.round().as_ivec2());
     }
     let now = total();
     motion.delta = now.wrapping_sub(hand.seen).as_vec2();
