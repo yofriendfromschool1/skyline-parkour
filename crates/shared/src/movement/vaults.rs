@@ -100,18 +100,30 @@ impl PlayerSim {
         }
         // Sprung hands: the fall into it comes out forward, and the drop after it is
         // forgiven.
-        let fall = (-self.vel.y).max(0.0);
+        let fall = self.honest_fall(-self.vel.y, tune).max(0.0);
         let sprung = self.perks.vault_hook && fall > 3.0;
+        // Flown into the wall a moment ago: its edge still gets all the pace of that.
+        let (stopped, way) = (self.vel, self.way_in(tune));
+        (self.vel.x, self.vel.z) = (way.x, way.z);
         let entry = if sprung { (self.speed() + fall * tune.hook_convert).min(self.top_speed(tune)) } else { self.speed() };
         // Along the player's own heading, so vaults never yank the aim. One that runs along
         // the edge bends just far enough to get over it.
-        let heading = self.heading_over(&l);
-        let Some([up, over]) = self.way_over(world, &l, heading, true) else {
+        let (heading, into) = (self.heading_over(&l), -l.normal);
+        // Something may stand on the roof just where a slanting way leads: then a little
+        // straighter, or straight in. But only once there is no time left for it to clear.
+        let last = l.gap < 0.15 + self.speed() * 0.02 || self.ago(T::JumpPress) > self.vault_buffer(tune) - 0.02;
+        let ways = [Some(heading), last.then(|| (heading + into).normalize_or(into)), last.then_some(into)];
+        let Some((heading, [up, over])) = ways.into_iter().flatten().find_map(|h| self.way_over(world, &l, h, true).map(|p| (h, p))) else {
+            self.vel = stopped;
             return false;
         };
+        self.forget(T::Bump);
         let pace = entry.max(7.0);
         let room = world.cast_capsule(LOW, up, Vec3::Y, 0.75).is_none();
-        let mut path = Path { points: [up, over, over], next: 0, speed: [entry.max(9.0), pace, pace], exit: heading * pace, kind: PathKind::Vault(Vaulting { entry, heading, chosen: None, held: 0.0, let_go: false, room }) };
+        // From the air onto a roof, flat out: feet down behind its kerb, not over it.
+        let speedy = self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed;
+        let (over, down) = if self.grounded || !speedy { (over, over) } else { self.touchdown(world, over, heading) };
+        let mut path = Path { points: [up, over, down], next: 0, speed: [entry.max(9.0), pace, pace], exit: heading * pace, kind: PathKind::Vault(Vaulting { entry, heading, chosen: None, held: 0.0, let_go: false, room }) };
         if self.perks.vault_hook {
             self.cushion = self.cushion.max(tune.hook_cushion);
         }
@@ -132,6 +144,55 @@ impl PlayerSim {
             self.choose(&mut path, VaultMode::Speed, tune);
         }
         self.path = Some(path);
+        true
+    }
+
+    /// Where the feet leave the edge of a roof behind them and where they meet the roof,
+    /// from the point where they are over the edge. Behind a kerb it lies a little lower.
+    fn touchdown(&self, world: &impl CollisionWorld, over: Vec3, heading: Vec3) -> (Vec3, Vec3) {
+        const DEEP: f32 = 0.75;
+        const SKIN: f32 = 0.02;
+        let mut best = (over, over);
+        for ahead in [0.0, 0.35, 0.7] {
+            if ahead > 0.0 && world.cast_capsule(LOW, over, heading, ahead).is_some() {
+                break;
+            }
+            let from = over + heading * ahead;
+            let Some(h) = world.cast_capsule(LOW, from, Vec3::NEG_Y, DEEP).filter(|h| h.normal.y > WALKABLE && h.dist > SKIN) else { continue };
+            // Down at a slant.
+            let way = heading * (h.dist * 1.6) - Vec3::Y * (h.dist - SKIN);
+            if world.cast_capsule(LOW, from, way.normalize_or(Vec3::NEG_Y), way.length()).is_none() && over.y - (from + way).y > best.0.y - best.1.y + 0.1 * ahead.signum() {
+                best = (from, from + way);
+            }
+        }
+        best
+    }
+
+    /// In Speed mode, Up a moment after the feet scraped over the edge of a roof by
+    /// themselves: that was meant for the edge, and is no jump.
+    pub(super) fn late_lip(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        let speedy = self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed;
+        if !speedy || self.ago(T::JumpPress) >= tune.buffer || self.ago(T::Scraped) >= tune.bump_grace || self.primed() {
+            return false;
+        }
+        let way = self.way_in(tune);
+        let Some(heading) = way.try_normalize().filter(|h| h.dot(look_flat(self.yaw)) > 0.2 && way.length() > 5.0) else { return false };
+        // The rest of the way over, a hand's breadth up, as the vault would have gone.
+        let across = self.cap.radius * 2.0 + 0.15;
+        let clear = |lift: &f32| world.cast_capsule(LOW, self.pos + Vec3::Y * GAP, Vec3::Y, *lift).is_none() && world.cast_capsule(LOW, self.pos + Vec3::Y * *lift, heading, across).is_none();
+        let Some(lift) = [0.08, 0.2, 0.35].into_iter().find(clear) else { return false };
+        let up = self.pos + Vec3::Y * lift;
+        self.forget(T::Scraped);
+        self.forget(T::JumpPress);
+        self.sliding_vault = false;
+        let speed = self.speedy(way.length(), Trick::LedgeVault);
+        let (over, down) = self.touchdown(world, up + heading * across, heading);
+        let v = Vaulting { entry: speed, heading, chosen: Some(VaultMode::Speed), held: 0.0, let_go: true, room: false };
+        self.path = Some(Path { points: [up, over, down], next: 0, speed: [speed.max(9.0), speed, speed], exit: heading * speed, kind: PathKind::Vault(v) });
+        (self.grounded, self.cap, self.vel) = (false, LOW, heading * speed);
+        self.vault_style = VaultMode::Speed;
+        self.enter(MoveState::Vault);
+        self.mark(T::VaultStart);
         true
     }
 
@@ -156,8 +217,8 @@ impl PlayerSim {
         let side = Vec3::new(-look.z, 0.0, look.x);
         let run = self.run_wall.filter(|_| self.ago(T::LastRun) < 1.4).map(|w| -w.normal);
         let climb = self.last_climb.filter(|_| self.ago(T::Climbed) < 1.4).map(|w| -w.normal);
-        let speed = self.speed();
-        let fast = flat(self.vel).try_normalize();
+        let speed = self.way_in(tune).length();
+        let fast = self.way_in(tune).try_normalize();
         let ways = [fast, Some(look), self.wish.try_normalize(), run, climb, Some((look + side).normalize()), Some((look - side).normalize())];
         let speedy = self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed;
         let high = if speedy { tune.lip_up } else { tune.lip_up_monkey };
@@ -202,6 +263,13 @@ impl PlayerSim {
         let done = self.vault(world, l, tune);
         self.over_edge = false;
         done
+    }
+
+    /// In Speed mode, an edge so near that there is no wall left to run along below it.
+    pub(super) fn lip_at_hand(&self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        const HAND: f32 = 1.3;
+        let speedy = self.vault_control == VaultControl::Toggle && self.vault_mode == VaultMode::Speed;
+        speedy && self.lip(world, tune).is_some_and(|l| l.top - self.pos.y < HAND)
     }
 
     /// Whether Up pressed now would go over the edge of a roof. For the prompt.
@@ -361,10 +429,16 @@ impl PlayerSim {
         (l.top - self.pos.y > if self.grounded { STEP } else { 0.08 }).then_some(l)
     }
 
-    /// Whether Up pressed now would go over something. For prompts and the runner.
+    /// Whether Up pressed now would go over something, for prompts: a hair on the safe
+    /// side, since whoever reads it presses a little later.
     pub fn vault_ahead(&self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
+        self.vault_soon(tune.vault_buffer - 0.012, world, tune)
+    }
+
+    /// The same with the obstacle no more than this many seconds away. For the runner.
+    pub fn vault_soon(&self, secs: f32, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let dir = if self.speed() > 1.0 { flat(self.vel).normalize() } else { look_flat(self.yaw) };
-        self.path.is_none() && dir.dot(look_flat(self.yaw)) > 0.3 && self.vaultable(dir, 0.0, world, tune).is_some()
+        self.path.is_none() && dir.dot(look_flat(self.yaw)) > 0.3 && self.vaultable(dir, self.vault_buffer(tune) - secs, world, tune).is_some()
     }
 
     /// An edge within reach of the hands, which Up held would pull up on.
@@ -377,8 +451,8 @@ impl PlayerSim {
         if self.ago(T::JumpPress) >= self.vault_buffer(tune) || way.length() < 0.3 {
             return false;
         }
-        let speed = self.speed();
-        let dir = if speed > 1.0 { flat(self.vel) / speed } else { way.normalize() };
+        let on = self.way_in(tune);
+        let dir = if on.length() > 1.0 { on.normalize() } else { way.normalize() };
         if dir.dot(way) < 0.3 {
             return false;
         }

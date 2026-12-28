@@ -446,6 +446,11 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         },
         MoveState::Skate => (v(0.46, -0.30 + (t * 2.3).sin() * 0.012, -0.50), 9.0),
         MoveState::Skydive => (v(0.56, -0.12 + (t * 31.0).sin() * 0.005, -0.60), 10.0),
+        // Swept back along the body, with the elbows just in view.
+        MoveState::Dive => {
+            let shiver = (t * 29.0).sin() * 0.004 * (-vy / 30.0).clamp(0.0, 1.0);
+            (v(0.43, -0.34 + shiver, -0.36), 13.0)
+        }
         MoveState::Phase => (if side > 0.0 { v(0.10, -0.06, -0.56) } else { v(0.32, -0.34, -0.42) }, 28.0),
         MoveState::Swing => (if side < 0.0 { v(0.13, -0.10, -0.60) } else { v(0.34, -0.36, -0.42) }, 24.0),
         MoveState::Stagger | MoveState::Dead => (v(0.28, -0.42, -0.46), 12.0),

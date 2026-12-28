@@ -357,7 +357,7 @@ impl Bot {
         let want = if up || !matches!(wp.leg, Leg::Run | Leg::Slide) { VaultMode::Monkey } else { VaultMode::Speed };
         self.swapping = p.vault_mode != want && !self.swapping;
         input.swap = self.swapping;
-        if !jump && !self.held && !p.state.is_wallrun() && p.vault_ahead(world, &Tuning::default()) {
+        if !jump && !self.held && !p.state.is_wallrun() && p.vault_soon(0.12, world, &Tuning::default()) {
             jump = true;
         }
         // A little short of a roof: hands on the edge.

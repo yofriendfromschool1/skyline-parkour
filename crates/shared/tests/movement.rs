@@ -796,7 +796,7 @@ fn down_crouch_and_charge_never_share_a_job() {
     assert_eq!(land(|i| i.down = true), (true, false, true), "a roll, and not a coil on the way");
     assert_eq!(land(|i| i.crouch = true), (false, false, false));
     assert_eq!(land(|i| i.charge = true), (false, false, false));
-    // In the air: only Down coils. Crouch alone is nothing.
+    // In the air: only Down coils, and Crouch dives.
     let air = |f: fn(&mut MoveInput)| {
         let mut l = Lab::full_speed(&[runway(200.0)]);
         l.tap_jump();
@@ -806,7 +806,7 @@ fn down_crouch_and_charge_never_share_a_job() {
         l.p.state
     };
     assert_eq!(air(|i| i.down = true), MoveState::Coil);
-    assert_eq!(air(|i| i.crouch = true), MoveState::Air);
+    assert_eq!(air(|i| i.crouch = true), MoveState::Dive);
     assert_eq!(air(|i| i.charge = true), MoveState::Air);
     // Running: Down slides, Crouch crouches and slows to a crawl, Charge runs on.
     let run = |f: fn(&mut MoveInput)| {

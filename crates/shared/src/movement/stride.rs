@@ -46,12 +46,28 @@ impl PlayerSim {
         true
     }
 
+    /// Something upright took the pace: for a moment it is not forgotten.
+    pub(super) fn bumped(&mut self, before: Vec3, tune: &Tuning) {
+        let before = flat(before);
+        let was = before.length();
+        if was > 5.0 && was - self.speed() > 0.7 && (self.ago(T::Bump) > tune.bump_grace || was > self.bump.length()) {
+            self.bump = before;
+            self.mark(T::Bump);
+        }
+    }
+
+    /// The way the body is going, or was until a wall stopped it just now.
+    pub(super) fn way_in(&self, tune: &Tuning) -> Vec3 {
+        let v = flat(self.vel);
+        if self.ago(T::Bump) < tune.bump_grace && self.bump.length() > v.length() { self.bump } else { v }
+    }
+
     /// Speed above a run fades in open air, the longer nothing has pushed the more. Not
     /// with the limit off, nor in a dive, nor while a vault still turns it.
     pub(super) fn air_drag(&mut self, tune: &Tuning, dt: f32) {
         let pushed = [T::Kick, T::Mag, T::MagDash, T::Hook, T::Vault, T::Pulse, T::GlideKick, T::Pad, T::Jump].iter().any(|t| self.ago(*t) < dt * 1.5);
         self.adrift = if pushed { 0.0 } else { self.adrift + dt };
-        if self.uncapped || self.dive.is_some() || self.redirecting > 0.0 {
+        if self.uncapped || self.dive.is_some() || self.diving || self.redirecting > 0.0 {
             return;
         }
         let (speed, run) = (self.speed(), tune.run_speed * self.stim(tune));
@@ -78,6 +94,12 @@ impl PlayerSim {
     pub(super) fn rest(&mut self, tune: &Tuning, dt: f32) {
         let step = if self.state == MoveState::Slide { -dt / self.slide_length(tune) } else { dt / tune.slide_rest };
         self.slide_fuel = (self.slide_fuel + step).clamp(0.0, 1.0);
+        // Arms tire on the wall, and rest once they are off it.
+        if self.state == MoveState::Dropdown && self.path.is_none() {
+            self.drop_fuel = (self.drop_fuel - dt / self.drop_length(tune)).max(0.0);
+        } else if self.ago(T::Dropdown) > 0.25 {
+            self.drop_fuel = (self.drop_fuel + dt / tune.drop_rest).min(1.0);
+        }
         if !self.state.is_air() {
             self.adrift = 0.0;
         }

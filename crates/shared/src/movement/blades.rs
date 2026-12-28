@@ -282,7 +282,7 @@ impl PlayerSim {
         let v = v.normalize_or(ahead) * speed;
         let n = self.ground_normal;
         self.vel = v - Vec3::Y * (v.dot(n) / n.y.max(0.3));
-        self.ground_move(world, dt);
+        self.ground_move(world, tune, dt);
         if self.grounded {
             self.step_dist += speed * dt;
         }

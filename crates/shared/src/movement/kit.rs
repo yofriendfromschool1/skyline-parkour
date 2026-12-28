@@ -183,6 +183,7 @@ impl PlayerSim {
         if self.cap == COILED {
             self.uncoil(world);
         }
+        self.shed_dive(tune);
         // Straight out of a dash the suit catches it and throws it on.
         let dashed = self.ago(T::Kick) < 1.0 && self.speed() > 17.0;
         if dashed {
@@ -268,7 +269,6 @@ impl PlayerSim {
         self.spare_runs = [self.perks.runs - 1; 2];
         self.wcb_charges = self.perks.boosts;
         self.climb_ready = true;
-        self.slj_ready = true;
         self.coil_spent = false;
         self.reload();
         (self.pulse_ready, self.pulse_air, self.jet_used) = (tune.pulse_charges, 0, false);
@@ -344,6 +344,9 @@ impl PlayerSim {
         self.vel = dir * speed + Vec3::Y * tune.jet_vy;
         self.jet_used = true;
         self.dive = None;
+        // The same press is not a dive as well.
+        self.crouch_spent = true;
+        (self.diving, self.dived_from) = (false, None);
         self.fall_peak = 0.0;
         self.forget(T::JumpPress);
         self.forget(T::CrouchPress);

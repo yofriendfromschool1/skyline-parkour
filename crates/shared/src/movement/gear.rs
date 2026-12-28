@@ -150,7 +150,7 @@ impl PlayerSim {
             }
         }
         // Gear then jump, in one motion: the dash version.
-        if self.dash_ready && self.ago(T::JumpPress) < tune.buffer && self.ago(T::Mag) < tune.mag_link && self.state.is_air() {
+        if self.dash_ready && self.ago(T::JumpPress) < tune.buffer && self.ago(T::Mag) < tune.mag_link && self.state.is_air() && !self.slj_waits(world) {
             self.mag_dash(tune, false);
         }
         if self.loadout.back != BackGear::Overdrive {
@@ -193,8 +193,9 @@ impl PlayerSim {
             return;
         };
         self.mark(T::MagTry);
-        // On a left-hand wall the rail can simply hold.
-        if self.state == MoveState::WallrunL || (input.down && side < -0.35) {
+        // On a left-hand wall the rail can simply hold. Down pressed just now is the timing
+        // of a bounce instead.
+        if self.state == MoveState::WallrunL || (input.down && side < -0.35 && self.ago(T::DownPress) > 0.35) {
             let run = (self.state == MoveState::WallrunL).then_some((0, self.state_t, self.speed()));
             self.start_grip(wall, run);
             self.trick(Trick::RailHang);
@@ -202,7 +203,7 @@ impl PlayerSim {
         }
         // A hard fall has to be timed with Down. Past the limit the coils give up,
         // unless a wallrun follows at once.
-        let fall = -self.vel.y;
+        let fall = self.honest_fall(-self.vel.y, tune);
         if fall > tune.mag_limit || (fall > tune.hard_fall && self.ago(T::DownPress) > 0.35) {
             if fall > tune.mag_limit {
                 self.mark(T::MagBlocked);
@@ -486,7 +487,8 @@ impl PlayerSim {
             return;
         };
         // A fall that would hurt is only turned by this, not taken: see `step_yank`.
-        self.hook_debt = self.softened(self.falling().max(0.0), tune) > tune.safe_impact;
+        self.hook_debt = self.softened(self.falling(tune).max(0.0), tune) > tune.safe_impact;
+        self.shed_dive(tune);
         if self.hook_debt {
             self.fall_peak = self.fall_peak.max(-self.vel.y);
             let eye = self.anchor() + Vec3::Y * self.eye_height();
@@ -532,6 +534,7 @@ impl PlayerSim {
             self.uncoil(world);
         }
         let crawl = input.crouch;
+        self.crouch_spent |= crawl;
         let to = hook.anchor - (self.pos + Vec3::Y * 1.2);
         let dist = to.length().max(0.01);
         let line = to / dist;
@@ -661,6 +664,7 @@ impl PlayerSim {
             self.events.push(MoveEvent::GearDenied);
             return;
         }
+        self.shed_dive(tune);
         let fall = -self.vel.y;
         if fall > tune.deep_fall {
             // The canopy only takes this after the rail or the winch has caught some

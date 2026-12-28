@@ -524,6 +524,8 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             }
             MoveEvent::Splash => out(Sfx::Splash, 1.0, 1.0),
             MoveEvent::Died => out(Sfx::Slam, 1.0, 0.75),
+            // Only a breath: the rest is wind, and that comes with the speed.
+            MoveEvent::Dive => out(Sfx::Sweep, 0.28, 0.62 * vary),
             MoveEvent::Respawned => out(Sfx::Respawn, 0.7, 1.0),
             MoveEvent::Spark(_) => {}
             MoveEvent::GearDenied => out(Sfx::Miss, 0.5, 0.85),
@@ -705,7 +707,7 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, room: Res<crate::room
         let (want, speed) = match kind {
             // It is the air that rushes: hardly there on foot, and full only in a real fall.
             Loop::Wind => {
-                let open = if p.grounded || p.state.is_wallrun() { 0.45 } else { 1.0 };
+                let open = if p.grounded || p.state.is_wallrun() { 0.45 } else if p.state == MoveState::Dive { 1.35 } else { 1.0 };
                 (((v - 7.0) / 34.0).clamp(0.0, 1.0).powf(1.6) * 0.80 * open + 0.018, 0.70 + (v / 40.0).min(1.2) * 0.75)
             }
             Loop::Scrape => {

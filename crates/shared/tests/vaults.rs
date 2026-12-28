@@ -147,7 +147,7 @@ fn a_press_counts_a_little_early_and_no_more() {
     let limit = |glove| (1..60).map(|k| k as f32 * 0.01).take_while(|e| vaulted(glove, *e)).last().unwrap_or(0.0);
     let (plain, hook) = (limit(Glove::Runner), limit(Glove::VaultHook));
     println!("Up counts {plain:.2} s early, {hook:.2} s with the vault hook");
-    assert!((0.10..=0.17).contains(&plain) && (0.45..=0.56).contains(&hook));
+    assert!((0.17..=0.22).contains(&plain) && (0.45..=0.56).contains(&hook));
 }
 
 #[test]
@@ -341,7 +341,12 @@ fn a_speed_vault_flows_into_an_edge_jump() {
     l.vaults = false;
     l.run(0.13); // past the press that belongs to the vault
     l.input.jump = true;
-    l.until(0.4, |p| p.vel.y > 5.0);
+    while !l.did(Trick::EdgeJump) {
+        l.tick();
+        assert!(l.t < 6.0, "{:?}", l.tricks());
+    }
+    // Flat: in Speed mode an edge throws nobody up.
+    assert!(l.p.vel.y < 3.5, "{}", l.p.vel);
     println!("edge jump at {:.1} m/s, {:.1} up", l.p.speed(), l.p.vel.y);
     assert!(l.did(Trick::EdgeJump) && l.p.speed() >= 17.0 && l.p.pos.y > TOP - 0.2);
 }

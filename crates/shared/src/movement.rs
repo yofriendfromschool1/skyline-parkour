@@ -77,6 +77,8 @@ pub enum MoveState {
     Skate,
     /// Inside something solid, on the way through.
     Phase,
+    /// Head first and down on purpose, for as long as Crouch is held.
+    Dive,
 }
 
 impl MoveState {
@@ -110,12 +112,13 @@ impl MoveState {
             Self::AxeHang => "ICE AXE",
             Self::Skate => "DECK",
             Self::Phase => "PHASE",
+            Self::Dive => "DIVE",
         }
     }
 
     /// In the air with nothing but momentum: free to start any technique.
     pub fn is_air(self) -> bool {
-        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown | Self::Skydive)
+        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown | Self::Skydive | Self::Dive)
     }
 
     pub fn is_wallrun(self) -> bool {
@@ -146,6 +149,8 @@ pub enum MoveEvent {
     Rolled(RollTime),
     MatLanding,
     Died,
+    /// Head first and down.
+    Dive,
     /// Into the water; it does not end well.
     Splash,
     Respawned,
@@ -435,6 +440,9 @@ pub struct Tuning {
     pub limp: f32,
     pub heal_after: f32,
     pub heal_rate: f32,
+    /// Ducked down, the wait is this short, and it mends so many times as fast.
+    pub heal_after_low: f32,
+    pub heal_low: f32,
     pub zip_speed: f32,
     /// What a mag rail drives along any cable at.
     pub zip_rail: f32,
@@ -529,6 +537,18 @@ pub struct Tuning {
     /// the 2.5 m the slow start is worth.
     pub dropdown_keep: f32,
     pub dropdown_cushion: f32,
+    /// Down held on, the wall is held on to: for how many seconds, how much longer with a
+    /// rail or claws, how long arms rest for the next time, and how fast that goes down.
+    pub drop_length: f32,
+    pub drop_gear: f32,
+    pub drop_rest: f32,
+    pub drop_pace: f32,
+    /// A dive: how hard it pulls down from a standstill, on top of gravity, and the pace
+    /// at which only half of that is left.
+    pub plunge: f32,
+    pub plunge_ease: f32,
+    /// How long after flying into a wall its edge still gives the pace back.
+    pub bump_grace: f32,
 }
 
 impl Default for Tuning {
@@ -637,12 +657,12 @@ impl Default for Tuning {
             dash_ease: 8.0,
             dash_vy: 3.8,
             drop_convert: 0.20,
-            vault_buffer: 0.12,
+            vault_buffer: 0.18,
             lip_buffer: 0.22,
             lip_up: 1.95,
             lip_up_monkey: 1.45,
             lip_down: 0.65,
-            edge_vy: 5.6,
+            edge_vy: 3.0,
             edge_jump: 1.75,
             edge_cap: 18.7,
             edge_near: 0.35,
@@ -672,6 +692,8 @@ impl Default for Tuning {
             limp: 0.5,
             heal_after: 3.0,
             heal_rate: 9.0,
+            heal_after_low: 0.75,
+            heal_low: 2.75,
             zip_speed: 21.0,
             zip_rail: 19.0,
             // Forty-eight studs standing, eighty at full speed.
@@ -737,6 +759,13 @@ impl Default for Tuning {
             dropdown_vy: 3.2,
             dropdown_keep: 0.75,
             dropdown_cushion: 5.0,
+            drop_length: 2.2,
+            drop_gear: 1.5,
+            drop_rest: 2.2,
+            drop_pace: 4.5,
+            plunge: 36.0,
+            plunge_ease: 10.0,
+            bump_grace: 0.16,
         }
     }
 }
@@ -861,6 +890,15 @@ pub struct PlayerSim {
     vigor: f32,
     /// Legs left to slide on, 1 to 0.
     slide_fuel: f32,
+    /// Arms left to hang on a wall by, going down it, 1 to 0.
+    drop_fuel: f32,
+    /// Diving, and where the fall that it hurries began: height and vertical speed.
+    diving: bool,
+    dived_from: Option<(f32, f32)>,
+    /// How fast the body was going when a wall last stopped it.
+    bump: Vec3,
+    /// This press of Crouch has been used for something else than a dive.
+    crouch_spent: bool,
     /// The car under the feet, and how far it has turned them since anybody asked.
     riding: Option<usize>,
     pub turned: f32,
@@ -966,9 +1004,8 @@ pub struct PlayerSim {
     /// The most recent boost and wallrun dash, for the HUD.
     pub last_boost: Option<Boost>,
     pub last_dash: Option<Dash>,
-    /// One climb and one wall jump each time the ground, an arm or a boost is used.
+    /// One climb each time the ground, an arm or a boost is used.
     climb_ready: bool,
-    slj_ready: bool,
     /// Upward speed beyond what the current climb makes itself, what is left of the
     /// upward speed brought into it, and how far the body still is from its wall.
     climb_extra: f32,
@@ -1101,6 +1138,12 @@ enum T {
     ZipSlip,
     /// Wanted to slide with no legs left for it.
     Tired,
+    /// Ran or flew into something upright.
+    Bump,
+    /// Scraped or skimmed over the edge of a roof without hands.
+    Scraped,
+    /// Began to dive.
+    Dived,
     Count,
 }
 
@@ -1196,6 +1239,11 @@ impl PlayerSim {
             health: 100.0,
             vigor: 1.0,
             slide_fuel: 1.0,
+            drop_fuel: 1.0,
+            diving: false,
+            dived_from: None,
+            bump: Vec3::ZERO,
+            crouch_spent: false,
             riding: None,
             turned: 0.0,
             adrift: 0.0,
@@ -1266,7 +1314,6 @@ impl PlayerSim {
             last_boost: None,
             last_dash: None,
             climb_ready: true,
-            slj_ready: true,
             climb_extra: 0.0,
             climb_lift: 0.0,
             climb_gap: 0.0,
@@ -1481,6 +1528,7 @@ impl PlayerSim {
         self.jump_was = input.jump;
         self.down_was = input.down;
         self.crouch_was = input.crouch;
+        self.crouch_spent &= input.crouch;
         if input.swap && !self.swap_was && self.vault_control == VaultControl::Toggle {
             self.vault_mode = if self.vault_mode == VaultMode::Monkey { VaultMode::Speed } else { VaultMode::Monkey };
             self.events.push(MoveEvent::VaultMode(self.vault_mode));
@@ -1546,6 +1594,12 @@ impl PlayerSim {
         self.check_springs(tune);
         self.check_doors(features, dt);
         self.settle_gear(tune);
+        // A dive is over with the air it was in, and what it hurried counts no longer once
+        // something has ended the fall.
+        self.diving &= !self.grounded && self.path.is_none() && self.state.is_air();
+        if !self.diving && (self.grounded || self.path.is_some() || !self.state.is_air() || self.vel.y >= 0.0) {
+            self.dived_from = None;
+        }
         self.heal(tune, dt);
         self.rest(tune, dt);
         if matches!(self.state, MoveState::Glide | MoveState::Wingsuit) {
@@ -1647,18 +1701,19 @@ impl PlayerSim {
     /// Find walkable ground within `dist` below the feet.
     fn probe_ground(&self, world: &impl CollisionWorld, dist: f32) -> Option<(f32, Vec3)> {
         let hit = world.cast_capsule(self.cap, self.pos, Vec3::NEG_Y, dist)?;
-        if hit.normal.y >= WALKABLE {
+        if hit.normal.y > 0.999 {
             return Some((hit.dist, hit.normal));
         }
-        // On an edge the contact normal leans outward. Look at the real face.
+        // On an edge the contact normal leans outward. Look at the real face, or a kerb met
+        // at speed would be a ramp.
         if hit.normal.y > 0.05 {
             let inward = -flat(hit.normal).normalize_or_zero() * 0.03;
-            let ray = world.cast_ray(hit.point + inward + Vec3::Y * 0.1, Vec3::NEG_Y, 0.3)?;
-            if ray.normal.y >= WALKABLE && ray.dist > 0.0 {
+            let ray = world.cast_ray(hit.point + inward + Vec3::Y * 0.1, Vec3::NEG_Y, 0.3).filter(|r| r.dist > 0.0);
+            if let Some(ray) = ray.filter(|r| r.normal.y >= WALKABLE) {
                 return Some((hit.dist, ray.normal));
             }
         }
-        None
+        (hit.normal.y >= WALKABLE).then_some((hit.dist, hit.normal))
     }
 
     fn set_stance(&mut self, world: &impl CollisionWorld, low: bool) -> bool {
@@ -1886,7 +1941,7 @@ impl PlayerSim {
         if self.slip_through(world, tune) {
             return;
         }
-        self.ground_move(world, dt);
+        self.ground_move(world, tune, dt);
 
         let speed = self.speed();
         if matches!(self.state, MoveState::Idle | MoveState::Run) {
@@ -2008,11 +2063,14 @@ impl PlayerSim {
         self.vel = v - Vec3::Y * (v.dot(n) / n.y.max(0.3));
     }
 
-    fn ground_move(&mut self, world: &impl CollisionWorld, dt: f32) {
+    fn ground_move(&mut self, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         let before = self.pos;
         let vel = self.vel;
-        let hit = self.slide_move(world, dt);
-        if hit.is_some() {
+        let hit = self.slide_move(world, dt).is_some();
+        // The round feet ride up the edge of a kerb as if it were a ramp, and at speed off
+        // it. On a level floor nothing lifts them but a step.
+        let ridden = !hit && self.ground_normal.y > 0.999 && self.vel.y > vel.y + 0.3;
+        if hit || ridden {
             // Blocked: try again from one step height up.
             let blocked = (self.pos, self.vel);
             self.pos = before;
@@ -2028,9 +2086,10 @@ impl PlayerSim {
             let from = Vec3::new(toe.x, before.y + 1.0, toe.z);
             let tall = world.cast_ray(from, Vec3::NEG_Y, 1.0 - STEP - 0.03).is_some();
             match landed {
-                Some((d, _)) if gained && !tall => self.pos.y -= d - GAP,
+                Some((d, n)) if gained && !tall && (hit || n.y > 0.999) => self.pos.y -= d - GAP,
                 _ => (self.pos, self.vel) = blocked,
             }
+            self.bumped(vel, tune);
         }
         // Stick to the ground over small drops and down slopes.
         let snap = 0.12 + self.speed() * dt * 1.2;
@@ -2061,6 +2120,9 @@ impl PlayerSim {
     fn try_jump(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let speed = self.speed();
         let facing = look_flat(self.yaw);
+        if self.late_lip(world, tune) {
+            return true;
+        }
         // Facing something, Up goes over it or up it, with or without a direction held.
         if self.onward() && !input.crouch && self.try_vault(facing, world, tune) {
             return true;
@@ -2103,6 +2165,7 @@ impl PlayerSim {
             // can lift that.
             let up = (target * 38.0 / 85.0).clamp(tune.long_vy, tune.long_vy_max);
             self.vel = heading * target + Vec3::Y * (up + ramp) * if leap { std::f32::consts::SQRT_2 } else { 1.0 };
+            self.crouch_spent |= leap;
             self.trick(if leap { Trick::StimLeap } else { Trick::LongJump });
             self.kinetic(tune);
             self.spend_charge(tune);
@@ -2166,6 +2229,7 @@ impl PlayerSim {
         self.grounded = false;
         self.ground_normal = Vec3::Y;
         self.fall_peak = 0.0;
+        self.diving = false;
         self.enter(MoveState::Air);
     }
 
@@ -2180,6 +2244,9 @@ impl PlayerSim {
         tune: &Tuning,
         dt: f32,
     ) {
+        if self.late_lip(world, tune) {
+            return;
+        }
         // Coyote jump: ran off an edge a moment ago.
         if self.ago(T::JumpPress) < tune.buffer
             && self.ago(T::Ground) < tune.coyote
@@ -2197,19 +2264,22 @@ impl PlayerSim {
         if self.dive_pressed() && self.try_dive(world, tune, self.ago(T::Zip) < 0.6) {
             return;
         }
+        self.dive_on(input, dt);
         if self.cap == COILED {
             self.mark(T::Coiled);
-            if !input.down || self.ago(T::Coil) > 0.9 {
+            if !input.down || self.diving || self.ago(T::Coil) > 0.9 {
                 self.uncoil(world);
             }
-        } else if !self.coil_spent && self.dive.is_none() && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
+        } else if !self.coil_spent && !self.diving && self.dive.is_none() && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
             self.coil();
         }
         self.enter(if self.cap == COILED {
             MoveState::Coil
         } else if self.dive.is_some() {
             MoveState::Downshift
-        } else if self.dropping(tune) {
+        } else if self.diving {
+            MoveState::Dive
+        } else if self.dropping(input, tune) {
             MoveState::Dropdown
         } else if self.ago(T::Wcb) < 0.4 && self.vel.y > 0.0 {
             MoveState::Boost
@@ -2222,10 +2292,19 @@ impl PlayerSim {
             return;
         }
         // Down a wall: stay by it and come down gently.
-        if self.state != MoveState::Dropdown {
-            self.wall = None;
+        if self.state != MoveState::Dropdown
+            && let Some(w) = self.wall.take()
+            && self.drop_fuel <= 0.0
+        {
+            // Arms spent: clear of the wall, or the feet would scrape down it.
+            self.vel += w.normal * 0.9;
         }
-        let hug = self.hugging(world, tune);
+        let hug = self.hugging(input, world, tune);
+        if hug.is_none() && self.state == MoveState::Dropdown && self.hung_long(tune) {
+            // The wall ended before the arms did.
+            self.wall = None;
+            self.enter(MoveState::Air);
+        }
         let mut wish = wish;
         if let Some(w) = hug {
             wish -= w.normal * wish.dot(w.normal).max(0.0);
@@ -2253,7 +2332,7 @@ impl PlayerSim {
         self.air_steer(input, wish, tune, dt);
         self.air_drag(tune, dt);
 
-        if self.state == MoveState::Skydive && wish.length() > 0.1 {
+        if (self.state == MoveState::Skydive || self.diving && self.vel.y < -tune.skydive) && wish.length() > 0.1 {
             // Lying on the air there is something to push against.
             let want = wish.normalize() * self.speed().max(tune.skydive_drift);
             let v = flat(self.vel) + (want - flat(self.vel)).clamp_length_max(20.0 * dt);
@@ -2265,11 +2344,15 @@ impl PlayerSim {
         // A press beside a wall is for running along it, if that can still be done.
         let pressed = self.ago(T::JumpPress) < 0.2;
         let said = self.events.len();
+        // A fall that a winch has only turned is not over: hands find nothing to hold.
+        let owing = self.hook_debt;
+        // Except in Speed mode with the edge of the roof already at the hands.
+        if pressed && self.deck.is_none() && !owing && self.lip_at_hand(world, tune) && self.try_lip(world, tune) {
+            return;
+        }
         if pressed && self.deck.is_none() && self.onward() && self.try_wallrun(world, tune) {
             return;
         }
-        // A fall that a winch has only turned is not over: hands find nothing to hold.
-        let owing = self.hook_debt;
         // Over whatever is ahead, if Up was pressed for it. A hook also catches edges
         // the view is not on.
         if self.deck.is_none() && !owing && (self.onward() || self.perks.vault_hook) {
@@ -2320,16 +2403,20 @@ impl PlayerSim {
             }
         }
 
+        if hug.is_some() {
+            self.hold_on(input, tune, dt);
+        }
         // Gravity, integrated with the midpoint rule for accurate arcs.
         let g = if self.vel.y > 0.0 { tune.gravity_up } else { tune.gravity_down } * match hug {
             Some(_) if self.loadout.left == LeftGear::Clamp => 0.2,
             Some(_) => 0.45,
             // A bounce hangs in the air for a moment, speed and all.
-            None if self.ago(T::Mag) < tune.mag_hold && self.vel.y < 6.0 => 0.35,
+            None if self.ago(T::Mag) < tune.mag_hold && self.vel.y < 6.0 && !self.diving => 0.35,
             None => 1.0,
-        };
+        } + self.plunge(tune);
         let top = match self.state {
             MoveState::Skydive => tune.skydive_flat + (tune.skydive_dive - tune.skydive_flat) * (-self.pitch / 1.2).clamp(0.0, 1.0),
+            MoveState::Dive => tune.skydive_dive,
             _ => tune.terminal,
         };
         // Spreading out again slows a dive, but not at once.
@@ -2338,8 +2425,19 @@ impl PlayerSim {
         let fall_before = -vy;
         let applied = self.vel;
         let before = self.pos;
-        if self.slide_move(world, dt).is_some() && applied.y <= 1.0 && self.cap != COILED && self.step_onto(before, applied, world, dt) {
+        let touched = self.slide_move(world, dt);
+        let hit = touched.is_some();
+        if let Some(h) = touched {
+            self.bumped(applied, tune);
+            // Feet against the rim of something flat on top: that is scraping over it.
+            let rim = || world.cast_ray(h.point - flat(h.normal).normalize_or_zero() * 0.1 + Vec3::Y * 0.4, Vec3::NEG_Y, 0.5).is_some_and(|r| r.dist > 0.0 && r.normal.y > WALKABLE);
+            if h.point.y - self.pos.y < self.cap.radius && self.ago(T::Bump) == 0.0 && rim() {
+                self.mark(T::Scraped);
+            }
+        }
+        if hit && applied.y <= 1.0 && self.cap != COILED && self.step_onto(before, applied, world, dt) {
             self.fall_peak = self.fall_peak.max(fall_before);
+            self.mark(T::Scraped);
             self.land(self.ground_normal, features, input, tune, world);
             return;
         }
@@ -2474,6 +2572,11 @@ impl PlayerSim {
         if self.ago(T::SpeedVault) > self.vault_slide_for {
             self.vault_slide = false;
         }
+        // Skimmed in just over the edge of a roof: Up may still be on its way for it.
+        let behind = self.pos - flat(self.vel).normalize_or_zero() * 0.9 + Vec3::Y * 0.5;
+        if raw < 6.0 && self.speed() > 5.0 && world.cast_ray(behind, Vec3::NEG_Y, 2.5).is_none() {
+            self.mark(T::Scraped);
+        }
         if features.pad_at(self.pos).is_some() {
             // The pad will throw us before anything else matters.
             return;
@@ -2490,7 +2593,8 @@ impl PlayerSim {
         if self.carry > self.speed() && self.ago(T::Dropdown) < 1.5 && self.wish.length() > 0.3 {
             self.vel = self.wish.normalize() * self.carry;
         }
-        if self.parried(raw, tune) || self.ride_on(raw, tune) {
+        let honest = self.honest_fall(raw, tune);
+        if self.parried(honest, tune) || self.ride_on(honest, tune) {
             return;
         }
         if let Some(d) = self.dive {
@@ -2630,7 +2734,7 @@ impl PlayerSim {
             return false;
         }
         // A deadly fall only stops for hands that were ready for it.
-        let fall = self.falling();
+        let fall = self.falling(tune);
         let deadly = fall > tune.deep_fall;
         if deadly && self.ago(T::DownPress) > CATCH {
             if self.ago(T::ZipSlip) > 1.0 {
@@ -2647,6 +2751,7 @@ impl PlayerSim {
         self.zip = Some(ZipRide { line, placed, t, sign, speed: self.vel.dot(dir).clamp(least, 24.0) });
         self.fall_peak = 0.0;
         self.dive = None;
+        self.shed_dive(tune);
         self.deck = None;
         self.climb_ready = true;
         self.reload();
@@ -2748,8 +2853,12 @@ impl PlayerSim {
         // The stim goes on mending what it mended when it went in.
         if self.overdrive > 0.0 {
             self.health = (self.health + 40.0 * dt).min(100.0);
-        } else if self.ago(T::Hurt) > tune.heal_after {
-            self.health = (self.health + tune.heal_rate * dt).min(100.0);
+        } else {
+            // Ducked down it goes faster, and begins sooner.
+            let (after, rate) = if self.catching_breath() { (tune.heal_after_low, tune.heal_low) } else { (tune.heal_after, 1.0) };
+            if self.ago(T::Hurt) > after {
+                self.health = (self.health + tune.heal_rate * rate * dt).min(100.0);
+            }
         }
         // Hurt legs are slow legs, until they are better.
         let want = 1.0 - tune.limp * (1.0 - self.health / 100.0).clamp(0.0, 1.0);

@@ -253,7 +253,7 @@ fn vault_color(m: VaultMode) -> Color {
 
 /// One-line lessons, each gone for good once the move has been done.
 /// `{X}` is replaced by the key bound to action X.
-const TIPS: [(&str, &[Trick]); 15] = [
+const TIPS: [(&str, &[Trick]); 16] = [
     ("WASD to run, mouse to look, {UpMovement} to jump", &[]),
     ("Press {UpMovement} right at the edge of a roof: it nearly doubles your speed", &[Trick::EdgeJump]),
     ("{Charge}, then {UpMovement} at a roof edge: long jump. Charge lasts half a second", &[Trick::LongJump]),
@@ -267,7 +267,8 @@ const TIPS: [(&str, &[Trick]); 15] = [
     ("In midair with a wall behind you, {Charge} + {UpMovement} kicks off it. No WASD goes straight up", &[Trick::Slj]),
     ("Tap {DownMovement} in midair to coil your legs over an edge", &[Trick::Coil]),
     ("Press {UpMovement} right after catching a wall: wallrun dash. Out of a charged jump or a downshift it is much faster", &[Trick::ChargedDash, Trick::DownshiftDash, Trick::WallrunDash, Trick::DoubleWallrunDash, Trick::CoilDash, Trick::DropDash]),
-    ("Near a roof edge, press {DownMovement} to drop down the wall and land softer", &[Trick::Dropdown]),
+    ("Near a roof edge, press {DownMovement} to drop down the wall and land softer. Keep it held to hang on", &[Trick::Dropdown]),
+    ("Hold {Crouch} in midair to dive, at any speed. With {Charge} first it is a downshift", &[Trick::Downshift]),
     ("In midair, {Charge} then {Crouch} slams you down at full speed. Tap {DownMovement} right before the ground to roll into a slide", &[Trick::Downshift, Trick::Downslam]),
 ];
 

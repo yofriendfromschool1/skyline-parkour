@@ -65,10 +65,17 @@ impl FallRisk {
     }
 }
 
+/// Speed down at height `y` of a plain fall that began at a height with a vertical speed.
+fn fall_from((from, vy): (f32, f32), y: f32, tune: &Tuning) -> f32 {
+    let top = if vy > 0.0 { from + vy * vy / (2.0 * tune.gravity_up) } else { from };
+    let start = vy.min(0.0);
+    (start * start + 2.0 * tune.gravity_down * (top - y).max(0.0)).sqrt()
+}
+
 impl PlayerSim {
     // --- dropdown ----------------------------------------------------------------
 
-    /// How far a dropdown still counts as one: longer with a rail to hold on by.
+    /// How long a dropdown goes on by itself: longer with a rail to hold on by.
     fn drop_time(&self, tune: &Tuning) -> f32 {
         match self.loadout.left {
             LeftGear::MagRail => tune.dropdown_time * 1.6,
@@ -176,15 +183,105 @@ impl PlayerSim {
         true
     }
 
-    /// In the controlled part of a dropdown: the wall to stay close to.
-    pub(super) fn hugging(&self, world: &impl CollisionWorld, tune: &Tuning) -> Option<Wall> {
-        let wall = self.wall.filter(|_| self.state == MoveState::Dropdown && self.state_t < self.drop_time(tune))?;
+    /// The controlled part of a dropdown: the wall to stay close to.
+    pub(super) fn hugging(&self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning) -> Option<Wall> {
+        let wall = self.wall.filter(|_| self.dropping(input, tune))?;
         world.cast_ray(self.pos + Vec3::Y * 0.9, -wall.normal, self.cap.radius + 0.7).map(|_| wall)
     }
 
-    /// Whether the drop is still a dropdown and not just a fall.
-    pub(super) fn dropping(&self, tune: &Tuning) -> bool {
-        self.state == MoveState::Dropdown && self.state_t < self.drop_time(tune)
+    /// Whether the drop is still a dropdown and not just a fall: for a moment by itself,
+    /// and with Down held since for as long as the arms last.
+    pub(super) fn dropping(&self, input: &MoveInput, tune: &Tuning) -> bool {
+        self.state == MoveState::Dropdown && self.drop_fuel > 0.0 && (self.state_t < self.drop_time(tune) || (input.down && self.held_on()))
+    }
+
+    /// Down has not been let go of since the edge.
+    fn held_on(&self) -> bool {
+        // Tapped again later it is not the same hold, and means a coil.
+        self.ago(T::DownPress) > self.state_t
+    }
+
+    /// Longer on the wall than a dropdown lasts by itself.
+    pub(super) fn hung_long(&self, tune: &Tuning) -> bool {
+        self.state_t >= self.drop_time(tune)
+    }
+
+    /// How long these arms hold on to a wall, in seconds.
+    pub fn drop_length(&self, tune: &Tuning) -> f32 {
+        tune.drop_length * if matches!(self.loadout.left, LeftGear::MagRail | LeftGear::Clamp) { tune.drop_gear } else { 1.0 }
+    }
+
+    /// Arms left to go down walls with, 1 to 0.
+    pub fn drop_left(&self) -> f32 {
+        self.drop_fuel
+    }
+
+    /// Holding on: the slide down settles at an even pace, and running along the wall
+    /// wears off.
+    pub(super) fn hold_on(&mut self, input: &MoveInput, tune: &Tuning, dt: f32) {
+        // The wall stays what comes next, however long this takes.
+        self.mark(T::Dropdown);
+        if !input.down {
+            return;
+        }
+        let pace = tune.drop_pace
+            * match self.loadout.left {
+                LeftGear::MagRail => 1.6,
+                LeftGear::Clamp => 0.5,
+                _ => 1.0,
+            };
+        if self.vel.y < -pace {
+            self.vel.y = (self.vel.y + 34.0 * dt).min(-pace);
+        }
+        if self.hung_long(tune) {
+            let keep = (-1.4 * dt).exp();
+            (self.vel.x, self.vel.z) = (self.vel.x * keep, self.vel.z * keep);
+            self.carry *= keep;
+        }
+    }
+
+    // --- dive --------------------------------------------------------------------
+
+    /// Crouch in the air: head first and down, for as long as it is held. A press made up
+    /// here starts it at once; one brought along from the ground waits for the way down.
+    pub(super) fn dive_on(&mut self, input: &MoveInput, dt: f32) {
+        let fresh = self.ago(T::CrouchPress) < dt * 1.5 && self.ago(T::Jump) > self.ago(T::CrouchPress);
+        let on = input.crouch && !self.crouch_spent && self.dive.is_none() && self.deck.is_none() && (self.diving || fresh || self.vel.y < -1.0);
+        if on && !self.diving {
+            // Off whatever wall is being gone down.
+            if let Some(w) = self.wall.filter(|_| self.state == MoveState::Dropdown) {
+                self.vel += w.normal * 1.2;
+            }
+            self.wall = None;
+            if self.dived_from.is_none() {
+                self.dived_from = Some((self.pos.y, self.vel.y));
+                self.mark(T::Dived);
+            }
+            self.events.push(MoveEvent::Dive);
+        }
+        self.diving = on;
+    }
+
+    /// Pull of a dive, on top of gravity. Whoever hardly moves plunges, whoever is fast
+    /// goes down at a slant and keeps every bit of it.
+    pub(super) fn plunge(&self, tune: &Tuning) -> f32 {
+        if !self.diving {
+            return 0.0;
+        }
+        let ease = tune.plunge_ease / (tune.plunge_ease + self.speed());
+        tune.plunge * ease * if self.vel.y > 0.0 { 2.0 } else { 1.0 }
+    }
+
+    /// What a fall at `v` would be by now without the dive that hurries it: only the
+    /// height counts, or gear would make speed out of a key.
+    pub(super) fn honest_fall(&self, v: f32, tune: &Tuning) -> f32 {
+        self.dived_from.map_or(v, |from| v.min(fall_from(from, self.pos.y, tune)))
+    }
+
+    /// Something else takes the fall over, and gets what is honest of it.
+    pub(super) fn shed_dive(&mut self, tune: &Tuning) {
+        self.vel.y = self.vel.y.max(-self.honest_fall(-self.vel.y, tune));
+        (self.diving, self.dived_from) = (false, None);
     }
 
     // --- downshift ---------------------------------------------------------------
@@ -212,7 +309,9 @@ impl PlayerSim {
         if self.cap == COILED && !self.uncoil(world) {
             return false;
         }
-        self.dive = Some(Dive { mode, from: (self.pos.y, self.vel.y), boots });
+        let from = self.dived_from.take().unwrap_or((self.pos.y, self.vel.y));
+        self.diving = false;
+        self.dive = Some(Dive { mode, from, boots });
         // A cyber leg turns all of the speed with the keys.
         let level = match self.wish.try_normalize() {
             Some(dir) if self.loadout.hip == HipGear::CyberLeg => dir * self.speed(),
@@ -252,12 +351,7 @@ impl PlayerSim {
     /// The speed a landing at height `y` is judged by: a downshift is not punished
     /// for being one, only for the height it started from.
     pub(super) fn judged(&self, y: f32, impact: f32, tune: &Tuning) -> f32 {
-        let natural = self.dive.map_or(impact, |d| {
-            let (from, vy) = d.from;
-            let top = if vy > 0.0 { from + vy * vy / (2.0 * tune.gravity_up) } else { from };
-            let start = vy.min(0.0);
-            (start * start + 2.0 * tune.gravity_down * (top - y).max(0.0)).sqrt()
-        });
+        let natural = self.dive.map(|d| d.from).or(self.dived_from).map_or(impact, |from| fall_from(from, y, tune));
         self.softened(natural, tune)
     }
 

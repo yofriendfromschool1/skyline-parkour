@@ -107,8 +107,21 @@ impl PlayerSim {
 
     /// How fast this is still a fall: the speed down, or what a winch that turned it has
     /// yet to be paid back.
-    pub(super) fn falling(&self) -> f32 {
-        if self.hook_debt { self.fall_peak.max(-self.vel.y) } else { -self.vel.y }
+    pub(super) fn falling(&self, tune: &Tuning) -> f32 {
+        let v = self.honest_fall(-self.vel.y, tune);
+        if self.hook_debt { self.fall_peak.max(v) } else { v }
+    }
+
+    /// On the ground, low, and with something to mend: how a runner gets well quickly.
+    pub(super) fn catching_breath(&self) -> bool {
+        self.grounded && self.crouch_was && self.health < 100.0 && !matches!(self.state, MoveState::Slide | MoveState::Roll | MoveState::Stagger | MoveState::Dead)
+    }
+
+    /// Whether health is coming back right now, and whether at the faster rate.
+    pub fn mending(&self, tune: &Tuning) -> Option<bool> {
+        let low = self.catching_breath();
+        let after = if low { tune.heal_after_low } else { tune.heal_after };
+        (self.state != MoveState::Dead && self.health < 100.0 && self.ago(T::Hurt) > after).then_some(low)
     }
 
     /// While falling fast enough to be hurt: what is left until it kills, 1 to 0.
@@ -116,7 +129,7 @@ impl PlayerSim {
         if self.grounded || self.path.is_some() || matches!(self.state, MoveState::Dead | MoveState::Glide | MoveState::Wingsuit | MoveState::Tether | MoveState::Zipline | MoveState::AxeHang) {
             return None;
         }
-        let v = self.softened(self.falling().max(0.0), tune);
+        let v = self.softened(self.falling(tune).max(0.0), tune);
         (v > tune.safe_impact).then(|| 1.0 - ((v - tune.safe_impact) / (tune.lethal_impact - tune.safe_impact)).clamp(0.0, 1.0))
     }
 

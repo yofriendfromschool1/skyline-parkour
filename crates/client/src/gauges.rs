@@ -23,11 +23,13 @@ pub enum Gauge {
     Flight,
     Stim,
     Slide,
+    /// Arms left to hang on a wall by.
+    Drop,
     Charge,
 }
 
 impl Gauge {
-    pub const ALL: [Self; 6] = [Self::Fall, Self::Health, Self::Flight, Self::Stim, Self::Slide, Self::Charge];
+    pub const ALL: [Self; 7] = [Self::Fall, Self::Health, Self::Flight, Self::Stim, Self::Slide, Self::Drop, Self::Charge];
 }
 
 /// How much of a gauge can be seen, and for how long it has had nothing to say.
@@ -91,7 +93,18 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             r.ring = if left < 0.25 { c.with_alpha(blink) } else { Color::NONE };
             Some(r)
         }
-        Gauge::Health => (p.health < 99.5 && p.state != MoveState::Dead).then(|| plain(p.health / 100.0, "HEALTH", format!("{:.0}", p.health.max(1.0)), RED.mix(&AMBER, (p.health / 100.0 - 0.3).clamp(0.0, 1.0)))),
+        Gauge::Health => (p.health < 99.5 && p.state != MoveState::Dead).then(|| {
+            // Ducked down it mends fast: a calm green that breathes. Otherwise the bar says
+            // which key does that.
+            let mending = p.mending(tune) == Some(true);
+            let c = RED.mix(&AMBER, (p.health / 100.0 - 0.3).clamp(0.0, 1.0));
+            let breath = 0.5 + 0.5 * (clock * 5.0).sin();
+            let c = if mending { c.mix(&GREEN, 0.75 + 0.25 * breath) } else { c };
+            let name = if mending { "RECOVERING".into() } else { format!("HEALTH  [{}]", key(Action::Crouch)) };
+            let mut r = plain(p.health / 100.0, &name, format!("{:.0}", p.health.max(1.0)), c);
+            r.ring = if mending { GREEN.with_alpha(0.25 + 0.35 * breath) } else { Color::NONE };
+            r
+        }),
         Gauge::Flight => {
             let (k, secs) = p.flight_left(tune)?;
             let flash = feed.refill.map_or(0.0, |age| (1.0 - age / 0.7).clamp(0.0, 1.0));
@@ -133,6 +146,16 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
                 let c = if left < 0.25 { RED } else if on { CYAN } else { AMBER };
                 let mut r = plain(left, "SLIDE", format!("{:.1} s", left * p.slide_length(tune)), c);
                 r.ring = if refused { RED } else { Color::NONE };
+                r
+            })
+        }
+        Gauge::Drop => {
+            let left = p.drop_left();
+            let on = p.state == MoveState::Dropdown;
+            (on || left < 0.995).then(|| {
+                let c = if left < 0.25 { RED } else if on { CYAN } else { AMBER };
+                let mut r = plain(left, &format!("DROPDOWN  [{}]", key(Action::DownMovement)), format!("{:.1} s", left * p.drop_length(tune)), c);
+                r.ring = if on && left < 0.25 { RED.with_alpha(blink) } else { Color::NONE };
                 r
             })
         }
@@ -234,7 +257,8 @@ mod tests {
     use super::*;
     use crate::harness::Game;
     use bevy::prelude::{KeyCode, MouseButton};
-    use shared::loadout::{Loadout, LeftGear};
+    use shared::CollisionWorld;
+    use shared::loadout::{LeftGear, Loadout};
 
     /// Every gauge on the screen, with how much of it can be seen.
     fn shown(g: &mut Game) -> Vec<(Gauge, f32)> {
@@ -290,6 +314,12 @@ mod tests {
         g.release(KeyCode::KeyW);
         g.frames(60 * 4);
         assert_eq!(shown(&mut g), []);
+        // Over an edge with Down held on: the arms tire, and rest again.
+        let mut p = g.app.world_mut().resource_mut::<Player>();
+        p.sim.pos.y += 60.0;
+        p.sim.grounded = false;
+        g.frames(2);
+        assert!(!shown(&mut g).iter().any(|s| s.0 == Gauge::Drop), "a fall is no dropdown");
         // A long way down.
         let mut p = g.app.world_mut().resource_mut::<Player>();
         p.sim.pos.y += 400.0;
@@ -297,5 +327,57 @@ mod tests {
         p.sim.grounded = false;
         g.frames(8);
         assert!(g.sees("FALLING") && g.sees("ROLL"));
+    }
+
+    /// Stand by the edge of a roof near the start, which is all there is of the city in a
+    /// test, and look out over it.
+    fn at_an_edge(g: &mut Game) {
+        let home = g.player().sim.pos;
+        let city = &g.app.world().resource::<crate::city_view::CityRes>().city;
+        let w = shared::BoxWorld::new(&city.solids);
+        let b = city.buildings.iter().filter(|b| b.tower.is_none() && b.roof > 18.0 && b.center().distance(Vec2::new(home.x, home.z)) < 38.0).find(|b| {
+            let at = Vec3::new(b.max.x - 0.8, b.roof, b.center().y);
+            let over = at + Vec3::X * 1.4;
+            !w.overlaps(shared::movement::STAND, at + Vec3::Y * 0.1) && w.cast_capsule(shared::movement::STAND, over + Vec3::Y * 0.5, Vec3::NEG_Y, 14.0).is_none()
+        });
+        let b = b.expect("some roof ends over a street");
+        let at = Vec3::new(b.max.x - 0.8, b.roof + 0.05, b.center().y);
+        g.app.world_mut().resource_mut::<Player>().teleport(at, -std::f32::consts::FRAC_PI_2);
+        g.frames(20);
+    }
+
+    #[test]
+    fn hanging_on_shows_its_bar_and_the_bar_goes_when_the_arms_are_rested() {
+        let mut g = Game::playing();
+        g.frames(30);
+        at_an_edge(&mut g);
+        g.press(KeyCode::ShiftLeft);
+        g.frames(45);
+        assert_eq!(g.player().sim.state, MoveState::Dropdown);
+        assert!(shown(&mut g).iter().any(|s| s.0 == Gauge::Drop && s.1 > 0.9), "{:?}", shown(&mut g));
+        assert!(g.sees("DROPDOWN"));
+        let left = g.player().sim.drop_left();
+        g.frames(30);
+        assert!(g.player().sim.drop_left() < left - 0.15);
+        g.release(KeyCode::ShiftLeft);
+        // Off the wall it fills again, and then there is no bar any more.
+        g.app.world_mut().resource_mut::<Player>().sim.respawn();
+        g.frames(60 * 4);
+        assert!(!shown(&mut g).iter().any(|s| s.0 == Gauge::Drop) && !g.sees("DROPDOWN"));
+    }
+
+    #[test]
+    fn ducking_down_says_that_it_heals() {
+        let mut g = Game::playing();
+        g.frames(60);
+        g.app.world_mut().resource_mut::<Player>().sim.strike(70.0);
+        g.frames(12);
+        assert!(g.sees("HEALTH") && !g.sees("RECOVERING"));
+        g.press(KeyCode::ControlLeft);
+        g.frames(60);
+        assert!(g.sees("RECOVERING"), "{:?} {}", g.player().sim.state, g.player().sim.health);
+        // Well again within four seconds, bar and all.
+        g.frames(60 * 4);
+        assert_eq!(shown(&mut g), []);
     }
 }

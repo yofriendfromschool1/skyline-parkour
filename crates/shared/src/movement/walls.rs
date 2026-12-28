@@ -105,6 +105,8 @@ const REGRAB: f32 = 1.7;
 const RISING: f32 = 3.0;
 /// How long after the winch has turned a deadly fall a wallrun still takes it.
 const CATCH_TURN: f32 = 0.75;
+/// How far from its wall a bounce off the rail may have gone for a wall jump.
+const MAG_REACH: f32 = 2.6;
 /// How long a wall jump waits for the view to finish turning.
 const TURN_GRACE: f32 = 0.08;
 
@@ -137,7 +139,6 @@ impl PlayerSim {
         self.spare_runs = [self.perks.runs - 1; 2];
         self.wcb_charges = self.perks.boosts;
         self.climb_ready = true;
-        self.slj_ready = true;
         self.coil_spent = false;
         self.reset_used = false;
         self.jet_used = false;
@@ -153,7 +154,7 @@ impl PlayerSim {
         if side == 0 { self.left_wallrun_used } else { self.right_wallrun_used }
     }
 
-    /// Spend an arm. The other techniques that need a fresh wall come back.
+    /// Spend an arm. A climb, which needs a fresh wall, comes back.
     pub(super) fn use_arm(&mut self, side: usize) {
         if self.spare_runs[side] > 0 {
             self.spare_runs[side] -= 1;
@@ -163,7 +164,6 @@ impl PlayerSim {
             self.right_wallrun_used = true;
         }
         self.climb_ready = true;
-        self.slj_ready = true;
     }
 
     /// Outward normal of the wall being used, if any.
@@ -336,9 +336,8 @@ impl PlayerSim {
             return;
         }
         self.wcb_charges -= 1;
-        // Whatever it was worth, the next climb and wall jump are open again.
+        // Whatever it was worth, the next climb is open again.
         self.climb_ready = true;
-        self.slj_ready = true;
         let grade = BoostGrade::of(held, tune);
         let height = if grade == BoostGrade::Fail { tune.fail_height } else { boost_height(tune, held, self.pitch, self.perks.climb) };
         let out = if grade == BoostGrade::Fail { tune.fail_out } else { tune.wcb_out };
@@ -387,8 +386,22 @@ impl PlayerSim {
 
     // --- static long jump --------------------------------------------------------
 
-    /// A wall close behind the back; right after a dropdown the sides count too.
+    /// Charge is ready and there is a wall to jump off just behind: Up means that.
+    pub(super) fn slj_waits(&self, world: &impl CollisionWorld) -> bool {
+        self.primed() && self.wall_behind(world).is_some()
+    }
+
+    /// A wall close behind the back; right after a dropdown the sides count too, and after
+    /// a bounce off the rail its wall does from further off, unless it is being faced.
     fn wall_behind(&self, world: &impl CollisionWorld) -> Option<Wall> {
+        let rail = self.mag_from.1.normal;
+        if self.ago(T::Mag) < 1.2
+            && look_flat(self.yaw).dot(rail) > -0.35
+            && let Some(h) = self.wall_ahead(world, -rail, MAG_REACH)
+            && Wall::new(&h).normal.dot(rail) > 0.8
+        {
+            return Some(Wall::new(&h));
+        }
         let f = look_flat(self.yaw);
         let r = Vec3::new(-f.z, 0.0, f.x);
         let back = [-f, (-f + r * 0.8).normalize(), (-f - r * 0.8).normalize()];
@@ -405,20 +418,27 @@ impl PlayerSim {
     /// `Charge` then `UpMovement` in midair with a wall behind. Holding a
     /// direction goes that way; holding none goes straight up.
     pub(super) fn try_slj(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        if self.grounded || !self.slj_ready || !self.primed() || self.ago(T::JumpPress) >= tune.buffer || self.vel.y < -tune.slj_fall {
+        if self.grounded || !self.primed() || self.ago(T::JumpPress) >= tune.buffer || self.honest_fall(-self.vel.y, tune) > tune.slj_fall {
             return false;
         }
         // With a direction held, a tap this close behind a kick is a stray one from
         // the double-tap, and would trade the climb for a dash nobody asked for.
-        let stray = self.ago(T::Kick) - self.ago(T::JumpPress) < 0.1 && self.wish.length() > 0.1;
+        // Off the rail there is no double tap: there it is meant.
+        let bounced = self.ago(T::Mag) <= self.ago(T::Kick) + 0.01;
+        let stray = !bounced && self.ago(T::Kick) - self.ago(T::JumpPress) < 0.1 && self.wish.length() > 0.1;
         let Some(wall) = self.wall_behind(world).filter(|_| !stray) else {
             return false;
         };
-        self.slj_ready = false;
         self.climb_ready = true;
         if self.wish.length() < 0.1 {
             // Height adds to whatever climb is already under way.
             self.vel = Vec3::Y * self.vel.y.max(0.0).hypot((2.0 * tune.gravity_up * tune.slj_height).sqrt());
+            if bounced && self.ago(T::Mag) < 1.5 {
+                // The bounce went out from the wall, and this goes back to it, or a few of
+                // them in a row would end over the street.
+                let gap = self.pos.dot(wall.normal) - wall.offset - self.cap.radius;
+                self.vel -= wall.normal * ((gap - 0.25) * 1.8).clamp(0.0, 3.0);
+            }
         } else {
             let wish = self.wish.normalize();
             // Down from an edge it stays by the wall, which is what comes next.
@@ -458,7 +478,7 @@ impl PlayerSim {
             // Too late: the yank is over and the fall is not.
             return false;
         }
-        if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.vel.y < -15.0 && !self.catches_falls(tune)) {
+        if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.honest_fall(-self.vel.y, tune) > 15.0 && !self.catches_falls(tune)) {
             return false;
         }
         // A run is level at best, so Up held since the take-off waits until the jump has
@@ -543,7 +563,9 @@ impl PlayerSim {
     /// just taken hold: the run catches it.
     fn catches_falls(&self, tune: &Tuning) -> bool {
         let rail = self.ago(T::Mag).min(self.ago(T::MagBlocked)) < 0.45 && -self.vel.y < tune.mag_limit * tune.mag_rescue;
-        self.dive.is_some() || rail || (self.ago(T::Hook) < 0.7 && !self.hook_debt)
+        // One dived into gets the time it has taken so far, not the depth.
+        let dived = self.dived_from.is_some_and(|(_, vy)| tune.gravity_down * self.ago(T::Dived) - vy < tune.slj_fall);
+        self.dive.is_some() || dived || rail || (self.ago(T::Hook) < 0.7 && !self.hook_debt)
     }
 
     fn begin_run(&mut self, side: usize, wall: Wall, ahead: Vec3, speed: f32, gap: f32, tune: &Tuning) {
@@ -561,7 +583,7 @@ impl PlayerSim {
             self.trick(Trick::GrappleCancel);
         }
         self.hook_debt = false;
-        self.run_fall = if self.dive.take().is_some() { 0.0 } else { (-self.vel.y).max(0.0) };
+        self.run_fall = if self.dive.take().is_some() { 0.0 } else { self.honest_fall(-self.vel.y, tune).max(0.0) };
         self.fall_peak = 0.0;
         self.run_held = 0.0;
         self.run_double = false;

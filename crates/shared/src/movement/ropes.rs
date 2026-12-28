@@ -100,7 +100,7 @@ impl PlayerSim {
     // --- swinging ------------------------------------------------------------------
 
     fn tie_on(&mut self, anchor: Vec3, world: &impl CollisionWorld, tune: &Tuning) {
-        let fall = self.falling();
+        let fall = self.falling(tune);
         if fall > tune.hard_fall && self.ago(T::DownPress) > CATCH {
             self.events.push(MoveEvent::Denied(Denied::Catch));
             return;
@@ -112,6 +112,7 @@ impl PlayerSim {
             self.pos.y += 0.03;
             self.leave_ground();
         }
+        self.shed_dive(tune);
         let to = anchor - (self.pos + CHEST);
         let line = to.normalize_or(Vec3::Y);
         // Whatever the body was doing, falling included, becomes the swing.
@@ -232,7 +233,7 @@ impl PlayerSim {
             self.events.push(MoveEvent::Denied(Denied::Axe));
             return;
         }
-        let Some(hit) = self.aim_axe(world, tune).filter(|_| -self.vel.y < tune.mag_limit) else {
+        let Some(hit) = self.aim_axe(world, tune).filter(|_| self.honest_fall(-self.vel.y, tune) < tune.mag_limit) else {
             self.wait_left(0.2);
             self.events.push(MoveEvent::HookMissed);
             return;
@@ -312,6 +313,7 @@ impl PlayerSim {
             Some(w) => (w + Vec3::Y * 0.12).normalize(),
             None => look_dir(self.yaw, self.pitch),
         };
+        self.shed_dive(tune);
         self.vel = dir * self.vel.length().max(8.0).min(self.top_speed(tune));
         self.fall_peak = 0.0;
         self.dive = None;

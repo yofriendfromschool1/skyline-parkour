@@ -954,7 +954,7 @@ fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             set(ShinL, -0.62, 0.0, 0.12);
             set(ShinR, -0.62, 0.0, -0.12);
         }
-        MoveState::Skydive => {
+        MoveState::Skydive | MoveState::Dive => {
             // Belly down, limbs wide; head first when looking down.
             let dive = (-d.pitch / 1.2).clamp(0.0, 1.0);
             let shiver = (d.since * 31.0).sin() * 0.03;
