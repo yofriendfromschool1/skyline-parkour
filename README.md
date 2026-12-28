@@ -8,9 +8,9 @@ made by code in this repository; there are no asset files and nothing is taken
 from another game.
 
 ![One rooftop in every weather and at every hour](docs/weather.jpg)
-![A crossing at night, path traced](docs/night.jpg)
-![Another player on the roofs, over the network](docs/multiplayer.jpg)
-![Gear & Gloves with the runner beside it](docs/loadout.jpg)
+![A street at night in the rain, path traced](docs/night.jpg)
+![Two other players on the roofs, over the network](docs/multiplayer.jpg)
+![Gear & Gloves, with the runner in the studio](docs/loadout.jpg)
 
 ## Play
 
@@ -37,6 +37,7 @@ That opens the main menu. To skip it:
 | `--time sunset` | `dawn`, `day`, `sunset`, `night` or an hour from 0 to 24 |
 | `--weather storm` | `clear`, `overcast`, `rain`, `storm`, `snow` or `dynamic` |
 | `--latency pacing` | `off`, `on` or `pacing`, for this run only |
+| `--warp off` | Frame Warp `on` or `off`, for this run only |
 | `--bot 2` | Watch the built-in runner do a time trial, 1 to 15 |
 | `--seed 7` | A different city (solo and host) |
 | `--lag 100` | Add 100 ms each way, to try a bad connection |
@@ -89,7 +90,7 @@ cargo run --release -p server --example ping -- <address>
 ```
 
 Everyone gets the host's city automatically, and everyone needs the same version
-of the game (network protocol 11). The server keeps leaderboards in `skyline-leaderboard.tsv`,
+of the game (network protocol 12). The server keeps leaderboards in `skyline-leaderboard.tsv`,
 one without gear and one with for every trial. Cars, clouds, rain and lightning are the same for
 all, at the same moment.
 
@@ -103,8 +104,8 @@ this table. You always sprint; there is no key for it.
 |---|---|
 | `W A S D`, mouse | Run and look |
 | `Space` | Up: jump, vault, pull up on a ledge, wallclimb, wallrun |
-| `Shift` | Down: slide at speed, dropdown beside a roof edge, coil in the air, roll just before landing |
-| `Ctrl` or `C` | Crouch and crawl; after Charge in the air, downshift |
+| `Shift` | Down: slide at speed, dropdown beside a roof edge (held: hang on to the wall), coil in the air, roll just before landing |
+| `Ctrl` or `C` | Crouch and crawl, which heals faster; in the air, dive; after Charge in the air, downshift |
 | Middle mouse button | Charge: then `Space` for a high jump, a long jump at an edge or a static long jump off a wall behind you; then `Ctrl` in the air for a downshift |
 | Left mouse button | Anchor Hook, if that is what the right arm wears |
 | `G` or `J` | Switch vaults between Monkey and Speed |
@@ -151,13 +152,15 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
 | **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with the Runner Glove, 15.5 m with the best |
 | **Double WCB** | Turn back to the wall, `Space`, and do it again | 10 m up one flat wall, 30 m with the best gloves |
-| **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
+| **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up. As often in one airtime as Charge comes back |
+| **Bounce chain** | Mag Rail: `E` at a wall, then Charge and `Space` within 0.35 s, and again when both are back | Climbs any facade for as long as you keep it up |
 | **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 15 m up a bare wall with bare hands, 40 m with the best gloves |
 | **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. You sink a little all the way: only the Clamp Gauntlet climbs, and only the Mag Rail stays level. *Hold to wallrun* can be switched off |
 | **Double wallrun** | Turn round on the wall, or kick off and turn: `Space` again | Back along the same wall with the other arm |
 | **Wall kick** | `Space` more than 0.45 s into a wallrun | Launches you where you look, always clear of the wall |
-| **Ledge speed vault** | Speed mode: `Space` at the edge of a roof, off a wallrun beside it, from below, or at a run | 14.9 m/s on and 5.6 up. Into a slide it keeps everything |
-| **Dropdown** | `Shift` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven |
+| **Ledge speed vault** | Speed mode: `Space` at the edge of a roof, off a wallrun beside it, from below, or at a run. From 0.18 s early to 0.16 s after you hit the wall | 14.9 m/s on and 5.6 up. At dash speed flat over the edge, and into a slide it keeps everything |
+| **Dropdown** | `Shift` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven. Held, your arms hold on for 2.2 s, 3.3 s with the Mag Rail or the Clamp Gauntlet; a gauge shows what is left |
+| **Dive** | `Ctrl` in the air, at any speed, for as long as you hold it | Head first and down. Keeps your forward speed and can be steered; the slower you are, the steeper. It lands as hard as the height it came from, and goes over into a wallrun or a roll |
 | **Downshift** | Charge then `Ctrl` in the air | 24 m/s straight down, no forward speed lost |
 | **Downslam** | Downshift out of a coil | 32 m/s down and nearly on the spot |
 | **Slide** | `Shift` at speed, or held through a roll | Under pipes, faster downhill |
@@ -244,7 +247,8 @@ further, up to 100 ms after it is *late* and saves about half. Past 31.5 m even 
 past 50 m none helps. Red mats catch anything.
 
 **Hurt legs are slow:** three quarters of the pace at half health, little over half near the end.
-They begin to heal after 3 s; an Energy Can or the Overdrive Stim does it at once. A car
+They begin to heal after 3 s. Duck down (`Ctrl` on the ground) and it begins after 0.75 s and goes
+2.75 times as fast; an Energy Can or the Overdrive Stim does it at once. A car
 that is moving kills.
 
 Past 32 m/s you are **skydiving**: lie flat and the keys carry you across at up to 16 m/s, look down
@@ -261,8 +265,8 @@ Gliding does not end a combo. When it ends, it is banked as XP.
 ## Gear
 
 Press `Tab`, or choose *Gear & Gloves* in the pause menu. Click anything to wear it: your
-runner stands beside the panel, in the real city and light, and turns to show the arm, back
-or leg you are choosing for. Type to search names, texts and numbers, or pick one slot with
+runner stands beside the panel in a studio of their own, and holds out the arm or turns the leg or
+back you are choosing for. The card below compares it with what you wear. Type to search names, texts and numbers, or pick one slot with
 the buttons beside it. *Sandbox: Unlock All Gear* opens everything for trying out and does not touch your real progress. Everything but
 gloves has to come off for time trials, and the server checks.
 
@@ -381,8 +385,8 @@ run; `F4` starts it again. Run through a teal ring to start one without the boar
 
 ## Your runner
 
-A ripstop jacket with tape that throws light back, a harness with pouches, trainers with ankles
-that bend, and a helmet with a glass visor. Look down and you see your own body; `F5` steps outside to look at all of it, gear and
+A hoodie with a sewn hood, joggers, trainers, a gaiter and shades, and a sling bag: one skin over real
+bones, with cloth that creases where joints bend and hands that close round what they hold. Look down and you see your own body; `F5` steps outside to look at all of it, gear and
 colours included. Under *Settings, Visuals* the body and the arms fade separately from
 solid to gone, or the first-person body can be switched off. Others always see all of
 you.
@@ -396,7 +400,7 @@ Everything under *Settings, Graphics* changes live. Four presets:
 | Surface textures | 512 | 1024 | 2048 | 2048 |
 | Sky | painted | simulated | simulated | simulated |
 | Clouds, as volumes: map of the sky | 640 | 896 | 1280 | 1536 |
-| Shadows | 2 cascades, 1K | 3, 2K | 4, 2K | 4, 2K |
+| Shadows (in the ray traced modes only for haze, and smaller) | 2 cascades, 1K | 3, 2K | 4, 2K | 4, 2K |
 | Ambient occlusion, TAA | | | yes | yes |
 | Screen space reflections | | | 28 steps | 36 steps |
 | Light shafts and street haze | | | | 6 steps |
@@ -429,13 +433,21 @@ is every pixel the window has.
 | *On* | One frame in flight: mouse and keys are read once the card has only the newest frame left to do |
 | *On + Input Pacing* | Works out when the card will come free and reads mouse and keys just in time for it. The quickest, for about 4% fewer frames |
 
-This is the game's own code, not NVIDIA Reflex, and there is no frame generation. The telemetry
-(`=`) and *Show FPS & Delay* show frame time and the measured time from input to screen, so you can see
-what each setting does. *Display sync* is Off, Fast (Mailbox) or VSync.
+**Frame Warp** (*Native GPU*) turns the finished picture to where the mouse is at that very moment. A
+thread of its own reads the mouse, the card looks at the sum when everything is drawn, and hands and
+display stay where they belong. The city is drawn from the start as it will be seen then, so hardly
+anything is left to make up at the edges. From mouse to finished picture that is 0.3 ms instead of 11
+to 16 ms; keys take as long as before. It costs about 2 to 4% of the frames. It works on any card with
+Vulkan that lets the computer write where the card reads, and falls back to the newest number at
+hand-over where it does not.
 
-Frame rates for all of these, and what is and is not possible with DLSS 5, are in
-[V5_REPORT.md](V5_REPORT.md), latency in
-[POLISH_RT_REPORT.md](POLISH_RT_REPORT.md);
+All of this is the game's own code, not NVIDIA Reflex or Reflex 2, and there is no frame generation.
+The telemetry (`=`) and *Show FPS & Delay* show frame time and the measured times for mouse and keys, so
+you can see what each setting does. *Display sync* is Off, Fast (Mailbox) or VSync.
+
+Frame rates and latency for all of these, and why NVIDIA's own Reflex 2 is not in it, are in
+[V6_POLISH_REPORT.md](V6_POLISH_REPORT.md); what is and is not possible with DLSS 5 is in
+[V5_REPORT.md](V5_REPORT.md);
 what every piece of gear is tested for is in
 [LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md).
 
@@ -465,19 +477,23 @@ crates/client   Bevy 0.20 + Avian 0.8 game
 - **The city never lies.** Every crossing the generator adds comes with the line
   that does it, and `cargo test` drives the real controller along all of them
   (7,910) and through every time trial, race, mission and lesson. Six other seeds are checked too; there
-  up to 0.5% of crossings may fail, but every time trial must work.
+  up to 0.5% of crossings may fail, but every time trial must work. And any number at all has to
+  make a complete city.
 - **One clock for the world.** Cars, clouds, rain and lightning are worked out from the seed and
   the time, so a server only has to say what time it is, and everybody sees the same car in the
   same place.
 - **What is far is drawn cheaply.** The city is kept in squares of 100 m, each in a plain form that
   is always there and a fine one, built in the background when somebody comes near. Shadows and rays
-  have simpler shapes of their own.
+  have simpler shapes of their own, and a car wears one of four, from 10,000 triangles down to 900.
+- **A display at rest does nothing.** A test stands on a roof and counts: no text, colour or layout is
+  touched in a second.
 - **Surfaces** are functions from a point on a tile to colour, roughness, metal,
   occlusion, glow and height; normal maps come from the heights. Windows are not
   painted on: a small shader follows your view into a room behind each pane, and
   works out what the pane mirrors (sky, sun, two rows of buildings) from the
   direction alone, so far towers keep their depth. The same shader lays each roof
-  in one of five ways, wears down roads and pavements, and leaves puddles.
+  in one of five ways, wears down roads and pavements, furnishes 26,000 shops on the ground floors,
+  and leaves puddles.
 - **Networking** sends 60 snapshots a second at about 37 bytes per player over
   plain `UdpSocket`s. Each remote player is played back through a jitter buffer.
   Players simulate themselves, so a modified client could cheat at movement; the
