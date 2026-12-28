@@ -218,7 +218,7 @@ impl Gen {
     }
 
     /// A free spot of radius `size` on a roof, off every line across it.
-    fn clearing(&self, b: usize, bl: &Building, near: &[(Vec3, Vec3)], taken: &[(Vec2, f32)], size: f32, r: &mut Rng) -> Option<Vec2> {
+    pub fn clearing(&self, b: usize, bl: &Building, near: &[(Vec3, Vec3)], taken: &[(Vec2, f32)], size: f32, r: &mut Rng) -> Option<Vec2> {
         let (lo, hi) = (bl.min + size + 1.2, bl.max - size - 1.2);
         if lo.x >= hi.x || lo.y >= hi.y {
             return None;

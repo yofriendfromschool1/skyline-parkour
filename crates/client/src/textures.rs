@@ -12,7 +12,7 @@ use shared::rng::Rng;
 use std::path::{Path, PathBuf};
 
 /// Bump when any surface changes, so old cache files are ignored.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// Windows per facade tile, and the tile's size in metres.
 pub const CELLS: usize = 8;
@@ -72,6 +72,10 @@ pub enum Kind {
     Frame,
     /// Containers: eight rows, one long side and five ends in each.
     Crates,
+    /// Mesh with holes in it.
+    Net,
+    /// Names of the districts, two across.
+    Plates,
 }
 
 /// Size of one container's long side and end, metres.
@@ -96,12 +100,13 @@ impl Kind {
             Self::Skylight => Vec2::splat(2.4),
             Self::Solar => Vec2::splat(0.96),
             Self::Crates => Vec2::new(CRATE.x * 2.0, CRATE.y * 8.0),
+            Self::Net => Vec2::splat(0.64),
             _ => Vec2::new(16.0, 16.0),
         }
     }
 
     fn glows(self) -> bool {
-        self.is_facade() || matches!(self, Self::Skylight | Self::Signs)
+        self.is_facade() || matches!(self, Self::Skylight | Self::Signs | Self::Plates)
     }
 }
 
@@ -223,6 +228,8 @@ impl Painter {
             Kind::Skylight => self.skylight(u, v),
             Kind::Solar => self.solar(u, v),
             Kind::Crates => self.crates(u, v),
+            Kind::Net => self.net(u, v),
+            Kind::Plates => plate(u, v),
             _ => sign(u, v),
         }
     }
@@ -668,6 +675,17 @@ impl Painter {
         Texel { color, rough: 0.10 + 0.14 * dust, height: if gap { 0.0008 } else { 0.0 }, ..default() }
     }
 
+    /// Eight meshes across, thread over and under thread.
+    fn net(&self, u: f32, v: f32) -> Texel {
+        let (x, y) = ((u + v) * 8.0, (u - v) * 8.0);
+        let (dx, dy) = (grid(x, 1.0), grid(y, 1.0));
+        let d = dx.min(dy);
+        let round = (1.0 - (d / 0.13).min(1.0).powi(2)).max(0.0).sqrt();
+        let g = self.noise.fbm(u, v, 8.0);
+        let k = 0.55 + 0.40 * round + 0.12 * g;
+        Texel { color: [k; 3], rough: 0.62, height: 0.004 * round, window: (d < 0.13) as u8 as f32, ..default() }
+    }
+
     fn skylight(&self, u: f32, v: f32) -> Texel {
         let (x, y) = (u * 2.4, v * 2.4);
         let d = grid(x, 0.8).min(grid(y, 1.2));
@@ -713,6 +731,7 @@ fn glyph(c: char) -> [u8; 7] {
         'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
         'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
         'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        ',' => [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
         'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
         'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
         'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
@@ -782,6 +801,40 @@ fn sign(u: f32, v: f32) -> Texel {
     Texel { color: c, rough: 0.35, height: if on { 0.006 } else { 0.0 }, glow, ..default() }
 }
 
+/// What the signs of the districts say, in the order they are numbered, and their colour.
+const PLATES: [(&str, &str, [f32; 3]); 8] = [
+    ("STARTER PLAZA", "FIRST STEPS, LOW ROOFS", [1.0, 0.34, 0.05]),
+    ("DOWNTOWN", "GLASS, WIND AND WALLRUNS", [0.95, 0.08, 0.05]),
+    ("WATERFRONT", "CRANES, CONTAINERS, SHIPS", [1.0, 0.62, 0.05]),
+    ("THE SPIRE", "ONLY WAY IS UP", [0.10, 0.75, 0.95]),
+    ("NEON MIDTOWN", "OPEN ALL NIGHT", [1.0, 0.16, 0.52]),
+    ("MEGATOWER SITE", "HELMETS ARE A GOOD IDEA", [1.0, 0.45, 0.04]),
+    ("ROOFTOP SCHOOL", "LEARN IT ALL", [0.20, 0.85, 0.45]),
+    ("SKYLINE", "MIND THE GAP", [0.80, 0.84, 0.90]),
+];
+
+/// Four times as wide as high.
+fn plate(u: f32, v: f32) -> Texel {
+    let (i, j) = (((u * 2.0) as usize).min(1), ((v * 4.0) as usize).min(3));
+    let (name, line, ink) = PLATES[j * 2 + i];
+    let (x, y) = ((u * 2.0 - i as f32) * 4.0, v * 4.0 - j as f32);
+    let border = x.min(4.0 - x).min(y).min(1.0 - y);
+    let white = [0.92, 0.94, 0.96];
+    if border < 0.035 {
+        return Texel { color: if border < 0.014 { [0.05, 0.05, 0.055] } else { white }, rough: 0.4, metal: 0.2, height: 0.01, glow: if border < 0.014 { [0.0; 3] } else { mul3(white, 0.30) }, ..default() };
+    }
+    // An arrow in the colour of the place, its name, and a word about it.
+    let a = Vec2::new(x - 0.46, y - 0.50);
+    let shaft = a.x.abs() < 0.055 && (-0.06..0.27).contains(&a.y);
+    let head = a.y > -0.29 && a.y < -0.02 && a.x.abs() < (a.y + 0.29) * 0.82;
+    let h = (2.95 / text_width(name, 1.0)).min(0.40);
+    let title = lettering(name, x, y, 0.86, 0.20, h);
+    let small = lettering(line, x, y, 0.87, 0.70, (2.7 / text_width(line, 1.0)).min(0.125));
+    let stripe = (0.055..0.085).contains(&(1.0 - y)) || (0.055..0.085).contains(&y);
+    let (c, g) = if shaft || head || stripe { (ink, 1.0) } else if title { (white, 0.95) } else if small { (mul3(white, 0.75), 0.55) } else { ([0.012, 0.020, 0.032], 0.0) };
+    Texel { color: c, rough: 0.42, height: if g > 0.0 { 0.004 } else { 0.0 }, glow: mul3(c, g), ..default() }
+}
+
 // --- building the maps --------------------------------------------------------------------
 
 /// Level-0 pixels of all maps, before mips.
@@ -849,7 +902,8 @@ fn paint(kind: Kind, n: usize, threads: usize) -> Raw {
     };
     Raw {
         n,
-        color: pack(&|t| [srgb(t.color[0]), srgb(t.color[1]), srgb(t.color[2]), 255]),
+        // Holes are where there is no thread.
+        color: pack(&|t| [srgb(t.color[0]), srgb(t.color[1]), srgb(t.color[2]), if kind == Kind::Net { byte(t.window) } else { 255 }]),
         normal,
         orm: pack(&|t| [byte(t.ao), byte(t.rough), byte(t.metal), byte(t.window)]),
         glow: if kind.glows() { pack(&|t| [srgb(t.glow[0]), srgb(t.glow[1]), srgb(t.glow[2]), 255]) } else { Vec::new() },
@@ -902,34 +956,44 @@ fn image(level0: &[u8], n: usize, is_color: bool, clamp: bool) -> Image {
 
 /// Surfaces of clothes and gear, small and tiling.
 pub struct Cloths {
-    /// Bumps of a plain weave.
+    /// Bumps of ripstop: a plain weave with a stronger thread every eighth, that lies in
+    /// shallow folds.
     pub weave: Image,
+    /// Where it has been worn smooth, scuffed or rubbed bare, in the channel for roughness.
+    pub wear: Image,
     /// Diagonal carbon fibre: shade and bumps.
     pub carbon: Image,
     pub carbon_bumps: Image,
 }
 
-/// Size of one tile of [`Cloths`], metres.
-pub const CLOTH_TILE: f32 = 0.0085;
+/// Size of one tile of cloth and of carbon fibre, metres.
+pub const CLOTH_TILE: f32 = 0.068;
+pub const FIBRE_TILE: f32 = 0.0085;
 
 pub fn cloths() -> Cloths {
     const N: usize = 128;
-    let bumps = |h: &dyn Fn(f32, f32) -> f32, deep: f32| {
-        let at = |x: usize, y: usize| h((x % N) as f32 / N as f32, (y % N) as f32 / N as f32);
-        let mut out = Vec::with_capacity(N * N * 4);
-        for y in 0..N {
-            for x in 0..N {
-                let v = Vec3::new((at(x + N - 1, y) - at(x + 1, y)) * deep, (at(x, y + N - 1) - at(x, y + 1)) * deep, 1.0).normalize();
+    let bumps = |h: &(dyn Fn(f32, f32) -> f32 + Sync), n: usize, deep: f32| {
+        let mut high = vec![0f32; n * n];
+        rows(&mut high, n, 8, |y, row| row.iter_mut().enumerate().for_each(|(x, v)| *v = h(x as f32 / n as f32, y as f32 / n as f32)));
+        let at = |x: usize, y: usize| high[(y % n) * n + x % n];
+        let mut out = Vec::with_capacity(n * n * 4);
+        for y in 0..n {
+            for x in 0..n {
+                let v = Vec3::new((at(x + n - 1, y) - at(x + 1, y)) * deep, (at(x, y + n - 1) - at(x, y + 1)) * deep, 1.0).normalize();
                 out.extend([byte(v.x * 0.5 + 0.5), byte(v.y * 0.5 + 0.5), byte(v.z * 0.5 + 0.5), 255]);
             }
         }
-        image(&out, N, false, false)
+        image(&out, n, false, false)
     };
+    let noise = Noise::new(64, 4711);
     // A thread is highest where it crosses over another.
     let thread = |a: f32, along: f32| (a.fract() * std::f32::consts::PI).sin().powf(0.7) * (0.55 + 0.45 * (along.fract() * std::f32::consts::PI).sin());
+    // Eight times as many threads as the fibre has, over eight times the size.
     let weave = |u: f32, v: f32| {
-        let (x, y) = (u * 8.0, v * 8.0);
-        if (x as i32 + y as i32) % 2 == 0 { thread(x, y) } else { thread(y, x) }
+        let (x, y) = (u * 64.0, v * 64.0);
+        let plain = if (x as i32 + y as i32) % 2 == 0 { thread(x, y) } else { thread(y, x) };
+        let strong = (x as i32 % 8 == 0) as u8 as f32 * (x.fract() * std::f32::consts::PI).sin() + (y as i32 % 8 == 0) as u8 as f32 * (y.fract() * std::f32::consts::PI).sin();
+        plain + strong.min(1.0) * 1.15 + noise.fbm(u, v, 4.0) * 5.0
     };
     let twill = |u: f32, v: f32| {
         let (x, y) = (u * 8.0, v * 8.0);
@@ -944,7 +1008,19 @@ pub fn cloths() -> Cloths {
             shade.extend([g, g, g, 255]);
         }
     }
-    Cloths { weave: bumps(&weave, 2.0), carbon: image(&shade, N, true, false), carbon_bumps: bumps(&twill, 1.6) }
+    const W: usize = 512;
+    let mut worn = vec![0u8; W * W * 4];
+    rows(&mut worn, W * 4, 8, |y, row| {
+        for x in 0..W {
+            let (u, v) = (x as f32 / W as f32, y as f32 / W as f32);
+            // Broad patches rubbed smooth, fine scuffs across them, and grime in between.
+            let rubbed = smooth(0.52, 0.74, noise.fbm(u, v, 4.0));
+            let scuff = smooth(0.60, 0.82, noise.tile(u * 48.0, v * 6.0, 48, 6) * 0.55 + noise.tile(u * 24.0 + 7.0, v * 24.0, 24, 24) * 0.45);
+            let rough = 0.90 - 0.30 * rubbed + 0.18 * scuff;
+            row[x * 4..x * 4 + 4].copy_from_slice(&[255, byte(rough), 255, 255]);
+        }
+    });
+    Cloths { weave: bumps(&weave, 1024, 1.1), wear: image(&worn, W, false, false), carbon: image(&shade, N, true, false), carbon_bumps: bumps(&twill, N, 1.6) }
 }
 
 fn cache_file(dir: &Path, kind: Kind, n: usize) -> PathBuf {
@@ -993,7 +1069,8 @@ pub fn prune(dir: &Path) {
 /// Load a surface from the cache in `dir`, or paint it and remember it.
 pub fn surface(kind: Kind, size: usize, dir: Option<&Path>, threads: usize) -> SurfaceMaps {
     // Facades carry sixty-four windows, so they get the full size.
-    let n = if kind.is_facade() || kind == Kind::Signs { size } else { (size / 2).max(256) };
+    let atlas = matches!(kind, Kind::Signs | Kind::Plates);
+    let n = if kind.is_facade() || atlas { size } else { (size / 2).max(256) };
     let file = dir.map(|d| cache_file(d, kind, n));
     let raw = file.as_deref().and_then(|f| read_cache(f, kind, n)).unwrap_or_else(|| {
         let r = paint(kind, n, threads);
@@ -1002,7 +1079,7 @@ pub fn surface(kind: Kind, size: usize, dir: Option<&Path>, threads: usize) -> S
         }
         r
     });
-    let clamp = kind == Kind::Signs;
+    let clamp = atlas;
     SurfaceMaps {
         color: image(&raw.color, raw.n, true, clamp),
         normal: image(&raw.normal, raw.n, false, clamp),
@@ -1015,8 +1092,8 @@ pub fn surface(kind: Kind, size: usize, dir: Option<&Path>, threads: usize) -> S
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 19] = [
-        Kind::Frame, Kind::Crates,
+    const ALL: [Kind; 21] = [
+        Kind::Frame, Kind::Crates, Kind::Net, Kind::Plates,
         Kind::Concrete, Kind::Glass, Kind::Brick, Kind::Panel, Kind::Paint, Kind::Cue, Kind::Steel, Kind::Duct, Kind::RoofLight, Kind::RoofDark,
         Kind::Asphalt, Kind::Sidewalk, Kind::Grass, Kind::Mat, Kind::Skylight, Kind::Solar, Kind::Signs,
     ];
@@ -1031,7 +1108,7 @@ mod tests {
             let flat = r.color.chunks(4).all(|p| p == &r.color[..4]);
             assert!(!flat, "{k:?} is one flat colour");
             // The seam between repeats is no rougher than the texture itself.
-            if k != Kind::Signs {
+            if !matches!(k, Kind::Signs | Kind::Plates) {
                 let inside = (1..n).map(|y| differ(&row(&r.color, y), &row(&r.color, y - 1))).fold(0.0, f32::max);
                 let seam = differ(&row(&r.color, 0), &row(&r.color, n - 1));
                 assert!(seam <= inside * 1.3 + 1.0, "{k:?} top seam {seam} vs {inside}");
@@ -1102,8 +1179,8 @@ mod tests {
 
     #[test]
     fn every_brand_can_be_spelled() {
-        for (name, line, ..) in BRANDS {
-            assert!(name.chars().chain(line.chars()).all(|c| c == ' ' || glyph(c) != [0; 7]), "missing letter in {name} / {line}");
+        for (name, line) in BRANDS.iter().map(|b| (b.0, b.1)).chain(PLATES.iter().map(|p| (p.0, p.1))) {
+            assert!(name.chars().chain(line.chars()).all(|c| c == ' ' || c == ',' || glyph(c) != [0; 7]), "missing letter in {name} / {line}");
         }
     }
 }

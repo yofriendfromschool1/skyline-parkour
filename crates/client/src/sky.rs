@@ -838,7 +838,7 @@ pub fn apply(
             c * t.neon
         } else if let Some(c) = cue_color(*look) {
             c * t.cue
-        } else if *look == Look::Sign {
+        } else if matches!(*look, Look::Sign | Look::Plate) {
             // Back-lit after dark, plain print by day.
             LinearRgba::WHITE * (t.windows * 1.1)
         } else if *look == Look::Skylight {

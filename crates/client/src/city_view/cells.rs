@@ -28,11 +28,17 @@ pub enum Grade {
 impl Grade {
     /// What nobody could make out from where this grade is used.
     pub fn skips(self, s: &Solid) -> bool {
+        if self != Self::Fine && style(s.surface, s.tint).0.open() {
+            return true;
+        }
         self != Self::Fine && s.role != Role::Building && {
             let h = s.half;
             let (most, least) = (h.max_element(), h.min_element());
             let middle = h.element_sum() - most - least;
-            most < 0.10 || (middle < 0.045 && most < 2.0 && neon_color(style(s.surface, s.tint).0).is_none())
+            // In a mirror, or for light that bounces, even less will do.
+            let (tiny, thin) = if self == Self::Ray { (0.24, 0.065) } else { (0.10, 0.045) };
+            let glows = neon_color(style(s.surface, s.tint).0).is_some();
+            !s.collides() && !glows && (most < tiny || (middle < thin && most < 2.5)) || most < 0.10
         }
     }
 
@@ -118,7 +124,7 @@ fn shade(solids: &[Listed], fine: bool) -> Option<Mesh> {
     for (s, _) in solids.iter().filter(|s| s.1 < BAR) {
         let look = style(s.surface, s.tint).0;
         let size = s.half.max_element();
-        if s.role == Role::Hidden || s.role == Role::Ground || neon_color(look).is_some() || matches!(look, Look::Water) || size < if fine { 0.10 } else { 0.45 } || s.half.min_element() < 0.012 {
+        if s.role == Role::Hidden || s.role == Role::Ground || neon_color(look).is_some() || (look.open() && look != Look::Net) || matches!(look, Look::Water) || size < if fine { 0.10 } else { 0.45 } || s.half.min_element() < 0.012 {
             continue;
         }
         let turn = Mat3::from_quat(s.rot);

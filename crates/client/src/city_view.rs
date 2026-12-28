@@ -64,9 +64,17 @@ pub enum Look {
     Pool,
     Crates,
     Water,
+    Net,
+    Grate,
+    Pane,
+    Plate,
 }
 
-const LOOKS: [Look; 30] = [
+const LOOKS: [Look; 34] = [
+    Look::Net,
+    Look::Grate,
+    Look::Pane,
+    Look::Plate,
     Look::Frame,
     Look::Crates,
     Look::Water,
@@ -110,6 +118,8 @@ impl Look {
             Look::Frame => Kind::Frame,
             Look::Crates => Kind::Crates,
             Look::Water => Kind::Paint,
+            Look::Net | Look::Grate => Kind::Net,
+            Look::Plate => Kind::Plates,
             Look::Paint => Kind::Paint,
             Look::Steel => Kind::Steel,
             Look::Duct => Kind::Duct,
@@ -149,7 +159,12 @@ impl Look {
 
     /// Plain things out in the weather. Lamps and shadows are not things.
     pub fn outdoor(self) -> bool {
-        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign)
+        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign | Look::Plate) && !self.open()
+    }
+
+    /// One sees through it: only drawn from close by, and nothing to rays.
+    pub fn open(self) -> bool {
+        matches!(self, Look::Net | Look::Grate | Look::Pane)
     }
 
     /// Drawn by our own shader instead of the plain one.
@@ -315,6 +330,10 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Solar => (Look::Solar, Vec3::ONE),
         Surface::FacadeFrame => (Look::Frame, Vec3::splat(0.92 + 0.16 * tint)),
         Surface::Crates => (Look::Crates, Vec3::ONE),
+        Surface::Net => (Look::Net, Vec3::new(1.0, 0.27, 0.03)),
+        Surface::Grate => (Look::Grate, Vec3::new(0.30, 0.31, 0.33)),
+        Surface::Pane => (Look::Pane, Vec3::ONE),
+        Surface::Plate => (Look::Plate, Vec3::ONE),
         Surface::Water => (Look::Water, Vec3::new(0.018, 0.045, 0.052)),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
@@ -396,6 +415,18 @@ pub fn make_materials(
         }
         if let Some(c) = neon_color(l) {
             mat.base_color = Color::LinearRgba(c * 0.8);
+        }
+        if matches!(l, Look::Net | Look::Grate) {
+            mat.alpha_mode = AlphaMode::Mask(0.42);
+            mat.cull_mode = None;
+            mat.double_sided = true;
+            mat.metallic = if l == Look::Grate { 0.7 } else { 0.0 };
+        }
+        if l == Look::Pane {
+            mat.base_color = Color::linear_rgba(0.55, 0.70, 0.74, 0.16);
+            mat.alpha_mode = AlphaMode::Blend;
+            mat.perceptual_roughness = 0.05;
+            mat.reflectance = 0.85;
         }
         if l == Look::Contact {
             mat.unlit = true;
@@ -534,7 +565,7 @@ fn chunk(l: Layer) -> f32 {
 /// edges catch the light the way real ones do.
 fn bevel(s: &Solid) -> f32 {
     let least = s.half.min_element();
-    if s.shape != Shape::Box || s.role == Role::Ground || least < 0.05 || matches!(s.surface, Surface::Sign | Surface::Asphalt | Surface::Sidewalk | Surface::Crates | Surface::Water) {
+    if s.shape != Shape::Box || s.role == Role::Ground || least < 0.05 || matches!(s.surface, Surface::Sign | Surface::Plate | Surface::Net | Surface::Grate | Surface::Pane | Surface::Asphalt | Surface::Sidewalk | Surface::Crates | Surface::Water) {
         0.0
     } else if s.surface.is_facade() {
         0.14
@@ -788,11 +819,12 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
                     let p = [c - ua * hu - va * hv, c + ua * hu - va * hv, c + ua * hu + va * hv, c - ua * hu + va * hv];
                     let top = facade && axis == 1;
                     // Billboards have art on their two broad faces only.
-                    let art = s.surface == Surface::Sign && s.half[axis] == s.half.min_element();
+                    let atlas = matches!(s.surface, Surface::Sign | Surface::Plate);
+                    let art = atlas && s.half[axis] == s.half.min_element();
                     let (look, color, scale) = if top {
                         let l = if s.tint > 0.45 { Look::RoofLight } else { Look::RoofDark };
                         (l, Vec3::ONE, scale_of(l))
-                    } else if s.surface == Surface::Sign && !art {
+                    } else if atlas && !art {
                         (Look::Steel, Vec3::splat(0.12), scale_of(Look::Steel))
                     } else {
                         (look, color, scale)

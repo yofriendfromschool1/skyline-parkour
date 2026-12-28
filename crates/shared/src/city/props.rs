@@ -284,16 +284,7 @@ impl Gen {
             0 | 1 => {
                 // AC unit: vault height, with a fan on top.
                 let Some(p) = roof.spot(r, 1.5) else { return };
-                push(self, p, 0.55, ext(1.15, 0.55, 0.8), Surface::White, Role::Prop);
-                push(self, p, 0.55, ext(1.17, 0.4, 0.6), Surface::Metal, Role::Decor);
-                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 1.14, p.y), 0.58, 0.05, Surface::Metal, Role::Decor));
-                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 1.17, p.y), 0.52, 0.03, Surface::RoofDark, Role::Decor));
-                self.fans.push(Fan { pos: Vec3::new(p.x, y + 1.22, p.y), radius: 0.50 });
-                // Louvres along the flanks and a pipe down to the roof.
-                for k in 0..4 {
-                    let o = ext(1.18, 0.02, 0.0);
-                    self.solids.push(Solid::block(Vec3::new(p.x, y + 0.28 + k as f32 * 0.17, p.y), Vec3::new(o.x.max(0.5), 0.025, o.z.max(0.5)) + Vec3::new(0.01, 0.0, 0.01), Surface::Metal, Role::Decor));
-                }
+                self.hvac(super::dressing::Spot { at: Vec3::new(p.x, y, p.y), turn });
             }
             2 => {
                 // Vent cluster.
@@ -316,11 +307,7 @@ impl Gen {
             4 => {
                 // Water tank on a base.
                 let Some(p) = roof.spot(r, 2.0) else { return };
-                push(self, p, 0.4, Vec3::new(1.3, 0.4, 1.3), Surface::Concrete, Role::Prop);
-                self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 2.2, p.y), 1.5, 1.4, Surface::White, Role::Prop));
-                for h in [1.3, 3.1] {
-                    self.solids.push(Solid::cylinder(Vec3::new(p.x, y + h, p.y), 1.54, 0.05, Surface::Metal, Role::Decor));
-                }
+                self.tank(Vec3::new(p.x, y, p.y), r);
             }
             5 => {
                 // Solar rack.
@@ -345,6 +332,10 @@ impl Gen {
                     let o = if turn { Vec2::new(0.0, k * 1.9) } else { Vec2::new(k * 1.9, 0.0) };
                     push(self, p + o, 0.45, ext(0.06, 0.49, 0.49), Surface::Metal, Role::Decor);
                 }
+            }
+            8 if r.chance(0.5) => {
+                let Some(p) = roof.spot(r, 1.2) else { return };
+                self.dish(Vec3::new(p.x, y, p.y), r);
             }
             8 => {
                 // Antenna.

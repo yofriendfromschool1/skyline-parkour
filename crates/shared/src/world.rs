@@ -59,10 +59,17 @@ pub enum Surface {
     /// The sides of stacked containers.
     Crates,
     Water,
+    /// Orange netting and steel mesh: one can see through both.
+    Net,
+    Grate,
+    /// Clear glass with nothing behind it.
+    Pane,
+    /// Names of districts; the tint picks which.
+    Plate,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 30] = [
+    pub const ALL: [Surface; 34] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -93,6 +100,10 @@ impl Surface {
         Surface::FacadeFrame,
         Surface::Crates,
         Surface::Water,
+        Surface::Net,
+        Surface::Grate,
+        Surface::Pane,
+        Surface::Plate,
     ];
 
     pub fn is_facade(self) -> bool {

@@ -127,6 +127,18 @@ impl Gen {
         for ds in [2.3, 5.5, 8.7] {
             self.solids.push(f.block([s + ds - 0.03, s + ds + 0.03], [depth - 0.08, depth - 0.02], [y + h - 0.2, top + 1.2], Surface::Metal, Role::Decor));
         }
+        // Netting outside of it, higher up, on poles.
+        if rise > 6.0 && (f.o.x * 3.7 + f.o.y * 1.9 + y).rem_euclid(1.0) < 0.55 {
+            let (low, high) = (y + rise * 0.38, top + 0.9);
+            let d = depth + 0.14;
+            for ds in [2.1, 5.5, 8.9] {
+                self.solids.push(f.block([s + ds - 0.03, s + ds + 0.03], [d - 0.03, d + 0.03], [y, high + 0.1], Surface::Metal, Role::Decor));
+            }
+            for h in [low, (low + high) * 0.5, high] {
+                self.solids.push(f.block([s + 2.0, s + 9.0], [d - 0.022, d + 0.022], [h - 0.022, h + 0.022], Surface::Metal, Role::Decor));
+            }
+            self.solids.push(f.block([s + 2.1, s + 8.9], [d + 0.026, d + 0.040], [low, high], Surface::Net, Role::Decor));
+        }
         if exit_len > 0.0 {
             self.balcony(f, s + 5.6, exit_len, top, BALCONY);
             path.push(Waypoint::new(f.at(s + 5.6 + 1.5, lane, top), Leg::Ledge));

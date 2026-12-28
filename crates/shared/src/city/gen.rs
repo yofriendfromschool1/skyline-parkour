@@ -1008,6 +1008,7 @@ pub fn generate(seed: u64) -> City {
     g.alley();
     g.reserve_sets();
     g.connect_all();
+    g.fire_escapes();
     for (b, stages) in g.tower_stages.clone() {
         g.tower_climbs(b, &stages);
     }
@@ -1026,6 +1027,7 @@ pub fn generate(seed: u64) -> City {
     g.neon();
     g.extras();
     g.street_trees();
+    g.street_life();
     g.roof_plant();
     g.courses.sort_by_key(|c| c.level);
     g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));

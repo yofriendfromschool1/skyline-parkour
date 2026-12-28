@@ -3,6 +3,7 @@
 
 mod courses;
 mod districts;
+mod dressing;
 mod extras;
 mod r#gen;
 mod pieces;
@@ -12,6 +13,7 @@ mod silhouette;
 mod spire;
 
 pub use districts::QUAY;
+pub use dressing::PLATES;
 pub use extras::ORB;
 
 use crate::bot::Waypoint;
