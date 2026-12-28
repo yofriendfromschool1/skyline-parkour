@@ -3,7 +3,8 @@
 
 use crate::audio::{Sfx, Sounds, play};
 use crate::binds::Action;
-use crate::hud::{CYAN, ORANGE, text};
+use crate::hud::text;
+use crate::ui::{CYAN, DIM, FAINT, GLASS, HAIR, HOT, ORANGE, PAGE, PALE, ROUND, SLATE, WELL};
 use crate::menu::{Menu, Page};
 use crate::player::Focus;
 use crate::profile::Profile;
@@ -250,11 +251,8 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
     let (level, k) = level_of(p.xp);
     let over = screen.over;
     let gear_level = p.gear_level();
-    let pale = Color::srgba(0.90, 0.94, 1.0, 0.92);
-    let faint = Color::srgba(0.85, 0.92, 1.0, 0.62);
-    let glass = Color::srgba(1.0, 1.0, 1.0, 0.065);
-    let pane = Color::srgba(0.014, 0.030, 0.058, 0.90);
-    let rim = |a: f32| BorderColor::all(Color::srgba(0.55, 0.85, 1.0, a));
+    let (pale, faint, glass, pane) = (DIM, FAINT, GLASS, PAGE);
+    let rim = |a: f32| BorderColor::all(HAIR.with_alpha(a));
     let on = p.sandbox;
 
     let root = commands
@@ -272,22 +270,22 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                 padding: UiRect::axes(px(28), px(18)),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::SpaceBetween,
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(18)),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(ROUND)),
                 ..default()
             },
-            rim(0.22),
+            rim(HAIR.alpha()),
             BackgroundColor(pane),
         ))
         .with_children(|root| {
             root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|r| {
-                    r.spawn((Text::new("GEAR & GLOVES"), text(44.0, 700, Color::WHITE)));
+                    r.spawn((Text::new("GEAR & GLOVES"), text(38.0, 600, PALE)));
                     r.spawn((Text::new(format!("Click to equip. {} or Escape goes back to the game", settings.binds.short(Action::Loadout))), text(17.0, 500, faint)));
                 });
                 r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(6), ..default() }).with_children(|r| {
-                    r.spawn((Text::new(format!("{}   Level {level}", settings.player.name)), text(25.0, 700, Color::WHITE)));
-                    r.spawn((Node { width: px(320), height: px(8), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14))))
+                    r.spawn((Text::new(format!("{}   Level {level}", settings.player.name)), text(21.0, 600, PALE)));
+                    r.spawn((Node { width: px(320), height: px(5), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(WELL)))
                         .with_child((Node { width: percent(k * 100.0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
                     r.spawn((Text::new(format!("{} XP    bags {} common  {} rare  {} epic", p.xp, p.common, p.rare, p.epic)), text(16.0, 500, faint)));
                 });
@@ -297,7 +295,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
             root.spawn(Node { width: percent(100), column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                 let typed = !screen.query.is_empty();
                 r.spawn((
-                    Node { width: px(252), height: px(40), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                    Node { width: px(252), height: px(40), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, border: UiRect::all(px(1)), border_radius: BorderRadius::MAX, ..default() },
                     rim(if typed { 0.85 } else { 0.28 }),
                     BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
                 ))
@@ -313,9 +311,9 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                     r.spawn((
                         Pick::Only(only),
                         Hovered(false),
-                        Node { height: px(40), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                        Node { height: px(40), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::MAX, ..default() },
                         if picked { BorderColor::all(CYAN) } else { rim(0.18) },
-                        BackgroundColor(if picked { CYAN.with_alpha(0.24) } else if hot { Color::srgba(1.0, 1.0, 1.0, 0.16) } else { glass }),
+                        BackgroundColor(if picked { CYAN.with_alpha(0.24) } else if hot { HOT } else { glass }),
                     ))
                     .with_child((Text::new(label), text(17.0, 600, if picked { Color::WHITE } else { pale }), Pickable::IGNORE));
                 }
@@ -323,12 +321,12 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                 r.spawn((
                     Pick::Sandbox,
                     Hovered(false),
-                    Node { height: px(40), padding: UiRect::horizontal(px(14)), column_gap: px(12), align_items: AlignItems::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                    Node { height: px(40), padding: UiRect::horizontal(px(14)), column_gap: px(12), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::MAX, ..default() },
                     BorderColor::all(if over == Some(Pick::Sandbox) { Color::WHITE } else { ORANGE }),
-                    BackgroundColor(ORANGE.with_alpha(if on { 0.55 } else { 0.10 })),
+                    BackgroundColor(ORANGE.with_alpha(if on { 0.30 } else { 0.08 })),
                 ))
                 .with_children(|r| {
-                    r.spawn((Text::new(format!("Sandbox: Unlock All Gear   {}", if on { "ON" } else { "OFF" })), text(17.0, 700, Color::WHITE), Pickable::IGNORE));
+                    r.spawn((Text::new(format!("Sandbox: Unlock All Gear   {}", if on { "ON" } else { "OFF" })), text(16.0, 600, PALE), Pickable::IGNORE));
                     // A switch: the knob sits where the state is.
                     r.spawn((
                         Node { width: px(46), height: px(23), padding: UiRect::all(px(3)), justify_content: if on { JustifyContent::FlexEnd } else { JustifyContent::FlexStart }, border_radius: BorderRadius::MAX, ..default() },
@@ -361,13 +359,13 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                         padding: UiRect::axes(px(10), px(if wide { 9 } else { 0 })),
                         flex_direction: FlexDirection::Column,
                         justify_content: if wide { JustifyContent::FlexStart } else { JustifyContent::Center },
-                        border: UiRect::all(px(1.5)),
+                        border: UiRect::all(px(1)),
                         border_radius: BorderRadius::all(px(8)),
                         overflow: Overflow::clip(),
                         ..default()
                     },
-                    BorderColor::all(if worn { ORANGE } else if hot { Color::srgba(1.0, 1.0, 1.0, 0.65) } else { Color::srgba(1.0, 1.0, 1.0, 0.05) }),
-                    BackgroundColor(if worn { Color::srgba(1.0, 0.45, 0.12, 0.26) } else if hot && have { Color::srgba(1.0, 1.0, 1.0, 0.15) } else { glass }),
+                    BorderColor::all(if worn { ORANGE } else if hot { PALE.with_alpha(0.55) } else { HAIR.with_alpha(0.07) }),
+                    BackgroundColor(if worn { ORANGE.with_alpha(0.22) } else if hot && have { HOT } else { glass }),
                 ))
                 .with_children(|r| {
                     r.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|r| {
@@ -396,7 +394,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
             let grid = Node { width: percent(100), height: px(570), column_gap: px(10), align_items: AlignItems::FlexStart, ..default() };
             if let Some(slot) = screen.only {
                 root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..grid }).with_children(|r| {
-                    r.spawn((Text::new(title(slot)), text(18.0, 700, CYAN)));
+                    r.spawn((Text::new(title(slot)), text(15.0, 600, CYAN)));
                     r.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: percent(1.3), row_gap: px(8), align_content: AlignContent::FlexStart, ..default() }).with_children(|r| {
                         // Eighteen gloves do not fit with their texts.
                         let v = shown(slot);
@@ -424,7 +422,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                     for column in columns {
                         r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|r| {
                             for (n, (title, items)) in column.into_iter().filter(|c| !c.1.is_empty()).enumerate() {
-                                r.spawn((Text::new(title), text(17.0, 700, CYAN), Node { margin: UiRect::new(px(0), px(0), px(if n > 0 { 6 } else { 0 }), px(0)), ..default() }));
+                                r.spawn((Text::new(title), text(15.0, 600, CYAN), Node { margin: UiRect::new(px(0), px(0), px(if n > 0 { 6 } else { 0 }), px(0)), ..default() }));
                                 items.into_iter().for_each(|i| one(r, i, false));
                             }
                         });
@@ -450,7 +448,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
             root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 for (title, glove) in [("GLOVE COLOURWAY", true), ("GEAR COLOURWAY", false)] {
                     r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), ..default() }).with_children(|r| {
-                        r.spawn((Text::new(title), text(16.0, 700, CYAN)));
+                        r.spawn((Text::new(title), text(15.0, 600, CYAN)));
                         r.spawn(Node { column_gap: px(6), ..default() }).with_children(|r| {
                             for (i, s) in SKINS.iter().enumerate() {
                                 let pick = if glove { Pick::GloveSkin(i) } else { Pick::LeftSkin(i) };
@@ -468,7 +466,7 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
             });
             root.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5), ..default() }).with_children(|r| {
-                    r.spawn((Text::new("ACCENT & LIGHT"), text(16.0, 700, CYAN)));
+                    r.spawn((Text::new("ACCENT & LIGHT"), text(15.0, 600, CYAN)));
                     r.spawn(Node { column_gap: px(3), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         for i in 0..ACCENTS {
                             let c = crate::models::accent(i);
@@ -478,16 +476,16 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                             r.spawn((
                                 pick,
                                 Hovered(false),
-                                Node { height: px(34), width: px(104), margin: UiRect::left(px(8)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() },
+                                Node { height: px(34), width: px(104), margin: UiRect::left(px(8)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::MAX, ..default() },
                                 edge(pick, on),
                                 BackgroundColor(if on { ORANGE.with_alpha(0.35) } else { glass }),
                             ))
-                            .with_child((Text::new(label), text(15.0, 700, Color::WHITE), Pickable::IGNORE));
+                            .with_child((Text::new(label), text(15.0, 600, PALE), Pickable::IGNORE));
                         }
                     });
                 });
                 r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                    r.spawn((Text::new(format!("COMBO FLOW UP TO +{}%", l.flow(gear_level))), text(23.0, 700, ORANGE)));
+                    r.spawn((Text::new(format!("COMBO FLOW UP TO +{}%", l.flow(gear_level))), text(21.0, 600, ORANGE)));
                     r.spawn((Text::new(format!("+{FLOW}% with nothing on, over 50 s of combo")), text(14.0, 500, faint)));
                 });
             });
@@ -520,16 +518,16 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, set
                 padding: UiRect::axes(px(24), px(16)),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(6),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(18)),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(ROUND)),
                 ..default()
             },
-            rim(0.22),
-            BackgroundColor(pane.with_alpha(0.82)),
+            rim(HAIR.alpha()),
+            BackgroundColor(SLATE.with_alpha(0.82)),
             Pickable::IGNORE,
         ))
         .with_children(|r| {
-            r.spawn((Text::new(name), text(26.0, 700, if c == ORANGE { ORANGE } else { Color::WHITE })));
+            r.spawn((Text::new(name), text(23.0, 600, if c == ORANGE { ORANGE } else { PALE })));
             r.spawn((Text::new(info), text(17.0, 500, pale)));
         })
         .id();

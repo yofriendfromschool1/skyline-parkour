@@ -8,6 +8,7 @@ mod binds;
 mod city_view;
 mod clouds;
 mod collision;
+mod curtain;
 mod debug;
 mod fonts;
 mod fx;
@@ -36,6 +37,7 @@ mod stash;
 mod textures;
 mod toys;
 mod trials;
+mod ui;
 mod upscale;
 mod vehicles;
 mod veil;
@@ -97,7 +99,7 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, curtain::CurtainPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -187,7 +189,7 @@ fn interface(app: &mut App) {
             (
                 (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
                 (hud::visibility, (hud::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build).in_set(Phase::Show),
-                (hud::shades, player::clear_events).in_set(Phase::End),
+                player::clear_events.in_set(Phase::End),
             ),
         );
 }

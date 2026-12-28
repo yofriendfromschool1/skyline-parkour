@@ -4,7 +4,8 @@ use crate::args::{Args, Launch};
 use crate::audio::{Sfx, Sounds, play};
 use crate::binds::{Action, Bind, Rebind, SLOTS};
 use crate::city_view::CityRes;
-use crate::hud::{CYAN, ChatBox, ORANGE, text};
+use crate::hud::{ChatBox, text};
+use crate::ui::{CYAN, DIM, FAINT, GLASS, HAIR, ORANGE, PAGE, PALE, rule};
 use crate::player::{Focus, MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
@@ -404,27 +405,29 @@ pub fn build(
     };
     // Long pages get tighter rows so everything fits at any resolution.
     let dense = menu.rows.len() > 12;
-    let (row_h, size, big) = if dense { (37.0, 21.0, 62.0) } else { (56.0, 31.0, 104.0) };
-    let glass = Color::srgba(1.0, 1.0, 1.0, 0.11);
+    let (row_h, size, big) = if dense { (37.0, 19.0, 46.0) } else { (52.0, 25.0, 66.0) };
     commands
         .spawn((
             MenuRoot,
             GlobalZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
-                width: px(900),
+                width: px(880),
                 height: percent(100),
-                padding: UiRect::new(px(96), px(40), px(0), px(0)),
+                padding: UiRect::new(px(84), px(46), px(0), px(0)),
+                border: UiRect::right(px(1)),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.015, 0.035, 0.065, if dense { 0.94 } else { 0.90 })),
+            BackgroundColor(PAGE),
+            BorderColor::all(HAIR),
         ))
         .with_children(|p| {
-            p.spawn((Text::new(title), text(big, 700, Color::WHITE), Pickable::IGNORE));
-            p.spawn((Text::new(sub), text(if dense { 19.0 } else { 25.0 }, 400, Color::srgba(0.85, 0.92, 1.0, 0.8)), Pickable::IGNORE));
-            p.spawn(Node { height: px(if dense { 16 } else { 34 }), ..default() });
+            p.spawn((Node { width: px(46), height: px(3), margin: UiRect::new(px(18), px(0), px(0), px(if dense { 8 } else { 14 })), ..default() }, BackgroundColor(ORANGE), Pickable::IGNORE));
+            p.spawn((Text::new(title), text(big, 600, PALE), Node { margin: UiRect::left(px(17)), ..default() }, Pickable::IGNORE));
+            p.spawn((Text::new(sub), text(if dense { 17.0 } else { 20.0 }, 400, FAINT), Node { margin: UiRect::left(px(18)), ..default() }, Pickable::IGNORE));
+            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(750), margin: UiRect::vertical(px(if dense { 11 } else { 24 })), ..default() });
             for (i, row) in menu.rows.iter().enumerate() {
                 let on = i == menu.selected;
                 p.spawn((
@@ -436,32 +439,33 @@ pub fn build(
                         padding: UiRect::horizontal(px(18)),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::left(px(5)),
+                        border: UiRect::left(px(3)),
+                        border_radius: BorderRadius::right(px(7)),
                         ..default()
                     },
                     BorderColor::all(Color::NONE),
                     BackgroundColor(Color::NONE),
                 ))
                 .with_children(|p| {
-                    p.spawn((Name(i), Text::new(&row.label), text(size, 600, QUIET), Pickable::IGNORE));
+                    p.spawn((Name(i), Text::new(&row.label), text(size, 500, QUIET), Pickable::IGNORE));
                     let button = |w: f32| Node {
                         width: px(w),
                         height: px(row_h - 8.0),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
-                        border_radius: BorderRadius::all(px(5)),
+                        border_radius: BorderRadius::all(px(7)),
                         ..default()
                     };
                     match row.act {
                         Act::Adjust(_) => {
                             p.spawn((Node { align_items: AlignItems::Center, column_gap: px(12), ..default() }, Pickable::IGNORE)).with_children(|p| {
-                                for (d, sign) in [(-1.0, "-"), (1.0, "+")] {
+                                for (d, sign) in [(-1.0, "\u{2039}"), (1.0, "\u{203A}")] {
                                     if d > 0.0 {
                                         p.spawn((Node { width: px(262), justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
-                                            .with_child((Text::new(&row.values[0]), text(25.0, 500, CYAN), Pickable::IGNORE));
+                                            .with_child((Text::new(&row.values[0]), text(20.0, 500, CYAN), Pickable::IGNORE));
                                     }
-                                    p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), button(38.0), BackgroundColor(glass)))
-                                        .with_child((Text::new(sign), text(27.0, 700, Color::WHITE), Pickable::IGNORE));
+                                    p.spawn((Hit(i, Part::Nudge(d)), Hovered(false), button(38.0), BackgroundColor(GLASS)))
+                                        .with_child((Text::new(sign), text(24.0, 500, PALE), Pickable::IGNORE));
                                 }
                             });
                         }
@@ -474,9 +478,9 @@ pub fn build(
                                         ("press...".to_string(), Color::WHITE, ORANGE)
                                     } else if v.is_empty() {
                                         let warn = empty && slot == 0;
-                                        (if warn { "unbound" } else { "" }.to_string(), Color::srgb(1.0, 0.45, 0.4), Color::srgba(1.0, 1.0, 1.0, 0.045))
+                                        (if warn { "unbound" } else { "" }.to_string(), Color::srgb(1.0, 0.45, 0.4), GLASS.with_alpha(0.035))
                                     } else {
-                                        (v.clone(), CYAN, glass)
+                                        (v.clone(), CYAN, GLASS)
                                     };
                                     p.spawn((Hit(i, Part::Slot(slot)), Hovered(false), button(142.0), BackgroundColor(bg)))
                                         .with_child((Text::new(t), text(18.0, 600, c), Pickable::IGNORE));
@@ -492,14 +496,14 @@ pub fn build(
                     }
                 });
             }
-            p.spawn(Node { height: px(if dense { 12 } else { 22 }), ..default() });
+            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(750), margin: UiRect::vertical(px(if dense { 10 } else { 20 })), ..default() });
             // Always as high as its longest text: a page that grew and shrank with it would
             // slide away under the pointer.
-            p.spawn((Node { width: px(750), height: px(58), align_items: AlignItems::Start, ..default() }, Pickable::IGNORE)).with_child((Note, Text::default(), text(20.0, 500, CYAN), Pickable::IGNORE));
+            p.spawn((Node { width: px(750), height: px(58), padding: UiRect::left(px(18)), align_items: AlignItems::Start, ..default() }, Pickable::IGNORE)).with_child((Note, Text::default(), text(18.0, 400, CYAN), Pickable::IGNORE));
         });
 }
 
-const QUIET: Color = Color::srgba(0.90, 0.94, 1.0, 0.88);
+const QUIET: Color = DIM;
 
 /// Show which row is chosen, and what it means. The page itself stays as it is.
 pub fn mark(
@@ -515,7 +519,7 @@ pub fn mark(
         if h.1 == Part::Row {
             let on = h.0 == menu.selected;
             edge.set_if_neq(BorderColor::all(if on { ORANGE } else { Color::NONE }));
-            back.set_if_neq(BackgroundColor(if on { Color::srgba(1.0, 1.0, 1.0, 0.08) } else { Color::NONE }));
+            back.set_if_neq(BackgroundColor(if on { GLASS.with_alpha(0.09) } else { Color::NONE }));
         }
     }
     for (n, mut c) in &mut names {
@@ -996,7 +1000,7 @@ mod tests {
         // The plus beside a row, by its place on screen.
         let turn = |g: &mut Game, label: &str| {
             let y = g.find(label).center().y;
-            let plus = g.texts().into_iter().find(|t| t.1 == "+" && (t.2.center().y - y).abs() < 12.0).expect("no + on that row");
+            let plus = g.texts().into_iter().find(|t| t.1 == "\u{203A}" && (t.2.center().y - y).abs() < 12.0).expect("nothing to press on that row");
             g.click_at(plus.2.center(), MouseButton::Left);
         };
         turn(&mut g, "Downshift mode");
@@ -1183,7 +1187,7 @@ mod tests {
         g.click("Gameplay");
         for label in ["Thrusters input", "Hold to wallrun"] {
             let y = g.find(label).center().y;
-            let plus = g.texts().into_iter().find(|t| t.1 == "+" && (t.2.center().y - y).abs() < 12.0).expect("no + on that row");
+            let plus = g.texts().into_iter().find(|t| t.1 == "\u{203A}" && (t.2.center().y - y).abs() < 12.0).expect("nothing to press on that row");
             g.click_at(plus.2.center(), MouseButton::Left);
         }
         assert!(g.sees("Key (V or F)") && g.settings().gameplay.hold_to_wallrun);

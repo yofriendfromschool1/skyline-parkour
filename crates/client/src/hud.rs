@@ -13,6 +13,8 @@ use crate::rig;
 use crate::session::{Screen, Session};
 use crate::settings::Settings;
 use crate::trials::Trials;
+pub use crate::ui::{CYAN, ORANGE};
+use crate::ui::{DIM, FAINT, HAIR, PALE, SLATE, chip, fill, groove, panel, rule};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -37,30 +39,17 @@ pub fn text(size: f32, weight: u16, color: Color) -> impl Bundle {
     (
         TextFont { font: font(), font_size: FontSize::Px(size), weight: FontWeight(weight), ..default() },
         TextColor(color),
-        TextShadow { offset: Vec2::splat((size * 0.05).max(1.0)), color: SHADE },
     )
 }
-
-/// Behind every letter.
-const SHADE: Color = Color::srgba(0.0, 0.02, 0.05, 0.75);
 
 /// Numbers change their width all the time: a line that only just fits must not break.
 const ONE_LINE: TextLayout = TextLayout { justify: Justify::Left, linebreak: LineBreak::NoWrap };
 
-pub const ORANGE: Color = Color::srgb(1.0, 0.45, 0.12);
-pub const CYAN: Color = Color::srgb(0.25, 0.90, 1.0);
-const PALE: Color = Color::srgb(0.94, 0.97, 1.0);
-const DIM: Color = Color::srgba(0.92, 0.96, 1.0, 0.92);
-const TRACK: Color = Color::srgba(0.02, 0.05, 0.09, 0.80);
-
-/// A plate behind loose words, so they hold up against a white wall in the sun.
-fn plate() -> impl Bundle {
-    (Node { padding: UiRect::axes(px(9), px(2)), border_radius: BorderRadius::all(px(5)), ..default() }, BackgroundColor(Color::NONE))
-}
-
-const PLATE: f32 = 0.60;
-/// Width of the gauges in the middle.
-const GAUGE: f32 = 330.0;
+/// Width of the gauges in the middle, and of the panel with the speed.
+const GAUGE: f32 = 320.0;
+const DIAL: f32 = 290.0;
+/// Where the bar under the speed is full, metres a second.
+const FAST: f32 = 40.0;
 
 /// Move feed colours: how demanding a technique is.
 fn grade_color(g: Grade) -> Color {
@@ -103,7 +92,10 @@ fn edge_glow(c: Color, a: f32) -> BackgroundGradient {
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Speed,
+    SpeedBar,
+    /// Flow: what it adds, and after how many moves.
     Tier,
+    Moves,
     FlowBar,
     HealthBar,
     HealthTrack,
@@ -121,6 +113,8 @@ pub enum Item {
     /// One slot of the move feed, counted from the newest.
     Feed(u8),
     Arrow(u8),
+    /// The clock of a trial with all that goes with it.
+    Trial,
     Clock,
     Delta,
     Goal,
@@ -129,8 +123,9 @@ pub enum Item {
     ChatInput,
     /// Distance to the nearest bag still hidden.
     Stash,
-    /// Loadout slots: right arm, left arm, back.
+    /// Loadout slots: right arm, left arm, back, legs. The key above, the thing below.
     Slot(u8),
+    SlotKey(u8),
     SlotName(u8),
     SlotBar(u8),
     /// How to open Gear & Gloves.
@@ -341,11 +336,12 @@ pub fn setup(mut commands: Commands) {
             for i in 0..LABELS {
                 p.spawn((
                     WorldLabel(i),
-                    Node { padding: UiRect::axes(px(9), px(3)), border_radius: BorderRadius::all(px(5)), ..abs() },
+                    Node { padding: UiRect::axes(px(11), px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(7)), ..abs() },
                     Text::default(),
                     TextLayout::new(Justify::Center, LineBreak::NoWrap),
-                    text(19.0, 700, PALE),
-                    BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.55)),
+                    text(17.0, 600, PALE),
+                    BackgroundColor(SLATE),
+                    BorderColor::all(HAIR),
                     Visibility::Hidden,
                 ));
             }
@@ -365,17 +361,20 @@ pub fn setup(mut commands: Commands) {
                     p.spawn((Item::Cue, Node { border: UiRect::all(px(3)), border_radius: BorderRadius::MAX, ..abs() }, BorderColor::all(Color::NONE)));
                 });
             // Trial clock.
-            p.spawn(Node { width: percent(100), top: px(34), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
-                p.spawn((Item::Clock, Text::default(), ONE_LINE, text(54.0, 700, PALE)));
-                p.spawn((Item::Delta, Text::default(), ONE_LINE, text(27.0, 600, CYAN)));
-                p.spawn((Item::Goal, Text::default(), ONE_LINE, text(19.0, 500, DIM)));
+            p.spawn(Node { width: percent(100), top: px(32), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
+                let (node, back, edge) = panel(30.0, 10.0, 0.0);
+                p.spawn((Item::Trial, Node { align_items: AlignItems::Center, min_width: px(300), ..node }, back, edge, Visibility::Hidden)).with_children(|p| {
+                    p.spawn((Item::Clock, Text::default(), ONE_LINE, text(50.0, 600, PALE)));
+                    p.spawn((Item::Delta, Text::default(), ONE_LINE, text(23.0, 600, CYAN)));
+                    p.spawn((Item::Goal, Text::default(), ONE_LINE, text(17.0, 500, DIM)));
+                });
             });
             // Move feed.
             p.spawn(Node { width: percent(100), bottom: px(178), justify_content: JustifyContent::Center, align_items: AlignItems::Center, column_gap: px(6), ..abs() }).with_children(|p| {
                 for i in (0..FEED).rev() {
-                    p.spawn((Item::Feed(i), Text::default(), ONE_LINE, text(27.0, 700, PALE), plate()));
+                    p.spawn((Item::Feed(i), Text::default(), ONE_LINE, text(24.0, 600, PALE), chip(11.0, 3.0)));
                     if i > 0 {
-                        p.spawn((Item::Arrow(i), Text::default(), ONE_LINE, text(27.0, 700, DIM)));
+                        p.spawn((Item::Arrow(i), Text::default(), ONE_LINE, text(24.0, 600, DIM), chip(2.0, 3.0)));
                     }
                 }
             });
@@ -384,49 +383,34 @@ pub fn setup(mut commands: Commands) {
                 for (w, h) in [(px(150), px(1)), (px(1), px(150))] {
                     p.spawn((Node { width: w, height: h, ..abs() }, BackgroundColor(CYAN.with_alpha(0.55))));
                 }
-                p.spawn((Item::ScopeText, Text::default(), ONE_LINE, text(24.0, 700, CYAN), Node { margin: UiRect::top(px(560)), padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..abs() }, BackgroundColor(TRACK)));
+                p.spawn((Item::ScopeText, Text::default(), ONE_LINE, text(22.0, 600, CYAN), Node { margin: UiRect::top(px(560)), padding: UiRect::axes(px(14), px(4)), border_radius: BorderRadius::all(px(7)), ..abs() }, BackgroundColor(SLATE)));
             });
             // What is within reach right now.
             p.spawn(Node { width: percent(100), top: percent(53.5), justify_content: JustifyContent::Center, ..abs() }).with_child((
                 Item::Prompt,
                 Text::default(), ONE_LINE,
-                text(22.0, 700, CYAN),
-                Node { padding: UiRect::axes(px(12), px(3)), border_radius: BorderRadius::all(px(5)), ..default() },
-                BackgroundColor(Color::NONE),
+                text(20.0, 600, CYAN),
+                chip(14.0, 5.0),
             ));
             // Timing of the last climb boost, where the eyes already are.
             p.spawn(Node { width: percent(100), top: percent(57), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(2), ..abs() }).with_children(|p| {
-                let chip = |x: f32| Node { padding: UiRect::axes(px(x), px(3)), border_radius: BorderRadius::all(px(5)), ..default() };
-                p.spawn((Item::Boost, Text::default(), ONE_LINE, text(36.0, 700, PALE), chip(14.0), BackgroundColor(Color::NONE)));
-                p.spawn((Item::Notice, Text::default(), ONE_LINE, text(20.0, 600, DIM), chip(12.0), BackgroundColor(Color::NONE)));
+                p.spawn((Item::Boost, Text::default(), ONE_LINE, text(33.0, 600, PALE), chip(16.0, 3.0)));
+                p.spawn((Item::Notice, Text::default(), ONE_LINE, text(18.0, 500, DIM), chip(14.0, 4.0)));
             });
-            p.spawn((
-                Item::Telemetry,
-                Node {
-                    right: px(54),
-                    bottom: px(250),
-                    width: px(330),
-                    padding: UiRect::axes(px(14), px(10)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(3),
-                    border_radius: BorderRadius::all(px(5)),
-                    ..abs()
-                },
-                BackgroundColor(TRACK),
-                Visibility::Hidden,
-            ))
+            let (node, back, edge) = panel(16.0, 12.0, 4.0);
+            p.spawn((Item::Telemetry, Node { position_type: PositionType::Absolute, right: px(48), bottom: px(262), width: px(330), ..node }, back, edge, Visibility::Hidden))
             .with_children(|p| {
                 for (row, label) in Tele::ROWS {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(16), ..default() }).with_children(|p| {
-                        p.spawn((Text::new(label), text(17.0, 500, DIM.with_alpha(0.70))));
+                        p.spawn((Text::new(label), text(16.0, 500, FAINT)));
                         if row == Tele::Arms {
                             p.spawn(Node { column_gap: px(8), ..default() }).with_children(|p| {
                                 for i in 0..2 {
-                                    p.spawn((Item::TeleArm(i), Text::new(["[L]", "[R]"][i as usize]), text(17.0, 700, PALE)));
+                                    p.spawn((Item::TeleArm(i), Text::new(["[L]", "[R]"][i as usize]), text(16.0, 600, PALE)));
                                 }
                             });
                         } else {
-                            p.spawn((Item::Tele(row), Text::default(), ONE_LINE, text(17.0, 700, PALE)));
+                            p.spawn((Item::Tele(row), Text::default(), ONE_LINE, text(16.0, 600, PALE)));
                         }
                     });
                 }
@@ -435,106 +419,96 @@ pub fn setup(mut commands: Commands) {
                 .with_child((
                     Item::Hint,
                     Text::default(), ONE_LINE,
-                    text(23.0, 600, PALE),
-                    Node { padding: UiRect::axes(px(20), px(10)), border_radius: BorderRadius::all(px(6)), ..default() },
-                    BackgroundColor(Color::NONE),
+                    text(21.0, 500, PALE),
+                    chip(20.0, 10.0),
                 ));
             // Health, just under the action.
             p.spawn(Node { width: percent(100), bottom: px(158), justify_content: JustifyContent::Center, ..abs() })
                 .with_children(|p| {
-                    let bar = Node { height: px(7), border_radius: BorderRadius::MAX, ..default() };
-                    p.spawn((Item::HealthTrack, Node { width: px(300), ..bar.clone() }, BackgroundColor(TRACK)))
-                        .with_child((Item::HealthBar, Node { width: percent(100), ..bar }, BackgroundColor(Color::srgb(1.0, 0.24, 0.20))));
+                    p.spawn((Item::HealthTrack, Node { width: px(GAUGE), ..groove(6.0).0 }, BackgroundColor(SLATE), Visibility::Hidden))
+                        .with_child((Item::HealthBar, fill(Color::srgb(1.0, 0.24, 0.20))));
                 });
             // Gauges, one kind for all: wings while there are any, and charge. Name on the
             // left, number on the right, bar under both.
             p.spawn(Node { width: percent(100), bottom: px(40), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(8), ..abs() }).with_children(|p| {
                 for wings in [true, false] {
                     let (all, name, value, frame, bar) = if wings { (Some(Item::Flight), Item::FlightName, Item::FlightText, Item::FlightFrame, Item::FlightBar) } else { (None, Item::ChargeName, Item::ChargeText, Item::ChargeFrame, Item::ChargeBar) };
-                    let mut g = p.spawn((
-                        Node { width: px(GAUGE), padding: UiRect::new(px(12), px(12), px(5), px(8)), flex_direction: FlexDirection::Column, row_gap: px(5), border_radius: BorderRadius::all(px(6)), ..default() },
-                        BackgroundColor(TRACK.with_alpha(PLATE)),
-                    ));
+                    let (node, back, edge) = panel(16.0, 8.0, 7.0);
+                    let mut g = p.spawn((Node { width: px(GAUGE), ..node }, back, edge));
                     if let Some(i) = all {
                         g.insert((i, Visibility::Hidden));
                     }
                     g.with_children(|p| {
                         p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Baseline, ..default() }).with_children(|p| {
-                            p.spawn((name, Text::default(), ONE_LINE, text(15.0, 600, DIM)));
-                            p.spawn((value, Text::default(), ONE_LINE, text(17.0, 700, PALE)));
+                            p.spawn((name, Text::default(), ONE_LINE, text(15.0, 500, DIM)));
+                            p.spawn((value, Text::default(), ONE_LINE, text(17.0, 600, PALE)));
                         });
-                        p.spawn((frame, Node { width: percent(100), height: px(8), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.13)), Outline { width: px(1.5), offset: px(2.0), color: Color::NONE }))
-                            .with_child((bar, Node { width: percent(100), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(PALE)));
+                        p.spawn((frame, groove(6.0), Outline { width: px(1.5), offset: px(2.0), color: Color::NONE })).with_child((bar, fill(PALE)));
                     });
                 }
             });
-            // Speed and flow.
-            p.spawn(Node { right: px(54), bottom: px(44), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
-                p.spawn((
-                    Item::Vault,
-                    Text::default(), ONE_LINE,
-                    text(20.0, 700, CYAN),
-                    Node { padding: UiRect::axes(px(12), px(5)), border_radius: BorderRadius::all(px(5)), ..default() },
-                    BackgroundColor(TRACK),
-                ));
-                p.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(8), ..default() }).with_children(|p| {
-                    p.spawn((Item::Speed, Text::default(), ONE_LINE, text(84.0, 700, PALE)));
-                    p.spawn((Text::new("m/s"), text(25.0, 500, DIM)));
+            // Speed, what is next to vault, and flow.
+            let (node, back, edge) = panel(20.0, 12.0, 8.0);
+            p.spawn((Node { position_type: PositionType::Absolute, right: px(48), bottom: px(40), width: px(DIAL), ..node }, back, edge)).with_children(|p| {
+                let row = || Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Baseline, ..default() };
+                p.spawn(row()).with_children(|p| {
+                    p.spawn((Item::Speed, Text::default(), ONE_LINE, text(68.0, 600, PALE)));
+                    p.spawn((Text::new("m/s"), text(20.0, 500, FAINT)));
                 });
-                p.spawn((Item::Tier, Text::default(), ONE_LINE, text(25.0, 700, ORANGE)));
-                p.spawn((Node { width: px(270), height: px(9), margin: UiRect::top(px(6)), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
-                    .with_child((Item::FlowBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
-            });
-            // Loadout: five slots with their keys and charge.
-            p.spawn(Node { right: px(54), top: px(36), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(10), ..abs() }).with_children(|p| {
-                p.spawn(Node { column_gap: px(9), ..default() }).with_children(|p| {
-                    for i in 0..5 {
-                        p.spawn((
-                            Item::Slot(i),
-                            Node { padding: UiRect::new(px(11), px(11), px(7), px(7)), flex_direction: FlexDirection::Column, row_gap: px(5), border_radius: BorderRadius::all(px(5)), ..default() },
-                            BackgroundColor(TRACK),
-                        ))
-                        .with_children(|p| {
-                            p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(18.0, 600, PALE)));
-                            p.spawn((Node { width: percent(100), height: px(3), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12))))
-                                .with_child((Item::SlotBar(i), Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(CYAN)));
-                        });
+                p.spawn(groove(5.0)).with_children(|p| {
+                    p.spawn((Item::SpeedBar, fill(PALE)));
+                    // A mark at every ten.
+                    for k in 1..4 {
+                        p.spawn((Node { left: percent(k as f32 * 10.0 / FAST * 100.0), width: px(2), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.8))));
                     }
                 });
-                p.spawn((
-                    Item::GearKey,
-                    Text::default(), ONE_LINE,
-                    text(18.0, 700, PALE),
-                    Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-                    BackgroundColor(TRACK),
-                ));
-                p.spawn((
-                    Node { align_items: AlignItems::Center, column_gap: px(12), padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-                    BackgroundColor(TRACK),
-                ))
-                .with_children(|p| {
-                    p.spawn((Item::Level, Text::default(), ONE_LINE, text(18.0, 700, PALE)));
-                    p.spawn((Node { width: px(170), height: px(5), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(TRACK)))
-                        .with_child((Item::LevelBar, Node { width: percent(0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
+                p.spawn(Node { height: px(1), ..default() });
+                p.spawn(row()).with_children(|p| {
+                    p.spawn((Item::Tier, Text::default(), ONE_LINE, text(18.0, 600, ORANGE)));
+                    p.spawn((Item::Moves, Text::default(), ONE_LINE, text(16.0, 500, FAINT)));
                 });
-                p.spawn((
-                    Item::Stash,
-                    Text::default(), ONE_LINE,
-                    text(18.0, 700, PALE),
-                    Node { padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(5)), ..default() },
-                    BackgroundColor(Color::NONE),
-                ));
-                p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(19.0, 600, ORANGE)));
+                p.spawn(groove(5.0)).with_child((Item::FlowBar, fill(ORANGE)));
+                p.spawn(Node { height: px(1), ..default() });
+                p.spawn(rule(false));
+                p.spawn((Item::Vault, Text::default(), ONE_LINE, text(16.0, 600, CYAN), chip(8.0, 3.0)));
+            });
+            // Loadout: five slots with their keys and charge, and under them the level.
+            p.spawn(Node { right: px(48), top: px(32), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: px(8), ..abs() }).with_children(|p| {
+                let (node, back, edge) = panel(8.0, 8.0, 8.0);
+                p.spawn((node, back, edge)).with_children(|p| {
+                    p.spawn(Node { column_gap: px(4), ..default() }).with_children(|p| {
+                        for i in 0..5 {
+                            if i > 0 {
+                                p.spawn(rule(true));
+                            }
+                            p.spawn((Item::Slot(i), Node { min_width: px(104), padding: UiRect::axes(px(10), px(4)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
+                                p.spawn((Item::SlotKey(i), Text::default(), ONE_LINE, text(13.0, 600, CYAN)));
+                                p.spawn((Item::SlotName(i), Text::default(), ONE_LINE, text(17.0, 600, PALE)));
+                                p.spawn((Node { margin: UiRect::top(px(4)), ..groove(3.0).0 }, groove(3.0).1)).with_child((Item::SlotBar(i), fill(CYAN)));
+                            });
+                        }
+                    });
+                    p.spawn(rule(false));
+                    p.spawn(Node { width: percent(100), padding: UiRect::horizontal(px(10)), column_gap: px(14), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                        p.spawn((Item::Level, Text::default(), ONE_LINE, text(15.0, 600, DIM)));
+                        let (node, back) = groove(4.0);
+                        p.spawn((Node { flex_grow: 1.0, width: Val::Auto, ..node }, back)).with_child((Item::LevelBar, fill(ORANGE)));
+                        p.spawn((Item::GearKey, Text::default(), ONE_LINE, text(15.0, 500, FAINT)));
+                    });
+                });
+                p.spawn((Item::Stash, Text::default(), ONE_LINE, text(17.0, 600, PALE), chip(12.0, 5.0)));
+                p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(18.0, 600, ORANGE), chip(12.0, 5.0)));
             });
             // Chat.
             p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
                 for i in (0..CHAT_ROWS).rev() {
-                    p.spawn((Item::Chat(i), Text::default(), ONE_LINE, text(20.0, 500, PALE), plate()));
+                    p.spawn((Item::Chat(i), Text::default(), ONE_LINE, text(18.0, 500, PALE), chip(11.0, 3.0)));
                 }
                 p.spawn((
                     Item::ChatInput,
-                    Node { padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(5)), ..default() },
-                    BackgroundColor(Color::srgba(0.02, 0.05, 0.09, 0.72)),
+                    Node { padding: UiRect::axes(px(14), px(8)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(7)), ..default() },
+                    BackgroundColor(SLATE),
+                    BorderColor::all(HAIR),
                     Visibility::Hidden,
                 ))
                 .with_child((Text::default(), text(20.0, 500, PALE)));
@@ -548,16 +522,6 @@ pub fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
         let s = (w.height() / 1080.0).clamp(0.45, 3.0);
         if (ui.0 - s).abs() > 0.005 {
             ui.0 = s;
-        }
-    }
-}
-
-/// Shadows fade along with their letters.
-pub fn shades(mut q: Query<(&TextColor, &mut TextShadow), Changed<TextColor>>) {
-    for (c, mut s) in &mut q {
-        let want = SHADE.with_alpha(SHADE.alpha() * c.0.alpha().clamp(0.0, 1.0));
-        if s.color != want {
-            s.color = want;
         }
     }
 }
@@ -699,9 +663,14 @@ pub fn update(
                 t.0 = s;
             }
         };
+        // Bars glide to where they belong.
         let width = |n: Option<Mut<Node>>, k: f32| {
             if let Some(mut n) = n {
-                n.width = percent(k.clamp(0.0, 1.0) * 100.0);
+                let (now, want) = (if let Val::Percent(v) = n.width { v } else { 0.0 }, k.clamp(0.0, 1.0) * 100.0);
+                let next = if (want - now).abs() < 0.4 { want } else { now + (want - now) * (1.0 - (-18.0 * time.delta_secs()).exp()) };
+                if next != now {
+                    n.width = percent(next);
+                }
             }
         };
         let show = |v: Option<Mut<Visibility>>, on: bool| {
@@ -717,7 +686,7 @@ pub fn update(
         // Bright facades are right behind this text; it needs something to sit on.
         let back = |b: Option<Mut<BackgroundColor>>, k: f32| {
             if let Some(mut b) = b {
-                b.set_if_neq(BackgroundColor(Color::srgba(0.02, 0.05, 0.09, 0.55 * k)));
+                b.set_if_neq(BackgroundColor(SLATE.with_alpha(SLATE.alpha() * k.clamp(0.0, 1.0))));
             }
         };
         match item {
@@ -728,8 +697,19 @@ pub fn update(
             }
             Item::Tier => {
                 let f = &p.flow;
-                set(text, if f.chain > 0 { format!("FLOW +{:.0}%   {} move{}", f.percent(), f.chain, if f.chain == 1 { "" } else { "s" }) } else { String::new() });
-                paint(color, flow_color(f.percent()));
+                set(text, format!("FLOW  +{:.0}%", f.percent()));
+                paint(color, if f.chain > 0 { flow_color(f.percent()) } else { FAINT });
+            }
+            Item::Moves => set(text, match p.flow.chain {
+                0 => String::new(),
+                1 => "1 move".into(),
+                n => format!("{n} moves"),
+            }),
+            Item::SpeedBar => {
+                width(node, *shown / FAST);
+                if let Some(mut b) = bg {
+                    b.set_if_neq(BackgroundColor(PALE.mix(&ORANGE, ((*shown - 9.0) / 11.0).clamp(0.0, 1.0))));
+                }
             }
             Item::FlowBar => {
                 // Of all there could be with nothing on: gear leaves part of it empty.
@@ -800,7 +780,7 @@ pub fn update(
                 set(text, f.map_or(String::new(), |f| f.0.label().to_string()));
                 if let Some(mut b) = bg {
                     let a = if f.is_some() { feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8)) } else { 0.0 };
-                    b.set_if_neq(BackgroundColor(TRACK.with_alpha(PLATE * a)));
+                    b.set_if_neq(BackgroundColor(SLATE.with_alpha(SLATE.alpha() * a)));
                 }
                 if let Some((t, age)) = f {
                     // New moves flash white, then settle into their grade's colour.
@@ -812,7 +792,9 @@ pub fn update(
             Item::Arrow(i) => {
                 let on = feed.moves.len() > *i as usize;
                 set(text, if on { "\u{203A}".to_string() } else { String::new() });
-                paint(color, DIM.with_alpha(feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8)) * 0.8));
+                let a = feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8));
+                paint(color, DIM.with_alpha(a * 0.8));
+                back(bg, if on { a } else { 0.0 });
             }
             Item::Cue => {
                 // Dash window: ring closes in as it runs out. Boost: shrinks from full.
@@ -938,7 +920,7 @@ pub fn update(
                 } else {
                     (String::new(), Color::NONE)
                 };
-                back(bg, if s.is_empty() { 0.0 } else { 0.8 });
+                back(bg, if s.is_empty() { 0.0 } else { 1.0 });
                 set(text, s);
                 paint(color, c);
             }
@@ -955,7 +937,7 @@ pub fn update(
                 // Up pressed now would go over something: say so, and how.
                 let ready = p.vault_ahead(&world, &player.tune) || p.lip_ahead(&world, &player.tune);
                 if let Some(mut b) = bg {
-                    b.0 = if ready { vault_color(p.vault_mode).with_alpha(0.34) } else { Color::srgba(0.02, 0.05, 0.09, 0.70) };
+                    b.0 = if ready { vault_color(p.vault_mode).with_alpha(0.34) } else { Color::NONE };
                 }
                 let (s, c) = match p.vault_control {
                     _ if ready => (
@@ -976,10 +958,11 @@ pub fn update(
                     _ => String::new(),
                 };
                 if let Some(mut b) = bg {
-                    b.0 = if s.is_empty() { Color::NONE } else { Color::srgba(0.02, 0.05, 0.09, 0.70) };
+                    b.0 = if s.is_empty() { Color::NONE } else { SLATE };
                 }
                 set(text, s);
             }
+            Item::Trial => show(vis, trials.active.is_some() || trials.result.as_ref().is_some_and(|r| r.1 < 7.0)),
             Item::Clock => {
                 let s = match (trials.time(), &trials.result) {
                     (Some(t), _) => format_ms((t * 1000.0) as u32),
@@ -1014,10 +997,10 @@ pub fn update(
                         4 => p.can.is_some(),
                         _ => false,
                     };
-                    b.0 = if live { Color::srgba(0.62, 0.20, 0.03, 0.92) } else { TRACK };
+                    b.0 = if live { ORANGE.with_alpha(0.42) } else { Color::NONE };
                 }
             }
-            Item::SlotName(i) => {
+            Item::SlotKey(i) | Item::SlotName(i) => {
                 let l = &player.loadout;
                 let key = |a: Action| settings.binds.short(a);
                 // Charges as pips: full ones first.
@@ -1026,7 +1009,7 @@ pub fn update(
                     0 if l.glove == Glove::AnchorHook => format!("{}  Hook  {:.0} m", key(Action::UseRightArmGear), p.tether_reach(&player.tune)),
                     0 => l.glove.name().to_string(),
                     1 => match l.left {
-                        LeftGear::None => "Gearless".to_string(),
+                        LeftGear::None => "Free".to_string(),
                         LeftGear::IceAxe => format!("{}  Axe {}", key(Action::UseLeftArmGear), pips(p.axe_ammo as usize, AXE_AIR as usize)),
                         LeftGear::Redirector => format!("{}  Redirect {}", key(Action::UseLeftArmGear), pips(p.pierce_ready as usize, 1)),
                         LeftGear::Pulse => format!("{}  Pulse {}", key(Action::UseLeftArmGear), pips(p.pulse_charges(&player.tune).0 as usize, player.tune.pulse_charges as usize)),
@@ -1034,7 +1017,7 @@ pub fn update(
                         g => format!("{}  {}", key(Action::UseLeftArmGear), g.name()),
                     },
                     2 => match l.back {
-                        BackGear::None => "No back gear".to_string(),
+                        BackGear::None => "Free".to_string(),
                         _ if p.overdrive > 0.0 => format!("{}  PULL OUT  {:.0} s", key(Action::UseBackGear), p.overdrive.ceil()),
                         BackGear::ZipPack => format!("{}  Cables {}", key(Action::UseBackGear), pips(p.lines.len(), shared::protocol::MAX_LINES)),
                         BackGear::Sword if p.auto_phase => format!("{}  Sword  AUTO", key(Action::UseBackGear)),
@@ -1044,7 +1027,7 @@ pub fn update(
                         g => format!("{}  {}", key(Action::UseBackGear), g.name()),
                     },
                     3 => match l.leg {
-                        LegGear::None => "Right leg".to_string(),
+                        LegGear::None => "Free".to_string(),
                         LegGear::Thrusters if p.thrusters_key => format!("{}  Thrust {}", key(Action::UseRightLeg), pips(p.jet_ready() as usize, 1)),
                         LegGear::Thrusters => format!("{}+{}  Thrust {}", key(Action::Crouch), key(Action::UpMovement), pips(p.jet_ready() as usize, 1)),
                         LegGear::Scope if p.scoped => format!("{}  Scope x{:.1}", key(Action::UseRightLeg), player.cam.scope.max(2.0)),
@@ -1052,12 +1035,20 @@ pub fn update(
                         g => format!("{}  {}", key(Action::UseRightLeg), g.name()),
                     },
                     _ => match l.hip {
-                        HipGear::None => "Left leg".to_string(),
+                        HipGear::None => "Free".to_string(),
                         HipGear::CyberLeg => format!("{}  Upshift {}", key(Action::UseLeftLeg), pips(p.upshift_ready as usize, 1)),
                         g => format!("{}  {}", key(Action::UseLeftLeg), g.name()),
                     },
                 };
-                set(text, name);
+                // The key first, or where it is worn if there is nothing to press.
+                let (press, name) = name.split_once("  ").unwrap_or(("", &name));
+                if matches!(item, Item::SlotKey(_)) {
+                    set(text, if press.is_empty() { ["RIGHT ARM", "LEFT ARM", "BACK", "RIGHT LEG", "LEFT LEG"][(*i).min(4) as usize].into() } else { press.to_uppercase() });
+                    paint(color, if press.is_empty() { FAINT } else { CYAN });
+                } else {
+                    set(text, name.into());
+                    paint(color, if press.is_empty() && *i > 0 { FAINT } else { PALE });
+                }
             }
             Item::SlotBar(i) => width(
                 node,
@@ -1079,16 +1070,16 @@ pub fn update(
                     },
                 },
             ),
-            Item::GearKey => set(text, format!("[{}] Gear & Gloves", settings.binds.short(Action::Loadout))),
+            Item::GearKey => set(text, format!("{}  Gear & Gloves", settings.binds.short(Action::Loadout))),
             Item::Level => {
-                let sandbox = if profile.data.sandbox { "  sandbox" } else { "" };
+                let sandbox = if profile.data.sandbox { "   Sandbox" } else { "" };
                 set(text, format!("Level {}{sandbox}", profile.data.level()));
             }
             Item::LevelBar => width(node, level_of(profile.data.xp).1),
             Item::Stash => {
                 set(text, stash.0.map_or(String::new(), |(r, d)| format!("{} stash  {d:.0} m", crate::stash::name(r))));
                 if let Some(mut b) = bg {
-                    b.0 = if stash.0.is_some() { Color::srgba(0.02, 0.05, 0.09, 0.80) } else { Color::NONE };
+                    b.0 = if stash.0.is_some() { SLATE } else { Color::NONE };
                 }
                 if let Some((r, _)) = stash.0 {
                     paint(color, Color::LinearRgba(crate::stash::color(r).mix(&LinearRgba::WHITE, 0.30)));
@@ -1096,7 +1087,9 @@ pub fn update(
             }
             Item::Gains => {
                 set(text, profile.gains.iter().map(|g| format!("+{} XP  {}", g.0, g.1)).collect::<Vec<_>>().join("\n"));
-                paint(color, ORANGE.with_alpha(profile.gains.last().map_or(0.0, |g| fade(g.2, 2.8))));
+                let a = profile.gains.last().map_or(0.0, |g| fade(g.2, 2.8));
+                paint(color, ORANGE.with_alpha(a));
+                back(bg, a);
             }
             Item::Side(i) => {
                 if let Some(mut b) = bg {
@@ -1130,7 +1123,7 @@ pub fn update(
                 let a = line.map_or(0.0, |l| if chat.open { 1.0 } else { fade(l.age, 8.5) });
                 set(text, line.map_or(String::new(), |l| l.text.clone()));
                 if let Some(mut b) = bg {
-                    b.set_if_neq(BackgroundColor(TRACK.with_alpha(PLATE * a)));
+                    b.set_if_neq(BackgroundColor(SLATE.with_alpha(SLATE.alpha() * a)));
                 }
                 if let Some(l) = line {
                     paint(color, l.color.with_alpha(a));
@@ -1275,12 +1268,42 @@ mod tests {
                 g.frames(1);
                 let all: Vec<(String, f32, f32)> = g.app.world_mut().query::<(&Text, &TextLayoutInfo, &ComputedNode, &Item)>().iter(g.app.world()).filter(|t| !t.0.0.is_empty()).map(|(t, l, n, _)| (t.0.clone(), l.size.y, n.content_box().height())).collect();
                 assert!(all.iter().any(|t| t.0.starts_with("WCB ")));
-                let shades = g.app.world_mut().query::<(&TextColor, &TextShadow)>().iter(g.app.world()).all(|(c, s)| s.color.alpha() <= c.0.alpha() * SHADE.alpha() + 1e-3);
-                assert!(shades, "a shadow outlives its letters");
                 for (t, drawn, room) in all {
                     assert!(drawn <= room * 1.3 + 1.0, "\"{t}\" takes {drawn} of {room} at {size}");
                 }
             }
         }
+    }
+
+    /// Letters have no shadows to smear over a bright sky, so whatever can be read stands
+    /// on slate: its own, or that of the panel it is in.
+    #[test]
+    fn every_word_stands_on_slate() {
+        let mut g = crate::harness::Game::playing();
+        g.frames(5);
+        {
+            let w = g.app.world_mut();
+            let mut feed = w.resource_mut::<Feed>();
+            feed.boost = Some((Boost { ms: 61.0, height: 6.1, grade: BoostGrade::Crisp }, 0.0));
+            feed.moves = vec![(Trick::Wcb, 0.3), (Trick::WallKick, 0.2)];
+        }
+        g.frames(2);
+        let w = g.app.world_mut();
+        assert_eq!(w.query::<&TextShadow>().iter(w).count(), 0);
+        let mut seen = 0;
+        for (e, t, c, v) in w.query::<(Entity, &Text, &TextColor, &InheritedVisibility)>().iter(w) {
+            if t.0.is_empty() || c.0.alpha() < 0.3 || !v.get() {
+                continue;
+            }
+            let mut at = Some(e);
+            let mut slate = 0.0f32;
+            while let Some(e) = at {
+                slate = slate.max(w.get::<BackgroundColor>(e).map_or(0.0, |b| b.0.alpha()));
+                at = w.get::<ChildOf>(e).map(|p| p.parent());
+            }
+            assert!(slate > 0.6 * c.0.alpha(), "\"{}\" stands on {slate}", t.0);
+            seen += 1;
+        }
+        assert!(seen > 12, "{seen}");
     }
 }

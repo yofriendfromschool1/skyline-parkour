@@ -3,6 +3,7 @@
 
 use crate::args::Args;
 use crate::binds::{Action, Bind};
+use crate::curtain::Curtain;
 use crate::city_view::CityRes;
 use crate::hud::{ChatBox, HudRoot, Tips, text};
 use crate::menu::{Menu, Page};
@@ -249,13 +250,14 @@ pub fn automate(
     (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
     (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
     mut profile: ResMut<Profile>,
-    (mut pace, diag): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>),
+    (mut pace, diag, curtain): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>),
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
     }
     let ready = *screen.get() == Screen::Playing || args.launch == crate::args::Launch::Menu;
-    if !ready {
+    // Nothing is worth a picture or a measurement before the whole world is there.
+    if !ready || curtain.is_some_and(|c| !c.up) {
         return;
     }
     *clock += time.delta_secs().min(0.1);

@@ -790,6 +790,6 @@ mod tests {
         assert!(g.sees("VAULT: BY PRESS"));
         g.tap_mouse(MouseButton::Forward);
         assert_eq!(g.player().sim.vault_mode, VaultMode::Speed);
-        assert!(g.sees("[Tab] Gear & Gloves"));
+        assert!(g.sees("Tab  Gear & Gloves"));
     }
 }
