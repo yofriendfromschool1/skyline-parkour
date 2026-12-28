@@ -3,6 +3,7 @@
 use crate::args::Args;
 use crate::binds::Action;
 use crate::settings::Settings;
+use crate::clouds::Air;
 use crate::city_view::{CityMaterials, CityRes, FacadeMaterial, Look, Scene, cue_color, neon_color};
 use crate::player::MainCamera;
 use crate::skybox::{Daylight, Panorama, SkyLook, Use, sky_cubemap};
@@ -187,6 +188,19 @@ impl Skies {
     pub fn blank() -> Self {
         let none = || vec![Handle::default(); 3];
         Self { images: none(), backdrops: none(), lights: none(), open: none(), current: 0 }
+    }
+
+    /// The light clouds stand in at this hour.
+    pub fn air(&self) -> Air {
+        let t = preset(self.current);
+        // Sun, open sky, light from the ground, air at the horizon; darkness of shadows
+        // and how much is covered.
+        let (sun, above, below, haze, shadow, cover) = [
+            (Vec3::new(1.0, 0.95, 0.87) * 1.05, Vec3::new(0.27, 0.35, 0.49), Vec3::new(0.20, 0.23, 0.29), Vec3::new(0.40, 0.52, 0.66), 0.62, 0.56),
+            (Vec3::new(1.0, 0.46, 0.20) * 2.0, Vec3::new(0.15, 0.13, 0.26), Vec3::new(0.46, 0.18, 0.17), Vec3::new(0.95, 0.46, 0.28), 0.40, 0.60),
+            (Vec3::new(0.52, 0.64, 1.0) * 0.26, Vec3::new(0.030, 0.040, 0.105), Vec3::new(0.125, 0.075, 0.130), Vec3::new(0.090, 0.085, 0.170), 0.45, 0.57),
+        ][self.current.min(2)];
+        Air { sun_dir: t.sky.sun_dir, sun, above, below, haze, cover, gain: t.sky_brightness, shadow }
     }
 
     /// How brightly neon burns at this hour.

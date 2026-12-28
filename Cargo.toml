@@ -14,7 +14,7 @@ shared = { path = "crates/shared" }
 server = { path = "crates/server" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1.2", features = ["use-std"] }
-bevy = { version = "0.20.1", features = ["system_font_discovery", "bluenoise_texture", "bevy_solari"] }
+bevy = { version = "0.20.1", features = ["system_font_discovery", "bluenoise_texture", "bevy_solari", "pbr_light_textures"] }
 avian3d = "0.8.0"
 
 # Dev builds: our code compiles fast, dependencies run fast.

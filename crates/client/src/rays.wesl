@@ -49,6 +49,13 @@ struct Rays {
     quality: vec4<f32>,
     // x: rays a pixel to the sun, y: how many strips of neon follow
     more: vec4<f32>,
+    // How far to shift the two maps of the clouds; then the share of the newer one, the
+    // height they are shifted at, their gain, and whether there are any.
+    clouds: vec4<f32>,
+    clouds_more: vec4<f32>,
+    // From a place in the world to the picture of their shadows.
+    shade_x: vec4<f32>,
+    shade_y: vec4<f32>,
     // Middle and breadth, half the length along the way they run, light.
     neon_at: array<vec4<f32>, 64>,
     neon_along: array<vec4<f32>, 64>,
@@ -74,6 +81,9 @@ struct Rays {
 @group(1) @binding(11) var<storage, read_write> cell_sum: array<atomic<u32>>;
 @group(1) @binding(12) var<storage, read_write> cell_mean: array<vec4<f32>>;
 @group(1) @binding(13) var<storage, read_write> cell_seen: array<atomic<u32>>;
+@group(1) @binding(14) var clouds_older: texture_2d<f32>;
+@group(1) @binding(15) var clouds_newer: texture_2d<f32>;
+@group(1) @binding(16) var clouds_shade: texture_2d<f32>;
 
 // What each pass reads and writes; see `rays.rs`.
 @group(2) @binding(0) var in_a: texture_2d<f32>;
@@ -193,12 +203,34 @@ fn cosine(n: vec3<f32>, r: vec2<f32>) -> vec3<f32> {
 
 // --- what a ray meets ---------------------------------------------------------------
 
+// The same clouds that are laid behind the city; see `clouds.wesl`.
+fn clouds_on(map: texture_2d<f32>, d: vec3<f32>, moved: vec2<f32>) -> vec4<f32> {
+    let p = d * (rays.clouds_more.y / max(d.y, 0.02)) + vec3<f32>(moved.x, 0.0, moved.y);
+    let q = p.xz / (abs(p.x) + abs(p.y) + abs(p.z));
+    return textureSampleLevel(map, smooth_sampler, vec2<f32>(q.x + q.y, q.x - q.y) * 0.5 + 0.5, 0.0);
+}
+
+fn clouds(d: vec3<f32>) -> vec4<f32> {
+    if rays.clouds_more.w == 0.0 || d.y < 0.01 {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    return mix(clouds_on(clouds_older, d, rays.clouds.xy), clouds_on(clouds_newer, d, rays.clouds.zw), rays.clouds_more.x);
+}
+
+// What clouds leave of the sunlight at a place.
+fn under_clouds(p: vec3<f32>) -> f32 {
+    let at = vec2<f32>(dot(p, rays.shade_x.xyz) + rays.shade_x.w, dot(p, rays.shade_y.xyz) + rays.shade_y.w);
+    return textureSampleLevel(clouds_shade, smooth_sampler, fract(at), 0.0).r;
+}
+
 fn sky(d: vec3<f32>, seen: bool) -> vec3<f32> {
     // Cubemaps are left-handed.
     let k = d * vec3<f32>(1.0, 1.0, -1.0);
     if seen {
         // The disc itself is left to the sun ray.
-        return min(textureSampleLevel(sky_seen, smooth_sampler, k, 0.0).rgb, vec3<f32>(2.5)) * rays.sky.x * rays.sun_light.w;
+        let c = clouds(d);
+        let open = min(textureSampleLevel(sky_seen, smooth_sampler, k, 0.0).rgb, vec3<f32>(2.5)) * rays.sky.x;
+        return (open * c.a + c.rgb * rays.clouds_more.z) * rays.sun_light.w;
     }
     return textureSampleLevel(sky_light, smooth_sampler, k, 0.0).rgb * rays.sky.y * rays.sun_light.w;
 }
@@ -284,7 +316,7 @@ fn plain(m: Met, own: vec3<f32>, rng: ptr<function, u32>) -> vec3<f32> {
     let facing = max(dot(m.normal, rays.sun.xyz), 0.0);
     var c = own;
     if facing > 0.0 {
-        c += matte_of(m) / PI * rays.sun_light.rgb * facing * sunlit(m.position + m.normal * 0.01, m.normal, 0.0, rand_vec2f(rng));
+        c += matte_of(m) / PI * rays.sun_light.rgb * under_clouds(m.position) * facing * sunlit(m.position + m.normal * 0.01, m.normal, 0.0, rand_vec2f(rng));
     }
     return c;
 }
@@ -1068,7 +1100,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         let nl = max(dot(s.normal, rays.sun.xyz), 0.001);
         let mask = 0.5 / mix(2.0 * nl * facing, nl + facing, max(a, 0.02));
         let shine = (f0 + (1.0 - f0) * pow(1.0 - vh, 5.0)) * spread * mask;
-        c += (matte / PI + min(shine, vec3<f32>(30.0))) * rays.sun_light.rgb * lit;
+        c += (matte / PI + min(shine, vec3<f32>(30.0))) * rays.sun_light.rgb * under_clouds(s.position) * lit;
     }
     for (var k = 0; k < 4; k++) {
         let l = rays.flash_at[k];

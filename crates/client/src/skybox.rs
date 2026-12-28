@@ -32,7 +32,7 @@ pub struct SkyLook {
 pub enum Use {
     /// The whole sky, seen directly.
     Painted,
-    /// Only what belongs behind a real atmosphere: clouds, stars, city glow.
+    /// Only what belongs behind a real atmosphere: stars, city glow.
     Backdrop,
     /// Lighting and reflections. Light in a city has bounced off a lot of grey
     /// concrete, so it carries less colour than the sky it came from.
@@ -112,7 +112,6 @@ impl Panorama {
 pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Panorama, Daylight)>) -> Image {
     let full = purpose != Use::Backdrop;
     let noise = Noise::new(64, 77);
-    let hash = Noise::new(256, 78);
     let shade = |d: Vec3| -> Vec3 {
         let up = d.y;
         let mut c = if up >= 0.0 {
@@ -129,7 +128,8 @@ pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Pan
         }
         c += look.city_glow * (1.0 - up.abs()).max(0.0).powf(7.0);
         if up > 0.02 {
-            // Clouds on a plane overhead, thinning toward the horizon.
+            // Clouds on a plane overhead, thinning toward the horizon. Only light needs
+            // them: those to look at are volumes, see `clouds.rs`.
             let p = Vec2::new(d.x, d.z) / (up + 0.12) * 1.7;
             let mut f = 0.0;
             let (mut a, mut q) = (0.5, p + 40.0);
@@ -139,15 +139,11 @@ pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Pan
                 q = q * 2.03 + 7.3;
             }
             let m = ((f - (1.0 - look.cover)) / 0.26).clamp(0.0, 1.0);
-            let m = m * m * (3.0 - 2.0 * m) * ((up - 0.02) * 6.0).min(1.0);
+            let m = if purpose == Use::Light { m * m * (3.0 - 2.0 * m) * ((up - 0.02) * 6.0).min(1.0) } else { 0.0 };
             let lit = look.cloud * (0.72 + 0.5 * (1.0 - m)) + look.sun * 0.25 * s.powf(6.0);
             c = c.lerp(lit, m * 0.85);
             if look.stars > 0.0 {
-                let g = d * 520.0;
-                let h = hash.at((g.x + g.y * 7.1).floor(), (g.z + g.y * 3.7).floor());
-                if h > 0.9965 {
-                    c += Vec3::splat(look.stars * (h - 0.9965) * 900.0) * (1.0 - m) * up.min(0.6);
-                }
+                c += star(d) * look.stars * (1.0 - m) * (up * 4.0).min(1.0);
             }
         }
         // Sun or moon disc, soft enough not to alias.
@@ -203,6 +199,21 @@ pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Pan
     let mut img = Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba16Float, RenderAssetUsages::RENDER_WORLD);
     img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
     img
+}
+
+/// Light of the star nearest to a direction: few bright ones, many faint, all round.
+fn star(d: Vec3) -> Vec3 {
+    const CELLS: f32 = 74.0;
+    let cell = (d * CELLS).floor();
+    let mut r = Rng::new((cell.x as i64 as u64).wrapping_mul(73_856_093) ^ (cell.y as i64 as u64).wrapping_mul(19_349_663) ^ (cell.z as i64 as u64).wrapping_mul(83_492_791));
+    if r.range(0.0, 1.0) > 0.055 {
+        return Vec3::ZERO;
+    }
+    let at = (cell + Vec3::new(r.range(0.25, 0.75), r.range(0.25, 0.75), r.range(0.25, 0.75))) / CELLS;
+    // On the cell's edge towards the sky, wherever in it the star was put.
+    let off = at.normalize().distance(d) * 1100.0;
+    let size = r.range(0.0, 1.0).powi(6);
+    Vec3::new(1.0, 0.94, 0.86).lerp(Vec3::new(0.78, 0.88, 1.0), r.range(0.0, 1.0)) * (0.35 + 3.2 * size) * (-off * off / (0.8 + 0.7 * size)).exp()
 }
 
 /// f32 to IEEE half, for non-negative values.

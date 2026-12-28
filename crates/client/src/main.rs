@@ -6,6 +6,7 @@ mod args;
 mod audio;
 mod binds;
 mod city_view;
+mod clouds;
 mod collision;
 mod debug;
 mod fonts;
@@ -95,7 +96,7 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin, veil::VeilPlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -122,7 +123,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, sky::apply, rays::switch).chain(), sky::settle, sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
+                (session::receive, session::send, session::present, trials::gates, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, sky::apply, clouds::follow, rays::switch).chain(), sky::settle, sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),

@@ -39,6 +39,8 @@ pub struct Quality {
     pub shafts: Option<u32>,
     pub traffic: usize,
     pub fans: bool,
+    /// Map of the clouds: texels across.
+    pub sky: u32,
 }
 
 impl Quality {
@@ -58,6 +60,7 @@ impl Quality {
                 shafts: None,
                 traffic: 60,
                 fans: false,
+                sky: 640,
             },
             Preset::Medium => Self {
                 preset: p,
@@ -73,6 +76,7 @@ impl Quality {
                 shafts: None,
                 traffic: 160,
                 fans: true,
+                sky: 896,
             },
             Preset::High => Self {
                 preset: p,
@@ -88,6 +92,7 @@ impl Quality {
                 shafts: None,
                 traffic: 280,
                 fans: true,
+                sky: 1280,
             },
             Preset::Ultra => Self {
                 preset: p,
@@ -107,6 +112,7 @@ impl Quality {
                 shafts: Some(10),
                 traffic: 420,
                 fans: true,
+                sky: 1536,
             },
         }
     }
@@ -174,8 +180,9 @@ pub fn apply(
         // Both screen-space passes need single-sample buffers.
         c.insert(if q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if q.taa {
-            // Fewer pixels ask for coarser textures; the large picture wants the same ones.
-            c.insert((TemporalAntiAliasing::default(), MipBias(MipBias::default().0 + scale.0.log2())));
+            // The usual bias for a small picture too: with a finer one, the windows of
+            // far towers fall between its pixels and take pieces of the tower along.
+            c.insert((TemporalAntiAliasing::default(), MipBias::default()));
             if scale.0 > 0.999 {
                 // What blending frames softens, sharpening brings back. The upscaler has
                 // a pass of its own for it.

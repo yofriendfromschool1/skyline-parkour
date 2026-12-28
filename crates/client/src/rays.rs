@@ -7,6 +7,7 @@
 
 use crate::args::Args;
 use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, look_of, neon_color, ray_batches};
+use crate::clouds::{Maps, Overcast};
 use crate::player::MainCamera;
 use crate::settings::{Lighting, Settings};
 use crate::sky::Skies;
@@ -116,6 +117,11 @@ pub struct RaysUniform {
     pub haze: Vec4,
     pub quality: Vec4,
     pub more: Vec4,
+    /// Clouds, filled in where the maps of them are; see `rays.wesl`.
+    pub clouds: Vec4,
+    pub clouds_more: Vec4,
+    pub shade_x: Vec4,
+    pub shade_y: Vec4,
     /// Strips of neon close by: middle and breadth; half their length along the way they
     /// run; and their light. `more.y` says how many.
     pub neon_at: [Vec4; NEON],
@@ -128,7 +134,7 @@ pub struct RaysUniform {
 impl Default for RaysUniform {
     fn default() -> Self {
         let no = Vec4::ZERO;
-        Self { sun: no, sun_light: no, sky: no, ambient: no, haze: no, quality: no, more: no, neon_at: [no; NEON], neon_along: [no; NEON], neon: [no; NEON], flash_at: [no; 4], flash: [no; 4] }
+        Self { sun: no, sun_light: no, sky: no, ambient: no, haze: no, quality: no, more: no, clouds: no, clouds_more: no, shade_x: no, shade_y: no, neon_at: [no; NEON], neon_along: [no; NEON], neon: [no; NEON], flash_at: [no; 4], flash: [no; 4] }
     }
 }
 
@@ -174,7 +180,7 @@ impl Plugin for RaysPlugin {
                 .init_resource::<RaysBuffer>()
                 .init_resource::<Table>()
                 .add_systems(RenderStartup, pipelines.after(init_gpu_resource::<RaytracingSceneBindings>))
-                .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
+                .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources).after(crate::clouds::prepare))
                 .add_systems(Core3d, light.after(deferred_lighting).before(main_opaque_pass_3d).in_set(Core3dSystems::MainPass));
         }
         app.insert_resource(Able(able));
@@ -546,6 +552,9 @@ fn pipelines(mut commands: Commands, cache: Res<PipelineCache>, device: Res<Rend
                 storage_buffer_sized(false, None),
                 storage_buffer_sized(false, None),
                 storage_buffer_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }),
             ),
         ),
     );
@@ -594,13 +603,17 @@ pub struct Canvas {
     odd: bool,
 }
 
-fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut buffer: ResMut<RaysBuffer>, mut views: Query<(Entity, &Traced, &ExtractedCamera, Option<&mut Canvas>)>) {
-    for (e, traced, camera, canvas) in &mut views {
+fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut buffer: ResMut<RaysBuffer>, maps: Res<Maps>, mut views: Query<(Entity, &Traced, &Overcast, &ExtractedCamera, Option<&mut Canvas>)>) {
+    for (e, traced, overcast, camera, canvas) in &mut views {
         let Some(size) = camera.physical_viewport_size else { continue };
         let mut uniform = traced.uniform;
         if canvas.as_ref().is_none_or(|c| c.size != size) {
             // Nothing in the new pictures yet.
             uniform.quality.z = 1.0;
+        }
+        [uniform.shade_x, uniform.shade_y] = overcast.shadow_axes();
+        if let Some((.., moved, share)) = maps.shown() {
+            (uniform.clouds, uniform.clouds_more) = (moved, overcast.for_rays(share));
         }
         buffer.0.set(uniform);
         buffer.0.write_buffer(&device, &queue);
@@ -645,16 +658,16 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
 }
 
 fn light(
-    view: ViewQuery<(&Traced, &Canvas, &ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &PreviousViewUniformOffset)>,
+    view: ViewQuery<(&Traced, &Overcast, &Canvas, &ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &PreviousViewUniformOffset)>,
     pipes: Option<Res<RaysPipelines>>,
     cache: Res<PipelineCache>,
     scene: Res<RaytracingSceneBindings>,
     (views, previous, buffer, table): (Res<ViewUniforms>, Res<PreviousViewUniforms>, Res<RaysBuffer>, Res<Table>),
-    (images, blue): (Res<RenderAssets<GpuImage>>, Res<Bluenoise>),
+    (images, blue, maps): (Res<RenderAssets<GpuImage>>, Res<Bluenoise>, Res<Maps>),
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (traced, c, target, prepass, at, before) = view.into_inner();
+    let (traced, overcast, c, target, prepass, at, before) = view.into_inner();
     let color = target.get_unsampled_color_attachment();
     let timing = ctx.diagnostic_recorder();
     let timing = timing.as_deref();
@@ -666,6 +679,8 @@ fn light(
     let (Some(pipes), Some(world), Some(gbuffer), Some(depth), Some(motion)) = (pipes, &scene.bind_group, prepass.deferred_view(), prepass.depth_only_view(), prepass.motion_vectors_view()) else { return };
     let (Some(views), Some(previous), Some(rays)) = (views.uniforms.binding(), previous.uniforms.binding(), buffer.0.binding()) else { return };
     let (Some(seen), Some(sky), Some(blue)) = (images.get(&traced.sky_seen), images.get(&traced.sky_light), images.get(&blue.texture)) else { return };
+    let Some(shade) = images.get(&overcast.shadow.0) else { return };
+    let (older, newer) = maps.shown().map_or((&c.nothing, &c.nothing), |m| (m.0, m.1));
     let Some(ready) = pipes.ids.iter().map(|id| cache.get_compute_pipeline(*id)).collect::<Option<Vec<_>>>() else { return };
     let common = device.create_bind_group(
         "rays_common",
@@ -685,6 +700,9 @@ fn light(
             table.sum.as_entire_binding(),
             table.mean.as_entire_binding(),
             table.seen.as_entire_binding(),
+            older,
+            newer,
+            &shade.texture_view,
         )),
     );
     let layout = cache.get_bind_group_layout(&pipes.each);
