@@ -29,8 +29,10 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --view <x,y,z,yaw,pitch>  Fixed camera for --shot (degrees); repeat for more shots
   --at <x,y,z,yaw,pitch>  Put the runner there for --shot (degrees)
   --follow <n>            Chase another player and take n shots
-  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|loadoutarm|loadoutback|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|monkey|monkeyhop|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door>  Open something for --shot
+  --ui <tools|pause|courses|settings|gameplay|visuals|binds|loadout|loadoutarm|loadoutback|wallrun|bounce|hang|glide|swing|slide|stash|wcb|dropdown|downshift|vault|dash|speedvault|monkey|monkeyhop|charge|grip|stim|pulse|wingsuit|reset|springs|jets|phase|run|glideleft|glideright|tether|anchor|axe|redirect|deck|parry|cut|upshift|canthrow|drink|scope|skydive|cable|cableset|door|roll|fall>  Open something for --shot
   --telemetry             Start with the movement readout on
+  --fps                   Start with the frame rate and delay shown
+  --clear                 Start with everything on the screen hidden
   --third                 Start with the camera behind the runner
   --orbit <degrees>       With --third: look at the runner from another side
   --close <metres>        With --third: how far away
@@ -84,6 +86,8 @@ pub struct Args {
     pub ui: Option<String>,
     pub gear: Vec<u32>,
     pub telemetry: bool,
+    pub fps: bool,
+    pub clear: bool,
     pub third: bool,
     pub orbit: f32,
     /// Camera distance for `--third`, metres.
@@ -160,6 +164,8 @@ pub fn parse() -> Args {
             }
             "--gear" => a.gear = value().split(',').map(|v| num(&flag, v)).collect(),
             "--telemetry" => a.telemetry = true,
+            "--fps" => a.fps = true,
+            "--clear" => a.clear = true,
             "--third" => a.third = true,
             "--orbit" => a.orbit = num::<f32>(&flag, &value()).to_radians(),
             "--close" => a.close = Some(num(&flag, &value())),

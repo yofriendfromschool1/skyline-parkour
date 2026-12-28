@@ -1,11 +1,13 @@
 # Skyline
 
 First-person rooftop parkour for one or many players. Run, vault, wallrun, dash
-and climb across a 1.2 km city that is generated from a seed, with real UDP
-multiplayer. Everything in it (city, textures, sky, characters, brands, sound) is
+and climb across a 1.8 km city of six districts that is generated from a seed, with
+traffic, weather, day and night, time trials, missions, races and a school, alone or over
+real UDP multiplayer. Everything in it (city, textures, sky, characters, brands, sound) is
 made by code in this repository; there are no asset files and nothing is taken
 from another game.
 
+![One rooftop in every weather and at every hour](docs/weather.jpg)
 ![A crossing at night, path traced](docs/night.jpg)
 ![Another player on the roofs, over the network](docs/multiplayer.jpg)
 ![Gear & Gloves with the runner beside it](docs/loadout.jpg)
@@ -31,13 +33,30 @@ That opens the main menu. To skip it:
 | `--windowed 1600x900` | Window instead of fullscreen |
 | `--quality high` | `low`, `medium`, `high` or `ultra`, for this run only |
 | `--lighting traced` | `standard`, `traced` or `pathtraced`, for this run only |
-| `--upscale 67` | Draw the city at 77, 67, 59 or 50% and enlarge it with FSR 1, for this run only |
+| `--upscale 67` | `off`, FSR at `77`, `67`, `59` or `50`, or `dlaa`, `dlss`, `dlss-balanced`, `dlss-performance`, for this run only; `-rr` after it adds Ray Reconstruction |
+| `--time sunset` | `dawn`, `day`, `sunset`, `night` or an hour from 0 to 24 |
+| `--weather storm` | `clear`, `overcast`, `rain`, `storm`, `snow` or `dynamic` |
 | `--latency pacing` | `off`, `on` or `pacing`, for this run only |
-| `--bot 2` | Watch the built-in runner do course 1-4 |
+| `--bot 2` | Watch the built-in runner do a time trial, 1 to 15 |
 | `--seed 7` | A different city (solo and host) |
 | `--lag 100` | Add 100 ms each way, to try a bad connection |
 
 `--help` lists the rest.
+
+### NVIDIA DLSS
+
+It is not in this repository and never will be: it is NVIDIA's, under NVIDIA's licence. On
+Windows with a GeForce RTX card, fetch it once and build again:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/get-dlss.ps1
+cargo build --release -p client
+```
+
+The script puts everything into `vendor_sdk/`, which git ignores. Using it means accepting
+`vendor_sdk/dlss/LICENSE.txt`. NVIDIA's library may ask NVIDIA's servers for a newer model
+when the game starts. Without it the game builds and runs just the same, and the menu
+says that DLSS is not there.
 
 ## Play with friends
 
@@ -70,7 +89,9 @@ cargo run --release -p server --example ping -- <address>
 ```
 
 Everyone gets the host's city automatically, and everyone needs the same version
-of the game (network protocol 9). The server keeps leaderboards in `skyline-leaderboard.tsv`.
+of the game (network protocol 11). The server keeps leaderboards in `skyline-leaderboard.tsv`,
+one without gear and one with for every trial. Cars, clouds, rain and lightning are the same for
+all, at the same moment.
 
 ## Controls
 
@@ -98,10 +119,15 @@ this table. You always sprint; there is no key for it.
 | `Alt` | Walk |
 | `F5` | First person, or a camera behind the runner |
 | `Backspace` | Respawn at the last safe spot, or the last ring |
-| `F4` | Restart the current or nearest time trial |
+| `B` | Time trials: the board, medals, best times |
+| `M` | Missions |
+| `N` | Races; in the lobby of one, ready to start |
+| `F4` | Restart the trial, mission, race or lesson, or go to the nearest trial |
 | `T` | Chat |
 | `F1` | Tools: FPS, ping, position, live tuning, teleports |
-| `F2` | Day, Sunset, Neon Night |
+| `F2` | Dawn, Day, Sunset, Night |
+| `F3` | Weather |
+| `F10` or `H` | Hide everything on the screen but the city |
 | `=` or numpad `+` | Debug telemetry: speed, arms, boosts, state, fall risk, frame time, latency |
 | `Esc` | Menu |
 
@@ -119,7 +145,8 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Coil** | `Shift` in the air, once per jump | Lifts your feet 0.6 m over an edge |
 | **Monkey vault** | Tap `Space` at anything waist high | Both hands on it and over: feet 1.95 m up, a little faster than before |
 | **Monkey hop** | The same with `Space` held | Thrown off the top at 10 m/s: feet 3.75 m up from a metre-high rail |
-| **Speed vault** | `G` first, then `Space` | One hand on it, no height at all, 4.2 m/s faster, and your momentum follows where you look |
+| **Speed vault** | `G` first, then `Space` | One hand on it, no height and no speed lost or made, and your momentum follows where you look |
+| **Edge jump** | `Space` within a step of the edge of a roof, or just past it | 1.75 times your speed, up to 18.7 m/s |
 | **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
 | **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with the Runner Glove, 15.5 m with the best |
@@ -144,7 +171,7 @@ two climb boosts. Only ground or a springboard gives them back; another wall doe
 not. The Mastery Glove has a third boost, the Cyber Arm a second run on each side. The ticks beside the crosshair turn red when an arm is spent.
 
 **Nothing vaults by itself.** Run into a rail and you stop at it, as at a wall. Press
-`Space` when you get there, or up to 0.15 s early, and you go over. The vault sign at the
+`Space` when you get there, or up to 0.12 s early, and you go over. The vault sign at the
 bottom right lights up while a press would do it.
 
 **Vaults** come in two kinds. *Monkey* is for height, *Speed* for pace: for a moment after
@@ -194,15 +221,36 @@ itself only gives a push: what makes a dash fast is what you feed into it.
 | **Double wallrun dash** | Quickturn on the wall, dash with the other arm | 1 m/s more than the first |
 
 Any of them into a **speed vault** (`G`, then `Space`) and a **slide** (`Shift`) keeps all
-of that and adds 5 to 7 m/s, whichever way you turn. The faster you already are, the less each step
-adds.
+of that and adds about 1.5 m/s from the slide, whichever way you turn. The faster you already are, the
+less each step adds.
 
-**Falling.** Up to about 4.5 m is free. Past that you need a roll, or you
-stagger and get hurt; past about 18 m without one you are out and restart from
-the last roof. A well-timed roll survives drops of up to about 48 m. Red mats
-catch anything. Past 32 m/s you are **skydiving**: lie flat and the keys carry you across
-at up to 16 m/s, look down to dive at 74. At a speed that would kill, a cable or an
-anchor spot only holds if you press `Shift` just before you catch it.
+**Speed fades in open air.** For half a second after a push nothing is lost, so a dash over a
+gap stays crisp. After that everything above a run bleeds away: 20 m/s is about 14 after three and
+a half seconds. The Uncapper Module takes no part in it.
+
+**On the flat, speed becomes height.** A jump at a run is 1.5 m high, one at 40 m/s up to 4 m,
+and with the uncapper over 7. Half of what was above a run is gone after it.
+
+**Slides run on your legs.** A full slide is 1.5 s with the Runner Glove, less with bare hands,
+up to 2.3 s and more with the best, half as long again with the Mag Rail or the Clamp Gauntlet.
+Then you are back on your feet and braking. It comes back in 2.2 s of not sliding; a grapple in
+a slide fills it at once.
+
+**Falling.** Up to 13 m is free. From there on it hurts, more with every metre, and from 31.5 m it
+kills. A bar shows how close you are to that while you fall. A **roll** is worth what its timing is
+worth, and tells you to the millisecond: `Shift` within 110 ms before the ground is *crisp* and
+costs nothing, neither health nor pace, up to 380 ms is *early* and costs more the earlier and the
+further, up to 100 ms after it is *late* and saves about half. Past 31.5 m even a crisp one hurts, and
+past 50 m none helps. Red mats catch anything.
+
+**Hurt legs are slow:** three quarters of the pace at half health, little over half near the end.
+They begin to heal after 3 s; an Energy Can or the Overdrive Stim does it at once. A car
+that is moving kills.
+
+Past 32 m/s you are **skydiving**: lie flat and the keys carry you across at up to 16 m/s, look down
+to dive at 74. At a speed that would kill, a cable or an anchor spot only holds if you press `Shift`
+just before you catch it, and the Winch Grappler only helps if you aim it down and forward and are on
+a wallrun at once.
 
 **Flow.** Different moves in a row fill the meter, which raises your top speed;
 repeating one is worth less each time. The longer the combo lasts, the more each move
@@ -245,7 +293,7 @@ and, from the Twin Star up, a light that runs through all colours.
 |---|---|---|---|
 | Gearless | 1 | 0% | |
 | Tether Rope | 2 | -15% | Swing from the mirror balls over the streets, from up to 28 m away. The keys pump, `Shift` lets out rope, `Space` throws you off. `Shift` just before `E` stops any fall |
-| Winch Grappler | 4 | -50% | A steady haul at 14 m/s in a straight line to a wall, ledge, prop or cable, 10.5 m away or up to 18.5 m at speed. Jumping out of it makes no speed but as the timed dash. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil |
+| Winch Grappler | 4 | -50% | One tap: a steady haul at 14 m/s in a straight line to a wall, ledge, prop or cable, 14.5 m away or up to 24 m at speed. Tap again to let go. Jumping out of it makes no speed but as the timed dash. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil. It does not save from a deadly fall by itself |
 | Mag Rail | 5 | -60% | Tap at a wall to pop off it, never further than you can turn back to it. `Space` at once **mag dashes**, taking that arm's wallrun. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Pulls you along any cable at 19 m/s, uphill too. Wallruns are level and last half again as long |
 | Clamp Gauntlet | 8 | -40% | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. `E` in the air holds on |
 | Pulse Gauntlet | 10 | -50% | Punches the air and throws you 13.5 m/s faster where the chevrons point. Two charges; one comes back in midair once both are gone |
@@ -274,7 +322,7 @@ and, from the Twin Star up, a light that runs through all colours.
 
 | Left leg (`X`) | Level | Flow | |
 |---|---|---|---|
-| Energy Can | 4 | -10% | Tap to drink: 55 health at once and no limping. Hold to throw it, then `Space` with it under your feet for one more jump |
+| Energy Can | 4 | -10% | Tap to drink: all your health at once, and quick legs again. Hold to throw it, then `Space` with it under your feet for one more jump |
 | Cyber Leg | 24 | -50% | 15 m straight up with your speed turned to your keys, once in midair and free from the ground. Long jumps and downshifts turn with your keys, wallruns lose no speed |
 
 ## XP, levels and stash bags
@@ -282,9 +330,11 @@ and, from the Twin Star up, a light that runs through all colours.
 - **XP** comes from banked combos of three moves or more, from finishing time
   trials (double for a personal best) and from stash bags. Your level shows next
   to your name to everyone.
-- **Stash bags** glow on roofs, tower tops, crane ends and up the Spire: 50
-  common, 24 rare and 5 epic in the default city. The HUD points at the nearest
+- **Stash bags** glow on roofs, tower tops, crane ends and up the Spire: 90
+  common, 40 rare and 5 epic in the default city. The HUD points at the nearest
   within 60 m. They unlock ten colourways for gloves and arm gear.
+- **Four more colourways** come from playing: *Podium* for 5 gold medals, *Master Class* for 15,
+  *Courier Line* for 8 missions, *Graduate* for the whole school.
 - Runs by the built-in runner or with changed tuning earn nothing.
 
 ## The city
@@ -298,18 +348,41 @@ off at a run, and cost you nothing either way.
 - **Starter Plaza** (south): close, forgiving mid-rise roofs.
 - **Downtown** (north-east): towers, setbacks, climbing shafts, and the Wallrun
   Alley hanging over an avenue.
-- **Industrial** (north-west): ducts, cranes to run along, cables.
+- **Industrial** (west), with the **Waterfront** at its edge: ducts, cables, stacks of
+  containers, ships, and harbour cranes with arms to run along.
+- **Neon Midtown** (east): billboards, bright bridges, signs in every colour.
+- **The Megatower Site** (north): bare floors, girders, scaffolds, and a crane at the top of it all.
 - **The Spire** (centre): 226 m to the crown.
 
-Four lanes run between the blocks. Traffic rides a green wave: it never meets at a crossing,
-and the signals show why. Clouds drift over with the wind, and so do their shadows.
+Signs over the streets say where one district ends and the next begins.
 
-Each district has a time trial. Run through a teal ring to start; your best run
-comes back as a ghost, and a fall costs time but not the run.
+**Traffic** is real: 2,400 cars, vans and buses on every street, stopping at the signals, the same
+for everyone. Get in front of a moving one and the run is over. One that stands is just something to
+vault, pavements are safe, and roofs of cars can be landed on and ridden.
+
+**Weather and hours.** Clear, overcast, rain, thunderstorms and snow, or one after another as it
+comes. Rain wets roofs and roads and fills puddles, lightning lights the city before the thunder
+arrives, snow settles. The sun rises, crosses and sets, or stands where you put it. None of it
+changes how the controls feel.
+
+## Things to do
+
+| | | |
+|---|---|---|
+| `B` | **Time trials** | Fifteen, from *Beginner Rooftop Sprint* (36 s for the built-in runner) to *Skyline Marathon* (five minutes). Each has two boards, without gear and with. Three are made for one piece of gear, which you are lent |
+| `M` | **Missions** | Fifteen: couriers, climbs, combos to hold, and runs without gear or without a scratch, against the clock |
+| `N` | **Races** | Six, against everybody on the server who joins, or against three runners of the house when alone. All start at the same moment |
+| Menu | **Tutorials** | Eighteen short lessons in three stages, in a school of their own over the avenues, with *your* keys on the signs. Gear for a lesson is lent |
+
+Medals go by the time of the built-in runner on the same course: bronze 1.8 times it, silver 1.35,
+gold 1.08, master 0.9. Your own best comes back as a ghost, and so does a pacer for gold or master,
+under *Settings, Gameplay*. Splits show how you stand at every ring. A fall costs time but not the
+run; `F4` starts it again. Run through a teal ring to start one without the board.
 
 ## Your runner
 
-Look down and you see your own body; `F5` steps outside to look at all of it, gear and
+A ripstop jacket with tape that throws light back, a harness with pouches, trainers with ankles
+that bend, and a helmet with a glass visor. Look down and you see your own body; `F5` steps outside to look at all of it, gear and
 colours included. Under *Settings, Visuals* the body and the arms fade separately from
 solid to gone, or the first-person body can be switched off. Others always see all of
 you.
@@ -326,9 +399,10 @@ Everything under *Settings, Graphics* changes live. Four presets:
 | Shadows | 2 cascades, 1K | 3, 2K | 4, 2K | 4, 2K |
 | Ambient occlusion, TAA | | | yes | yes |
 | Screen space reflections | | | 28 steps | 36 steps |
-| Light shafts and street haze | | | | yes |
+| Light shafts and street haze | | | | 6 steps |
 | Sky and skyline mirrored in glass and puddles | yes | yes | yes | yes |
-| Cars | 60 | 160 | 280 | 420 |
+| Cars drawn near you | 60 | 160 | 280 | 420 |
+| Small things drawn up to | 190 m | 290 m | 370 m | 460 m |
 
 **Lighting mode**, with any preset:
 
@@ -338,8 +412,14 @@ Everything under *Settings, Graphics* changes live. Four presets:
 | *Ray Traced GI* | Hardware rays through the real geometry for sunlight, one bounce of light and reflections, so mirrors also show what is behind you. Needs a card with ray queries under Vulkan; without one the game stays on Standard and the menu says so |
 | *Path Traced* | Light goes on bouncing until it is gone, and neon and street lamps really light the street. Eyes get used to the dark. The dearest of the three; with FSR at 67% it costs less than Ray Traced without |
 
-**Upscaling** draws the city smaller and enlarges it with AMD FSR 1 (edge-adaptive, then
-sharpened): 77, 67, 59 or 50% of the window's width and height. Menus and gauges stay native.
+**Upscaling** draws the city smaller and makes it large again. Menus and gauges stay native. *Native*
+is every pixel the window has.
+
+| | What it does |
+|---|---|
+| *AMD FSR 1* | Edge-adaptive, then sharpened, from one frame. Any card. 77, 67, 59 or 50% of width and height |
+| *NVIDIA DLSS* | A network on a GeForce RTX card builds each frame from several smaller ones. From DLAA (native size) to Performance. Only in builds with NVIDIA's SDK, see above |
+| *Ray Reconstruction* | With DLSS and one of the ray traced modes: NVIDIA's network cleans the noise of the rays instead of the game's own filters. Better reflections, at a price |
 
 **Low latency mode** shortens the way from the mouse to the picture:
 
@@ -349,12 +429,12 @@ sharpened): 77, 67, 59 or 50% of the window's width and height. Menus and gauges
 | *On* | One frame in flight: mouse and keys are read once the card has only the newest frame left to do |
 | *On + Input Pacing* | Works out when the card will come free and reads mouse and keys just in time for it. The quickest, for about 4% fewer frames |
 
-This is the game's own code, not NVIDIA Reflex, and there is no DLSS and no frame generation;
-the report says why. The telemetry (`=`)
-shows frame time and the measured time from input to screen, so you can see what each
-setting does. *Display sync* is Off, Fast (Mailbox) or VSync.
+This is the game's own code, not NVIDIA Reflex, and there is no frame generation. The telemetry
+(`=`) and *Show FPS & Delay* show frame time and the measured time from input to screen, so you can see
+what each setting does. *Display sync* is Off, Fast (Mailbox) or VSync.
 
-Frame rates for all of these are in [V4_AAA_POLISH_REPORT.md](V4_AAA_POLISH_REPORT.md), latency in
+Frame rates for all of these, and what is and is not possible with DLSS 5, are in
+[V5_REPORT.md](V5_REPORT.md), latency in
 [POLISH_RT_REPORT.md](POLISH_RT_REPORT.md);
 what every piece of gear is tested for is in
 [LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md).
@@ -366,7 +446,7 @@ what every piece of gear is tested for is in
 | `config/settings.toml` | Settings and keybinds. Safe to edit; nonsense values fall back |
 | `config/profile.toml` | XP, bags and loadout |
 | `cache/textures/` | Generated textures, up to about 90 MB. Safe to delete |
-| `%APPDATA%\skyline-parkour` or `~/.local/share/skyline-parkour` | Best times and ghosts |
+| `%APPDATA%\skyline-parkour` or `~/.local/share/skyline-parkour` | Best times and ghosts, for each division |
 
 `config` and `cache` sit in the project folder. Settings from the first version
 are carried over.
@@ -384,8 +464,14 @@ crates/client   Bevy 0.20 + Avian 0.8 game
   with a headless world, and a test checks that both give the same answers.
 - **The city never lies.** Every crossing the generator adds comes with the line
   that does it, and `cargo test` drives the real controller along all of them
-  (3,621) and through every time trial. Six other seeds are checked too; there
+  (7,910) and through every time trial, race, mission and lesson. Six other seeds are checked too; there
   up to 0.5% of crossings may fail, but every time trial must work.
+- **One clock for the world.** Cars, clouds, rain and lightning are worked out from the seed and
+  the time, so a server only has to say what time it is, and everybody sees the same car in the
+  same place.
+- **What is far is drawn cheaply.** The city is kept in squares of 100 m, each in a plain form that
+  is always there and a fine one, built in the background when somebody comes near. Shadows and rays
+  have simpler shapes of their own.
 - **Surfaces** are functions from a point on a tile to colour, roughness, metal,
   occlusion, glow and height; normal maps come from the heights. Windows are not
   painted on: a small shader follows your view into a room behind each pane, and

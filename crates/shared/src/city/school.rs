@@ -132,7 +132,7 @@ impl Gen {
         );
         r.lesson(
             "Speed vault",
-            "Switch to Speed with {VaultSwap}, then press {UpMovement} at the rail. Low and fast: it pushes you on instead of up.",
+            "Switch to Speed with {VaultSwap}, then press {UpMovement} at the rail. Low and fast: you keep all your speed, and go where you look.",
             r.at(69.5, y),
             r.at(79.0, y),
             &[Trick::SpeedVault],

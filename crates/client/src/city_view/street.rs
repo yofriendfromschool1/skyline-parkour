@@ -173,6 +173,14 @@ fn lamps(all: &mut Vec<Solid>) {
         all.push(Solid::block(at(0.85, 6.78), half(0.90, 0.035, 0.045), Surface::Metal, Role::Decor));
         all.push(Solid::block(at(1.55, 6.77), half(0.42, 0.045, 0.14), Surface::Metal, Role::Decor));
         all.push(Solid::block(at(1.55, 6.715), half(0.34, 0.012, 0.10), Surface::NeonAmber, Role::Decor));
+        // A bowl of glass under it, in a rim, with the driver box on top and a sleeve on the arm.
+        all.push(Solid::block(at(1.55, 6.655), half(0.36, 0.050, 0.115), Surface::Pane, Role::Decor));
+        all.push(Solid::block(at(1.55, 6.600), half(0.27, 0.008, 0.080), Surface::Pane, Role::Decor));
+        for o in [1.165, 1.935] {
+            all.push(Solid::block(at(o, 6.665), half(0.018, 0.062, 0.125), Surface::Metal, Role::Decor));
+        }
+        all.push(Solid::block(at(1.42, 6.84), half(0.16, 0.030, 0.085), Surface::Duct, Role::Decor));
+        all.push(Solid::block(at(0.06, 6.78), half(0.10, 0.075, 0.075), Surface::Duct, Role::Decor));
     });
 }
 

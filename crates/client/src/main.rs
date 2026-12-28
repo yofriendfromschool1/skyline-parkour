@@ -90,6 +90,7 @@ fn main() {
         (g.sync, g.low_latency, g.fps_cap) = (args.sync.unwrap_or_default(), args.latency.unwrap_or_default(), args.cap.unwrap_or(0));
         settings.visuals = settings::Visuals { third_person: args.third, body_transparency: args.fade.first().copied().unwrap_or(0.0), arms_transparency: args.fade.get(1).copied().unwrap_or(0.0), ..default() };
     }
+    settings.visuals.show_fps |= args.fps;
     let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
     let spawn = city.spawn(District::Starter);
 
@@ -105,7 +106,7 @@ fn main() {
     };
 
     let player = player::Player::new(spawn.pos, spawn.yaw);
-    let measured = args.bench.is_some();
+    let (measured, clear) = (args.bench.is_some(), args.clear);
 
     let mut app = App::new();
     dlss::DlssPlugin::prepare_card(&mut app);
@@ -160,6 +161,7 @@ fn main() {
                     .in_set(Phase::Show),
             ),
         );
+    app.insert_resource(corner::Hidden(clear));
     app.add_systems(Update, soak::run.in_set(Phase::End));
     if measured {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);

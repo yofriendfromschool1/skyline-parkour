@@ -513,6 +513,9 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         // One press of the vault key.
         "vault" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[(VaultSwap, 0.2, 0.3)]),
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
+        // Down from eighteen metres with a roll in time, and a fall that nobody survives.
+        "roll" => (Vec3::new(113.0, 84.0, -300.0), Vec3::new(9.0, 0.0, 0.0), 0.0, -0.20, &[(MoveForward, 0.0, 9.0), (DownMovement, 1.17, 1.23)]),
+        "fall" => (Vec3::new(20.0, 160.0, -300.0), Vec3::new(9.0, -21.0, 0.0), 0.0, -0.35, &[(MoveForward, 0.0, 9.0)]),
         _ => return vec![],
     };
     focus.game = true;
