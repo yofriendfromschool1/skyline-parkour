@@ -8,30 +8,7 @@ use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Model {
-    Sedan,
-    Taxi,
-    Coupe,
-    Hatch,
-    Van,
-    Bus,
-}
-
-impl Model {
-    pub const ALL: [Model; 6] = [Model::Sedan, Model::Taxi, Model::Coupe, Model::Hatch, Model::Van, Model::Bus];
-
-    /// From bumper to bumper.
-    pub fn length(self) -> f32 {
-        match self {
-            Model::Sedan | Model::Taxi => 4.75,
-            Model::Coupe => 4.45,
-            Model::Hatch => 4.15,
-            Model::Van => 6.3,
-            Model::Bus => 11.6,
-        }
-    }
-}
+use shared::traffic::Model;
 
 /// A vehicle taken apart by what it is made of.
 pub struct Parts {

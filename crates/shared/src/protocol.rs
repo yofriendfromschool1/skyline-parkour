@@ -3,12 +3,13 @@
 //! Player state is sent unreliably every tick; joins, chat and results ride
 //! along in the same packets through a small ack-based ordered channel.
 
+use crate::climate::{Choice, Climate};
 use crate::movement::MoveState;
 use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 9;
+pub const PROTOCOL: u16 = 10;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
@@ -101,6 +102,8 @@ pub enum ClientEvent {
     Lines(Vec<(Vec3, Vec3)>),
     /// Went through a rooftop door.
     Door(u16),
+    /// Another hour or another weather, for everybody.
+    Climate(Choice),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -119,6 +122,7 @@ pub enum ServerEvent {
     Springs { owner: PlayerId, at: Vec<Vec3> },
     Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
     Door { by: PlayerId, index: u16 },
+    Climate(Climate),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,10 +148,12 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ServerPacket {
-    Welcome { id: PlayerId, token: u32, seed: u64, hz: u8, color: u8 },
+    Welcome { id: PlayerId, token: u32, seed: u64, hz: u8, color: u8, clock: u32 },
     Reject(String),
     Snapshot {
         tick: u32,
+        /// Milliseconds on the clock of the world: traffic, sky and weather go by it.
+        clock: u32,
         /// Echo of the newest client clock seen, for round-trip measurement,
         /// and how long the server sat on it.
         echo: u32,

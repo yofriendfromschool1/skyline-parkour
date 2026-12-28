@@ -30,6 +30,7 @@ mod player;
 mod profile;
 mod rays;
 mod rig;
+mod room;
 mod sculpt;
 mod session;
 mod settings;
@@ -45,6 +46,7 @@ mod upscale;
 mod vehicles;
 mod veil;
 mod viewmodel;
+mod weather;
 
 use args::Launch;
 use settings::{Settings, WindowKind};
@@ -103,7 +105,7 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, curtain::CurtainPlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -120,7 +122,7 @@ fn main() {
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
-                (build_city, trials::setup, fx::setup, kit_fx::setup, toys::setup, viewmodel::setup, fx::rope, light_layers),
+                (build_city, weather::setup, trials::setup, fx::setup, kit_fx::setup, toys::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
@@ -130,7 +132,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::send, session::present, trials::gates, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, sky::apply, clouds::follow, rays::switch).chain(), sky::settle, sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
+                (session::receive, room::tick, session::send, session::present, trials::gates, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_reflections)).chain().in_set(Phase::World),
                 (
                     player::camera.run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
@@ -145,6 +147,7 @@ fn main() {
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
+                    weather::fall,
                     audio::radio,
                 )
                     .in_set(Phase::Show),
@@ -176,6 +179,9 @@ fn interface(app: &mut App) {
         .init_resource::<hud::Sensed>()
         .init_resource::<hud::ChatBox>()
         .init_resource::<hud::Tips>()
+        .init_resource::<sky::Struck>()
+        .init_resource::<sky::Stamp>()
+        .init_resource::<room::Room>()
         .init_resource::<menu::Menu>()
         .init_resource::<loadout_ui::Screen>()
         .init_resource::<debug::Overlay>()
@@ -184,6 +190,7 @@ fn interface(app: &mut App) {
         .init_resource::<stash::Nearest>()
         .init_resource::<audio::Pulse>()
         .configure_sets(Update, (Phase::Input, Phase::World, Phase::Camera, Phase::Show, Phase::End).chain())
+        .add_systems(PreStartup, room::setup)
         .add_systems(Startup, (hud::setup, debug::setup, corner::setup).chain())
         .add_systems(Update, debug::real_places.run_if(resource_exists_and_changed::<city_view::CityRes>))
         .add_systems(OnEnter(Screen::Menu), menu::enter_menu)
@@ -193,7 +200,7 @@ fn interface(app: &mut App) {
         .add_systems(
             Update,
             (
-                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, corner::toggle, menu::focus, player::look, sky::toggle, debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, corner::toggle, menu::focus, player::look, room::keys, debug::overlay, debug::automate).chain().in_set(Phase::Input),
                 (hud::visibility, corner::signs, corner::pill, (hud::update, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), loadout_ui::build).in_set(Phase::Show),
                 player::clear_events.in_set(Phase::End),
             ),

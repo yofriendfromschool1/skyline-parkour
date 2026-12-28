@@ -27,9 +27,15 @@ import bevy_pbr::{
 };
 @else
 import bevy_pbr::render::{
+    mesh_view_bindings::globals,
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
 
 struct Rooms {
     // x: brightness of lit rooms, y: daylight reaching unlit ones,
@@ -44,6 +50,8 @@ struct Rooms {
     sun_color: vec4<f32>,
     // Buildings in the mirror; w: how many of their windows are lit.
     city: vec4<f32>,
+    // Water on the ground, snow on it, rain falling, wind.
+    ground: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var glow_texture: texture_2d<f32>;
@@ -261,6 +269,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let facing = clamp(dot(pbr.N, pbr.V), 0.0, 1.0);
 
+    // Metres a pixel covers, and where feet and wheels have kept snow away.
+    let size = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
+    var trodden = 0.0;
     if rooms.power.w > 0.5 {
         // Rain that has not dried: shallow pools where the roof dips, a damp rim
         // round them. World space, so no two roofs repeat.
@@ -293,7 +304,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let oil = (1.0 - smoothstep(0.05, 0.40, lane)) * smoothstep(0.35, 0.75, value_noise(select(vec2<f32>(w.y * 0.35, 4.0), vec2<f32>(w.x * 0.35, 9.0), runs_x))) * far_off;
                 worn *= (1.0 + 0.16 * track) * (1.0 - 0.30 * oil);
                 pbr.material.perceptual_roughness -= 0.12 * track + 0.18 * oil;
+                trodden = 0.35 + 0.65 * track;
             } else if rooms.power.w > 2.5 {
+                trodden = 0.45 * value_noise(w * 0.7);
                 // Joints every few slabs, stains, and gum trodden flat.
                 let joint = max(line(w.x, 5.4, 0.022, pixel), line(w.y, 5.4, 0.022, pixel));
                 let spot = floor(w * 2.3);
@@ -400,6 +413,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(0.30), glass);
 }
         }
+    }
+
+    if rooms.ground.x + rooms.ground.y > 0.001 {
+        let dry = Soaked(pbr.material.base_color.rgb, pbr.material.perceptual_roughness, pbr.material.metallic, pbr.material.reflectance.g, pbr.N);
+        let s = soaked(dry, in.world_position.xyz, normalize(in.world_normal), rooms.ground, globals.time, size, trodden);
+        pbr.material.base_color = vec4<f32>(s.color, pbr.material.base_color.a);
+        pbr.material.perceptual_roughness = s.rough;
+        pbr.material.metallic = s.metal;
+        pbr.material.reflectance = max(pbr.material.reflectance, vec3<f32>(s.shine));
+        pbr.N = s.normal;
     }
 
 @if(PREPASS_PIPELINE)

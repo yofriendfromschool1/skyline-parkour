@@ -1,5 +1,7 @@
 //! Local player: input, the 120 Hz controller, and the first-person camera.
 
+use crate::life::Streets;
+use crate::room::Room;
 use crate::args::Args;
 use crate::binds::Action;
 use crate::profile::Profile;
@@ -291,6 +293,8 @@ pub fn simulate(
     profile: Res<Profile>,
     trials: Res<Trials>,
     mut settle: Local<u32>,
+    (streets, room, fixed): (Option<Res<Streets>>, Res<Room>, Res<Time<Fixed>>),
+    mut clock: Local<f64>,
 ) {
     // Give the collider trees a moment after a city swap.
     if city.is_changed() {
@@ -348,7 +352,16 @@ pub fn simulate(
         }
     }
     p.prev = p.sim.anchor();
-    p.sim.step(&input, &world, &city.city.features, &p.tune, shared::SIM_DT);
+    // The clock of the world at the end of this tick: a tick at a time, kept from drifting
+    // away from what the server says.
+    let now = room.clock - fixed.overstep().as_secs_f64();
+    *clock = if (*clock - now).abs() > 0.2 { now } else { *clock + shared::SIM_DT as f64 + (now - *clock).clamp(-0.02, 0.02) * 0.05 };
+    match &streets {
+        Some(s) => p.sim.step_among(&input, &world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock),
+        None => p.sim.step(&input, &world, &city.city.features, &p.tune, shared::SIM_DT),
+    }
+    // On the roof of a car that turns, the view turns too.
+    p.yaw = (p.yaw + std::mem::take(&mut p.sim.turned)).rem_euclid(TAU);
     if p.sim.events.contains(&MoveEvent::Respawned) {
         p.prev = p.sim.anchor();
         p.yaw = p.sim.safe_yaw;

@@ -11,7 +11,8 @@ use crate::profile::Profile;
 use crate::session::{Screen, Session};
 use crate::dlss::Support;
 use crate::settings::{DlssQuality, FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, UpscaleQuality, Upscaling, WindowKind};
-use crate::sky::{NAMES, Skies};
+use crate::room::{self, Room, name_of};
+use crate::settings::DAY_MINUTES;
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -19,6 +20,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode};
+use shared::climate::{HOURS, Weather};
 use shared::movement::{DownshiftMode, VaultControl};
 use shared::protocol::{MAX_NAME, format_ms};
 
@@ -36,6 +38,7 @@ pub enum Page {
     Keybinds,
     Graphics,
     Sound,
+    Environment,
     Courses,
     Loadout,
 }
@@ -79,6 +82,9 @@ enum Knob {
     Bob,
     Shake,
     Time,
+    Cycle,
+    DayLength,
+    Weather,
     Preset,
     Window,
     Resolution,
@@ -160,7 +166,7 @@ enum Part {
     Slot(usize),
 }
 
-fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
+fn knob_value(k: Knob, s: &Settings, room: &Room) -> String {
     let pct = |v: f32| format!("{:.0}%", v * 100.0);
     let onoff = |b: bool| if b { "On" } else { "Off" }.to_string();
     let [w, h] = s.graphics.resolution;
@@ -190,7 +196,14 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::Roll => pct(s.view.roll),
         Knob::Bob => pct(s.view.bob),
         Knob::Shake => pct(s.view.shake),
-        Knob::Time => NAMES[sky].into(),
+        // What the room has, which in somebody else's is not for us to say.
+        Knob::Time => name_of(room.hour),
+        Knob::Cycle => onoff(room.climate.now.cycle.is_some()),
+        Knob::DayLength => format!("{:.0} min a day", s.environment.day_minutes),
+        Knob::Weather => {
+            let w = room.climate.now.weather;
+            if w == Weather::Dynamic { format!("Dynamic: {}", room.weather().label()) } else { w.label().into() }
+        }
         Knob::Preset => format!("{:?}", s.graphics.preset),
         Knob::Window => format!("{:?}", s.graphics.window),
         Knob::Resolution => if s.graphics.window == WindowKind::Windowed { format!("{w} x {h}") } else { "Native".into() },
@@ -226,7 +239,12 @@ fn cycle<T: Copy + PartialEq>(list: &[T], now: T, d: f32) -> T {
     list[if d > 0.0 { (i + 1) % n } else { (i + n - 1) % n }]
 }
 
-fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
+/// Knobs that turn the sky, for everybody in the room.
+fn of_the_sky(k: Knob) -> bool {
+    matches!(k, Knob::Time | Knob::Cycle | Knob::DayLength | Knob::Weather)
+}
+
+fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
     let step = |v: &mut f32, by: f32| *v = ((*v / by).round() + d) * by;
     match k {
         Knob::Downshift => s.gameplay.downshift_mode = cycle(&DownshiftMode::ALL, s.gameplay.downshift_mode, d),
@@ -248,9 +266,13 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::Bob => step(&mut s.view.bob, 0.25),
         Knob::Shake => step(&mut s.view.shake, 0.25),
         Knob::Time => {
-            skies.current = cycle(&[0, 1, 2], skies.current, d);
-            s.player.time_of_day = skies.current;
+            // On to the next hour with a name, or back to the last.
+            let off = |h: f32| if d > 0.0 { (h - room.hour - 0.25).rem_euclid(24.0) } else { (room.hour - h - 0.25).rem_euclid(24.0) };
+            s.environment.hour = HOURS.iter().map(|h| h.1).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(13.0);
         }
+        Knob::Cycle => {}
+        Knob::DayLength => s.environment.day_minutes = cycle(&DAY_MINUTES, s.environment.day_minutes, d),
+        Knob::Weather => s.environment.weather = cycle(&Weather::ALL, room.climate.now.weather, d),
         Knob::Preset => s.graphics.preset = cycle(&Preset::ALL, s.graphics.preset, d),
         Knob::Window => s.graphics.window = cycle(&[WindowKind::Borderless, WindowKind::Windowed], s.graphics.window, d),
         Knob::Resolution => s.graphics.resolution = cycle(&RESOLUTIONS, s.graphics.resolution, d),
@@ -275,9 +297,9 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
     s.repair();
 }
 
-fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Trials, sky: usize) -> Vec<Entry> {
+fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Trials, room: &Room) -> Vec<Entry> {
     let r = |act: Act, label: &str, v: &str| Entry { act, label: label.into(), values: if v.is_empty() { vec![] } else { vec![v.into()] } };
-    let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, sky)] };
+    let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, room)] };
     let back = r(Act::Back, "Back", "");
     match page {
         Page::Closed | Page::Loadout => vec![],
@@ -305,6 +327,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             r(Act::Open(Page::Visuals), "Visuals", &format!("{} person", if s.visuals.third_person { "Third" } else { "First" })),
             r(Act::Open(Page::Camera), "Mouse and camera", ""),
             r(Act::Open(Page::Graphics), "Graphics", &format!("{:?}", s.graphics.preset)),
+            r(Act::Open(Page::Environment), "Environment", room.weather().label()),
             r(Act::Open(Page::Sound), "Sound", ""),
             back,
         ],
@@ -318,7 +341,6 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Quickturn, "Quickturn"),
             k(Knob::Timing, "Timing readouts (ms)"),
             k(Knob::Telemetry, "Debug telemetry"),
-            k(Knob::Time, "Time of day"),
             back,
         ],
         Page::Visuals => vec![
@@ -352,6 +374,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::ShowFps, "Show FPS & Delay (ms)"),
             back,
         ],
+        Page::Environment => vec![k(Knob::Time, "Time of day"), k(Knob::Cycle, "Day/Night cycle"), k(Knob::DayLength, "Cycle speed"), k(Knob::Weather, "Weather"), back],
         Page::Sound => vec![k(Knob::Master, "Master volume"), k(Knob::Wind, "Wind"), k(Knob::Sfx, "Effects"), k(Knob::Radio, "Pocket radio"), back],
         Page::Keybinds => {
             let mut v: Vec<Entry> = Action::ALL
@@ -396,9 +419,9 @@ pub fn build(
     session: Res<Session>,
     city: Res<CityRes>,
     trials: Res<Trials>,
-    skies: Res<Skies>,
+    room: Res<Room>,
 ) {
-    let want = rows(menu.page, &settings, &session, &city, &trials, skies.current);
+    let want = rows(menu.page, &settings, &session, &city, &trials, &room);
     if want == menu.rows && !menu.dirty {
         return;
     }
@@ -419,6 +442,7 @@ pub fn build(
         Page::Camera => ("CAMERA", "Changes apply straight away"),
         Page::Graphics => ("GRAPHICS", "Changes apply straight away"),
         Page::Sound => ("SOUND", "Changes apply straight away"),
+        Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         _ => ("TIME TRIALS", "Pick one to go to its start line"),
     };
@@ -607,6 +631,10 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
             Sync::Mailbox => "The newest frame at each refresh: no tearing, a little later",
             Sync::Fifo => "Every frame waits its turn: no tearing, the latest",
         }),
+        Some(Act::Adjust(Knob::Time)) => Some("Sun and moon move on to it. The time-of-day key does the same while playing"),
+        Some(Act::Adjust(Knob::Cycle)) => Some("Sun, moon and stars go round, lamps and windows come on at dusk and go out at dawn"),
+        Some(Act::Adjust(Knob::DayLength)) => Some("How long a whole day takes while the cycle is on"),
+        Some(Act::Adjust(Knob::Weather)) => Some("Dynamic: fair and foul weather take turns every two minutes. The weather key steps through them all"),
         Some(Act::Adjust(Knob::Timing)) => Some("Milliseconds of climb boosts and landing rolls, briefly under the crosshair"),
         Some(Act::Adjust(Knob::ShowFps)) => Some("Frames a second, and milliseconds from the mouse to the screen, in the top left corner"),
         Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
@@ -633,7 +661,7 @@ pub fn input(
     mut session: ResMut<Session>,
     mut player: ResMut<Player>,
     mut trials: ResMut<Trials>,
-    mut skies: ResMut<Skies>,
+    mut room: ResMut<Room>,
     (city, args, sounds, mut profile): (Res<CityRes>, Res<Args>, Res<Sounds>, ResMut<Profile>),
     (screen, mut next, mut exit): (Res<State<Screen>>, ResMut<NextState<Screen>>, MessageWriter<AppExit>),
     mut chat: ResMut<ChatBox>,
@@ -767,10 +795,21 @@ pub fn input(
     if let Some((i, d)) = nudge
         && let Some(Act::Adjust(knob)) = menu.rows.get(i).map(|r| r.act)
     {
-        turn(knob, &mut settings, &mut skies, d);
+        turn(knob, &mut settings, &room, d);
+        if of_the_sky(knob) {
+            let e = &mut settings.environment;
+            // From the hour it is, unless that is what was turned.
+            if knob == Knob::Cycle {
+                e.cycle = room.climate.now.cycle.is_none();
+            }
+            let from = if knob == Knob::Time { e.hour } else { room.hour };
+            e.hour = from;
+            let choice = e.choice(from);
+            room::choose(&mut room, &mut session, choice);
+        }
         if knob == Knob::Upscaling && settings.graphics.upscaling == Upscaling::Dlss && !dlss.scaling {
             // Not on this card: on to the next.
-            turn(knob, &mut settings, &mut skies, d);
+            turn(knob, &mut settings, &room, d);
         }
         menu.dirty = true;
         save(&settings, &args);
@@ -802,7 +841,7 @@ pub fn input(
             Page::Pause | Page::Loadout => menu.open(Page::Closed),
             Page::Main => {}
             Page::Keybinds if menu.from == Page::Pause => menu.open(home),
-            Page::Gameplay | Page::Visuals | Page::Camera | Page::Keybinds | Page::Graphics | Page::Sound => menu.open(Page::Settings),
+            Page::Gameplay | Page::Visuals | Page::Camera | Page::Keybinds | Page::Graphics | Page::Sound | Page::Environment => menu.open(Page::Settings),
             _ => menu.open(home),
         },
         Act::Resume => menu.open(Page::Closed),

@@ -1,6 +1,7 @@
 //! Engine-free UDP client. The game, the bots and the integration tests all use
 //! this same code to talk to a server.
 
+use crate::climate::{Choice, Climate};
 use crate::protocol::*;
 use crate::rng::Rng;
 use glam::Vec3;
@@ -36,6 +37,8 @@ pub enum NetEvent {
     /// Somebody else's cables, all of them, and a door somebody else went through.
     Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
     Door(usize),
+    /// Hour and weather of the room.
+    Climate(Climate),
 }
 
 /// Artificial bad weather, for tests and `--lag`.
@@ -72,6 +75,8 @@ pub struct NetClient {
     started: Instant,
     last_heard: Instant,
     last_hello: Option<Instant>,
+    /// What to add to our own clock for that of the world, once anything is known.
+    world: Option<f64>,
     weather: Weather,
     rng: Rng,
     /// Packets held back by `weather`: due time, outgoing?, data.
@@ -105,6 +110,7 @@ impl NetClient {
             started: now,
             last_heard: now,
             last_hello: None,
+            world: None,
             weather: Weather::default(),
             rng: Rng::new(now.elapsed().as_nanos() as u64 ^ server.port() as u64),
             held: Vec::new(),
@@ -127,6 +133,28 @@ impl NetClient {
     /// Milliseconds on this client's clock.
     pub fn clock_ms(&self) -> u32 {
         self.started.elapsed().as_millis() as u32
+    }
+
+    /// Seconds on the clock of the world, as the server has it now.
+    pub fn world_clock(&self) -> f64 {
+        self.started.elapsed().as_secs_f64() + self.world.unwrap_or(0.0)
+    }
+
+    /// The server's clock said `ms` when it sent this; since then it was half a round trip
+    /// on its way.
+    fn hear_clock(&mut self, ms: u32) {
+        let now = ms as f64 / 1000.0 + self.stats.rtt_ms as f64 / 2000.0;
+        let said = now - self.started.elapsed().as_secs_f64();
+        self.world = Some(match self.world {
+            // Bit by bit, so that a late packet moves no car.
+            Some(w) if (said - w).abs() < 0.25 => w + (said - w) * 0.04,
+            _ => said,
+        });
+    }
+
+    /// Another hour or another weather, for everybody here.
+    pub fn climate(&mut self, choice: Choice) {
+        self.channel.push(ClientEvent::Climate(choice));
     }
 
     pub fn chat(&mut self, text: &str) {
@@ -254,8 +282,9 @@ impl NetClient {
         self.stats.received += 1;
         self.stats.bytes_in += data.len() as u64;
         match packet {
-            ServerPacket::Welcome { id, token, seed, color, .. } => {
+            ServerPacket::Welcome { id, token, seed, color, clock, .. } => {
                 if self.status == Status::Connecting {
+                    self.hear_clock(clock);
                     self.status = Status::Connected;
                     self.id = id;
                     self.token = token;
@@ -268,7 +297,7 @@ impl NetClient {
                     events.push(NetEvent::Rejected(why));
                 }
             }
-            ServerPacket::Snapshot { tick, echo, held, ack, events: incoming, players } => {
+            ServerPacket::Snapshot { tick, clock, echo, held, ack, events: incoming, players } => {
                 if self.status != Status::Connected {
                     return;
                 }
@@ -284,6 +313,7 @@ impl NetClient {
                     let k = if self.stats.rtt_ms == 0.0 { 1.0 } else { 0.08 };
                     self.stats.rtt_ms += (rtt - self.stats.rtt_ms) * k;
                 }
+                self.hear_clock(clock);
                 self.channel.acked(ack);
                 for ev in self.channel.accept(incoming) {
                     self.event(ev, events);
@@ -314,6 +344,7 @@ impl NetClient {
             ServerEvent::Lines { owner, at } => out.push(NetEvent::Lines { owner, at }),
             ServerEvent::Door { by, index } if by != self.id => out.push(NetEvent::Door(index as usize)),
             ServerEvent::Door { .. } => {}
+            ServerEvent::Climate(c) => out.push(NetEvent::Climate(c)),
         }
     }
 

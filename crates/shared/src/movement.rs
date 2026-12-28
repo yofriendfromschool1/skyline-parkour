@@ -5,6 +5,7 @@
 //! no wall-clock time, so the same inputs always give the same run.
 
 mod blades;
+mod cars;
 mod drops;
 mod gear;
 mod kit;
@@ -139,6 +140,8 @@ pub enum MoveEvent {
     Step,
     Land { impact: f32 },
     HardLanding { damage: f32 },
+    /// Run over by a car: where, and how fast it was.
+    Struck { at: Vec3, vel: Vec3 },
     /// A roll out of a fall that hurts, and how well it was timed.
     Rolled(RollTime),
     MatLanding,
@@ -856,6 +859,9 @@ pub struct PlayerSim {
     vigor: f32,
     /// Legs left to slide on, 1 to 0.
     slide_fuel: f32,
+    /// The car under the feet, and how far it has turned them since anybody asked.
+    riding: Option<usize>,
+    pub turned: f32,
     /// Seconds in open air since anything last pushed.
     adrift: f32,
     /// A winch turned a fall that kills: until a wallrun has taken it, it still does.
@@ -1188,6 +1194,8 @@ impl PlayerSim {
             health: 100.0,
             vigor: 1.0,
             slide_fuel: 1.0,
+            riding: None,
+            turned: 0.0,
             adrift: 0.0,
             hook_debt: false,
             hook_turns: false,
@@ -1480,6 +1488,8 @@ impl PlayerSim {
         if self.state == MoveState::Dead {
             if self.state_t > 1.1 {
                 self.respawn();
+            } else {
+                self.tumble(world, tune, dt);
             }
             return;
         }
@@ -2748,7 +2758,7 @@ impl PlayerSim {
     fn track_safe(&mut self, world: &impl CollisionWorld, dt: f32) {
         let steady = self.grounded && matches!(self.state, MoveState::Idle | MoveState::Run) && self.ground_normal.y > 0.97;
         self.safe_t = if steady { self.safe_t + dt } else { 0.0 };
-        if self.lock_safe || self.safe_t < 0.2 || self.pos.y < 2.0 {
+        if self.lock_safe || self.safe_t < 0.2 || self.pos.y < 2.0 || self.riding.is_some() {
             return;
         }
         self.safe_t = 0.0;

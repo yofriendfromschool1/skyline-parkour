@@ -5,6 +5,7 @@ use crate::binds::Action;
 use crate::settings::Settings;
 use crate::city_view::{CityMaterials, CityPart, CityRes, spawn_city};
 use crate::player::{MainCamera, Player};
+use crate::room::Room;
 use crate::rig::{self, Drive, RigInput, RigMeshes, Skin};
 use crate::trials::Trials;
 use bevy::asset::RenderAssetUsages;
@@ -104,6 +105,8 @@ impl Session {
             seed: args.seed.unwrap_or(shared::DEFAULT_SEED),
             board: Some(crate::args::save_dir().join("leaderboard.tsv")),
             quiet: true,
+            sky: crate::room::first(args, settings),
+            clock: args.clock.unwrap_or(0.0),
             ..default()
         };
         let target = match launch {
@@ -219,7 +222,7 @@ pub fn receive(
     mut next: ResMut<NextState<Screen>>,
     mut trials: ResMut<Trials>,
     time: Res<Time>,
-    args: Res<Args>,
+    (args, mut room): (Res<Args>, ResMut<Room>),
     settings: Res<Settings>,
 ) {
     let s = &mut *session;
@@ -239,6 +242,7 @@ pub fn receive(
     };
     let now = time.elapsed_secs_f64();
     let (events, me) = (net.poll(), net.id);
+    let clock = net.world_clock();
     for ev in events {
         match ev {
             NetEvent::Connected { seed, color, .. } => {
@@ -355,6 +359,10 @@ pub fn receive(
                 }
             }
             NetEvent::Door(i) => s.doors.push(i),
+            NetEvent::Climate(c) => {
+                room.clock = clock;
+                crate::room::hear(&mut room, c);
+            }
             NetEvent::Board { course, top } => {
                 s.boards.insert(course, top);
             }

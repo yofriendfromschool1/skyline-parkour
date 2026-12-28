@@ -444,3 +444,38 @@ fn stash_bags_can_be_reached_and_stood_on() {
         assert!(c.stashes[i + 1..].iter().all(|b| a.pos.distance(b.pos) > 5.0), "two bags in one place");
     }
 }
+
+/// Whatever leads down into the streets works with the cars in them too, for a runner who
+/// looks before crossing, whatever the signals show at the time.
+#[test]
+fn links_through_the_streets_work_among_traffic() {
+    let (c, w) = city();
+    let traffic = shared::traffic::Traffic::new(c.seed);
+    let low: Vec<usize> = (0..c.links.len()).filter(|i| c.links[*i].path.iter().any(|p| p.pos.y < 3.0)).collect();
+    let jobs: Vec<(usize, f64)> = low.iter().flat_map(|i| [0.0, 9.0, 17.0, 25.0].map(|t| (*i, 100.0 + t))).collect();
+    let results = parallel(jobs, |&(i, begin)| {
+        let path = &c.links[i].path;
+        let start = path[0].pos;
+        let mut p = PlayerSim::new(start + Vec3::Y * 0.05, yaw_of(path[1].pos - start));
+        let mut bot = Bot::new(path.to_vec(), start);
+        let tune = Tuning::default();
+        let (mut t, mut met) = (0.0f64, false);
+        while !bot.done() && t < 60.0 {
+            let clock = begin + t;
+            let mut input = bot.think(&p, w, SIM_DT);
+            bot.mind_traffic(&mut input, &p, &traffic, clock);
+            p.step_among(&input, w, &c.features, &tune, SIM_DT, &traffic, clock);
+            met |= p.pos.y < 2.5 && traffic.near(p.pos, 6.0, clock).next().is_some();
+            t += SIM_DT as f64;
+            if p.events.iter().any(|e| matches!(e, MoveEvent::Struck { .. } | MoveEvent::Died)) {
+                return Err(format!("link {i} at {begin}: {:?} at {:.1}", p.events, p.pos));
+            }
+            p.events.clear();
+        }
+        if bot.done() { Ok(met) } else { Err(format!("link {i} at {begin}: stuck at {:.1}", p.pos)) }
+    });
+    let met = results.iter().filter(|r| matches!(r, Ok(true))).count();
+    let bad: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    println!("{} links go through the streets; of {} runs {met} met a car", low.len(), results.len());
+    assert!(bad.is_empty(), "{} of {}: {:#?}", bad.len(), results.len(), &bad[..bad.len().min(6)]);
+}

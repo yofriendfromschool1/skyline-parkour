@@ -1,5 +1,6 @@
 //! Player settings, kept in `config/settings.toml`.
 
+use shared::climate::{HOURS, Weather};
 use crate::binds::Binds;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -206,7 +207,9 @@ pub struct Profile {
     pub name: String,
     pub server: String,
     /// 0 day, 1 sunset, 2 neon night.
-    pub time_of_day: usize,
+    /// Older files knew three hours by number.
+    #[serde(skip_serializing)]
+    time_of_day: Option<usize>,
 }
 
 /// Rules and readouts.
@@ -350,12 +353,34 @@ pub struct Settings {
     pub visuals: Visuals,
     pub audio: Audio,
     pub graphics: Graphics,
+    pub environment: Environment,
     pub binds: Binds,
 }
 
+/// Hour and weather, for a game of one's own.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Environment {
+    /// 0 to 24.
+    pub hour: f32,
+    /// Let the day go by, in this many minutes.
+    pub cycle: bool,
+    pub day_minutes: f32,
+    pub weather: Weather,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self { hour: HOURS[1].1, cycle: false, day_minutes: 20.0, weather: Weather::Clear }
+    }
+}
+
+/// Minutes a day may take.
+pub const DAY_MINUTES: [f32; 6] = [3.0, 6.0, 12.0, 20.0, 40.0, 60.0];
+
 impl Default for Profile {
     fn default() -> Self {
-        Self { name: "Runner".into(), server: "127.0.0.1".into(), time_of_day: 0 }
+        Self { name: "Runner".into(), server: "127.0.0.1".into(), time_of_day: None }
     }
 }
 impl Default for Gameplay {
@@ -398,6 +423,7 @@ impl Default for Settings {
             view: View::default(),
             visuals: Visuals::default(),
             audio: Audio::default(),
+            environment: Environment::default(),
             graphics: Graphics::default(),
             binds: Binds::default(),
         }
@@ -457,7 +483,12 @@ impl Settings {
             self.player.name = d.player.name;
         }
         self.player.server = self.player.server.chars().filter(|c| !c.is_control()).take(64).collect();
-        self.player.time_of_day %= 3;
+        if let Some(k) = self.player.time_of_day.take() {
+            self.environment.hour = HOURS[1 + k % 3].1;
+        }
+        let e = &mut self.environment;
+        e.hour = if e.hour.is_finite() { e.hour.rem_euclid(24.0) } else { d.environment.hour };
+        fit(&mut e.day_minutes, 1.0, 240.0, d.environment.day_minutes);
         fit(&mut self.controls.sensitivity, 0.5, 40.0, d.controls.sensitivity);
         fit(&mut self.view.fov, 60.0, 120.0, d.view.fov);
         fit(&mut self.view.fov_max, 60.0, 140.0, d.view.fov_max);
@@ -500,7 +531,7 @@ impl Settings {
                 // One slider became three.
                 "shake" => (s.view.roll, s.view.bob, s.view.shake) = (num(1.0), num(1.0), num(1.0)),
                 "vsync" => s.graphics.vsync = Some(v == "true"),
-                "time" => s.player.time_of_day = v.parse().unwrap_or(0),
+                "time" => s.player.time_of_day = v.parse().ok(),
                 _ => {}
             }
         }
@@ -578,7 +609,7 @@ mod tests {
         assert_eq!(s.graphics.resolution, [640, 360]);
         assert_eq!(s.graphics.fps_cap, 30);
         assert_eq!(s.player.name, "Runner");
-        assert_eq!(s.player.time_of_day, 2);
+        assert_eq!(s.environment.hour, 0.0);
         assert!(Settings::parse("this is not toml").is_err());
     }
 
@@ -673,7 +704,7 @@ mod tests {
     #[test]
     fn first_release_settings_are_carried_over() {
         let s = Settings::from_v1("name=Kes\naddress=10.0.0.9\nsensitivity=9\nfov=100\nvolume=0.4\nshake=0.5\nvsync=true\ntime=1\n");
-        assert_eq!((s.player.name.as_str(), s.player.server.as_str(), s.player.time_of_day), ("Kes", "10.0.0.9", 1));
+        assert_eq!((s.player.name.as_str(), s.player.server.as_str(), s.environment.hour), ("Kes", "10.0.0.9", 18.95));
         assert_eq!((s.controls.sensitivity, s.view.fov, s.audio.master), (9.0, 100.0, 0.4));
         assert_eq!((s.view.roll, s.view.bob, s.view.shake), (0.5, 0.5, 0.5));
         assert_eq!(s.graphics.sync, Sync::Fifo);

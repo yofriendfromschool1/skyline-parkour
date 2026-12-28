@@ -5,6 +5,7 @@
 //! compact snapshots, and own everything shared (names, chat, leaderboards).
 
 use shared::city::City;
+use shared::climate::{Choice, Climate};
 use shared::glam::Vec3;
 use shared::loadout::{BackGear, Outfit};
 use shared::protocol::*;
@@ -29,6 +30,9 @@ pub struct Config {
     /// Drop a player after this much silence.
     pub timeout: Duration,
     pub quiet: bool,
+    /// Hour and weather to begin with, and seconds on the clock of the world.
+    pub sky: Choice,
+    pub clock: f64,
 }
 
 impl Default for Config {
@@ -40,6 +44,8 @@ impl Default for Config {
             board: None,
             timeout: Duration::from_secs(6),
             quiet: false,
+            sky: Choice::default(),
+            clock: 0.0,
         }
     }
 }
@@ -82,6 +88,8 @@ pub struct Server {
     boards: Vec<Vec<BoardEntry>>,
     next_id: PlayerId,
     tick: u32,
+    began: Instant,
+    climate: Climate,
 }
 
 impl Server {
@@ -97,6 +105,8 @@ impl Server {
             boards: vec![Vec::new(); city.courses.len()],
             next_id: 1,
             tick: 0,
+            began: Instant::now(),
+            climate: Climate { now: cfg.sky.sane(), before: cfg.sky.sane(), ..Climate::default() },
             cfg,
         };
         s.load_board();
@@ -109,6 +119,15 @@ impl Server {
 
     pub fn player_count(&self) -> usize {
         self.players.len()
+    }
+
+    /// Seconds on the clock of the world.
+    fn clock(&self) -> f64 {
+        self.cfg.clock + self.began.elapsed().as_secs_f64()
+    }
+
+    fn clock_ms(&self) -> u32 {
+        (self.clock() * 1000.0) as u32
     }
 
     fn say(&self, text: impl std::fmt::Display) {
@@ -205,7 +224,7 @@ impl Server {
                 self.join(from, name)
             }
         };
-        self.transmit(from, &ServerPacket::Welcome { id, token, seed: self.cfg.seed, hz: self.cfg.hz as u8, color });
+        self.transmit(from, &ServerPacket::Welcome { id, token, seed: self.cfg.seed, hz: self.cfg.hz as u8, color, clock: self.clock_ms() });
     }
 
     fn join(&mut self, addr: SocketAddr, name: &str) -> (PlayerId, u32, u8) {
@@ -222,6 +241,7 @@ impl Server {
         // First free accent colour, so small rooms never have twins.
         let color = (0..=u8::MAX).find(|c| self.players.iter().all(|p| p.color != *c)).unwrap_or(0);
         let mut channel = Reliable::default();
+        channel.push(ServerEvent::Climate(self.climate));
         for p in &self.players {
             channel.push(ServerEvent::Joined { id: p.id, name: p.name.clone(), color: p.color });
         }
@@ -372,6 +392,18 @@ impl Server {
                 let ev = ServerEvent::Door { by: p.id, index };
                 self.tell_others(i, ev);
             }
+            ClientEvent::Climate(choice) => {
+                // One sky for all: whoever has been here longest looks after it.
+                if i > 0 {
+                    let first = self.players[0].name.clone();
+                    self.players[i].channel.push(ServerEvent::Notice(format!("Only {first} can change the sky here")));
+                    return;
+                }
+                let clock = self.clock();
+                self.climate.choose(choice, clock);
+                let ev = ServerEvent::Climate(self.climate);
+                self.announce(ev);
+            }
             ClientEvent::Finish { course, ms } => {
                 let p = &mut self.players[i];
                 let Some(real) = p.measured.remove(&course) else { return };
@@ -411,6 +443,7 @@ impl Server {
         while let Some(i) = self.players.iter().position(|p| now - p.heard > self.cfg.timeout || p.channel.backlog() > 2000) {
             self.drop_player(i, "timed out");
         }
+        let clock = self.clock_ms();
         let refill = 1.0 / self.cfg.hz as f32;
         for p in &mut self.players {
             p.chat_tokens = (p.chat_tokens + refill).min(4.0);
@@ -431,6 +464,7 @@ impl Server {
                 let players: Vec<Entry> = others.by_ref().take(room).collect();
                 let packet = ServerPacket::Snapshot {
                     tick: self.tick,
+                    clock,
                     echo: if first { echo } else { 0 },
                     held,
                     ack: p.channel.ack(),

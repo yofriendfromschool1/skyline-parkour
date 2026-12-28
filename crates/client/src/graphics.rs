@@ -5,7 +5,7 @@ use crate::city_view::FacadeMaterial;
 use crate::player::MainCamera;
 use crate::rays::{Able, lighting};
 use crate::settings::{Lighting, Preset, Settings, Upscaling};
-use crate::sky::{Skies, Sun};
+use crate::sky::Sun;
 use crate::upscale::{Scale, Want};
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::anti_alias::taa::TemporalAntiAliasing;
@@ -129,7 +129,6 @@ pub fn apply(
     settings: Res<Settings>,
     args: Res<Args>,
     mut quality: ResMut<Quality>,
-    mut skies: ResMut<Skies>,
     fresh: Query<(), Added<MainCamera>>,
     camera: Query<Entity, With<MainCamera>>,
     sun: Query<Entity, With<Sun>>,
@@ -235,8 +234,6 @@ pub fn apply(
             });
         }
     }
-    // Sky, fog, shafts and exposure depend on the quality too.
-    skies.set_changed();
 }
 
 /// Bevy's screen-space reflections march a ray, from a random starting point, for every

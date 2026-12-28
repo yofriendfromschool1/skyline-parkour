@@ -4,6 +4,7 @@ use crate::settings::{Latency, Lighting, Preset, Sync};
 use crate::upscale::Want;
 use bevy::prelude::*;
 use shared::DEFAULT_PORT;
+use shared::climate::{HOURS, Weather};
 use std::path::PathBuf;
 
 const HELP: &str = "\
@@ -16,7 +17,11 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --host                  Host on UDP 7777 and play
   --name <name>           Player name
   --seed <n>              City seed for solo/host
-  --time <day|sunset|night>
+  --time <dawn|day|sunset|night|hour>  Hour of the day, 0 to 24
+  --cycle <minutes>       Let the day go by, this long
+  --weather <clear|overcast|rain|storm|snow|dynamic>
+  --clock <seconds>       On the clock of the world to begin with
+  --still                 Stop that clock: cars, clouds and rain stand
   --lag <ms>              Add one-way delay to test bad connections
   --bot <course 1-4>      Watch the built-in runner do a course
   --windowed <WxH>        Window size (default: borderless fullscreen)
@@ -61,7 +66,13 @@ pub struct Args {
     pub connect: String,
     pub name: Option<String>,
     pub seed: Option<u64>,
-    pub time: Option<usize>,
+    /// Hour of the day.
+    pub hour: Option<f32>,
+    pub cycle: Option<f32>,
+    pub weather: Option<Weather>,
+    /// Clock of the world to begin with, and whether it stands.
+    pub clock: Option<f64>,
+    pub still: bool,
     pub lag: u64,
     pub bot: Option<usize>,
     pub windowed: Option<UVec2>,
@@ -110,12 +121,21 @@ pub fn parse() -> Args {
             "--name" => a.name = Some(value()),
             "--seed" => a.seed = Some(num(&flag, &value())),
             "--time" => {
-                a.time = Some(match value().as_str() {
-                    "day" => 0,
-                    "sunset" => 1,
-                    "night" => 2,
-                    v => fail(&format!("--time: '{v}' is not day, sunset or night")),
+                let v = value();
+                a.hour = Some(match v.as_str() {
+                    "dawn" => HOURS[0].1,
+                    "day" => HOURS[1].1,
+                    "sunset" => HOURS[2].1,
+                    "night" => HOURS[3].1,
+                    v => num::<f32>(&flag, v).rem_euclid(24.0),
                 })
+            }
+            "--cycle" => a.cycle = Some(num(&flag, &value())),
+            "--clock" => a.clock = Some(num(&flag, &value())),
+            "--still" => a.still = true,
+            "--weather" => {
+                let v = value();
+                a.weather = Some(Weather::ALL.into_iter().find(|w| format!("{w:?}").eq_ignore_ascii_case(&v)).unwrap_or_else(|| fail("--weather wants clear, overcast, rain, storm, snow or dynamic")));
             }
             "--lag" => a.lag = num(&flag, &value()),
             "--bot" => {

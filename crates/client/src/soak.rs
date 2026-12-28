@@ -4,21 +4,25 @@
 
 use crate::args::Args;
 use crate::session::Screen;
-use crate::settings::{Latency, Lighting, Preset, Settings, Sync};
+use crate::settings::{Latency, Lighting, Preset, Settings, Sync, Upscaling};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 
 /// The round every lap makes. It starts and ends with the heaviest.
-const ROUND: [(Preset, Lighting); 8] = [
-    (Preset::Ultra, Lighting::PathTraced),
-    (Preset::Ultra, Lighting::Standard),
-    (Preset::Low, Lighting::Standard),
-    (Preset::High, Lighting::Traced),
-    (Preset::Medium, Lighting::Standard),
-    (Preset::Medium, Lighting::PathTraced),
-    (Preset::High, Lighting::Standard),
-    (Preset::Ultra, Lighting::Traced),
+/// Every way of upscaling is switched on and off again on the way, DLSS with and without
+/// rays where the card has it.
+const ROUND: [(Preset, Lighting, Upscaling); 10] = [
+    (Preset::Ultra, Lighting::PathTraced, Upscaling::Off),
+    (Preset::Ultra, Lighting::Standard, Upscaling::Fsr),
+    (Preset::Low, Lighting::Standard, Upscaling::Off),
+    (Preset::High, Lighting::Traced, Upscaling::Dlss),
+    (Preset::Medium, Lighting::Standard, Upscaling::Off),
+    (Preset::Medium, Lighting::PathTraced, Upscaling::Fsr),
+    (Preset::High, Lighting::Standard, Upscaling::Dlss),
+    (Preset::Ultra, Lighting::Standard, Upscaling::Off),
+    (Preset::Ultra, Lighting::PathTraced, Upscaling::Dlss),
+    (Preset::Ultra, Lighting::Traced, Upscaling::Off),
 ];
 /// Seconds in each.
 const STAY: f32 = 0.9;
@@ -108,7 +112,7 @@ pub fn run(
         Some("sync") => (g.preset, g.lighting, g.sync) = (Preset::Low, Lighting::Standard, Sync::ALL[k % 3]),
         Some("latency") => (g.preset, g.lighting, g.low_latency) = (Preset::Low, Lighting::Standard, Latency::ALL[k % 3]),
         Some("all") => (g.sync, g.low_latency, g.lighting, g.preset) = (Sync::ALL[k / 3 % 3], Latency::ALL[k % 3], Lighting::ALL[k / 2 % 3], Preset::ALL[k / 5 % 4]),
-        _ => (g.preset, g.lighting) = ROUND[k],
+        _ => (g.preset, g.lighting, g.upscaling) = ROUND[k],
     }
     s.step += 1;
 }
@@ -128,9 +132,9 @@ mod tests {
     #[test]
     fn switching_modes_forty_times_leaves_nothing_behind() {
         let mut g = Game::playing();
-        g.app.init_asset::<FacadeMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>().init_resource::<rays::Strips>().init_asset::<AutoExposureCompensationCurve>();
+        g.app.init_asset::<FacadeMaterial>().init_asset::<city_view::OutdoorMaterial>().init_resource::<CityMaterials>().init_resource::<rays::Scene>().init_resource::<rays::Strips>().init_asset::<AutoExposureCompensationCurve>();
         g.app.init_resource::<crate::upscale::Scale>().insert_resource(Able(true)).insert_resource(Skies::blank()).insert_resource(Quality::of(Preset::Low));
-        g.app.add_systems(Update, (graphics::apply, city_view::make_materials, sky::apply, rays::switch, rays::furnish, rays::follow).chain().in_set(Phase::World));
+        g.app.add_systems(Update, (graphics::apply, city_view::make_materials, sky::follow, sky::apply, rays::switch, rays::furnish, rays::follow).chain().in_set(Phase::World));
         let count = |g: &mut Game| {
             let pieces = g.app.world_mut().query_filtered::<(), With<ForRays>>().iter(g.app.world()).count();
             let w = g.app.world();
@@ -138,7 +142,7 @@ mod tests {
         };
         let mut seen: Vec<([usize; 5], usize)> = vec![];
         for k in 0..40 {
-            let (preset, lighting) = ROUND[k % ROUND.len()];
+            let (preset, lighting, _) = ROUND[k % ROUND.len()];
             let mut s = g.app.world_mut().resource_mut::<Settings>();
             (s.graphics.preset, s.graphics.lighting) = (preset, lighting);
             g.frames(6);

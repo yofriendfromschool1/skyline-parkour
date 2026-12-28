@@ -2,6 +2,7 @@
 //! to prove links and courses are possible; the client uses it for `--bot`.
 
 use crate::movement::{MoveInput, MoveState, PlayerSim, Tuning, VaultMode, look_flat, yaw_of};
+use crate::traffic::Traffic;
 use crate::world::CollisionWorld;
 use glam::{Vec2, Vec3};
 
@@ -315,6 +316,28 @@ impl Bot {
         }
         input.yaw = self.yaw;
         input
+    }
+
+    /// Look left and right: down in the street, wait for whatever would be there by the
+    /// time one is. Whoever is in the way already runs on.
+    pub fn mind_traffic(&self, input: &mut MoveInput, p: &PlayerSim, traffic: &Traffic, clock: f64) {
+        if !p.grounded || p.pos.y > 2.5 || input.wish.length() < 0.1 {
+            return;
+        }
+        let ahead = look_flat(input.yaw);
+        let right = Vec3::new(-ahead.z, 0.0, ahead.x);
+        let way = (ahead * input.wish.y + right * input.wish.x).normalize_or_zero();
+        // Struck within the next second and a half, going at this pace or standing here.
+        let struck = |pace: f32| {
+            (1..=30).any(|k| {
+                let t = k as f32 * 0.05;
+                let at = p.pos + way * pace * t;
+                traffic.near(at, 9.0, clock + t as f64).any(|(c, pose)| (-1..=1).any(|o| traffic.hit(c, &pose, at + way * o as f32 * 0.8, 0.8, 1.8).is_some()))
+            })
+        };
+        if struck(p.speed().max(8.0)) && !struck(0.0) {
+            (input.wish, input.jump) = (Vec2::ZERO, false);
+        }
     }
 
     /// Whether this flight goes well past a spot.

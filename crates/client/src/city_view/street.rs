@@ -2,7 +2,8 @@
 //! the trees. Nothing here can be bumped into; what can is part of the shared city.
 
 use super::*;
-use crate::life::{ROAD, signals};
+use shared::traffic::{ROAD, kind, signals};
+use crate::room::Room;
 use crate::rays::AlsoForRays;
 use crate::sculpt::{joined, sweep};
 use shared::city::{BLOCKS, HALF_EXTENT, KERB, PITCH, Tree, block_center};
@@ -193,19 +194,20 @@ pub(super) fn pools(batches: &mut Batches) {
     });
 }
 
-/// Lamps of the signals: for streets along x and along z, green, amber and red.
+/// Lamps of the signals: for streets along x and along z at the first kind of crossing,
+/// then the same at the second; green, amber and red.
 #[derive(Resource, Default)]
 pub struct Signals {
-    lamps: [[Handle<StandardMaterial>; 3]; 2],
-    shown: Option<[usize; 2]>,
+    lamps: [[Handle<StandardMaterial>; 3]; 4],
+    shown: Option<[usize; 4]>,
 }
 
 const LAMPS: [Vec3; 3] = [Vec3::new(0.06, 1.0, 0.42), Vec3::new(1.0, 0.52, 0.04), Vec3::new(1.0, 0.045, 0.03)];
 
 /// Poles at the crossings, each with an arm over the road it is for. Gives back the
 /// lamps on them, which light up one by one.
-fn posts(all: &mut Vec<Solid>) -> [[Batch; 3]; 2] {
-    let mut lamps: [[Batch; 3]; 2] = default();
+fn posts(all: &mut Vec<Solid>) -> [[Batch; 3]; 4] {
+    let mut lamps: [[Batch; 3]; 4] = default();
     for i in 0..=BLOCKS {
         for j in 0..=BLOCKS {
             let c = (Vec2::new(i as f32, j as f32) - BLOCKS as f32 * 0.5) * PITCH;
@@ -228,7 +230,7 @@ fn posts(all: &mut Vec<Solid>) -> [[Batch; 3]; 2] {
                 for (out, y) in [(foot - 4.6, 5.25), (foot - 1.6, 5.25), (foot, 2.75)] {
                     let dark = 0.5 / shared::world::CLOTHS as f32;
                     all.push(Solid::block(at(foot - 0.17, out, y), half(0.10, 0.19, 0.52), Surface::Cloth, Role::Decor).tinted(dark));
-                    for (n, lamp) in lamps[(k >= 2) as usize].iter_mut().enumerate() {
+                    for (n, lamp) in lamps[(k >= 2) as usize + 2 * kind(i, j) as usize].iter_mut().enumerate() {
                         let m = at(foot - 0.276, out, y - 0.32 + n as f32 * 0.32);
                         let (u, v) = (right.extend(0.0).xzy(), Vec3::Y);
                         let p = |a: f32| m + (u * a.cos() + v * a.sin()) * 0.115;
@@ -311,15 +313,16 @@ fn crown(kind: u64) -> (Mesh, Mesh) {
 }
 
 /// Switch the signals as the traffic comes and goes.
-pub fn switch_signals(mut set: ResMut<Signals>, mut mats: ResMut<Assets<StandardMaterial>>, time: Res<Time>) {
-    let now = signals(time.elapsed_secs_wrapped());
+pub fn switch_signals(mut set: ResMut<Signals>, mut mats: ResMut<Assets<StandardMaterial>>, room: Res<Room>) {
+    let ([a, b], [c, d]) = (signals(0, room.clock), signals(1, room.clock));
+    let now = [a, b, c, d];
     if set.shown == Some(now) {
         return;
     }
-    for (axis, lamps) in set.lamps.iter().enumerate() {
+    for (group, lamps) in set.lamps.iter().enumerate() {
         for (k, h) in lamps.iter().enumerate() {
             if let Some(mut m) = mats.get_mut(h) {
-                let on = if now[axis] == k { 5.0 } else { 0.0 };
+                let on = if now[group] == k { 5.0 } else { 0.0 };
                 m.emissive = LinearRgba::rgb(LAMPS[k].x * on, LAMPS[k].y * on, LAMPS[k].z * on);
             }
         }

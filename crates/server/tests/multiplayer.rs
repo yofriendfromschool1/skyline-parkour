@@ -603,3 +603,63 @@ fn every_new_slot_and_tool_is_seen_by_others() {
     assert!(!a.log.iter().any(|e| matches!(e, NetEvent::Door(_))), "one's own door is no news");
     assert!(host.shutdown(), "server thread panicked");
 }
+
+/// Clock, sky and cars are the same for all, however bad the line; and one of them looks
+/// after the sky.
+#[test]
+fn everybody_shares_one_sky_and_the_same_cars() {
+    use shared::climate::{Choice, Climate, Weather as Sky};
+    let sky = Choice { hour: 18.0, cycle: Some(10.0), weather: Sky::Rain };
+    let host = Hosted::start("127.0.0.1:0", Config { quiet: true, sky, clock: 500.0, ..Default::default() }).unwrap();
+    let bad = Weather { delay: Duration::from_millis(45), jitter: Duration::from_millis(12), loss: 0.03 };
+    let mut a = Peer::join(&host, "Ada", 0, Weather::default());
+    let mut b = Peer::join(&host, "Bo", 0, bad);
+    let heard = |p: &Peer| p.log.iter().rev().find_map(|e| if let NetEvent::Climate(c) = e { Some(*c) } else { None });
+    wait(6.0, "both hear of the sky", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| heard(p).is_some() && p.net.players.len() == 2));
+    assert_eq!(heard(&a).unwrap().now, sky);
+    // A second for the clocks to settle.
+    let t = Instant::now();
+    wait(4.0, "clocks", &mut [&mut a, &mut b], false, |_| t.elapsed().as_secs_f32() > 1.6);
+    let traffic = shared::traffic::Traffic::new(shared::DEFAULT_SEED);
+    let mut worst = 0f32;
+    let t = Instant::now();
+    wait(4.0, "a while", &mut [&mut a, &mut b], false, |p| {
+        let (x, y) = (p[0].net.world_clock(), p[1].net.world_clock());
+        assert!((500.0..520.0).contains(&x) && (x - y).abs() < 0.035, "clocks {x} and {y}");
+        for car in (0..traffic.cars.len()).step_by(7) {
+            let (p, q) = (traffic.pose(car, x), traffic.pose(car, y));
+            let off = p.pos.distance(q.pos);
+            // But for those that are just leaving the city at one end and coming in at the other.
+            worst = worst.max(if off > 500.0 { 0.0 } else { off });
+        }
+        t.elapsed().as_secs_f32() > 1.0
+    });
+    println!("the same car is at most {:.0} cm apart on two screens", worst * 100.0);
+    assert!(worst < 0.5, "{worst} m");
+    let agree = |a: &Peer, b: &Peer| {
+        let of = |p: &Peer| -> (Climate, f64) { (heard(p).unwrap(), 512.0) };
+        let ((x, t), (y, u)) = (of(a), of(b));
+        (x.hour(t) - y.hour(u)).abs() < 1e-3 && x.air(shared::DEFAULT_SEED, t) == y.air(shared::DEFAULT_SEED, u)
+    };
+    assert!(agree(&a, &b));
+    // The first one here changes it, for both.
+    let snow = Choice { hour: 0.0, cycle: None, weather: Sky::Snow };
+    a.net.climate(snow);
+    wait(5.0, "snow for both", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| heard(p).is_some_and(|c| c.now == snow)));
+    assert!(agree(&a, &b));
+    // The second is told that it is not theirs to change.
+    b.net.climate(sky);
+    wait(5.0, "a refusal", &mut [&mut a, &mut b], false, |p| p[1].log.iter().any(|e| matches!(e, NetEvent::Notice(t) if t.contains("Ada"))));
+    assert_eq!(heard(&a).unwrap().now, snow);
+    // Until the first has gone.
+    a.net.leave();
+    b.net.climate(sky);
+    let t = Instant::now();
+    wait(6.0, "it is theirs now", &mut [&mut b], false, |p| {
+        if t.elapsed().as_millis() % 400 < 3 {
+            p[0].net.world_clock();
+        }
+        heard(p[0]).is_some_and(|c| c.now == sky)
+    });
+    assert!(host.shutdown());
+}

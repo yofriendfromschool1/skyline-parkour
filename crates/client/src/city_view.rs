@@ -2,7 +2,7 @@
 
 use crate::textures::{self, FACADE_M, Kind, SurfaceMaps};
 use avian3d::prelude::*;
-use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -135,6 +135,11 @@ impl Look {
         }
     }
 
+    /// Plain things out in the weather. Lamps and shadows are not things.
+    pub fn outdoor(self) -> bool {
+        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign)
+    }
+
     /// Drawn by our own shader instead of the plain one.
     fn special(self) -> bool {
         self.is_facade() || self.floor().is_some()
@@ -167,15 +172,42 @@ pub struct Scene {
     pub sun: Vec4,
     pub sun_color: Vec4,
     pub city: Vec4,
+    /// Water on the ground, snow on it, rain falling, wind.
+    pub ground: Vec4,
 }
+
+/// Our two shaders for the city. Both have rain and snow appended, so they are put
+/// together here instead of being loaded as they are.
+const FACADE: Handle<Shader> = uuid_handle!("5d0f6f1e-9a43-4d0b-8b57-1f3b0c6a7a11");
+const OUTDOOR: Handle<Shader> = uuid_handle!("5d0f6f1e-9a43-4d0b-8b57-1f3b0c6a7a12");
 
 impl MaterialExtension for Rooms {
     fn fragment_shader() -> ShaderRef {
-        "embedded://client/facade.wesl".into()
+        FACADE.into()
     }
 
     fn deferred_fragment_shader() -> ShaderRef {
-        "embedded://client/facade.wesl".into()
+        FACADE.into()
+    }
+}
+
+/// Rails, props, trees: the plain material, out in the weather.
+pub type OutdoorMaterial = ExtendedMaterial<StandardMaterial, Outdoor>;
+
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug, Default)]
+pub struct Outdoor {
+    /// As [`Scene::ground`].
+    #[uniform(100)]
+    pub ground: Vec4,
+}
+
+impl MaterialExtension for Outdoor {
+    fn fragment_shader() -> ShaderRef {
+        OUTDOOR.into()
+    }
+
+    fn deferred_fragment_shader() -> ShaderRef {
+        OUTDOOR.into()
     }
 }
 
@@ -183,8 +215,11 @@ pub struct CityMaterialsPlugin;
 
 impl Plugin for CityMaterialsPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "facade.wesl");
-        app.add_plugins(MaterialPlugin::<FacadeMaterial>::default());
+        const GROUND: &str = include_str!("ground.wesl");
+        let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+        let _ = shaders.insert(&FACADE, Shader::from_wesl(format!("{}{GROUND}", include_str!("facade.wesl")), "embedded://client/facade.wesl"));
+        let _ = shaders.insert(&OUTDOOR, Shader::from_wesl(format!("{}{GROUND}", include_str!("outdoor.wesl")), "embedded://client/outdoor.wesl"));
+        app.add_plugins((MaterialPlugin::<FacadeMaterial>::default(), MaterialPlugin::<OutdoorMaterial>::default()));
     }
 }
 
@@ -204,6 +239,9 @@ pub fn cue_color(l: Look) -> Option<LinearRgba> {
 pub struct CityMaterials {
     pub plain: BTreeMap<Look, Handle<StandardMaterial>>,
     pub facades: BTreeMap<Look, Handle<FacadeMaterial>>,
+    /// Doubles of the plain ones that rain and snow show on. The plain ones stay what
+    /// everything else goes by, rays among them.
+    pub outdoor: BTreeMap<Look, Handle<OutdoorMaterial>>,
     /// Facade texture size the images were made at.
     size: usize,
 }
@@ -287,6 +325,7 @@ pub fn make_materials(
     mut images: ResMut<Assets<Image>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
     mut facades: ResMut<Assets<FacadeMaterial>>,
+    mut outdoor: ResMut<Assets<OutdoorMaterial>>,
 ) {
     if set.size == quality.texture {
         return;
@@ -360,6 +399,15 @@ pub fn make_materials(
                 }
             }
         } else {
+            if l.outdoor() {
+                let m = OutdoorMaterial { base: mat.clone(), extension: default() };
+                match set.outdoor.get(&l).cloned() {
+                    Some(h) => drop(outdoor.insert(&h, m)),
+                    None => {
+                        set.outdoor.insert(l, outdoor.add(m));
+                    }
+                }
+            }
             match set.plain.get(&l).cloned() {
                 Some(h) => drop(plain.insert(&h, mat)),
                 None => {
@@ -901,6 +949,8 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY));
         if look.special() {
             e.insert(MeshMaterial3d(mats.facades[&look].clone()));
+        } else if let Some(m) = mats.outdoor.get(&look) {
+            e.insert(MeshMaterial3d(m.clone()));
         } else {
             e.insert(MeshMaterial3d(mats.plain[&look].clone()));
         }

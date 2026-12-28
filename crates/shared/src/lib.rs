@@ -4,6 +4,7 @@
 
 pub mod bot;
 pub mod city;
+pub mod climate;
 pub mod interp;
 pub mod loadout;
 pub mod movement;
@@ -11,6 +12,7 @@ pub mod net;
 pub mod progress;
 pub mod protocol;
 pub mod rng;
+pub mod traffic;
 pub mod trials;
 pub mod tricks;
 pub mod world;

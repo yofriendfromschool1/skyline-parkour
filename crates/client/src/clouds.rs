@@ -9,6 +9,7 @@
 use crate::args::Args;
 use crate::graphics::Quality;
 use crate::player::MainCamera;
+use crate::room::Room;
 use crate::sky::{Skies, Sun};
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, Transparent3d, TransparentSortingInfo3d};
@@ -78,12 +79,18 @@ struct SkyUniform {
     right: Vec4,
     up: Vec4,
     middle: Vec4,
+    /// Way to the moon, and how bright it is.
+    moon: Vec4,
+    /// How many stars can be seen, how far they have turned, and seconds.
+    stars: Vec4,
 }
 
 /// On the camera that sees the sky: what it looks like now.
 #[derive(Component, Clone)]
 pub struct Overcast {
     air: Air,
+    moon: Vec4,
+    stars: Vec4,
     hour: usize,
     /// Texels across the map.
     size: u32,
@@ -139,15 +146,16 @@ pub struct Shadows {
     asked: u32,
     settled: u32,
     hour: Option<usize>,
+    /// Which way the light came from for the last one asked for.
+    sun: Vec3,
     done: Arc<AtomicU32>,
 }
 
 /// Follow the hour, the wind and the camera.
 pub fn follow(
     mut commands: Commands,
-    skies: Res<Skies>,
+    (skies, room): (Res<Skies>, Res<Room>),
     quality: Res<Quality>,
-    time: Res<Time<Real>>,
     args: Res<Args>,
     mut images: ResMut<Assets<Image>>,
     mut camera: Query<(Entity, &GlobalTransform, Option<&mut Overcast>), With<MainCamera>>,
@@ -155,16 +163,19 @@ pub fn follow(
     mut s: Local<Shadows>,
 ) {
     let air = skies.air();
-    let clock = time.elapsed_secs() + args.sky_clock;
+    // The same clouds for everybody in the room.
+    let clock = (room.clock % 200_000.0) as f32 + args.sky_clock;
+    let hour = skies.jumps as usize;
     let wind = WIND * clock;
     if s.images.is_empty() {
         s.images = (0..2).map(|_| images.add(clear())).collect();
     }
     // A new picture once the wind has carried this one too far, or the light is another.
-    if s.hour != Some(skies.current) || (s.asked == s.done.load(Ordering::Relaxed) && s.settled > 4 && (s.middle[s.used] + wind).length() > DRIFT) {
+    if s.hour != Some(hour) || (s.asked == s.done.load(Ordering::Relaxed) && s.settled > 4 && ((s.middle[s.used] + wind).length() > DRIFT || s.sun.distance(air.sun_dir) > 0.025)) {
         let next = 1 - s.used;
         s.middle[next] = -wind;
-        s.hour = Some(skies.current);
+        s.hour = Some(hour);
+        s.sun = air.sun_dir;
         s.asked += 1;
         s.settled = 0;
     }
@@ -190,7 +201,7 @@ pub fn follow(
     let shade = (s.done.load(Ordering::Relaxed) != s.asked).then(|| (s.images[next].clone(), s.middle[next], s.asked));
     for (e, t, old) in &mut camera {
         let eye = t.translation();
-        let now = Overcast { air, hour: skies.current, size: quality.sky, at: Vec2::new(eye.x, eye.z) - wind, clock, across, shade: shade.clone(), shadow: (used.clone(), middle), done: s.done.clone() };
+        let now = Overcast { air, moon: skies.moon(room.hour), stars: skies.stars(room.hour).extend((room.clock % 1000.0) as f32).extend(if quality.atmosphere { 0.0 } else { skies.disc() }), hour, size: quality.sky, at: Vec2::new(eye.x, eye.z) - wind, clock, across, shade: shade.clone(), shadow: (used.clone(), middle), done: s.done.clone() };
         match old {
             Some(mut o) => *o = now,
             None => {
@@ -408,6 +419,8 @@ pub fn prepare(device: Res<RenderDevice>, queue: Res<RenderQueue>, cache: Res<Pi
         right: o.across.0.extend(REACH),
         up: o.across.1.extend(a.shadow),
         middle: Vec4::new(middle.x, middle.y, a.gain, 0.0),
+        moon: o.moon,
+        stars: o.stars,
     });
     m.uniform.write_buffer(&device, &queue);
 }
@@ -555,6 +568,8 @@ mod tests {
         let middle = Vec3::new(120.0, 0.0, -40.0);
         let o = Overcast {
             air: Skies::blank().air(),
+            moon: Vec4::ZERO,
+            stars: Vec4::ZERO,
             hour: 0,
             size: 8,
             at: Vec2::ZERO,

@@ -105,14 +105,19 @@ pub enum Sfx {
     Confirm,
     Snap,
     Buckle,
+    /// Far off, and right overhead.
+    Thunder,
+    Crack,
+    /// Snow underfoot.
+    Crunch(u8),
 }
 
 impl Sfx {
-    const ALL: [Sfx; 46] = {
+    const ALL: [Sfx; 51] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2),
         ]
     };
 }
@@ -125,6 +130,9 @@ pub enum Loop {
     Wind,
     Scrape,
     Cable,
+    /// Rain all around, and the gusts of a storm.
+    Rain,
+    Gale,
 }
 
 /// One-pole low-pass over noise, the raw material for nearly everything.
@@ -346,6 +354,29 @@ fn synth(s: Sfx) -> Pcm {
             let click = |at: f32, f: f32| if t < at { 0.0 } else { (tone(t - at, f) * 0.30 + tone(t - at, f * 1.62) * 0.16) * env(t - at, 0.001, 0.016) };
             click(0.0, 1240.0) + click(0.075, 930.0) + h.next(2400.0) * (env(t, 0.001, 0.006) + if t > 0.075 { env(t - 0.075, 0.001, 0.008) } else { 0.0 }) * 0.5
         }),
+        Sfx::Thunder => render(6.5, {
+            let mut low = Hiss::new(77);
+            let mut r = Rng::new(31);
+            // Echoes off the clouds, one rolling into the next.
+            let rolls: Vec<(f32, f32, f32)> = (0..11).map(|k| (k as f32 * 0.42 + r.range(0.0, 0.35), r.range(0.35, 1.0) * (1.0 - k as f32 * 0.065), r.range(0.22, 0.75))).collect();
+            move |t| {
+                let swell: f32 = rolls.iter().filter(|q| t > q.0).map(|q| env(t - q.0, 0.07, q.2) * q.1).sum();
+                (low.next(85.0) * 2.6 + h.next(230.0) * 0.8 * (-t * 0.9).exp()) * swell.min(1.7) * 0.85 + tone(t, 34.0 + 5.0 * tone(t, 0.7)) * swell.min(1.0) * 0.16
+            }
+        }),
+        Sfx::Crack => render(1.6, {
+            let mut r = Rng::new(9);
+            let snaps: Vec<(f32, f32)> = (0..9).map(|k| (r.range(0.0, 0.05 + k as f32 * 0.035), r.range(0.4, 1.0))).collect();
+            move |t| {
+                let snap: f32 = snaps.iter().filter(|q| t > q.0).map(|q| env(t - q.0, 0.0008, 0.018) * q.1).sum();
+                h.next(6500.0) * snap.min(1.6) * 1.1 + h.next(900.0) * env(t, 0.004, 0.22) * 1.0 + tone(t, 58.0 - 14.0 * t) * env(t, 0.004, 0.26) * 0.9
+            }
+        }),
+        Sfx::Crunch(k) => render(0.17, move |t| {
+            // Grains giving way one after another under the heel, then the ball of the foot.
+            let grit = (0.5 + 0.5 * (t * (1130.0 + 170.0 * k as f32)).sin() * (t * 397.0).sin()).powi(2);
+            h.next(2900.0 + 350.0 * k as f32) * (env(t, 0.010, 0.030) + if t > 0.055 { env(t - 0.055, 0.012, 0.028) * 0.8 } else { 0.0 }) * grit * 1.25 + tone(t, 74.0) * env(t, 0.006, 0.026) * 0.30
+        }),
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }
 }
@@ -363,6 +394,20 @@ fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
     let loops = [
         (Loop::Wind, looped(5.0, 1, |t, h| h.next(520.0 + 160.0 * (t * 1.9).sin()) * (0.8 + 0.2 * (t * 0.7 * TAU / 5.0).sin()))),
         (Loop::Scrape, looped(2.0, 2, |t, h| h.next(2300.0) * (0.7 + 0.3 * (t * 61.0).sin()) * 0.7)),
+        (Loop::Rain, looped(6.0, 4, {
+            let mut wide = Hiss::new(44);
+            let mut drip = Rng::new(45);
+            let (mut left, mut tick) = (0.0f32, 0.0f32);
+            move |t, h| {
+                // A hiss of thousands, and single drops on tin close by.
+                if drip.f() < 26.0 / RATE as f32 {
+                    (left, tick) = (drip.range(0.25, 1.0), drip.range(900.0, 2600.0));
+                }
+                left *= 1.0 - 210.0 / RATE as f32;
+                h.next(5200.0) * 0.34 + wide.next(900.0) * 0.30 + tone(t, tick) * left * 0.10
+            }
+        })),
+        (Loop::Gale, looped(9.0, 5, |t, h| h.next(300.0 + 170.0 * (t * TAU / 4.5).sin()) * (0.62 + 0.38 * (t * TAU / 3.0).sin() * (t * TAU / 9.0).cos()))),
         (Loop::Cable, looped(2.0, 3, |t, h| (tone(t, 310.0) * 0.12 + tone(t, 465.0) * 0.08) * (0.6 + 0.4 * tone(t, 27.0)) + h.next(3600.0) * 0.35)),
     ];
     for (kind, data) in loops {
@@ -448,13 +493,14 @@ pub fn play(commands: &mut Commands, sounds: &Sounds, s: Sfx, volume: f32, speed
     }
 }
 
-pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, mut trials: ResMut<Trials>, settings: Res<Settings>, floor: Res<Floor>, mut n: Local<u32>) {
+pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, mut trials: ResMut<Trials>, settings: Res<Settings>, floor: Res<Floor>, room: Res<crate::room::Room>, mut n: Local<u32>) {
     let v = settings.audio.master * settings.audio.sfx;
     let mut out = |s: Sfx, vol: f32, speed: f32| play(&mut commands, &sounds, s, vol * v, speed);
     for e in &player.events {
         *n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         let vary = 0.94 + (*n >> 16 & 0xFF) as f32 / 255.0 * 0.12;
         match e {
+            MoveEvent::Step if room.air.white > 0.35 && player.sim.grounded => out(Sfx::Crunch((*n >> 20) as u8 % 3), 0.42 + player.sim.speed() * 0.014, vary),
             MoveEvent::Step => out(Sfx::Step(floor.under(&player.sim) * 3 + (*n >> 20) as u8 % 3), 0.30 + player.sim.speed() * 0.012, vary),
             MoveEvent::Jump => out(Sfx::Jump, 0.5, vary),
             MoveEvent::Land { impact } => out(Sfx::Land, (impact * 0.055).clamp(0.15, 0.9), vary),
@@ -462,6 +508,11 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
             MoveEvent::Rolled(r) if r.damage <= 0.0 && r.grade == RollGrade::Crisp && r.lead > 0.0 => out(Sfx::Clean, 0.22, 1.25),
             MoveEvent::Rolled(_) => {}
             MoveEvent::MatLanding => out(Sfx::Slam, 0.55, 1.35),
+            MoveEvent::Struck { .. } => {
+                out(Sfx::Smash, 1.0, 0.8);
+                out(Sfx::Slam, 1.0, 1.15);
+                out(Sfx::Kick, 0.9, 0.55);
+            }
             MoveEvent::Died => out(Sfx::Slam, 1.0, 0.75),
             MoveEvent::Respawned => out(Sfx::Respawn, 0.7, 1.0),
             MoveEvent::Spark(_) => {}
@@ -635,7 +686,7 @@ pub fn heartbeat(mut commands: Commands, player: Res<Player>, mut pulse: ResMut<
     }
 }
 
-pub fn loops(player: Res<Player>, settings: Res<Settings>, mut q: Query<(&Loop, &mut AudioSink)>, mut level: Local<[f32; 3]>, time: Res<Time>) {
+pub fn loops(player: Res<Player>, settings: Res<Settings>, room: Res<crate::room::Room>, mut q: Query<(&Loop, &mut AudioSink)>, mut level: Local<[f32; 5]>, time: Res<Time>) {
     let p = &player.sim;
     let v = p.vel.length();
     let ease = 1.0 - (-9.0 * time.delta_secs()).exp();
@@ -650,6 +701,8 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, mut q: Query<(&Loop, 
                 let on = matches!(p.state, MoveState::Slide | MoveState::Skate) || p.state.is_wallrun();
                 (if on { 0.10 + v * 0.008 } else { 0.0 }, 0.7 + v * 0.025)
             }
+            Loop::Rain => (0.55 * room.air.rain.powf(0.7), 0.92 + 0.16 * room.air.rain),
+            Loop::Gale => (0.42 * room.air.storm + 0.12 * room.air.snow, 0.9 + 0.2 * room.air.wind),
             Loop::Cable => (if p.state == MoveState::Zipline { 0.32 } else { 0.0 }, 0.6 + v * 0.032),
         };
         let l = &mut level[*kind as usize];
@@ -865,11 +918,11 @@ mod tests {
         let made: Vec<String> = Sfx::ALL.iter().map(|s| format!("{s:?}")).collect();
         let sources = [
             include_str!("audio.rs"), include_str!("menu.rs"), include_str!("loadout_ui.rs"), include_str!("player.rs"), include_str!("session.rs"),
-            include_str!("stash.rs"), include_str!("trials.rs"),
+            include_str!("stash.rs"), include_str!("trials.rs"), include_str!("weather.rs"),
         ];
         for text in sources {
             for name in text.split("Sfx::").skip(1).map(|t| t.split(|c: char| !c.is_alphanumeric()).next().unwrap()) {
-                if name.is_empty() || name == "ALL" || name == "Step" {
+                if name.is_empty() || name == "ALL" || name == "Step" || name == "Crunch" {
                     continue;
                 }
                 assert!(made.iter().any(|m| m == name), "Sfx::{name} is used but never synthesised");

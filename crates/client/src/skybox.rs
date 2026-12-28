@@ -32,8 +32,6 @@ pub struct SkyLook {
 pub enum Use {
     /// The whole sky, seen directly.
     Painted,
-    /// Only what belongs behind a real atmosphere: stars, city glow.
-    Backdrop,
     /// Lighting and reflections. Light in a city has bounced off a lot of grey
     /// concrete, so it carries less colour than the sky it came from.
     Light,
@@ -110,24 +108,19 @@ impl Panorama {
 
 /// Half-float cubemap. With a panorama the city stands in front of the sky.
 pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Panorama, Daylight)>) -> Image {
-    let full = purpose != Use::Backdrop;
     let noise = Noise::new(64, 77);
     let shade = |d: Vec3| -> Vec3 {
         let up = d.y;
         let mut c = if up >= 0.0 {
-            look.horizon.lerp(look.zenith, up.powf(0.48))
+            look.horizon.lerp(look.zenith, up.powf(if purpose == Use::Painted { 0.36 } else { 0.48 }))
         } else {
             look.horizon.lerp(look.below, (-up * 7.0).min(1.0))
         };
         let s = d.dot(look.sun_dir).max(0.0);
-        if full {
-            c += look.sun * look.halo.x * s.powf(look.halo.y);
-            c += look.sun * look.halo.x * 0.35 * s.powf(look.halo.y * 0.18) * (1.0 - up.abs()).max(0.0);
-        } else {
-            c = Vec3::ZERO;
-        }
+        c += look.sun * look.halo.x * s.powf(look.halo.y);
+        c += look.sun * look.halo.x * 0.35 * s.powf(look.halo.y * 0.18) * (1.0 - up.abs()).max(0.0);
         c += look.city_glow * (1.0 - up.abs()).max(0.0).powf(7.0);
-        if up > 0.02 {
+        if up > 0.02 && purpose == Use::Light {
             // Clouds on a plane overhead, thinning toward the horizon. Only light needs
             // them: those to look at are volumes, see `clouds.rs`.
             let p = Vec2::new(d.x, d.z) / (up + 0.12) * 1.7;
@@ -139,16 +132,12 @@ pub fn sky_cubemap(look: &SkyLook, size: usize, purpose: Use, city: Option<(&Pan
                 q = q * 2.03 + 7.3;
             }
             let m = ((f - (1.0 - look.cover)) / 0.26).clamp(0.0, 1.0);
-            let m = if purpose == Use::Light { m * m * (3.0 - 2.0 * m) * ((up - 0.02) * 6.0).min(1.0) } else { 0.0 };
+            let m = m * m * (3.0 - 2.0 * m) * ((up - 0.02) * 6.0).min(1.0);
             let lit = look.cloud * (0.72 + 0.5 * (1.0 - m)) + look.sun * 0.25 * s.powf(6.0);
             c = c.lerp(lit, m * 0.85);
             if look.stars > 0.0 {
                 c += star(d) * look.stars * (1.0 - m) * (up * 4.0).min(1.0);
             }
-        }
-        // Sun or moon disc, soft enough not to alias.
-        if purpose == Use::Painted {
-            c += look.sun * 14.0 * ((s - 0.99965) / 0.0002).clamp(0.0, 1.0);
         }
         if let Some(wall) = city.and_then(|(p, day)| p.look(d, look, day)) {
             c = wall;
@@ -269,7 +258,7 @@ mod tests {
             };
             let img = sky_cubemap(&look, 128, Use::Painted, None);
             let (at, mirrored) = (read(&img, sun), read(&img, sun * Vec3::new(1.0, 1.0, -1.0)));
-            assert!(at > 5.0 && at > mirrored * 5.0, "{sun}: {at} there, {mirrored} opposite");
+            assert!(at > 1.0 && at > mirrored * 2.5, "{sun}: {at} there, {mirrored} opposite");
         }
     }
 

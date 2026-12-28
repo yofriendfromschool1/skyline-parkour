@@ -32,6 +32,10 @@ struct Sky {
     up: vec4<f32>,
     // xy: middle of that picture in the field; z: gain of the clouds
     middle: vec4<f32>,
+    // Way to the moon, and how bright it is.
+    moon: vec4<f32>,
+    // How many stars can be seen, how far they have turned, and seconds, to twinkle by.
+    stars: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> sky: Sky;
@@ -146,8 +150,11 @@ fn thick(p: vec3<f32>, fine: bool) -> f32 {
     // Flat below, and the taller the more of it there is.
     let shape = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.18 + 0.45 * there, 0.45 + 0.55 * there, h));
     var d = stretch(body * shape, 0.98 - there * 0.72);
+    // Under a closed sky there is a grey sheet above the heaps, and no hole in it.
+    let closed = clamp((sky.sun.w - 1.0) * 2.4, 0.0, 1.0);
+    let sheet = closed * smoothstep(0.50, 0.62, h) * (1.0 - smoothstep(0.80, 0.95, h)) * (0.25 + 0.75 * body);
     if d <= 0.0 || !fine {
-        return d;
+        return max(d, sheet);
     }
     let w = textureSampleLevel(wisps, around, p / 900.0, 0.0);
     let v = textureSampleLevel(wisps, around, p / 270.0 + 0.37, 0.0);
@@ -155,7 +162,7 @@ fn thick(p: vec3<f32>, fine: bool) -> f32 {
     // Torn at the foot, round at the top.
     d = stretch(d, mix(frayed, 1.0 - frayed, clamp(h * 6.0, 0.0, 1.0)) * 0.55);
     // Thin at the foot, dense where the sun reaches.
-    return clamp(d * mix(1.1, 2.6, h), 0.0, 1.0);
+    return max(clamp(d * mix(1.1, 2.6, h), 0.0, 1.0), sheet);
 }
 
 fn forward(c: f32, g: f32) -> f32 {
@@ -286,5 +293,54 @@ fn lay(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let c = mix(seen(older, d, sky.moved.xy), seen(newer, d, sky.moved.zw), sky.work.w);
-    return vec4<f32>(c.rgb * sky.middle.z * view.exposure, c.a);
+    var light = c.rgb * sky.middle.z * view.exposure;
+    if sky.moon.w > 0.0 {
+        // The moon behind them: larger than life, with its seas, and a ring in thin cloud.
+        let off = acos(clamp(dot(d, sky.moon.xyz), -1.0, 1.0)) / 0.021;
+        let side = normalize(cross(sky.moon.xyz, vec3<f32>(0.0, 1.0, 0.0)));
+        let on = vec2<f32>(dot(d, side), dot(d, cross(side, sky.moon.xyz))) / 0.021;
+        let round = sqrt(max(1.0 - off * off, 0.0));
+        let seas = 0.62 + 0.38 * smoothstep(0.30, 0.62, blot(on * 2.1 + 4.0) * 0.65 + blot(on * 5.3) * 0.35);
+        let disc = (1.0 - smoothstep(0.94, 1.0, off)) * seas * (0.55 + 0.45 * round);
+        let glow = exp(-off * 0.55) * 0.045 + exp(-off * 0.11) * 0.010;
+        light += vec3<f32>(0.92, 0.95, 1.0) * sky.moon.w * (disc * c.a + glow * (0.35 + 0.65 * c.a));
+    }
+    if sky.stars.w > 0.0 {
+        // The sun itself, where there is no atmosphere to draw it.
+        light += vec3<f32>(1.0, 0.93, 0.82) * sky.stars.w * smoothstep(0.99986, 0.99995, dot(d, sky.sun.xyz)) * c.a;
+    }
+    if sky.stars.x > 0.0 && c.a > 0.01 {
+        // Turning about a pole as real ones do.
+        let axis = normalize(vec3<f32>(0.35, 0.75, 0.56));
+        let turn = sky.stars.y;
+        let r = d * cos(turn) + cross(axis, d) * sin(turn) + axis * dot(axis, d) * (1.0 - cos(turn));
+        light += star(r, sky.stars.z) * sky.stars.x * c.a * smoothstep(0.02, 0.22, d.y);
+    }
+    return vec4<f32>(light, c.a);
+}
+
+fn blot(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let h = vec4<f32>(dot(i, vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7)), dot(i + 1.0, vec2<f32>(127.1, 311.7)));
+    let v = fract(sin(h) * 43758.5453);
+    return mix(mix(v.x, v.y, u.x), mix(v.z, v.w, u.x), u.y);
+}
+
+// Light of the star nearest to a direction: few bright ones, many faint.
+fn star(d: vec3<f32>, t: f32) -> vec3<f32> {
+    const CELLS = 74.0;
+    let cell = floor(d * CELLS);
+    let a = fract(sin(vec3<f32>(dot(cell, vec3<f32>(127.1, 311.7, 74.7)), dot(cell, vec3<f32>(269.5, 183.3, 246.1)), dot(cell, vec3<f32>(113.5, 271.9, 124.6)))) * 43758.5453);
+    if a.x > 0.075 {
+        return vec3<f32>(0.0);
+    }
+    let b = fract(a * vec3<f32>(917.3, 1373.9, 743.1));
+    let at = normalize((cell + 0.25 + 0.5 * b) / CELLS);
+    let off = distance(at, d) * 1250.0;
+    let size = pow(a.y, 6.0);
+    let hue = mix(vec3<f32>(1.0, 0.90, 0.78), vec3<f32>(0.76, 0.87, 1.0), a.z);
+    let twinkle = 0.78 + 0.22 * sin(t * (2.0 + 3.0 * b.x) + b.y * 40.0);
+    return hue * (0.30 + 3.0 * size) * exp(-off * off / (0.9 + 0.8 * size)) * twinkle;
 }

@@ -10,7 +10,7 @@ use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, l
 use crate::clouds::{Maps, Overcast};
 use crate::player::MainCamera;
 use crate::settings::{Lighting, Settings};
-use crate::sky::Skies;
+use crate::sky::{Skies, Stamp};
 use crate::upscale::{Lens, Scale};
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::camera::CameraMainTextureUsages;
@@ -243,7 +243,7 @@ pub(crate) fn furnish(
     there: Query<Entity, Or<(With<ForRays>, With<Double>)>>,
     city: Res<CityRes>,
     mats: Res<CityMaterials>,
-    skies: Res<Skies>,
+    (stamp, mut seen): (Res<Stamp>, Local<u32>),
     quality: Res<crate::graphics::Quality>,
     facades: Res<Assets<FacadeMaterial>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
@@ -283,7 +283,8 @@ pub(crate) fn furnish(
             commands.spawn((ForRays, RaytracingMesh3d(meshes.add(mesh)), MeshMaterial3d(handle), Transform::IDENTITY));
         }
         info!("{n} meshes for rays in {:.0} ms", began.elapsed().as_secs_f32() * 1000.0);
-    } else if skies.is_changed() || quality.is_changed() {
+    } else if *seen != stamp.0 || quality.is_changed() {
+        *seen = stamp.0;
         // Lamps come on, textures change size.
         for (look, tint, h) in &scene.city {
             if let Some(m) = of(*look, *tint, &plain) {
@@ -393,10 +394,10 @@ pub(crate) fn follow(
 /// open street. Eyes get used to that, and so does the camera while rays do the lighting.
 /// It never closes down below what the hour asks for, and opens up only so far: by day
 /// nearly five stops, after dark one and a half.
-fn eyes(hour: usize) -> AutoExposureCompensationCurve {
+fn eyes(used: Vec3) -> AutoExposureCompensationCurve {
     // The usual brightness of the hour, in stops; how much of what is missing below that
     // is made up for; and at most.
-    let (usual, share, most) = [(-2.75, 0.86, 4.6), (-3.0, 0.76, 3.4), (-4.8, 0.50, 1.6)][hour.min(2)];
+    let (usual, share, most) = (used.x, used.y, used.z);
     let knee = usual - most / share;
     let line = [Vec2::new(-12.0, most - 12.0), Vec2::new(knee, knee + most), Vec2::new(usual, usual), Vec2::new(9.0, 9.0)];
     // In sixty-fourths, which add up exactly: a gap of a rounding error counts as one.
@@ -417,7 +418,7 @@ pub fn switch(
     (mut frame, mut last): (Local<u32>, Local<Option<(Lighting, usize)>>),
     (city, mut strips, from): (Res<CityRes>, ResMut<Strips>, Query<&GlobalTransform, With<MainCamera>>),
     (mut curves, mut curve): (Option<ResMut<Assets<AutoExposureCompensationCurve>>>, Local<Option<Handle<AutoExposureCompensationCurve>>>),
-    (lens, scale): (Query<(Entity, Has<AutoExposure>), With<Lens>>, Res<Scale>),
+    (lens, scale, mut bent): (Query<(Entity, Has<AutoExposure>), With<Lens>>, Res<Scale>, Local<Vec3>),
 ) {
     let mode = lighting(&settings, &args, *able);
     if mode == Lighting::Standard {
@@ -438,7 +439,7 @@ pub fn switch(
         let full = mode == Lighting::PathTraced;
         u.ambient.w = full as u8 as f32;
         // Light from before a change of hour or mode is worth nothing.
-        let fresh = last.replace((mode, skies.current)) != Some((mode, skies.current));
+        let fresh = last.replace((mode, skies.jumps as usize)) != Some((mode, skies.jumps as usize));
         u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.66) } else { Vec4::new(1.0, 40.0, 0.0, 0.60) };
         u.quality.z = fresh as u8 as f32;
         u.more.x = if full { 2.0 } else { 1.0 };
@@ -455,12 +456,13 @@ pub fn switch(
             u.flash[k] = (l.color.to_linear().to_vec3() * l.intensity / (4.0 * std::f32::consts::PI) * u.sun_light.w).extend(0.0);
         }
         if let Ok((e, open)) = lens.single()
-            && (fresh || !open)
+            && (fresh || !open || bent.distance(skies.eyes()) > 0.03)
             && let Some(curves) = &mut curves
         {
             // One curve, bent to the hour.
             let h = curve.get_or_insert_with(|| curves.add(AutoExposureCompensationCurve::default())).clone();
-            let _ = curves.insert(&h, eyes(skies.current));
+            *bent = skies.eyes();
+            let _ = curves.insert(&h, eyes(*bent));
             commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: 2.2, speed_darken: 3.2, compensation_curve: h, ..default() });
         }
         let now = Traced { uniform: u, sky_seen: seen, sky_light: light, raw: scale.0.rays };
@@ -862,7 +864,7 @@ mod tests {
 
     #[test]
     fn eyes_open_in_the_dark_and_never_close_below_the_hour() {
-        for hour in 0..3 {
+        for hour in [Vec3::new(-2.75, 0.86, 4.6), Vec3::new(-3.0, 0.76, 3.4), Vec3::new(-4.8, 0.50, 1.6), Vec3::new(-3.71, 0.644, 2.6)] {
             // A line that could not be made would come out as a flat one.
             let line = format!("{:?}", eyes(hour));
             assert!(!line.contains("min_log_lum: 0.0"), "{line}");
