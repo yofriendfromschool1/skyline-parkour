@@ -2,7 +2,7 @@
 //! other players, ghosts and the local player's own shadow.
 
 use crate::rays::AlwaysForRays;
-use crate::sculpt::{band, chamfered, joined, loft, loft_forward, mirrored, plate, sweep};
+use crate::sculpt::{band, chamfered, joined, loft, loft_forward, mirrored, plate, sweep, tailored};
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
@@ -321,9 +321,9 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     let (knee, guard) = (add(plate(Vec3::new(0.071, 0.080, 0.077), 0.98, -0.80, 0.85)), add(plate(Vec3::new(0.064, 0.150, 0.0745), 0.50, -0.75, 0.70)));
     commands.insert_resource(RigMeshes {
         pelvis: add(pelvis),
-        waist: add(waist),
+        waist: add(tailored(waist, |_, n| n.x.abs() > 0.80)),
         hem: add(hem),
-        chest: add(chest),
+        chest: add(tailored(chest, |p, n| n.x.abs() > 0.80 && p.y < 0.20)),
         collar: add(collar),
         hood: add(hood),
         neck: add(neck),
@@ -337,10 +337,10 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         crest: add(crest),
         brow: add(brow),
         cap: add(cap),
-        arm: add(arm),
+        arm: add(tailored(arm, |_, n| n.z > 0.55)),
         arm_band: add(arm_band),
         elbow: add(elbow),
-        fore: add(fore),
+        fore: add(tailored(fore, |_, n| n.z > 0.45)),
         bracer: add(bracer),
         hands: hands.map(|h| h.map(&mut add)),
         thigh: add(thigh),
@@ -376,7 +376,7 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         },
         suit_panels: add(suit_mesh()),
         cloth: mats.add(StandardMaterial { base_color: Color::srgb(0.20, 0.22, 0.27), perceptual_roughness: 0.88, reflectance: 0.35, normal_map_texture: Some(weave.clone()), uv_transform: threads, ..default() }),
-        jacket: mats.add(StandardMaterial { base_color: Color::srgb(0.84, 0.85, 0.87), perceptual_roughness: 0.66, reflectance: 0.4, normal_map_texture: Some(weave.clone()), uv_transform: threads, ..default() }),
+        jacket: mats.add(StandardMaterial { base_color: Color::srgb(0.735, 0.74, 0.75), perceptual_roughness: 0.80, reflectance: 0.32, normal_map_texture: Some(weave.clone()), uv_transform: threads, ..default() }),
         pad: mats.add(StandardMaterial {
             base_color: Color::srgb(0.16, 0.17, 0.19),
             base_color_texture: Some(carbon.clone()),

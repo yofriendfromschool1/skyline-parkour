@@ -249,6 +249,42 @@ pub fn chamfered(bevel: f32) -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
+/// Cloth as it is worn: a little lighter on ridges and darker in folds, uneven all over,
+/// and dark where `panel` says another cloth is sewn in, given a place and the way it
+/// faces. The colours are in the vertices, to be multiplied with the material's.
+pub fn tailored(m: Mesh, panel: impl Fn(Vec3, Vec3) -> bool) -> Mesh {
+    let read = |a| m.attribute(a).and_then(|v: &VertexAttributeValues| v.as_float3()).map(|v| v.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>()).unwrap_or_default();
+    let (pos, nor) = (read(Mesh::ATTRIBUTE_POSITION), read(Mesh::ATTRIBUTE_NORMAL));
+    // How the skin bends along its length: neighbours above and below lean apart on a
+    // ridge and together in a fold.
+    let mut bend = vec![0.0f32; pos.len()];
+    if let Some(i) = m.indices() {
+        let i: Vec<usize> = i.iter().collect();
+        for t in i.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let d = pos[b] - pos[a];
+                let k = (nor[b] - nor[a]).dot(d) / d.length_squared().max(1e-8);
+                bend[a] += k;
+                bend[b] += k;
+            }
+        }
+    }
+    let colors: Vec<[f32; 4]> = pos
+        .iter()
+        .zip(&nor)
+        .zip(&bend)
+        .map(|((p, n), k)| {
+            let q = *p * 46.0;
+            let uneven = (q.x.sin() * (q.y * 1.3 + 0.7).cos() + (q.z * 1.7 + q.y * 0.6).sin()) * 0.035;
+            let fold = (k * 0.0016).clamp(-0.26, 0.10);
+            let v = 1.0 + uneven + fold;
+            let c = if panel(*p, *n) { Vec3::new(0.115, 0.125, 0.150) } else { Vec3::ONE } * v;
+            [c.x, c.y, c.z, 1.0]
+        })
+        .collect();
+    m.with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 /// Several shapes as one.
 pub fn joined(parts: impl IntoIterator<Item = Mesh>) -> Mesh {
     let mut parts = parts.into_iter();

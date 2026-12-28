@@ -4,7 +4,7 @@
 //! Arm space: +Y runs from the elbow to the fingertips with the wrist at 0.13 and the
 //! knuckles at 0.24, +Z is the back of the hand, metres.
 
-use crate::sculpt::{Ring, band, chamfered, joined, loft, mirrored, sweep};
+use crate::sculpt::{Ring, band, chamfered, joined, loft, mirrored, sweep, tailored};
 use bevy::prelude::*;
 use shared::loadout::{ACCENTS, Glove, Item, LeftGear, Loadout, skin};
 use shared::progress::MAX_LEVEL;
@@ -140,7 +140,9 @@ pub fn sleeve() -> (Mesh, Mesh) {
     let ribs = (0..5).map(|k| band((0.094 + k as f32 * 0.0062, 0.0995 + k as f32 * 0.0062), (0.0365, 0.0340), 0.0062, (0.0, TAU), 0.0));
     let seam = sweep(&[(Vec3::new(0.050, -0.30, 0.0), 0.0016, 0.0016), (Vec3::new(0.0485, -0.10, 0.0), 0.0016, 0.0016), (Vec3::new(0.0400, 0.035, 0.0), 0.0016, 0.0016), (Vec3::new(0.0380, 0.090, 0.0), 0.0016, 0.0016)], Vec3::Z, 6, 2.0);
     let tab = chamfered(0.16).transformed_by(Transform::from_xyz(0.0, 0.108, 0.0385).with_scale(Vec3::new(0.034, 0.018, 0.006)));
-    (loft(arm, 26, 2.15), joined(ribs.chain([seam.clone(), mirrored(&seam), tab])))
+    // Another cloth along the inside, from the elbow to the wrist.
+    let cloth = tailored(loft(arm, 56, 2.15), |p, n| n.z > 0.30 && p.y > -0.31 && p.y < 0.070);
+    (cloth, joined(ribs.chain([seam.clone(), mirrored(&seam), tab])))
 }
 
 /// Which material a part takes.
