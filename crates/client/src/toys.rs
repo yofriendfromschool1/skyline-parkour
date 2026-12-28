@@ -1,8 +1,7 @@
-//! Things in the city that somebody can use or leave behind: anchor spots, doors,
+//! Things in the city that somebody can use or leave behind: anchor spots,
 //! cables from a zipline pack and a can in flight.
 
 use crate::city_view::CityRes;
-use crate::collision::AvianWorld;
 use crate::player::Player;
 use crate::session::Session;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -11,8 +10,7 @@ use shared::city::ORB;
 use shared::loadout::BackGear;
 use shared::movement::*;
 use shared::world::Zipline;
-use std::collections::HashMap;
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Part of what comes with the city, replaced when it is.
 #[derive(Component)]
@@ -21,19 +19,6 @@ pub struct Fixture;
 /// An orb, and its lit core.
 #[derive(Component)]
 pub struct Orb(usize);
-
-/// A door by its number: the hinge everything on it turns round.
-#[derive(Component)]
-pub struct Leaf {
-    index: usize,
-    hinge: Vec3,
-    shut: Quat,
-    way: Vec3,
-}
-
-/// Doors somebody went through: how long ago, whether it was smashed, and which way.
-#[derive(Resource, Default)]
-pub struct Opened(HashMap<usize, (f32, bool, f32)>);
 
 /// Cables and poles that players have put up.
 #[derive(Component)]
@@ -69,16 +54,12 @@ pub struct ToyAssets {
     idle: Handle<StandardMaterial>,
     reach: Handle<StandardMaterial>,
     door: Handle<StandardMaterial>,
-    frame: Handle<StandardMaterial>,
     metal: Handle<StandardMaterial>,
     line: Handle<StandardMaterial>,
     tip: Handle<StandardMaterial>,
     good: Handle<StandardMaterial>,
     strung: Vec<Zipline>,
 }
-
-/// A door comes back after this long, opening and closing on the way.
-const SHUT_AFTER: f32 = 14.0;
 
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let mut lit = |c: LinearRgba, k: f32| mats.add(StandardMaterial { base_color: Color::LinearRgba(c), emissive: c * k, ..default() });
@@ -95,7 +76,6 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         idle,
         reach,
         door: plain(Color::linear_rgb(0.62, 0.035, 0.025), 0.45, 0.1),
-        frame: plain(Color::srgb(0.90, 0.91, 0.93), 0.5, 0.1),
         metal: plain(Color::srgb(0.36, 0.38, 0.42), 0.32, 0.85),
         line: plain(Color::srgb(0.93, 0.95, 0.98), 0.35, 0.6),
         tip,
@@ -125,18 +105,16 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         });
     }
     commands.insert_resource(assets);
-    commands.init_resource::<Opened>();
 }
 
-/// Orbs and doors for a new city.
-pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, old: Query<Entity, With<Fixture>>, mut opened: ResMut<Opened>) {
+/// Orbs for a new city.
+pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, old: Query<Entity, With<Fixture>>) {
     if !city.is_changed() {
         return;
     }
     for e in &old {
         commands.entity(e).despawn();
     }
-    opened.0.clear();
     let f = &city.city.features;
     for (i, at) in f.anchors.iter().enumerate() {
         let near = Near { at: *at, range: 330.0 };
@@ -150,25 +128,6 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, ol
             }
         });
     }
-    for (index, d) in f.doors.iter().enumerate() {
-        let side = Vec3::new(-d.normal.z, 0.0, d.normal.x);
-        let shut = Quat::from_rotation_y(f32::atan2(side.x, side.z) - FRAC_PI_2);
-        let hinge = d.pos - side * d.half_width;
-        let (w, h) = (d.half_width * 2.0 - 0.04, d.height - 0.05);
-        let near = Near { at: d.pos, range: 170.0 };
-        commands.spawn((Fixture, near, Leaf { index, hinge, shut, way: d.normal }, Transform::from_translation(hinge).with_rotation(shut), Visibility::default())).with_children(|p| {
-            // In the hinge's own space the door runs along +X.
-            let mut put = |m: &Handle<Mesh>, c: &Handle<StandardMaterial>, at: [f32; 3], s: [f32; 3]| {
-                p.spawn((Mesh3d(m.clone()), MeshMaterial3d(c.clone()), Transform::from_translation(at.into()).with_scale(s.into())));
-            };
-            put(&a.cube, &a.door, [w * 0.5, h * 0.5, 0.0], [w, h, 0.06]);
-            for z in [-0.034, 0.034] {
-                put(&a.cube, &a.frame, [w * 0.5, h * 0.72, z], [w * 0.52, h * 0.22, 0.012]);
-                put(&a.cube, &a.metal, [w * 0.5, 0.22, z], [w * 0.86, 0.26, 0.010]);
-                put(&a.cube, &a.metal, [w * 0.5, h * 0.44, z * 2.2], [w * 0.80, 0.045, 0.045]);
-            }
-        });
-    }
 }
 
 /// Something small, not worth drawing from further away than this.
@@ -176,6 +135,12 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, ol
 pub struct Near {
     at: Vec3,
     range: f32,
+}
+
+impl Near {
+    pub fn new(at: Vec3, range: f32) -> Self {
+        Self { at, range }
+    }
 }
 
 pub fn near(cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Query<(&Near, &mut Visibility)>) {
@@ -187,9 +152,9 @@ pub fn near(cam: Query<&Transform, With<crate::player::MainCamera>>, mut q: Quer
 }
 
 /// Orbs light up when a rope would reach them.
-pub fn orbs(player: Res<Player>, city: Res<CityRes>, world: AvianWorld, a: Res<ToyAssets>, mut q: Query<(&Orb, &mut MeshMaterial3d<StandardMaterial>)>, mut lit: Local<Option<usize>>) {
+pub fn orbs(player: Res<Player>, city: Res<CityRes>, a: Res<ToyAssets>, mut q: Query<(&Orb, &mut MeshMaterial3d<StandardMaterial>)>, mut lit: Local<Option<usize>>) {
     let f = &city.city.features;
-    let at = player.sim.rope.filter(|r| r.kind == RopeKind::Anchor).map(|r| r.anchor).or_else(|| player.sim.anchor_in_reach(&world, f, &player.tune));
+    let at = player.sim.rope.filter(|r| r.kind == RopeKind::Anchor).map(|r| r.anchor).or_else(|| player.sim.anchor_in_reach(&city.world, f, &player.tune));
     let now = at.and_then(|p| f.anchors.iter().position(|a| *a == p));
     if *lit == now {
         return;
@@ -202,56 +167,6 @@ pub fn orbs(player: Res<Player>, city: Res<CityRes>, world: AvianWorld, a: Res<T
         }
     }
     *lit = now;
-}
-
-/// Doors swing or fly, for whoever went through them, and are back in a while.
-pub fn doors(player: Res<Player>, mut session: ResMut<Session>, city: Res<CityRes>, mut opened: ResMut<Opened>, mut q: Query<(&Leaf, &mut Transform, &mut Visibility)>, time: Res<Time>) {
-    let ways = &city.city.features.doors;
-    let others = std::mem::take(&mut session.doors);
-    for o in opened.0.values_mut() {
-        o.0 += time.delta_secs();
-    }
-    opened.0.retain(|_, o| o.0 < SHUT_AFTER);
-    for e in &player.events {
-        if let MoveEvent::Door { index, hard } = e
-            && let Some(d) = ways.get(*index)
-        {
-            let way = player.sim.vel.dot(d.normal).signum();
-            opened.0.insert(*index, (0.0, *hard, way));
-            if let Some(net) = &mut session.net {
-                net.door(*index);
-            }
-        }
-    }
-    for index in others {
-        opened.0.entry(index).or_insert((0.0, true, 1.0));
-    }
-    for (leaf, mut t, mut v) in &mut q {
-        let rest = Transform::from_translation(leaf.hinge).with_rotation(leaf.shut);
-        let Some(&(age, hard, way)) = opened.0.get(&leaf.index) else {
-            if *t != rest {
-                *t = rest;
-                v.set_if_neq(Visibility::Inherited);
-            }
-            continue;
-        };
-        if hard {
-            // Off its hinges and end over end, then gone until it is put back.
-            let fall = (age * 1.9).min(1.0);
-            let axis = leaf.way.cross(Vec3::Y) * -way;
-            let spin = Quat::from_axis_angle(axis.normalize_or(Vec3::X), fall * (FRAC_PI_2 - 0.03)) * Quat::from_rotation_y((1.0 - fall) * age * 1.2 * way);
-            t.translation = leaf.hinge + leaf.way * way * (8.5 * (1.0 - (-age * 4.5).exp())) + Vec3::Y * ((age * 3.0).min(1.0) * PI).sin().max(0.0) * 0.35 + Vec3::Y * 0.05;
-            t.rotation = spin * leaf.shut;
-            if age > 6.0 {
-                v.set_if_neq(Visibility::Hidden);
-            }
-        } else {
-            // A push, and the closer brings it back at the end.
-            let open = (1.0 - (-age * 7.0).exp()) * ((SHUT_AFTER - age) / 1.2).clamp(0.0, 1.0);
-            t.rotation = Quat::from_rotation_y(-way * open * 1.75) * leaf.shut;
-            t.translation = leaf.hinge;
-        }
-    }
 }
 
 /// From one point to another, as a rod.
@@ -306,11 +221,11 @@ pub fn cables(
 }
 
 /// The first pole, and the cable as it would run from there right now.
-pub fn preview(player: Res<Player>, world: AvianWorld, mut q: Query<(&Preview, &mut Transform, &mut Visibility)>, time: Res<Time>) {
+pub fn preview(player: Res<Player>, city: Res<CityRes>, mut q: Query<(&Preview, &mut Transform, &mut Visibility)>, time: Res<Time>) {
     let p = &player.sim;
     let pack = p.loadout.back == BackGear::ZipPack && p.lines.len() < shared::protocol::MAX_LINES && player.bot.is_none();
-    let line = p.line_start.and_then(|_| p.line_end(&world, &player.tune));
-    let next = pack.then(|| p.pole_spot(&world, &player.tune)).flatten().filter(|at| p.grounded && p.line_start.is_none_or(|s| s.distance(*at) > 1.3));
+    let line = p.line_start.and_then(|_| p.line_end(&city.world, &player.tune));
+    let next = pack.then(|| p.pole_spot(&city.world, &player.tune)).flatten().filter(|at| p.grounded && p.line_start.is_none_or(|s| s.distance(*at) > 1.3));
     let beat = 1.0 + 0.06 * (time.elapsed_secs() * 4.0).sin();
     for (what, mut t, mut v) in &mut q {
         let shown = match (what, p.line_start, line, next) {

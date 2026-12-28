@@ -15,8 +15,10 @@ pub struct Can {
 
 /// The left-leg key held this long throws the can instead of opening it.
 const HOLD: f32 = 0.18;
-/// A door stands open this long.
-const OPEN: f32 = 14.0;
+/// Running at a door this fast is enough to go through it, whatever it is.
+pub const RUSH: f32 = 5.0;
+/// How far off a door can be reached for.
+const REACH: f32 = 2.3;
 
 impl PlayerSim {
     /// 0 ready, 1 just used.
@@ -163,28 +165,67 @@ impl PlayerSim {
 
     // --- doors ---------------------------------------------------------------------
 
-    /// Through a rooftop door: a push opens it, a run takes it off its hinges. Nothing
-    /// is lost either way.
-    pub(super) fn check_doors(&mut self, features: &Features, dt: f32) {
-        self.doors_open.retain_mut(|d| {
-            d.1 -= dt;
-            d.1 > 0.0
-        });
-        let speed = self.speed();
-        for (index, d) in features.doors.iter().enumerate() {
+    /// The door a hand would reach now: the nearest shut or open one that has a handle and is
+    /// not behind the back. Its number, and whether it stands open.
+    pub fn door_at_hand(&self, world: &impl CollisionWorld, features: &Features) -> Option<(usize, bool)> {
+        if self.state == MoveState::Dead || self.path.is_some() {
+            return None;
+        }
+        let facing = look_flat(self.yaw);
+        features
+            .doors_by(self.pos)
+            .filter(|(_, d)| d.kind != DoorKind::Pane)
+            .filter_map(|(i, d)| {
+                let off = d.off(self.pos)?;
+                let to = flat(d.pos - self.pos);
+                let seen = off.abs() < 0.8 || to.dot(facing) > -0.2 * to.length();
+                (off.abs() < REACH && seen).then_some((off.abs(), i))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| (i, world.door_open(i)))
+    }
+
+    /// The key for doors: open what is shut, shut what is open. Never on somebody who stands
+    /// in it.
+    /// Whether something is where the body is, such as a door just shut on it.
+    pub fn stands_in(&self, world: &impl CollisionWorld) -> bool {
+        world.overlaps(self.cap, self.pos)
+    }
+
+    pub(super) fn use_door(&mut self, world: &impl CollisionWorld, features: &Features) {
+        let Some((index, open)) = self.door_at_hand(world, features) else { return };
+        world.set_door(index, !open);
+        if open && world.overlaps(self.cap, self.pos) {
+            world.set_door(index, true);
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        self.events.push(MoveEvent::Door { index, act: if open { DoorAct::Shut } else { DoorAct::Open } });
+    }
+
+    /// Whoever comes running goes through: red ones fly off their hinges, panes break, and
+    /// the others are pushed open. Before the body gets there, so that nothing is lost.
+    pub(super) fn rush_doors(&mut self, world: &impl CollisionWorld, features: &Features, dt: f32) {
+        let v = flat(self.vel);
+        let speed = v.length();
+        if speed < RUSH || self.state == MoveState::Dead {
+            return;
+        }
+        let near: Vec<(usize, Door)> = features.doors_by(self.pos).map(|(i, d)| (i, *d)).filter(|(i, _)| !world.door_open(*i)).collect();
+        for (index, d) in near {
+            // Going at it, and there within two ticks.
             let to = self.pos - d.pos;
-            if to.x.abs() > 4.0 || to.z.abs() > 4.0 || !(-0.8..d.height).contains(&to.y) {
-                continue;
-            }
             let ahead = to.dot(d.normal);
+            let toward = -v.dot(d.normal) * ahead.signum();
             let side = (to - d.normal * ahead).dot(Vec3::new(-d.normal.z, 0.0, d.normal.x));
-            if side.abs() > d.half_width || ahead.abs() > 0.7 + speed * dt || self.doors_open.iter().any(|o| o.0 == index) {
+            let tall = -self.cap.height < to.y && to.y < d.height;
+            if !tall || side.abs() > d.half_width + self.cap.radius * 0.6 || toward < RUSH * 0.6 || ahead.abs() > self.cap.radius + 0.08 + toward * dt * 2.5 {
                 continue;
             }
-            self.doors_open.push((index, OPEN));
-            let hard = speed > 5.0;
-            self.events.push(MoveEvent::Door { index, hard });
-            if hard {
+            world.set_door(index, true);
+            let act = if matches!(d.kind, DoorKind::Red | DoorKind::Pane) { DoorAct::Smash } else { DoorAct::Open };
+            self.events.push(MoveEvent::Door { index, act });
+            if act == DoorAct::Smash {
                 self.trick(Trick::DoorSmash);
             }
         }

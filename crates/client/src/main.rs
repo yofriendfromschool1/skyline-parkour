@@ -8,11 +8,11 @@ mod binds;
 mod bones;
 mod city_view;
 mod clouds;
-mod collision;
 mod corner;
 mod curtain;
 mod debug;
 mod dlss;
+mod doors;
 mod flesh;
 mod fonts;
 mod fx;
@@ -64,7 +64,6 @@ mod weather;
 
 use args::Launch;
 use settings::{Settings, WindowKind};
-use avian3d::prelude::*;
 use bevy::camera::visibility::RenderLayers;
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -129,12 +128,12 @@ fn main() {
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_warp::FrameWarpPlugin))
+        .add_plugins((pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_warp::FrameWarpPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
         .insert_resource(GlobalAmbientLight::NONE)
-        .insert_resource(CityRes { city })
+        .insert_resource(CityRes::new(city))
         .insert_resource(player)
         .insert_resource(args)
         .insert_resource(settings)
@@ -146,13 +145,12 @@ fn main() {
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
-                (build_city, weather::setup, trials::setup, contest::setup, fx::setup, kit_fx::setup, toys::setup, viewmodel::setup, fx::rope, light_layers),
+                (build_city, weather::setup, trials::setup, contest::setup, fx::setup, kit_fx::setup, toys::setup, doors::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
         )
         .add_systems(OnEnter(Screen::Menu), session::leave)
-        .add_systems(FixedUpdate, city_view::rest_physics)
         .add_systems(
             Update,
             (
@@ -164,10 +162,10 @@ fn main() {
                     .in_set(Phase::Camera),
                 (
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
-                    (toys::furnish, toys::near, (toys::orbs, toys::doors, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
+                    (toys::furnish, doors::hang, toys::near, (toys::orbs, doors::work, doors::shards, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::lod, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
-                    (city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
+                    (city_view::tidy, city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
@@ -240,15 +238,15 @@ fn interface(app: &mut App) {
             Update,
             (
                 (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, (corner::toggle, contest::keys, board::input).chain(), menu::focus, player::look, room::keys, (contest::learn, contest::settle.run_if(in_state(Screen::Playing)), trials::cast).chain(), debug::overlay, debug::automate).chain().in_set(Phase::Input),
-                (hud::visibility, corner::signs, corner::pill, (hud::update, hud::slot_icons, gauges::update, hud::labels, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), (loadout_ui::build, loadout_ui::hover).chain(), (board::build, board::hover).chain(), card::update.run_if(in_state(Screen::Playing))).in_set(Phase::Show),
+                (hud::visibility, corner::signs, corner::pill, (hud::update, hud::slot_icons, gauges::update, hud::labels, hud::door, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), (loadout_ui::build, loadout_ui::hover).chain(), (board::build, board::hover).chain(), card::update.run_if(in_state(Screen::Playing))).in_set(Phase::Show),
                 (ui::glide, ui::rise).chain().after(Phase::Show).before(Phase::End),
                 player::clear_events.in_set(Phase::End),
             ),
         );
 }
 
-fn build_city(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<CityMaterials>, city: Res<CityRes>) {
-    city_view::spawn_city(&mut commands, &mut meshes, &mats, &city.city);
+fn build_city(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<CityMaterials>, city: Res<CityRes>, settings: Res<Settings>) {
+    city_view::spawn_city(&mut commands, &mut meshes, &mats, &city.city, settings.gameplay.disable_props);
 }
 
 /// The sun also lights layer 1, where only the player's own body lives: it

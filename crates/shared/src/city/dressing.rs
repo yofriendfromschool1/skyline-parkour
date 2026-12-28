@@ -199,6 +199,7 @@ impl Gen {
 
     /// Stops and machines along the pavements, wherever nothing comes down or stands.
     pub fn street_life(&mut self) {
+        let from = self.solids.len();
         let mut r = self.block_rng(0, 0, 94);
         const FLOOR: f32 = 0.18;
         // What is down here already, by street block.
@@ -272,6 +273,7 @@ impl Gen {
             self.vending(s, front, &mut r);
         }
         self.district_signs();
+        self.clutter_from(from);
     }
 
     /// Over the streets where one district ends and the next begins, and large on some of
@@ -363,8 +365,7 @@ impl Gen {
             let mut out = Vec::new();
             for k in 0..floors {
                 let y = bl.roof - 1.1 - STOREY * (floors - 1 - k) as f32;
-                // A landing one can stand on, open iron to look at.
-                out.push(f.block([s0 - 1.9, s0 + 1.9], [0.06, 1.16], [y - 0.05, y], Surface::Grate, Role::Hidden));
+                // Open iron to look at: whoever runs along the wall is not to be stopped by it.
                 out.push(f.block([s0 - 1.9, s0 + 1.9], [0.06, 1.16], [y - 0.012, y], Surface::Grate, Role::Decor));
                 for d in [0.08, 1.14] {
                     out.push(f.block([s0 - 1.9, s0 + 1.9], [d - 0.025, d + 0.025], [y - 0.10, y - 0.01], Surface::Metal, Role::Decor));

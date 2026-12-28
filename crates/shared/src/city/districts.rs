@@ -335,6 +335,8 @@ impl Gen {
         wind.push(Waypoint::new(Vec3::new(c.x + dx * 3.0, JIB, c.y + dz * 4.6), Leg::Ledge));
         path.extend(wind.iter().skip(1).copied());
         climbs.push(wind);
+        // Round over the cage: straight there leads through the hole in it.
+        path.extend([Vec3::new(c.x, JIB, c.y + dz * 4.6), Vec3::new(c.x, JIB, c.y)].map(|p| Waypoint::new(p, Leg::Run)));
         let arm = [Vec3::new(c.x, JIB, c.y + 5.2), Vec3::new(c.x, JIB, c.y + tip - 4.0)];
         path.extend(arm.map(|p| Waypoint::new(p, Leg::Run)));
 

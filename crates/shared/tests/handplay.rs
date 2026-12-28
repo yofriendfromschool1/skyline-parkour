@@ -731,6 +731,7 @@ fn the_flight_gauge_tells_the_truth() {
     l.vaults = true;
     l.until(3.0, |p| p.state == MoveState::Vault || p.grounded);
     if l.did(Trick::WingVault) {
+        l.run(0.5);
         assert_eq!(l.p.flight_left(&l.tune).unwrap().0, 1.0);
     }
 }

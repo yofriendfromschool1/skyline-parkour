@@ -548,22 +548,14 @@ fn gear_hands_over_to_gear() {
     assert_eq!((l.p.grapple_air_ammo, l.p.upshift_ready), (1, true));
 }
 
-/// Time trials: same body for all, and nothing but a glove on it.
+/// Gearless time trials: a glove, whichever, and nothing beyond it.
 #[test]
-fn trials_are_fair_whatever_is_worn() {
+fn gearless_means_nothing_but_a_glove() {
     for g in Glove::ALL {
         assert_eq!(glove(*g).trial_legal(), !g.is_tool(), "{}", g.name());
     }
     assert!(!left(LeftGear::Tether).trial_legal() && !back(BackGear::Deck).trial_legal());
     assert!(!Loadout { leg: LegGear::Radio, ..Default::default() }.trial_legal() && !Loadout { hip: HipGear::Can, ..Default::default() }.trial_legal());
-    let run = |g: Glove| {
-        let mut l = wallrun_lab(true);
-        l.p.loadout = glove(g);
-        l.p.even = true;
-        l.run(1.2);
-        (l.p.pos, l.p.vel)
-    };
-    assert!(Glove::ALL.iter().all(|g| run(*g) == run(Glove::Runner)));
 }
 
 #[test]

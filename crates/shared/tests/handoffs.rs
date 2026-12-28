@@ -33,7 +33,7 @@ fn playground() -> (Vec<Solid>, Features) {
         vec![Zipline { a: v(10.0, 6.0, 18.0), b: v(-6.0, -1.0, -50.0) }, Zipline { a: v(-22.0, 10.0, 8.0), b: v(-20.0, -20.0, -58.0) }],
     )
     .with_anchors(vec![v(0.0, 7.0, -27.0), v(-22.0, 5.0, -8.0), v(10.0, 9.0, -40.0)])
-    .with_doors(vec![Door { pos: v(0.0, 0.0, -10.0), normal: Vec3::Z, half_width: 1.0, height: 2.2 }]);
+    .with_doors(vec![Door { pos: v(0.0, 0.0, -10.0), normal: Vec3::Z, half_width: 1.0, height: 2.2, kind: DoorKind::Red }]);
     (solids, f)
 }
 
@@ -93,6 +93,7 @@ fn mash(r: &mut Rng, yaw: &mut f32) -> MoveInput {
         leg: r.chance(0.30),
         hip: r.chance(0.30),
         quickturn: r.chance(0.05),
+        interact: r.chance(0.05),
     }
 }
 

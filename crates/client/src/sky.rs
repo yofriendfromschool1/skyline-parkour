@@ -884,6 +884,7 @@ pub fn apply(
     for (look, handle) in &mats.outdoor {
         let Some(mut m) = outdoor.get_mut(handle) else { continue };
         m.extension.ground = ground;
+        m.extension.room = if mode == Lighting::Standard { Vec4::new(1.0, 1.0, 0.0, 0.0) } else { Vec4::new(0.0, 0.0, 1.0, 0.0) };
         if let Some(c) = cue_color(*look) {
             m.base.emissive = LinearRgba { alpha: 1.0, ..c * t.cue };
         }
@@ -895,10 +896,11 @@ pub fn apply(
             _ if floor.is_some() => LinearRgba::BLACK,
             // Shops have their lights on at any hour. This is what rays see of them.
             Look::Shop => LinearRgba::rgb(0.50, 0.38, 0.25) * (t.windows * 1.3).max(0.60),
+            Look::Clad | Look::Vista => LinearRgba::BLACK,
             _ => LinearRgba::WHITE * t.windows,
         };
         m.extension.scene = Scene {
-            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, if *look == Look::Frame { -1.0 } else if *look == Look::Shop { -3.0 } else { floor.unwrap_or(0.0) }),
+            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, if *look == Look::Frame { -1.0 } else if *look == Look::Shop { -3.0 } else if *look == Look::Vista { -4.0 } else if *look == Look::Clad { -5.0 } else { floor.unwrap_or(0.0) }),
             sky_top: top.extend(0.0),
             sky_low: low.extend(0.0),
             sun: t.sky.sun_dir.extend(glint),

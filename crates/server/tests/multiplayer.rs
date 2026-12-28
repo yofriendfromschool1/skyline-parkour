@@ -6,8 +6,8 @@ use shared::city::City;
 use shared::glam::Vec3;
 use shared::interp::Track;
 use shared::loadout::{Active, BackGear, Glove, LeftGear, LegGear, Loadout, Outfit};
-use shared::movement::{MoveEvent, MoveInput, MoveState, PlayerSim, STAND, Tuning, yaw_of};
-use shared::world::CollisionWorld;
+use shared::movement::{DoorAct, MoveEvent, MoveInput, MoveState, PlayerSim, STAND, Tuning, yaw_of};
+use shared::world::{CollisionWorld, DoorKind};
 use shared::net::{NetClient, NetEvent, Status, Weather};
 use shared::protocol::{PlayerId, PlayerState};
 use shared::trials::{Run, TrialEvent};
@@ -51,6 +51,8 @@ struct Peer {
     scripted: Option<fn(f32, &mut MoveInput)>,
     /// The same, for techniques that depend on what the body is doing.
     keys: Option<Move>,
+    /// A city of one's own, with doors as this player knows them.
+    world: Option<std::sync::Arc<BoxWorld>>,
 }
 
 impl Peer {
@@ -74,6 +76,7 @@ impl Peer {
             script_t: 0.0,
             scripted: None,
             keys: None,
+            world: None,
         }
     }
 
@@ -94,6 +97,8 @@ impl Peer {
     /// Catch up with real time, sending at 60 Hz. `play` lets the bot run.
     fn pump(&mut self, play: bool) {
         let (c, w) = city();
+        let own = self.world.clone();
+        let w = own.as_deref().unwrap_or(w);
         let due = (self.clock.elapsed().as_secs_f64() * shared::SIM_HZ) as u64;
         while self.ticks < due {
             self.ticks += 1;
@@ -117,7 +122,7 @@ impl Peer {
                     MoveEvent::Blink { .. } => self.warp = self.warp.wrapping_add(1),
                     MoveEvent::SpringSet(_) => self.net.springs(&self.sim.springs),
                     MoveEvent::LineSet(..) | MoveEvent::LineBack(_) => self.net.lines(&self.sim.lines),
-                    MoveEvent::Door { index, .. } => self.net.door(index),
+                    MoveEvent::Door { index, act } => self.net.door(index, act),
                     _ => {}
                 }
             }
@@ -135,6 +140,9 @@ impl Peer {
                 self.seen_states.insert(state.state);
                 self.last.insert(*id, *state);
             } else {
+                if let NetEvent::Door { index, act, .. } = &ev {
+                    w.set_door(*index, *act != DoorAct::Shut);
+                }
                 self.log.push(ev);
             }
         }
@@ -393,14 +401,19 @@ fn fast_run(a: &mut Peer, index: usize, worn: Loadout) -> u32 {
     a.bot = Bot::new(path.clone(), path[0].pos);
     a.warp += 1;
     let base = a.last_sent.max(a.net.clock_ms()) + 50;
-    let (mut run, mut done, mut ticks) = (Run::default(), None, 0u32);
-    while done.is_none() {
+    let (mut run, mut done, mut ticks, mut on) = (Run::default(), None, 0u32, 0);
+    // And a few steps on past the last ring, as anybody does: on the wire places are rounded,
+    // and to stop on the very edge of it may be a hair outside for the server.
+    while on < 8 {
+        on += done.is_some() as u32;
         let before = a.sim.pos;
         let input = a.bot.think(&a.sim, w, SIM_DT);
         a.sim.step(&input, w, &c.features, &Tuning::default(), SIM_DT);
         a.sim.events.clear();
         ticks += 1;
-        if let Some(TrialEvent::Finished(t)) = run.update(&course.gates, before, a.sim.pos, SIM_DT) {
+        if done.is_none()
+            && let Some(TrialEvent::Finished(t)) = run.update(&course.gates, before, a.sim.pos, SIM_DT)
+        {
             done = Some(t);
         }
         if ticks.is_multiple_of(2) || done.is_some() {
@@ -411,7 +424,7 @@ fn fast_run(a: &mut Peer, index: usize, worn: Loadout) -> u32 {
             a.log.extend(a.net.poll().into_iter().filter(|e| !matches!(e, NetEvent::State { .. })));
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(a.bot.leg_t < 9.0 && !a.bot.done(), "bot stuck on leg {} at ring {}", a.bot.next, run.next);
+        assert!(done.is_some() || a.bot.leg_t < 9.0 && !a.bot.done(), "bot stuck on leg {} at ring {}", a.bot.next, run.next);
     }
     let ms = (done.unwrap() * 1000.0) as u32;
     let geared = !worn.trial_legal();
@@ -690,8 +703,101 @@ fn every_new_slot_and_tool_is_seen_by_others() {
     a.sim.vel = Vec3::X * 9.0;
     a.warp += 1;
     a.keys = Some(|_, _, i| i.wish.y = 1.0);
-    wait(3.0, "the door", &mut [&mut a, &mut b, &mut c], false, |p| p[1..].iter().all(|p| p.log.contains(&NetEvent::Door(index))));
-    assert!(!a.log.iter().any(|e| matches!(e, NetEvent::Door(_))), "one's own door is no news");
+    wait(3.0, "the door", &mut [&mut a, &mut b, &mut c], false, |p| p[1..].iter().all(|p| p.heard(|e| matches!(e, NetEvent::Door { index: i, act: DoorAct::Smash, .. } if *i == index))));
+    assert!(!a.log.iter().any(|e| matches!(e, NetEvent::Door { .. })), "one's own door is no news");
+    assert!(host.shutdown(), "server thread panicked");
+}
+
+/// Doors are open or shut for everybody at once, and what is behind them is there for all:
+/// opened by one, gone through by the other, shut again; pressed by both in the same moment;
+/// and as they are for somebody who comes later.
+#[test]
+fn doors_and_the_rooms_behind_them_are_the_same_for_all() {
+    let host = host();
+    let bad = Weather { delay: Duration::from_millis(35), jitter: Duration::from_millis(12), loss: 0.03 };
+    let (mut a, mut b) = (Peer::join(&host, "Ada", 0, Weather::default()), Peer::join(&host, "Bo", 0, bad));
+    let (c, _) = city();
+    for p in [&mut a, &mut b] {
+        p.world = Some(std::sync::Arc::new(c.world()));
+    }
+    let open = |p: &Peer, i: usize| p.world.as_ref().unwrap().door_open(i);
+    wait(5.0, "join", &mut [&mut a, &mut b], false, |p| p.iter().all(|p| p.net.players.len() == 2));
+    let house = c.interiors.iter().find(|i| c.features.doors[i.entries[0]].kind == DoorKind::Slide).expect("a lobby with glass doors");
+    let (door, d) = (house.entries[0], c.features.doors[house.entries[0]]);
+    // Which way is in.
+    let mid = (house.min + house.max) * 0.5;
+    let inward = d.normal * (mid - d.pos).dot(d.normal).signum();
+    let press: Move = |_, t, i| i.interact = (0.2..0.3).contains(&t);
+    let stand = |p: &mut Peer, at: Vec3, look: Vec3| {
+        p.sim.teleport(at + Vec3::Y * 0.05, yaw_of(look));
+        p.warp += 1;
+        (p.keys, p.script_t) = (None, 0.0);
+    };
+    let settle = |t: f32, a: &mut Peer, b: &mut Peer| {
+        let since = Instant::now();
+        wait(t + 1.0, "a moment", &mut [a, b], false, |_| since.elapsed().as_secs_f32() > t);
+    };
+    stand(&mut a, d.pos - inward * 1.6, inward);
+    stand(&mut b, d.pos - inward * 3.0, inward);
+    settle(0.4, &mut a, &mut b);
+    assert!(!open(&a, door) && !open(&b, door));
+    a.keys = Some(press);
+    wait(3.0, "Bo to see the door open", &mut [&mut a, &mut b], false, |p| open(p[1], door));
+    // Bo walks in, slowly, so it is not Bo's own running that opens anything.
+    stand(&mut a, d.pos - inward * 2.0 + inward.cross(Vec3::Y) * 1.2, inward);
+    b.keys = Some(|_, _, i| (i.wish.y, i.walk) = (1.0, true));
+    let bo = b.net.id;
+    let inside = |v: Vec3| v.cmpge(house.min).all() && v.cmple(house.max).all() && (v - d.pos).dot(inward) > 1.0;
+    wait(5.0, "Ada to see Bo in the lobby", &mut [&mut a, &mut b], false, |p| p[0].last.get(&bo).is_some_and(|s| inside(s.pos)));
+    assert!(!b.heard(|e| matches!(e, NetEvent::Door { act: DoorAct::Shut, .. })));
+    // And shuts it from in there.
+    stand(&mut b, d.pos + inward * 1.5, -inward);
+    settle(0.3, &mut a, &mut b);
+    b.keys = Some(press);
+    wait(3.0, "Ada to see it shut", &mut [&mut a, &mut b], false, |p| !open(p[0], door));
+    // Both at once, five times over: whatever comes of it, it is the same for both.
+    for round in 0..5 {
+        for p in [&mut a, &mut b] {
+            (p.keys, p.script_t) = (Some(press), 0.0);
+        }
+        settle(0.75, &mut a, &mut b);
+        assert_eq!(open(&a, door), open(&b, door), "after round {round}");
+    }
+    // Hammering it is refused at some point, and even then they agree.
+    for k in 0..40 {
+        let act = if k % 2 == 0 { DoorAct::Open } else { DoorAct::Shut };
+        a.world.as_ref().unwrap().set_door(door, act == DoorAct::Open);
+        a.net.door(door, act);
+    }
+    settle(0.9, &mut a, &mut b);
+    assert_eq!(open(&a, door), open(&b, door), "after a flood");
+    // Leave it open for whoever comes, and a steel one off its hinges.
+    settle(1.5, &mut a, &mut b);
+    if !open(&a, door) {
+        (a.keys, a.script_t) = (Some(press), 0.0);
+        wait(3.0, "it to open once more", &mut [&mut a, &mut b], false, |p| open(p[0], door) && open(p[1], door));
+    }
+    let (steel, s) = c.features.doors.iter().enumerate().find(|(_, d)| d.kind == DoorKind::Red).unwrap();
+    stand(&mut a, s.pos - s.normal * 2.5, s.normal);
+    a.sim.vel = s.normal * 9.0;
+    a.keys = Some(|_, _, i| i.wish.y = 1.0);
+    wait(3.0, "the steel door", &mut [&mut a, &mut b], false, |p| open(p[1], steel));
+    settle(0.6, &mut a, &mut b);
+    let mut late = Peer::join(&host, "Cy", 0, bad);
+    late.world = Some(std::sync::Arc::new(c.world()));
+    wait(5.0, "Cy to know both doors", &mut [&mut a, &mut b, &mut late], false, |p| open(p[2], door) && open(p[2], steel));
+    let ago = |i: usize| late.log.iter().find_map(|e| if let NetEvent::Door { index, act, ago } = e { (*index == i).then_some((*act, *ago)) } else { None }).unwrap();
+    assert_eq!(ago(door).0, DoorAct::Open);
+    assert!(ago(steel).0 == DoorAct::Smash && (0.5..4.0).contains(&ago(steel).1), "{:?}", ago(steel));
+    // Nobody opens a door on the other side of town, and nobody opens a pane at all.
+    let far = c.features.doors.iter().position(|f| f.kind == DoorKind::Red && f.pos.distance(a.sim.pos) > 300.0).unwrap();
+    let pane = house.panes[0];
+    for i in [far, pane] {
+        a.world.as_ref().unwrap().set_door(i, true);
+        a.net.door(i, DoorAct::Open);
+    }
+    wait(3.0, "the truth about those", &mut [&mut a, &mut b, &mut late], false, |p| !open(p[0], far) && !open(p[0], pane));
+    assert!(!open(&b, far) && !open(&b, pane));
     assert!(host.shutdown(), "server thread panicked");
 }
 

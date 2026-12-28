@@ -4,7 +4,6 @@
 use crate::args::Args;
 use crate::binds::{Action, Bind, Binds};
 use crate::city_view::CityRes;
-use crate::collision::AvianWorld;
 use crate::pace::Pace;
 use crate::player::{Focus, MainCamera, Player};
 use crate::icons::{Icon, Icons};
@@ -324,6 +323,14 @@ pub struct ChatBox {
     pub text: String,
 }
 
+/// The key for a door at hand, pinned to the door.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum DoorPrompt {
+    Whole,
+    Key,
+    Does,
+}
+
 /// Pool of labels pinned to world positions.
 #[derive(Component)]
 pub struct WorldLabel(usize);
@@ -370,6 +377,19 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                     Visibility::Hidden,
                 ));
             }
+            // A door at hand: the key, and what it does.
+            p.spawn((
+                DoorPrompt::Whole,
+                Node { padding: UiRect::axes(px(8), px(6)), column_gap: px(9), left: px(0), top: px(0), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(8)), ..abs() },
+                BackgroundColor(SLATE),
+                BorderColor::all(HAIR),
+                Visibility::Hidden,
+            ))
+            .with_children(|p| {
+                p.spawn((Node { min_width: px(25), height: px(25), padding: UiRect::horizontal(px(6)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::all(px(5)), ..default() }, BorderColor::all(PALE.with_alpha(0.75))))
+                    .with_child((DoorPrompt::Key, Text::default(), ONE_LINE, text(15.0, 700, PALE)));
+                p.spawn((DoorPrompt::Does, Text::default(), ONE_LINE, text(17.0, 600, PALE), Node { margin: UiRect::right(px(4)), ..default() }));
+            });
             // Crosshair.
             p.spawn(Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..abs() })
                 .with_children(|p| {
@@ -571,7 +591,6 @@ pub fn update(
     session: Res<Session>,
     city: Res<CityRes>,
     chat: Res<ChatBox>,
-    world: AvianWorld,
     mut feed: ResMut<Feed>,
     mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&mut BorderColor>, Option<&Children>), Without<ChildOfInput>>,
     mut inner: Query<&mut Text, Without<Item>>,
@@ -583,7 +602,8 @@ pub fn update(
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
-    let near = p.senses(&world, &city.city.features, &player.tune);
+    let world = &city.world;
+    let near = p.senses(world, &city.city.features, &player.tune);
     sensed.0 = near;
     let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
     let feed = &mut *feed;
@@ -640,7 +660,7 @@ pub fn update(
     let extra = feed.moves.len().saturating_sub(FEED as usize);
     feed.moves.drain(..extra);
     let telemetry = settings.gameplay.telemetry;
-    let risk = telemetry.then(|| p.fall_risk(&world, &player.tune)).flatten();
+    let risk = telemetry.then(|| p.fall_risk(world, &player.tune)).flatten();
 
     // The number is smoothed a touch so it can be read at a glance.
     let speed = p.vel.length();
@@ -746,7 +766,9 @@ pub fn update(
             }
             Item::Cue => {
                 // Dash window: ring closes in as it runs out. Boost: shrinks from full.
+                // Falling to one's death on a winch: closes in on the moment to let go.
                 let (k, c) = match (p.dash_cue(&player.tune), p.boost_cue(&player.tune)) {
+                    _ if let Some((near, now)) = p.save_cue(&player.tune) => (1.0 - near, if now { GREEN } else { AMBER }),
                     (Some(k), _) => (1.0 - k, ORANGE),
                     (_, Some(k)) => (k, if k > 0.0 { Color::srgb(0.45, 1.0, 0.6) } else { PALE }),
                     _ => (-1.0, Color::NONE),
@@ -874,7 +896,7 @@ pub fn update(
                 let (s, c) = if p.state == MoveState::Dead || p.scoped {
                     (String::new(), Color::NONE)
                 } else if p.line_start.is_some() {
-                    match p.line_end(&world, &player.tune) {
+                    match p.line_end(world, &player.tune) {
                         Some((a, b)) => (format!("[{set_key}] CABLE  {:.0} m", a.distance(b)), GREEN),
                         // Too close to the first pole yet, or something in the way.
                         None if p.line_start.is_some_and(|s| s.distance(p.pos) < 7.0) => ("GO TO THE OTHER END".into(), CYAN),
@@ -905,7 +927,7 @@ pub fn update(
             Item::Vault => {
                 let key = settings.binds.short(Action::VaultSwap);
                 // Up pressed now would go over something: say so, and how.
-                let ready = p.vault_ahead(&world, &player.tune) || p.lip_ahead(&world, &player.tune);
+                let ready = p.vault_ahead(world, &player.tune) || p.lip_ahead(world, &player.tune);
                 if let Some(mut b) = bg {
                     b.set_if_neq(BackgroundColor(if ready { vault_color(p.vault_mode).with_alpha(0.34) } else { Color::NONE }));
                 }
@@ -1187,6 +1209,45 @@ pub fn labels(
         // Pushed, not laid out: nothing else moves for it.
         n.set_if_neq(UiTransform::from_translation(Val2::px(spot.min.x.round(), spot.min.y.round())));
     }
+}
+
+/// `[F] Open` right on the door, at the height of its handle.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn door(
+    (sensed, player, city, settings): (Res<Sensed>, Res<Player>, Res<CityRes>, Res<Settings>),
+    camera: Query<(&Camera, &Transform), With<MainCamera>>,
+    ui: Res<UiScale>,
+    windows: Query<&Window>,
+    mut whole: Query<(&DoorPrompt, &mut UiTransform, &mut Visibility, &ComputedNode), Without<Text>>,
+    mut words: Query<(&DoorPrompt, &mut Text)>,
+) {
+    let (Ok((cam, tf)), Ok((_, mut n, mut v, size))) = (camera.single(), whole.single_mut()) else { return };
+    let whole = windows.single().map_or(Vec2::ONE, |w| w.size());
+    let enlarged = cam.logical_viewport_size().map_or(Vec2::ONE, |s| whole / s.max(Vec2::ONE));
+    let at = sensed.0.door.filter(|_| player.bot.is_none()).and_then(|(i, open)| {
+        let d = city.city.features.doors.get(i)?;
+        let p = cam.world_to_viewport(&GlobalTransform::from(*tf), d.pos + Vec3::Y * 1.32).ok()?;
+        Some((p * enlarged / ui.0, open))
+    });
+    let Some((at, open)) = at else {
+        v.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    v.set_if_neq(Visibility::Inherited);
+    for (what, mut t) in &mut words {
+        let s = if *what == DoorPrompt::Key { settings.binds.short(Action::Interact).to_uppercase() } else if open { "Close".into() } else { "Open".into() };
+        if t.0 != s {
+            t.0 = s;
+        }
+    }
+    // Always all of it on the screen, and out of the way of the crosshair.
+    let (half, room) = (size.size * size.inverse_scale_factor * 0.5, whole / ui.0);
+    let mut at = at.clamp(half + 24.0, (room - half - 24.0).max(half + 24.0));
+    let off = at - room * 0.5;
+    if off.x.abs() < half.x + 26.0 && off.y.abs() < half.y + 26.0 {
+        at.y = room.y * 0.5 + half.y + 26.0;
+    }
+    n.set_if_neq(UiTransform::from_translation(Val2::px((at.x - half.x).round(), (at.y - half.y).round())));
 }
 
 /// Move a label up until it is clear of those already placed.

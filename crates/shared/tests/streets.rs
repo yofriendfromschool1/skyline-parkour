@@ -94,36 +94,70 @@ fn mats_take_any_fall_and_pads_throw_back_up() {
 
 #[test]
 fn doors_give_way_and_cost_nothing() {
-    let door = Door { pos: Vec3::new(0.0, 0.0, -20.0), normal: Vec3::Z, half_width: 0.8, height: 2.2 };
-    let through = |speed: Option<f32>| {
-        let mut l = Lab::new(&[runway(200.0)], Vec3::new(0.0, 0.05, 0.0));
+    // A wall with a door in it, shut.
+    let lab = |kind: DoorKind, x: f32| {
+        let door = Door { pos: Vec3::new(0.0, 0.0, -20.0), normal: Vec3::Z, half_width: 0.8, height: 2.2, kind };
+        let solids = [runway(200.0), slab([-9.0, 0.0, -20.1], [-0.8, 6.0, -19.9]), slab([0.8, 0.0, -20.1], [2.0, 6.0, -19.9]), slab([-0.8, 2.2, -20.1], [0.8, 6.0, -19.9])];
+        let mut l = Lab::new(&solids, Vec3::new(x, 0.05, 0.0));
+        let leaf = door.leaf();
+        l.world = shared::BoxWorld::tagged(solids.iter().map(|s| (s, Tag::Fixed)).chain([(&leaf, Tag::Leaf(0))]), 1);
         l.features = Features::default().with_doors(vec![door]);
         l.forward();
-        l.input.walk = speed.is_none();
-        let mut before = 0.0;
-        while l.p.pos.z > -24.0 {
-            if l.p.pos.z > -18.5 {
-                before = l.p.speed();
-            }
-            l.tick();
-        }
-        (l, before)
+        l
     };
-    let (l, before) = through(Some(10.7));
-    assert!(l.did(Trick::DoorSmash) && l.log.contains(&MoveEvent::Door { index: 0, hard: true }));
-    assert!(l.p.speed() >= before, "{before} -> {}", l.p.speed());
-    // At a walk it just opens. And it opens once, until it has closed again.
-    let (mut l, _) = through(None);
-    assert!(l.log.contains(&MoveEvent::Door { index: 0, hard: false }) && !l.did(Trick::DoorSmash));
-    assert_eq!(l.p.doors_open.len(), 1);
+    // At a run through every kind of it, and nothing lost.
+    for kind in [DoorKind::Red, DoorKind::Slide, DoorKind::Swing, DoorKind::Pane] {
+        let mut l = lab(kind, 0.0);
+        l.until(5.0, |p| p.pos.z < -18.5);
+        let before = l.p.speed();
+        l.until(1.0, |p| p.pos.z < -24.0);
+        let smashed = matches!(kind, DoorKind::Red | DoorKind::Pane);
+        let act = if smashed { DoorAct::Smash } else { DoorAct::Open };
+        assert!(l.log.contains(&MoveEvent::Door { index: 0, act }) && l.did(Trick::DoorSmash) == smashed && l.world.door_open(0), "{kind:?} {:?}", l.log);
+        assert!(l.p.speed() >= before, "{kind:?}: {before} -> {}", l.p.speed());
+    }
+    // At a walk one stands before it, until a hand opens it. A pane has no handle.
+    for kind in [DoorKind::Red, DoorKind::Slide, DoorKind::Swing, DoorKind::Pane] {
+        let mut l = lab(kind, 0.0);
+        l.input.walk = true;
+        l.run(8.0);
+        assert!((-19.7..-19.4).contains(&l.p.pos.z) && !l.world.door_open(0), "{kind:?}: {}", l.p.pos);
+        assert_eq!(l.p.door_at_hand(&l.world, &l.features), (kind != DoorKind::Pane).then_some((0, false)));
+        l.input.interact = true;
+        l.run(0.5);
+        l.input.interact = false;
+        l.run(0.35);
+        let opened = l.log.contains(&MoveEvent::Door { index: 0, act: DoorAct::Open });
+        assert!(opened == (kind != DoorKind::Pane) && (l.p.pos.z < -20.5) == opened, "{kind:?}: {:?} at {}", l.log, l.p.pos);
+        if !opened {
+            continue;
+        }
+        // Held down it was one press. Turned round and pressed again it shuts, and is a wall.
+        l.input = MoveInput { yaw: std::f32::consts::PI, ..Default::default() };
+        l.p.pos.z = -21.4;
+        l.run(0.3);
+        l.input.interact = true;
+        l.tick();
+        l.input.interact = false;
+        assert!(l.log.contains(&MoveEvent::Door { index: 0, act: DoorAct::Shut }) && !l.world.door_open(0));
+        (l.input.wish, l.input.walk) = (Vec2::Y, true);
+        l.run(2.0);
+        assert!((-20.7..-20.3).contains(&l.p.pos.z), "{}", l.p.pos);
+    }
+    // Nobody shuts it on himself.
+    let mut l = lab(DoorKind::Slide, 0.0);
+    l.world.set_door(0, true);
+    l.input.walk = true;
+    l.until(9.0, |p| p.pos.z < -19.95);
     l.input.wish = Vec2::ZERO;
-    l.run(15.0);
-    assert!(l.p.doors_open.is_empty());
-    // Past it is not through it.
-    let mut l = Lab::new(&[runway(200.0)], Vec3::new(3.0, 0.05, 0.0));
-    l.features = Features::default().with_doors(vec![door]);
-    l.forward().until(5.0, |p| p.pos.z < -24.0);
-    assert!(l.p.doors_open.is_empty());
+    l.run(0.4);
+    l.input.interact = true;
+    l.tick();
+    assert!(l.world.door_open(0) && l.log.contains(&MoveEvent::GearDenied), "{:?} at {}", l.log, l.p.pos);
+    // Past it is not through it, nor is along it.
+    let mut l = lab(DoorKind::Red, 5.0);
+    l.until(5.0, |p| p.pos.z < -24.0);
+    assert!(!l.world.door_open(0));
 }
 
 // --- slides ----------------------------------------------------------------------

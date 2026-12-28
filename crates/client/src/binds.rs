@@ -102,16 +102,17 @@ actions! {
     MoveRight, "Move right", [K(C::KeyD)];
     UpMovement, "Jump / Wallclimb / Wallrun / Vault", [K(C::Space)];
     DownMovement, "Roll / Coil / Slide / Dropdown", [K(C::ShiftLeft)];
-    Crouch, "Crouch / Crawl / Downshift", [K(C::ControlLeft), K(C::KeyC)];
+    Crouch, "Crouch / Crawl / Downshift", [K(C::ControlLeft)];
     Charge, "Charge", [M(MouseButton::Middle)];
     VaultSwap, "Switch Vault Mode (Monkey / Speed)", [K(C::KeyG), K(C::KeyJ)];
     Quickturn180, "Quickturn 180", [K(C::KeyQ), M(MouseButton::Back)];
+    Interact, "Interact (open and close doors)", [K(C::KeyF)];
     UseLeftArmGear, "Left-arm gear", [K(C::KeyE)];
     UseRightArmGear, "Right-arm gear (Anchor Hook)", [M(MouseButton::Left)];
     UseBackGear, "Back gear", [K(C::KeyR)];
     UseRightLeg, "Right-leg gear", [K(C::KeyV)];
     UseLeftLeg, "Left-leg gear", [K(C::KeyX)];
-    Thrusters, "Thrusters (if set to a key)", [K(C::KeyF)];
+    Thrusters, "Thrusters (if set to a key)", [K(C::KeyC)];
     Loadout, "Gear & Gloves", [K(C::Tab)];
     Walk, "Walk", [K(C::AltLeft)];
     CameraMode, "First / third person", [K(C::F5)];
@@ -144,6 +145,8 @@ impl Action {
             Action::Charge => &[K(C::ShiftLeft)],
             Action::UseBackGear => &[K(C::KeyQ)],
             Action::Quickturn180 => &[K(C::KeyR), M(MouseButton::Back)],
+            Action::Crouch => &[K(C::ControlLeft), K(C::KeyC)],
+            Action::Thrusters => &[K(C::KeyF)],
             _ => self.defaults(),
         }
     }
@@ -276,6 +279,29 @@ impl Binds {
         Self::from_names(&kept)
     }
 
+    /// Files up to version 3 knew no key for doors, and had the thrusters where it is now.
+    /// Whoever never touched either gets today's keys: doors on F, thrusters on C, and C no
+    /// longer a second key for crouching. A key somebody chose stays where they put it.
+    pub fn make_room_for_interact(&mut self, file: &BTreeMap<String, Vec<String>>) {
+        if file.is_empty() || file.keys().any(|k| k.eq_ignore_ascii_case(Action::Interact.id())) {
+            return;
+        }
+        let (f, c) = (K(C::KeyF), K(C::KeyC));
+        self.0.insert(Action::Interact, vec![]);
+        if self.get(Action::Thrusters) == [f] {
+            let crouch = self.get(Action::Crouch).to_vec();
+            if crouch == [K(C::ControlLeft), c] {
+                self.0.insert(Action::Crouch, vec![crouch[0]]);
+            }
+            // With C on something else they have none of their own; the right-leg key fires
+            // them as well.
+            let free = self.owner(c).is_none();
+            self.0.insert(Action::Thrusters, if free { vec![c] } else { vec![] });
+        }
+        let key = [C::KeyF, C::KeyZ, C::KeyU, C::KeyI, C::KeyO, C::KeyP, C::KeyK, C::KeyL].map(K).into_iter().find(|b| self.owner(*b).is_none());
+        self.0.insert(Action::Interact, key.into_iter().collect());
+    }
+
     /// Build from a file. Missing actions keep their defaults, unknown names are
     /// skipped, and a key listed twice stays with whoever has it first in the menu.
     fn from_names(file: &BTreeMap<String, Vec<String>>) -> Self {
@@ -331,23 +357,24 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 30] = [
+    const LEGACY: [(Action, &str); 31] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
         (Action::MoveRight, "D"),
         (Action::UpMovement, "Space"),
         (Action::DownMovement, "LeftShift"),
-        (Action::Crouch, "LeftControl / C"),
+        (Action::Crouch, "LeftControl"),
         (Action::Charge, "MouseMiddle"),
         (Action::VaultSwap, "G / J"),
         (Action::Quickturn180, "Q / MouseBack"),
+        (Action::Interact, "F"),
         (Action::UseLeftArmGear, "E"),
         (Action::UseRightArmGear, "MouseLeft"),
         (Action::UseBackGear, "R"),
         (Action::UseRightLeg, "V"),
         (Action::UseLeftLeg, "X"),
-        (Action::Thrusters, "F"),
+        (Action::Thrusters, "C"),
         (Action::Loadout, "Tab"),
         (Action::Walk, "LeftAlt"),
         (Action::CameraMode, "F5"),
@@ -418,6 +445,8 @@ mod tests {
     fn rebinding_within_one_action_and_refusals() {
         let mut b = Binds::default();
         // C moves from slot 1 to slot 0 of the same action; no duplicate remains.
+        b.clear(Action::Thrusters, 0);
+        b.set(Action::Crouch, 1, Bind::Key(KeyCode::KeyC));
         assert_eq!(b.set(Action::Crouch, 0, Bind::Key(KeyCode::KeyC)), Rebind::Done);
         assert_eq!(b.get(Action::Crouch).iter().filter(|k| **k == Bind::Key(KeyCode::KeyC)).count(), 1);
         assert_eq!(b.set(Action::Crouch, 0, Bind::Key(KeyCode::Escape)), Rebind::Refused);
@@ -487,7 +516,7 @@ mod tests {
         assert_eq!((b.text(Action::Charge), b.text(Action::Chat), b.text(Action::Loadout)), ("F".into(), "G".into(), "B".into()));
         assert_eq!(b.text(Action::VaultSwap), "J");
         assert_eq!(b.text(Action::Respawn), "unbound", "cleared on purpose stays cleared");
-        assert_eq!((b.text(Action::DownMovement), b.text(Action::Crouch)), ("LeftShift".into(), "LeftControl / C".into()));
+        assert_eq!((b.text(Action::DownMovement), b.text(Action::Crouch)), ("LeftShift".into(), "LeftControl".into()));
         // Nothing that can be played with is ever left without a key.
         let b = Binds::from_v2(&file(&[("Walk", &["LeftShift"]), ("Chat", &["MouseMiddle"])]));
         assert_eq!((b.text(Action::Walk), b.text(Action::DownMovement), b.text(Action::Charge)), ("LeftShift".into(), "F".into(), "X".into()));

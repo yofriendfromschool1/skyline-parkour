@@ -6,7 +6,7 @@
 //! of their noise are ours; see `rays.wesl`.
 
 use crate::args::Args;
-use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, look_of, neon_color, furniture, ray_batches};
+use crate::city_view::{CityMaterials, CityPart, CityRes, FacadeMaterial, Look, furniture, lamp_glow, look_of, neon_color, ray_batches};
 use crate::clouds::{Maps, Overcast};
 use crate::player::MainCamera;
 use crate::settings::{Lighting, Settings};
@@ -38,6 +38,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems, init_gpu_res
 use bevy::shader::ShaderDefVal;
 use bevy::solari::prelude::{RaytracingMesh3d, SolariPlugins};
 use bevy::solari::scene::{RaytracingSceneBindings, RaytracingScenePlugin};
+use shared::world::{Part, Surface};
 
 /// Whether this graphics card can trace rays at all.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -64,8 +65,16 @@ struct Strip {
     along: Vec3,
     broad: f32,
     color: Vec3,
+    kind: Glow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Glow {
+    Sign,
     /// A street lamp: far brighter than a sign, and only after dark.
-    lamp: bool,
+    Street,
+    /// A panel on a ceiling, at any hour, and of use to nobody outside that house.
+    Ceiling(usize),
 }
 
 /// Every strip there is, found once for a city.
@@ -81,18 +90,37 @@ impl Strips {
                 .map(|s| (s, false))
                 .chain(lamps.iter().map(|s| (s, true)))
                 .filter_map(|(s, lamp)| {
-                    let c = neon_color(look_of(s.surface)?)?;
+                    let kind = match s.part {
+                        _ if lamp => Glow::Street,
+                        Part::Shell(k) | Part::Inside(k) if s.surface == Surface::Lamp => Glow::Ceiling(k as usize),
+                        _ => Glow::Sign,
+                    };
+                    let c = if let Glow::Ceiling(_) = kind { lamp_glow(if s.tint < 0.5 { Look::LampWarm } else { Look::LampCool })? } else { neon_color(look_of(s.surface)?)? };
                     let (x, y, z) = (s.half.x, s.half.y, s.half.z);
                     let (along, broad) = if x >= y && x >= z { (Vec3::X * x, y.max(z)) } else if y >= z { (Vec3::Y * y, x.max(z)) } else { (Vec3::Z * z, x.max(y)) };
-                    Some(Strip { at: s.center, along: s.rot * along, broad: broad * 2.0, color: if lamp { LAMP } else { Vec3::new(c.red, c.green, c.blue) }, lamp })
+                    Some(Strip { at: s.center, along: s.rot * along, broad: broad * 2.0, color: if lamp { LAMP } else { Vec3::new(c.red, c.green, c.blue) }, kind })
                 })
                 .collect(),
         )
     }
 
     /// Fill in the ones that matter most from here.
-    fn nearest(&self, from: Vec3, [gain, lamps]: [f32; 2], u: &mut RaysUniform) {
-        let gain = |s: &Strip| if s.lamp { lamps } else { gain };
+    /// `home` is the house one is in; with `ceilings` only lamps of houses count.
+    fn nearest(&self, from: Vec3, [gain, lamps]: [f32; 2], home: Option<usize>, ceilings: bool, u: &mut RaysUniform) {
+        let gain = |s: &Strip| match s.kind {
+            Glow::Ceiling(_) => PANEL_LIGHT,
+            _ if ceilings => 0.0,
+            Glow::Street => lamps,
+            Glow::Sign => gain,
+        };
+        // Floors are in the way of all lamps but those of this storey, and walls of most.
+        let use_ = |s: &Strip| match (s.kind, home) {
+            (Glow::Ceiling(k), Some(h)) if k == h => if (-0.5..6.4).contains(&(s.at.y - from.y)) { 1.0 } else { 0.10 },
+            (Glow::Ceiling(_), Some(_)) => 0.02,
+            (Glow::Ceiling(_), None) => 0.5,
+            (_, Some(_)) => 0.1,
+            _ => 1.0,
+        };
         let mut best: Vec<(f32, &Strip)> = self
             .0
             .iter()
@@ -100,7 +128,7 @@ impl Strips {
                 let along = s.along.length().max(0.01);
                 let k = ((from - s.at).dot(s.along) / (along * along)).clamp(-1.0, 1.0);
                 let far = from.distance(s.at + s.along * k);
-                (far < 90.0 && gain(s) > 0.0).then(|| (along * s.broad * gain(s) / (far * far + 4.0), s))
+                (far < 90.0 && gain(s) > 0.0).then(|| (along * s.broad * gain(s) * use_(s) / (far * far + 4.0), s))
             })
             .collect();
         let n = best.len().min(NEON);
@@ -209,10 +237,17 @@ pub struct Scene {
     tinted: HashMap<(AssetId<StandardMaterial>, AssetId<Mesh>), Handle<StandardMaterial>>,
     /// How many of those there may be before the next look for ones nobody needs.
     kept: usize,
+    /// Whether that is a city without things that only stand about.
+    cleared: bool,
 }
 
-/// What marks the material of a neon strip for the shader: a shine nothing else has.
+/// What marks the material of a neon strip for the shader, and that of a panel on a ceiling:
+/// a shine nothing else has.
 const TUBE: f32 = 0.123;
+const PANEL: f32 = 0.131;
+/// How bright those panels are for whatever they light. Looked at they are white well below
+/// that.
+const PANEL_LIGHT: f32 = crate::city_view::LAMP * 5.0;
 
 /// A piece of the city that only rays see.
 #[derive(Component)]
@@ -247,14 +282,14 @@ pub(crate) fn furnish(
     there: Query<Entity, Or<(With<ForRays>, With<Double>)>>,
     city: Res<CityRes>,
     mats: Res<CityMaterials>,
-    (stamp, mut seen): (Res<Stamp>, Local<u32>),
+    (stamp, mut seen, settings): (Res<Stamp>, Local<u32>, Res<Settings>),
     quality: Res<crate::graphics::Quality>,
     facades: Res<Assets<FacadeMaterial>>,
     mut plain: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let wanted = !camera.is_empty();
-    if !wanted || (city.is_changed() && !scene.city.is_empty()) {
+    if !wanted || ((city.is_changed() || scene.cleared != settings.gameplay.disable_props) && !scene.city.is_empty()) {
         if !scene.city.is_empty() {
             there.iter().for_each(|e| commands.entity(e).try_despawn());
             *scene = Scene::default();
@@ -268,11 +303,15 @@ pub(crate) fn furnish(
         if neon_color(look).is_some() {
             m.reflectance = TUBE;
         }
+        if lamp_glow(look).is_some() {
+            m.reflectance = PANEL;
+        }
         Some(m)
     };
     if scene.city.is_empty() {
         let began = std::time::Instant::now();
-        let batches = ray_batches(&city.city);
+        scene.cleared = settings.gameplay.disable_props;
+        let batches = ray_batches(&city.city, scene.cleared);
         let n = batches.len();
         for (look, mesh) in batches {
             let Some(m) = of(look, &plain) else { continue };
@@ -454,12 +493,19 @@ pub fn switch(
         u.more.x = if full && !scale.0.rays { 2.0 } else { 1.0 };
         // The network of ray reconstruction wants a ray for every pixel.
         u.more.z = !scale.0.rays as u8 as f32;
-        if full {
-            if city.is_changed() || strips.0.is_empty() {
-                *strips = Strips::of(&city.city);
-            }
-            // Signs and trims are lamps too.
-            strips.nearest(from.single().map_or(Vec3::ZERO, |t| t.translation()), [skies.neon() * GLOW, skies.lamps()], &mut u);
+        if city.is_changed() || strips.0.is_empty() {
+            *strips = Strips::of(&city.city);
+        }
+        let eye = from.single().map_or(Vec3::ZERO, |t| t.translation());
+        let home = city.city.house_at(eye);
+        if home.is_some() {
+            // Where nothing is known, it is a room and not a street.
+            u.ambient = (u.ambient.truncate() * 0.22 + Vec3::new(0.10, 0.092, 0.080)).extend(u.ambient.w);
+        }
+        // Signs and trims are lamps too; and in a room, or right before one, those on its
+        // ceiling are most of the light there is.
+        if full || city.city.interiors.iter().any(|i| eye.distance(eye.clamp(i.min, i.max)) < 30.0) {
+            strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, !full, &mut u);
         }
         for (k, (at, l)) in flashes.iter().take(4).enumerate() {
             u.flash_at[k] = at.translation().extend(l.range);

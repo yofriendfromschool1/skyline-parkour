@@ -11,8 +11,10 @@ use shared::city::{City, Kit};
 use shared::climate::{Choice, Climate};
 use shared::glam::Vec3;
 use shared::loadout::{BackGear, Outfit};
+use shared::movement::{DOOR_BACK, DoorAct};
 use shared::protocol::*;
 use shared::trials::{Run, TrialEvent};
+use shared::world::{Door, DoorKind};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -61,6 +63,9 @@ const MAX_UNCAPPED: f32 = 500.0;
 const TRIAL_SLACK: f32 = 0.6;
 const BOARD_SIZE: usize = 10;
 const GEARED: &str = "+gear";
+/// Doors in a row, and per second after that. More than fingers and feet can do.
+const DOOR_BURST: f32 = 12.0;
+const DOOR_RATE: f32 = 6.0;
 
 struct Player {
     id: PlayerId,
@@ -81,6 +86,8 @@ struct Player {
     /// Whether gear was worn at any time during each current run.
     run_geared: Vec<bool>,
     chat_tokens: f32,
+    /// How many more doors they may slam right now.
+    door_tokens: f32,
     springs: Vec<Vec3>,
     lines: Vec<(Vec3, Vec3)>,
 }
@@ -95,6 +102,9 @@ pub struct Server {
     /// Without gear, and with.
     boards: Vec<[Vec<BoardEntry>; 2]>,
     races: Vec<Race>,
+    /// Every door of the city, and those that are not shut: what was done, and when.
+    ways: Vec<Door>,
+    doors: HashMap<u16, (DoorAct, Instant)>,
     next_id: PlayerId,
     tick: u32,
     began: Instant,
@@ -114,6 +124,8 @@ impl Server {
             kits: city.courses.iter().map(|c| c.kit).collect(),
             boards: vec![Default::default(); city.courses.len()],
             races: city.races.iter().enumerate().map(|(k, c)| Race::new(k as u8, c.gates.clone())).collect(),
+            ways: city.features.doors.clone(),
+            doors: HashMap::new(),
             next_id: 1,
             tick: 0,
             began: Instant::now(),
@@ -264,6 +276,11 @@ impl Server {
         for r in self.races.iter().filter(|r| !r.state.racers.is_empty()) {
             channel.push(ServerEvent::Race(r.state.clone()));
         }
+        // Doors that stand open, or lie on the floor.
+        self.mend_doors();
+        for (index, (act, at)) in &self.doors {
+            channel.push(ServerEvent::Door { by: 0, index: *index, act: *act, ago: at.elapsed().as_millis().min(60_000) as u16 });
+        }
         let now = Instant::now();
         let token = secret();
         self.say(format_args!("+ {name} (#{id}) from {addr}"));
@@ -282,6 +299,7 @@ impl Server {
             measured: HashMap::new(),
             run_geared: vec![false; self.gates.len()],
             chat_tokens: 4.0,
+            door_tokens: DOOR_BURST,
             springs: Vec::new(),
             lines: Vec::new(),
         });
@@ -384,6 +402,12 @@ impl Server {
         left.into_iter().for_each(|r| self.announce(ServerEvent::Race(r)));
     }
 
+    /// Whatever was smashed is back on its hinges after a while. Every game does that by
+    /// itself, so there is nothing to send.
+    fn mend_doors(&mut self) {
+        self.doors.retain(|_, (act, at)| *act != DoorAct::Smash || at.elapsed().as_secs_f32() < DOOR_BACK);
+    }
+
     fn tell_others(&mut self, i: usize, ev: ServerEvent) {
         for (_, p) in self.players.iter_mut().enumerate().filter(|(k, _)| *k != i) {
             p.channel.push(ev.clone());
@@ -422,15 +446,25 @@ impl Server {
                 let ev = ServerEvent::Lines { owner: p.id, at };
                 self.tell_others(i, ev);
             }
-            ClientEvent::Door(index) => {
+            ClientEvent::Door { index, act } => {
+                let Some(d) = self.ways.get(index as usize).copied() else { return };
+                self.mend_doors();
                 let p = &mut self.players[i];
-                // Costs as much as talking a little, so it cannot be used as a flood.
-                if p.chat_tokens < 0.2 {
+                let (by, now) = (p.id, self.doors.get(&index).map_or(DoorAct::Shut, |d| d.0));
+                // Near it, with something that can be done to such a door, and not as a flood.
+                let near = p.latest.is_some_and(|l| l.1.pos.distance(d.pos) < 14.0 + l.1.vel.length() * 0.4);
+                let can = if d.kind == DoorKind::Pane { act == DoorAct::Smash } else { act != DoorAct::Smash || d.kind == DoorKind::Red };
+                if !near || !can || p.door_tokens < 1.0 {
+                    // Then it stays as it is, and they are told.
+                    p.channel.push(ServerEvent::Door { by, index, act: now, ago: 0 });
                     return;
                 }
-                p.chat_tokens -= 0.2;
-                let ev = ServerEvent::Door { by: p.id, index };
-                self.tell_others(i, ev);
+                p.door_tokens -= 1.0;
+                match act {
+                    DoorAct::Shut => self.doors.remove(&index),
+                    _ => self.doors.insert(index, (act, Instant::now())),
+                };
+                self.announce(ServerEvent::Door { by, index, act, ago: 0 });
             }
             ClientEvent::Climate(choice) => {
                 // One sky for all: whoever has been here longest looks after it.
@@ -515,6 +549,7 @@ impl Server {
         let refill = 1.0 / self.cfg.hz as f32;
         for p in &mut self.players {
             p.chat_tokens = (p.chat_tokens + refill).min(4.0);
+            p.door_tokens = (p.door_tokens + refill * DOOR_RATE).min(DOOR_BURST);
         }
         let entries: Vec<Entry> = self
             .players

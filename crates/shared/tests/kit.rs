@@ -132,7 +132,7 @@ fn a_wingsuit_trades_height_for_speed_and_back() {
 }
 
 #[test]
-fn a_wingsuit_drains_faster_the_faster_it_goes_and_lands_unhurt() {
+fn a_wingsuit_drains_faster_the_faster_it_goes_and_lands_as_hard_as_it_comes_in() {
     let drain = |speed: f32| {
         let mut l = flying(Vec3::new(0.0, -2.0, -speed));
         let before = l.p.back_charge(&l.tune);
@@ -140,15 +140,19 @@ fn a_wingsuit_drains_faster_the_faster_it_goes_and_lands_unhurt() {
         before - l.p.back_charge(&l.tune)
     };
     assert!(drain(42.0) > drain(20.0) * 1.6, "{} {}", drain(42.0), drain(20.0));
-    // Straight at the ground far faster than legs could take.
-    let floor = slab([-60.0, -42.0, -150.0], [60.0, -40.0, 10.0]);
-    let mut l = midair(&[floor], Vec3::ZERO, Vec3::new(0.0, -34.0, -20.0));
-    l.p.loadout.back = BackGear::Wingsuit;
-    tap(&mut l, back);
-    l.input.pitch = -0.7;
-    l.until(4.0, |p| p.grounded);
-    l.run(0.3);
-    assert!(l.p.health == 100.0 && l.p.speed() > 15.0, "{} {}", l.p.health, l.p.speed());
+    // Straight at the ground far faster than legs could take, and pulled up in time.
+    let floor = slab([-60.0, -42.0, -250.0], [60.0, -40.0, 10.0]);
+    for (pitch, unhurt) in [(-0.9, false), (0.25, true)] {
+        let mut l = midair(&[floor], Vec3::ZERO, Vec3::new(0.0, -34.0, -20.0));
+        l.p.loadout.back = BackGear::Wingsuit;
+        tap(&mut l, back);
+        l.input.pitch = pitch;
+        l.until(12.0, |p| p.grounded || p.vel.y > -4.0);
+        l.input.pitch = -0.15;
+        l.until(12.0, |p| p.grounded);
+        l.run(0.3);
+        assert!((l.p.health == 100.0) == unhurt && (!unhurt || l.p.speed() > 9.0), "{pitch}: {} {}", l.p.health, l.p.speed());
+    }
 }
 
 #[test]
@@ -162,7 +166,15 @@ fn wing_vaults_refill_it_and_dashes_throw_it() {
     l.world = shared::BoxWorld::new(&[block]);
     l.vaults = true;
     l.until(1.0, |p| p.state == MoveState::Vault);
-    assert!(before < 0.95 && l.did(Trick::WingVault) && l.p.back_charge(&l.tune) == 1.0);
+    assert!(before < 0.95 && l.did(Trick::WingVault));
+    // It flows back in over the next moments, for the eye to see.
+    let mut last = l.p.back_charge(&l.tune);
+    for _ in 0..12 {
+        l.tick();
+        assert!(l.p.back_charge(&l.tune) >= last);
+        last = l.p.back_charge(&l.tune);
+    }
+    assert_eq!(last, 1.0);
     // Out of a dash the suit adds to it.
     let wall = slab([1.6, -60.0, -90.0], [6.0, 60.0, 90.0]);
     let mut l = midair(&[wall], Vec3::new(0.7, 0.0, 0.0), Vec3::new(0.0, -1.0, -11.0));

@@ -12,7 +12,7 @@ use shared::rng::Rng;
 use std::path::{Path, PathBuf};
 
 /// Bump when any surface changes, so old cache files are ignored.
-const VERSION: u32 = 6;
+const VERSION: u32 = 9;
 
 /// Windows per facade tile, and the tile's size in metres.
 pub const CELLS: usize = 8;
@@ -76,6 +76,12 @@ pub enum Kind {
     Net,
     /// Names of the districts, two across.
     Plates,
+    /// Indoors: painted walls, slabs of polished stone, boards, and tiles of carpet. All pale,
+    /// for the colour comes from whatever wears them.
+    Plaster,
+    Marble,
+    Wood,
+    Carpet,
 }
 
 /// Size of one container's long side and end, metres.
@@ -101,6 +107,10 @@ impl Kind {
             Self::Solar => Vec2::splat(0.96),
             Self::Crates => Vec2::new(CRATE.x * 2.0, CRATE.y * 8.0),
             Self::Net => Vec2::splat(0.64),
+            Self::Plaster => Vec2::splat(3.0),
+            Self::Marble => Vec2::splat(3.6),
+            Self::Wood => Vec2::splat(2.88),
+            Self::Carpet => Vec2::splat(2.0),
             _ => Vec2::new(16.0, 16.0),
         }
     }
@@ -230,6 +240,10 @@ impl Painter {
             Kind::Crates => self.crates(u, v),
             Kind::Net => self.net(u, v),
             Kind::Plates => plate(u, v),
+            Kind::Plaster => self.plaster(u, v),
+            Kind::Marble => self.marble(u, v),
+            Kind::Wood => self.wood(u, v),
+            Kind::Carpet => self.carpet(u, v),
             _ => sign(u, v),
         }
     }
@@ -701,6 +715,92 @@ impl Painter {
             glow: mul3([1.0, 0.78, 0.50], 0.42 + 0.2 * one),
             ..default()
         }
+    }
+}
+
+// --- indoors ------------------------------------------------------------------------------
+
+impl Painter {
+    /// Paint put on with a roller: a fine orange peel, passes that lap a little, and the
+    /// marks of years at about the height of hands.
+    fn plaster(&self, u: f32, v: f32) -> Texel {
+        let peel = self.fine.fbm(u, v, 256.0);
+        let broad = self.noise.fbm(u, v, 4.0);
+        let pass = self.noise.tile(u * 13.0, v * 2.0, 13, 2);
+        let scuff = smooth(0.70, 0.86, self.noise.fbm(u + 0.31, v + 0.17, 9.0));
+        Texel { color: mul3([0.86, 0.86, 0.855], 0.93 + 0.08 * broad + 0.03 * pass - 0.05 * scuff), rough: 0.72 + 0.10 * peel - 0.10 * scuff, height: 0.0011 * peel, ..default() }
+    }
+
+    /// Slabs ninety centimetres square with a hair between them. Each is cut from another
+    /// part of the block: its own veins, its own turn, a shade of its own.
+    fn marble(&self, u: f32, v: f32) -> Texel {
+        const N: f32 = 4.0;
+        let (sx, sy) = ((u * N).floor(), (v * N).floor());
+        let (fx, fy) = (u * N - sx, v * N - sy);
+        let own = self.fine.cell(sx as i32 * 7 + 5, sy as i32 * 11 + 3);
+        let (a, b) = if own > 0.5 { (fx, fy) } else { (fy, 1.0 - fx) };
+        let (x, y) = (a + own * 37.0, b + self.fine.cell(sx as i32 + 40, sy as i32 + 9) * 53.0);
+        // Veins run one way through the block and only waver; they come and go.
+        let bend = (self.noise.at(x * 1.6, y * 1.6) - 0.5) * 0.34 + (self.noise.at(x * 5.3 + 9.0, y * 5.3) - 0.5) * 0.11 + (self.noise.at(x * 17.0, y * 17.0 + 4.0) - 0.5) * 0.035;
+        let way = x * 0.52 + y * 0.85 + bend;
+        let vein = |f: f32, thin: f32, salt: f32| {
+            let v = way * f + salt;
+            let one = self.fine.cell(v.floor() as i32 + 60, (salt * 10.0) as i32);
+            let d = (v - v.floor() - 0.25 - 0.5 * one).abs() / f;
+            1.0 - smooth(thin * 0.25, thin, d)
+        };
+        let some = |f: f32, o: f32| smooth(0.42, 0.72, self.noise.at(x * f + o, y * f));
+        let strong = vein(1.5, 0.010, 0.3) * some(1.9, 7.0);
+        let faint = vein(4.3, 0.013, 0.7) * some(3.1, 21.0) * 0.55 + vein(0.8, 0.09, 0.1) * 0.22;
+        let cloud = self.noise.at(x * 2.0 + 3.0, y * 2.0) * 0.6 + self.noise.at(x * 6.0, y * 6.0 + 5.0) * 0.4;
+        let speck = self.fine.fbm(u, v, 128.0);
+        let edge = fx.min(1.0 - fx).min(fy).min(1.0 - fy) * 0.9;
+        let joint = 1.0 - smooth(0.0012, 0.0030, edge);
+        // Feet dull the middle of the way, never the edges.
+        let worn = smooth(0.45, 0.75, self.noise.fbm(u, v, 3.0));
+        let k = (0.80 + 0.10 * own + 0.12 * cloud + 0.04 * speck) * (1.0 - 0.36 * strong) * (1.0 - 0.26 * faint) * (1.0 - 0.62 * joint);
+        Texel { color: mix3(mul3([0.90, 0.89, 0.875], k), mul3([0.62, 0.52, 0.40], k), strong * 0.35), rough: 0.10 + 0.09 * worn + 0.03 * speck + 0.5 * joint, ao: 1.0 - 0.4 * joint, height: -0.0016 * joint + 0.0004 * own, ..default() }
+    }
+
+    /// Boards eighteen centimetres wide, laid end to end and never in step.
+    fn wood(&self, u: f32, v: f32) -> Texel {
+        const ROWS: f32 = 16.0;
+        let row = (v * ROWS).floor();
+        let across = v * ROWS - row;
+        let start = self.fine.cell(row as i32 * 13, 5);
+        let run = (u + start).rem_euclid(1.0) * 2.0;
+        let board = run.floor();
+        let along = run - board;
+        let own = self.fine.cell(row as i32 * 3 + 1, board as i32 * 17 + 2);
+        let other = self.fine.cell(row as i32 * 5 + 77, board as i32 * 23 + 8);
+        // Rings cut at a slant: long lines that swell round a knot here and there.
+        let (x, y) = (along * 1.44 + own * 31.0, across * 0.18 + other * 19.0);
+        let knot = Vec2::new(along - 0.2 - 0.6 * other, (across - 0.5) * 0.14);
+        let swirl = if own > 0.86 { (-knot.length_squared() * 900.0).exp() } else { 0.0 };
+        let ring = (y * 95.0 + self.noise.at(x * 1.7, y * 14.0) * 3.4 + swirl * 5.0).rem_euclid(1.0);
+        let late = smooth(0.35, 0.95, ring) * (1.0 - smooth(0.95, 1.0, ring));
+        let pore = self.fine.at(x * 14.0, y * 900.0);
+        let gap = ((across.min(1.0 - across) * 0.18) / 0.0016).min(along.min(1.0 - along) * 1.44 / 0.0016).min(1.0);
+        let k = (0.62 + 0.26 * own) * (1.0 - 0.26 * late) * (0.94 + 0.10 * pore) * (1.0 - 0.22 * swirl) * (0.25 + 0.75 * gap);
+        Texel { color: mix3(mul3([1.0, 0.98, 0.95], k), mul3([1.0, 0.86, 0.70], k), 0.4 * other), rough: 0.34 + 0.12 * late + 0.14 * pore + 0.3 * (1.0 - gap), ao: 0.6 + 0.4 * gap, height: -0.0009 * (1.0 - gap) - 0.00012 * pore, ..default() }
+    }
+
+    /// Tiles half a metre square, every other one turned: loops in rows, with a thread of
+    /// another shade running through.
+    fn carpet(&self, u: f32, v: f32) -> Texel {
+        let (sx, sy) = ((u * 4.0).floor(), (v * 4.0).floor());
+        let turned = (sx + sy) as i32 % 2 == 0;
+        let (x, y) = if turned { (u, v) } else { (v, u) };
+        let own = self.fine.cell(sx as i32 + 3, sy as i32 * 9 + 1);
+        let (rx, ry) = ((x * 384.0).fract(), (y * 512.0).fract());
+        let loop_ = (rx * std::f32::consts::PI).sin() * (0.6 + 0.4 * (ry * std::f32::consts::PI).sin());
+        let thread = self.fine.cell((x * 384.0) as i32, 7 + own as i32);
+        let fleck = self.fine.cell((x * 384.0) as i32, (y * 512.0) as i32);
+        let band = smooth(0.52, 0.68, self.noise.tile(x * 32.0, y * 4.0, 32, 4));
+        let seam = (u * 4.0 - sx).min(1.0 - (u * 4.0 - sx)).min(v * 4.0 - sy).min(1.0 - (v * 4.0 - sy)) * 0.5;
+        let trod = self.noise.fbm(u, v, 3.0);
+        let k = (0.62 + 0.30 * loop_) * (0.86 + 0.16 * own) * (0.90 + 0.22 * thread * band + 0.10 * fleck) * (0.90 + 0.16 * trod) * (0.70 + 0.30 * smooth(0.0, 0.004, seam));
+        Texel { color: mul3([0.96, 0.96, 0.97], k), rough: 0.96, ao: 0.75 + 0.25 * loop_, height: 0.0014 * loop_, ..default() }
     }
 }
 

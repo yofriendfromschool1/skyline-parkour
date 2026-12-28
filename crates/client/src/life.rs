@@ -477,10 +477,11 @@ pub fn drive(
 }
 
 /// Turn the fans near the camera and hide the rest.
-pub fn spin(quality: Res<Quality>, cam: Query<&Transform, (With<MainCamera>, Without<Blades>)>, mut q: Query<(&Blades, &mut Transform, &mut Visibility)>, time: Res<Time>) {
+pub fn spin(quality: Res<Quality>, settings: Res<crate::settings::Settings>, cam: Query<&Transform, (With<MainCamera>, Without<Blades>)>, mut q: Query<(&Blades, &mut Transform, &mut Visibility)>, time: Res<Time>) {
     let Ok(cam) = cam.single() else { return };
     let eye = Vec2::new(cam.translation.x, cam.translation.z);
-    let reach = quality.detail * 0.5;
+    // Without the boxes they sit in there is nothing for them to turn in.
+    let reach = if settings.gameplay.disable_props { 0.0 } else { quality.detail * 0.5 };
     for (b, mut t, mut v) in &mut q {
         let near = b.at.distance(eye) < reach;
         v.set_if_neq(if near { Visibility::Inherited } else { Visibility::Hidden });

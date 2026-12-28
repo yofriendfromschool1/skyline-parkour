@@ -509,6 +509,100 @@ fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32) -> Floor {
     return f;
 }
 
+// --- walls of houses one can go into --------------------------------------------------
+
+struct Wall {
+    // Times the colour of the house.
+    tone: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    // How far it leans along the wall and up.
+    lean: vec2<f32>,
+    // 1 where it is a sheet of dark glass.
+    glass: f32,
+}
+
+// A groove `wide` metres across every `every` metres: how deep one is in it, and which way
+// its side leans.
+fn groove(v: f32, every: f32, wide: f32, pixel: f32) -> vec2<f32> {
+    let d = (fract(v / every + 0.5) - 0.5) * every;
+    let w = max(wide, pixel * 0.7);
+    let deep = (1.0 - smoothstep(w * 0.35, w * 0.75, abs(d))) * min(wide / w, 1.0);
+    return vec2<f32>(deep, -sign(d) * deep * (1.0 - deep) * 3.0);
+}
+
+// `q`: metres along the wall and up. Kinds as in `house.rs`: concrete, brick, metal, glass,
+// concrete as it was cast.
+fn clad(kind: f32, own: f32, q: vec2<f32>, pixel: f32) -> Wall {
+    var o: Wall;
+    o.metal = 0.0;
+    o.glass = 0.0;
+    let near = 1.0 - smoothstep(0.01, 0.06, pixel);
+    let broad = value_noise(q * 0.23 + own * 90.0);
+    let grain = mix(0.5, value_noise(q * 31.0), near);
+    if kind < 0.5 || kind > 3.5 {
+        // Slabs with open joints, or boards left standing in the cast.
+        let raw = kind > 3.5;
+        let size = select(vec2<f32>(3.2, 1.30), vec2<f32>(2.4, 1.2), raw);
+        let id = floor(q / size + 0.5);
+        let one = corner(vec2<i32>(id) + vec2<i32>(i32(own * 31.0) * 7, 0));
+        let a = groove(q.x, size.x, 0.022, pixel);
+        let b = groove(q.y, size.y, 0.022, pixel);
+        let joint = max(a.x, b.x);
+        let hole = (fract(q / vec2<f32>(size.x * 0.5, size.y) + 0.25) - 0.5) * vec2<f32>(size.x * 0.5, size.y);
+        let tie = (1.0 - smoothstep(0.018, 0.026 + pixel, length(hole))) * (1.0 - smoothstep(0.01, 0.05, pixel));
+        let boards = select(0.0, value_noise(vec2<f32>(q.x * 1.3, floor(q.y * 9.0) * 3.7)) - 0.5, raw);
+        o.tone = vec3<f32>((0.86 + 0.14 * one + 0.20 * (broad - 0.5) + 0.12 * (grain - 0.5) + 0.22 * boards) * (1.0 - 0.72 * joint) * (1.0 - 0.7 * tie));
+        // Pits where air was trapped.
+        let pit = step(0.93, hash(floor(q * 24.0) + own * 7.0)) * (1.0 - smoothstep(0.004, 0.02, pixel)) * (1.0 - smoothstep(0.004, 0.009, length(fract(q * 24.0) - 0.5) / 24.0));
+        o.tone *= 1.0 - 0.45 * pit;
+        o.rough = 0.80 + 0.12 * grain;
+        o.lean = vec2<f32>(a.y, b.y) * 0.5 + (vec2<f32>(value_noise(q * 14.0), value_noise(q * 14.0 + 9.0)) - 0.5) * 0.10 * near;
+    } else if kind < 1.5 {
+        // Bricks in stretcher bond, each fired a little differently.
+        let row = floor(q.y / 0.075);
+        let x = q.x / 0.225 + 0.5 * (row - 2.0 * floor(row * 0.5));
+        let id = vec2<i32>(i32(floor(x)), i32(row));
+        let fired = corner(id + vec2<i32>(i32(own * 31.0) * 5, 3));
+        let in_ = vec2<f32>(fract(x), fract(q.y / 0.075));
+        let edge = min(min(in_.x, 1.0 - in_.x) * 0.225, min(in_.y, 1.0 - in_.y) * 0.075);
+        let fine = 1.0 - smoothstep(0.012, 0.045, pixel);
+        let mortar = (1.0 - smoothstep(0.0035, 0.0065 + pixel * 0.6, edge)) * fine;
+        let tone = 0.72 + 0.50 * fired * fine + 0.25 * (1.0 - fine) + 0.22 * (broad - 0.5);
+        let burnt = select(1.0, 0.58, fired > 0.94) * fine + (1.0 - fine);
+        o.tone = mix(vec3<f32>(tone * burnt) * mix(vec3<f32>(1.0), vec3<f32>(1.06, 0.95, 0.88), fired), vec3<f32>(1.15, 1.75, 2.0), mortar * 0.62);
+        o.rough = 0.88;
+        let side = vec2<f32>(sign(in_.x - 0.5) * step(min(in_.x, 1.0 - in_.x) * 0.225, 0.012), sign(in_.y - 0.5) * step(min(in_.y, 1.0 - in_.y) * 0.075, 0.012));
+        o.lean = side * 0.42 * fine + (vec2<f32>(value_noise(q * 60.0), value_noise(q * 60.0 + 5.0)) - 0.5) * 0.25 * near;
+    } else if kind < 2.5 {
+        // Folded sheets, each hung a little out of true.
+        let size = vec2<f32>(1.6, 0.65);
+        let id = floor(q / size + 0.5);
+        let one = corner(vec2<i32>(id) + vec2<i32>(i32(own * 31.0) * 3, 11));
+        let a = groove(q.x, size.x, 0.014, pixel);
+        let b = groove(q.y, size.y, 0.014, pixel);
+        o.tone = vec3<f32>((0.90 + 0.14 * one + 0.10 * (broad - 0.5)) * (1.0 - 0.80 * max(a.x, b.x)));
+        // Coated, and dull enough that it mirrors nothing in particular.
+        o.metal = 0.20;
+        o.rough = 0.67 + 0.05 * grain + 0.05 * one;
+        o.lean = vec2<f32>(a.y, b.y) * 0.6 + (vec2<f32>(corner(vec2<i32>(id) + 5), corner(vec2<i32>(id) + 77)) - 0.5) * 0.020;
+    } else {
+        // Glass with the wall behind it.
+        let size = vec2<f32>(1.6, 1.10);
+        let id = floor(q / size + 0.5);
+        let a = groove(q.x, size.x, 0.050, pixel);
+        let b = groove(q.y, size.y, 0.036, pixel);
+        let bar = max(a.x, b.x);
+        let one = corner(vec2<i32>(id) + vec2<i32>(i32(own * 31.0), 2));
+        o.tone = mix(vec3<f32>(0.85 + 0.35 * one), vec3<f32>(3.2, 2.6, 2.4), smoothstep(0.3, 0.7, bar));
+        o.metal = 0.8 * smoothstep(0.3, 0.7, bar);
+        o.rough = mix(0.06, 0.36, bar);
+        o.glass = 1.0 - smoothstep(0.2, 0.6, bar);
+        o.lean = (vec2<f32>(corner(vec2<i32>(id) + 5), corner(vec2<i32>(id) + 77)) - 0.5) * 0.014 + vec2<f32>(a.y, b.y) * 0.4;
+    }
+    return o;
+}
+
 // Years of weather, from patches as wide as a house to blots as wide as a hand.
 fn weather(w: vec2<f32>, pixel: f32) -> f32 {
     let near = 1.0 - smoothstep(0.08, 0.5, pixel);
@@ -555,6 +649,67 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let r = reflect(-pbr.V, pbr.N);
         let f = 0.03 + 0.97 * pow(1.0 - up, 5.0);
         pbr.material.emissive += vec4<f32>(mirrored(vec3<f32>(r.x, abs(r.y), r.z), 0.0) * f * 0.8, 0.0);
+}
+    } else if rooms.power.w < -4.5 {
+        // Outer wall of a house with rooms in it.
+        let p = in.world_position.xyz;
+        let n = normalize(in.world_normal);
+        let along = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(n.x) > 0.5);
+        let side = dot(p, along);
+@if(VERTEX_COLORS) {
+        let code = u32(round(in.color.a * 255.0));
+        let own = f32(code & 31u) / 31.0;
+        let o = clad(f32(code >> 5u), own, vec2<f32>(side, p.y), size);
+        let runs = value_noise(vec2<f32>(side * 3.1, p.y * 0.12)) * value_noise(vec2<f32>(side * 0.83 + 9.0, p.y * 0.31));
+        let foot = (1.0 - smoothstep(0.2, 5.0, p.y)) * (0.45 + 0.55 * value_noise(vec2<f32>(side * 0.7, p.y * 1.1)));
+        let matte_ = 1.0 - o.glass;
+        let washed = (1.0 - 0.26 * matte_ * smoothstep(0.30, 0.70, runs) * (1.0 - smoothstep(0.3, 1.5, size))) * (1.0 - 0.34 * matte_ * foot);
+        pbr.material.base_color = vec4<f32>(in.color.rgb * o.tone * washed, 1.0);
+        pbr.material.perceptual_roughness = o.rough;
+        pbr.material.metallic = o.metal;
+        pbr.material.reflectance = vec3<f32>(mix(0.42, 0.95, o.glass));
+        pbr.diffuse_occlusion = vec3<f32>(1.0);
+        pbr.N = normalize(n + along * o.lean.x + vec3<f32>(0.0, o.lean.y, 0.0));
+        // In the picture made in one go nothing else mirrors the street.
+@if(!PREPASS_PIPELINE) {
+        let r = reflect(-pbr.V, pbr.N);
+        let f = o.glass * (0.14 + 0.86 * pow(1.0 - clamp(dot(pbr.N, pbr.V), 0.0, 1.0), 4.0));
+        pbr.material.emissive += vec4<f32>(mirrored(r, 1.0 - smoothstep(0.05, 0.5, size)) * f, 0.0);
+        pbr.material.reflectance = mix(pbr.material.reflectance, vec3<f32>(0.3), o.glass);
+}
+}
+    } else if rooms.power.w < -3.5 {
+        // One of its panes from far away, and a room made up behind each bay.
+        let n = normalize(in.world_normal);
+        let tangent = normalize(in.world_tangent.xyz);
+        let down = cross(n, tangent) * in.world_tangent.w;
+        let ray = -pbr.V;
+@if(VERTEX_COLORS) {
+        let id = vec2<f32>(floor(in.uv.x / ROOM.x), round(in.color.a * 255.0));
+        let near = 1.0 - smoothstep(0.35, 1.0, size);
+        // Lamps are on at any hour; by day one hardly sees it.
+        let power = max(rooms.power.x, 0.55);
+        var seen = in.color.rgb * 0.34 * power + vec3<f32>(0.42, 0.45, 0.48) * 0.40 * rooms.power.y;
+        if near > 0.0 {
+            // Real storeys are half as high again as the made-up ones.
+            let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down) * 0.70, max(-dot(ray, n), 0.02)));
+            let p = vec3<f32>(fract(in.uv.x / ROOM.x) * ROOM.x, clamp(in.uv.y * 0.70, 0.02, ROOM.y - 0.02), 0.0);
+            seen = mix(seen, room(p, d, id, in.color.rgb, 0.85) / max(rooms.power.x, 0.001) * min(rooms.power.x, power) + in.color.rgb * 0.12 * (power - min(rooms.power.x, power)), near);
+        }
+        let pane = normalize(n + (tangent * (hash(id + 23.0) - 0.5) + down * (hash(id + 57.0) - 0.5)) * 0.014);
+        let mirror = 0.11 + 0.89 * pow(1.0 - clamp(dot(pane, pbr.V), 0.0, 1.0), 4.6);
+        pbr.material.base_color = vec4<f32>(0.016, 0.022, 0.026, 1.0);
+        pbr.material.metallic = 0.0;
+        pbr.material.perceptual_roughness = 0.05;
+        pbr.diffuse_occlusion = vec3<f32>(1.0);
+        pbr.N = pane;
+@if(PREPASS_PIPELINE) {
+        pbr.material.emissive = vec4<f32>(seen * (1.0 - mirror), pbr.material.emissive.a);
+        pbr.material.reflectance = vec3<f32>(0.85);
+} @else {
+        pbr.material.emissive = vec4<f32>(seen * (1.0 - mirror) + mirrored(reflect(ray, pane), 1.0 - smoothstep(0.05, 0.5, size)) * mirror, pbr.material.emissive.a);
+        pbr.material.reflectance = vec3<f32>(0.25);
+}
 }
     } else if rooms.power.w < -2.5 {
         // A shop: the pane, and through it the shop.
@@ -707,9 +862,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let side = select(p.x, p.z, abs(in.world_normal.x) > 0.5);
         let fine = 1.0 - smoothstep(0.15, 0.8, grain);
         let broad = value_noise(vec2<f32>(side * 0.045, p.y * 0.038) + floor(p.xz / 60.0) * 3.1);
-        let runs = value_noise(vec2<f32>(side * 1.35, p.y * 0.075)) * value_noise(vec2<f32>(side * 0.31 + 9.0, p.y * 0.21));
+        let runs = value_noise(vec2<f32>(side * 3.3, p.y * 0.11)) * value_noise(vec2<f32>(side * 0.87 + 9.0, p.y * 0.29));
         let foot = (1.0 - smoothstep(0.3, 7.0, p.y)) * (0.5 + 0.5 * value_noise(vec2<f32>(side * 0.6, p.y * 0.9)));
-        let washed = (1.0 + (broad - 0.5) * 0.30) * (1.0 - 0.55 * smoothstep(0.30, 0.62, runs) * fine) * (1.0 - 0.30 * foot);
+        let washed = (1.0 + (broad - 0.5) * 0.30) * (1.0 - 0.30 * smoothstep(0.30, 0.70, runs) * fine) * (1.0 - 0.30 * foot);
         pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * washed, pbr.material.base_color.a);
         if glass > 0.01 {
             let n = normalize(in.world_normal);

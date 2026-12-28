@@ -300,12 +300,12 @@ impl Gen {
             &[Trick::GrappleDash],
             with(Kit::Winch),
         );
-        let land = top - 12.0;
+        let land = top - 17.0;
         self.solids.push(r.f.block([190.0, 232.0], [-7.0, 7.0], [land - 0.5, land], Surface::White, Role::Route));
         self.pillar(r.f, 193.0, 230.0, land - 0.5);
         r.lesson(
             "Glider and charge boost",
-            "Jump, then open the wing with {UseBackGear}. Look a little down for pace, up for height. {Charge} pushes it on. Land on the far deck; {UseBackGear} folds the wing.",
+            "Jump, then open the wing with {UseBackGear}. Look a little down for pace, up to pull out of a dive. {Charge} pushes it on, dead level. Land on the far deck; {UseBackGear} folds the wing.",
             r.at(106.0, top),
             r.at(212.0, land),
             &[Trick::GlideBoost],

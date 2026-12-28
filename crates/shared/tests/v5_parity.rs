@@ -493,7 +493,8 @@ fn cancel(fall: f32, pitch: f32, turn_after: f32, catch: bool) -> Lab {
     while t < 3.0 && !l.log.contains(&MoveEvent::Died) {
         if t >= turn_after {
             (l.input.yaw, l.input.pitch) = (-0.1, 0.0);
-            l.input.jump = catch;
+            // One press, as a finger does it.
+            l.input.jump = catch && t < turn_after + 0.08;
         }
         l.tick();
         t += SIM_DT;
@@ -506,19 +507,19 @@ fn cancel(fall: f32, pitch: f32, turn_after: f32, catch: bool) -> Lab {
 
 #[test]
 fn a_grapple_alone_never_saves_from_a_deadly_fall() {
-    // Down and forward, and onto the wall at once: that is the way out.
-    let l = cancel(40.0, -0.35, 0.5, true);
+    // Down and forward, and onto the wall as soon as it is there: that is the way out.
+    let l = cancel(40.0, -0.35, 0.12, true);
     assert!(l.p.state.is_wallrun() && l.did(Trick::GrappleCancel) && l.p.vel.y > -3.0, "{:?} {:?}", l.p.state, l.tricks());
     // Aimed up or level, the fall goes on as it was, and no wall takes it.
     for pitch in [0.0, 0.5] {
-        let l = cancel(40.0, pitch, 0.5, true);
+        let l = cancel(40.0, pitch, 0.12, true);
         assert!(l.log.contains(&MoveEvent::Died) && !l.did(Trick::GrappleCancel), "{pitch}: {:?}", l.tricks());
     }
     // Hooked right and then nothing: the ground is as hard as ever.
     let l = cancel(40.0, -0.35, 0.5, false);
     assert!(l.log.contains(&MoveEvent::Died), "{:?} {:?}", l.p.state, l.tricks());
     // Too slow onto the wall.
-    let l = cancel(40.0, -0.35, 1.1, true);
+    let l = cancel(40.0, -0.35, 0.6, true);
     assert!(l.log.contains(&MoveEvent::Died) && !l.did(Trick::GrappleCancel), "{:?}", l.tricks());
 }
 

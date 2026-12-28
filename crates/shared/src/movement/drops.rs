@@ -305,7 +305,7 @@ impl PlayerSim {
         }
         // Coiling into it makes it heavier. The coil is over the moment the key is
         // let go, so a fresh press right after still counts.
-        let slam = mode == DownshiftMode::Legacy && self.ago(T::Coiled) < COIL_LINGER;
+        let slam = self.allow_downslam && mode == DownshiftMode::Legacy && self.ago(T::Coiled) < COIL_LINGER;
         if self.cap == COILED && !self.uncoil(world) {
             return false;
         }
@@ -360,7 +360,13 @@ impl PlayerSim {
         if self.grounded || self.state == MoveState::Dead {
             return None;
         }
-        let Some(h) = world.cast_ray(self.pos + Vec3::Y * 0.1, Vec3::NEG_Y, 260.0) else {
+        let below = world.cast_ray(self.pos + Vec3::Y * 0.1, Vec3::NEG_Y, 260.0);
+        if self.flying() {
+            // On wings it is not the height that counts but how fast they go down.
+            let risk = self.risk_of(self.softened((-self.vel.y).max(0.0), tune), tune);
+            return Some((risk, below.map_or(260.0, |h| (h.dist - 0.1).max(0.0))));
+        }
+        let Some(h) = below else {
             return Some((FallRisk::Deadly, 260.0));
         };
         let drop = (h.dist - 0.1).max(0.0);

@@ -1,7 +1,6 @@
 //! What falls from the sky: rain, snow, and lightning with its thunder.
 
 use crate::audio::{Sfx, Sounds, play};
-use crate::collision::AvianWorld;
 use crate::graphics::Quality;
 use crate::player::MainCamera;
 use crate::room::Room;
@@ -109,7 +108,7 @@ const GALE: Vec3 = Vec3::new(9.0, 0.0, -5.0);
 pub fn fall(
     (room, skies, quality, scale): (Res<Room>, Res<Skies>, Res<Quality>, Res<crate::upscale::Scale>),
     camera: Query<&GlobalTransform, With<MainCamera>>,
-    world: AvianWorld,
+    city: Res<crate::city_view::CityRes>,
     mut showers: Query<(&Shower, &MeshMaterial3d<Falling>, &mut Visibility, &mut Transform)>,
     mut mats: ResMut<Assets<Falling>>,
     (mut under, time, player): (Local<f32>, Res<Time>, Res<crate::player::Player>),
@@ -117,7 +116,7 @@ pub fn fall(
     let Ok(cam) = camera.single().map(|c| c.translation()) else { return };
     let falls = room.air.rain.max(room.air.snow) > 0.004;
     // Under a roof it stays outside.
-    let covered = falls && world.cast_ray(cam, Vec3::Y, 60.0).is_some();
+    let covered = falls && city.world.cast_ray(cam, Vec3::Y, 60.0).is_some();
     *under += (covered as u8 as f32 - *under) * (1.0 - (-6.0 * time.delta_secs()).exp());
     let some = match quality.preset {
         Preset::Low => 0.22,

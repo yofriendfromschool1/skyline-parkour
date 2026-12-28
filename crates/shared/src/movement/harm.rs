@@ -126,7 +126,7 @@ impl PlayerSim {
 
     /// While falling fast enough to be hurt: what is left until it kills, 1 to 0.
     pub fn fall_bar(&self, tune: &Tuning) -> Option<f32> {
-        if self.grounded || self.path.is_some() || matches!(self.state, MoveState::Dead | MoveState::Glide | MoveState::Wingsuit | MoveState::Tether | MoveState::Zipline | MoveState::AxeHang) {
+        if self.grounded || self.path.is_some() || matches!(self.state, MoveState::Dead | MoveState::Glide | MoveState::Tether | MoveState::Zipline | MoveState::AxeHang) {
             return None;
         }
         let v = self.softened(self.falling(tune).max(0.0), tune);

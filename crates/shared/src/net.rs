@@ -2,6 +2,7 @@
 //! this same code to talk to a server.
 
 use crate::climate::{Choice, Climate};
+use crate::movement::DoorAct;
 use crate::protocol::*;
 use crate::rng::Rng;
 use glam::Vec3;
@@ -35,9 +36,10 @@ pub enum NetEvent {
     Race(RaceState),
     /// Somebody else's spring pads, all of them.
     Springs { owner: PlayerId, at: Vec<Vec3> },
-    /// Somebody else's cables, all of them, and a door somebody else went through.
+    /// Somebody else's cables, all of them.
     Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
-    Door(usize),
+    /// A door is not as we have it: what became of it, and how many seconds ago.
+    Door { index: usize, act: DoorAct, ago: f32 },
     /// Hour and weather of the room.
     Climate(Climate),
 }
@@ -82,6 +84,9 @@ pub struct NetClient {
     rng: Rng,
     /// Packets held back by `weather`: due time, outgoing?, data.
     held: Vec<(Instant, bool, Vec<u8>)>,
+    /// Doors we did something with that the server has not confirmed: how often, and what
+    /// was the last of it.
+    doors: HashMap<u16, (u32, DoorAct)>,
 }
 
 impl NetClient {
@@ -115,6 +120,7 @@ impl NetClient {
             weather: Weather::default(),
             rng: Rng::new(now.elapsed().as_nanos() as u64 ^ server.port() as u64),
             held: Vec::new(),
+            doors: HashMap::new(),
         })
     }
 
@@ -178,8 +184,26 @@ impl NetClient {
         self.channel.push(ClientEvent::Lines(at.iter().map(|z| (z.a, z.b)).collect()));
     }
 
-    pub fn door(&mut self, index: usize) {
-        self.channel.push(ClientEvent::Door(index as u16));
+    pub fn door(&mut self, index: usize, act: DoorAct) {
+        let index = index as u16;
+        let d = self.doors.entry(index).or_insert((0, act));
+        *d = (d.0 + 1, act);
+        self.channel.push(ClientEvent::Door { index, act });
+    }
+
+    /// The server's word on a door. As long as something of our own is still on its way there,
+    /// that is what the door will be, and whatever came before it would only make it flap.
+    fn hear_door(&mut self, by: PlayerId, index: u16, act: DoorAct) -> bool {
+        let Some((waiting, last)) = self.doors.get_mut(&index) else { return true };
+        if by != self.id {
+            return false;
+        }
+        *waiting -= 1;
+        let (done, last) = (*waiting == 0, *last);
+        if done {
+            self.doors.remove(&index);
+        }
+        done && last != act
     }
 
     pub fn springs(&mut self, at: &[Vec3]) {
@@ -348,8 +372,11 @@ impl NetClient {
             ServerEvent::Race(r) => out.push(NetEvent::Race(r)),
             ServerEvent::Springs { owner, at } => out.push(NetEvent::Springs { owner, at }),
             ServerEvent::Lines { owner, at } => out.push(NetEvent::Lines { owner, at }),
-            ServerEvent::Door { by, index } if by != self.id => out.push(NetEvent::Door(index as usize)),
-            ServerEvent::Door { .. } => {}
+            ServerEvent::Door { by, index, act, ago } => {
+                if self.hear_door(by, index, act) {
+                    out.push(NetEvent::Door { index: index as usize, act, ago: ago as f32 / 1000.0 });
+                }
+            }
             ServerEvent::Climate(c) => out.push(NetEvent::Climate(c)),
         }
     }

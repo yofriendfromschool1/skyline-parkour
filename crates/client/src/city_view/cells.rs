@@ -51,11 +51,18 @@ impl Grade {
 }
 
 /// A thing and its number, which decides what is random about it.
-type Listed = (Solid, usize);
+pub type Listed = (Solid, usize);
 /// Numbers of the stones of a kerb, and of the bar that stands for them.
 const STONE: usize = usize::MAX;
 const BAR: usize = usize::MAX - 1;
 type Made = (Vec<(Look, Mesh)>, Option<Mesh>);
+
+/// What there is in a square, or in a house.
+#[derive(Clone)]
+enum Stuff {
+    Street(Arc<Vec<Listed>>),
+    House(Arc<House>),
+}
 
 enum Near {
     No,
@@ -68,10 +75,16 @@ enum Near {
 #[derive(Resource, Default)]
 pub struct Cells {
     all: Vec<Square>,
+    /// Whether things that only stand about have been cleared away.
+    pub cleared: bool,
 }
 
+/// Drawn for a square, near or far.
+#[derive(Component)]
+pub struct Drawn;
+
 struct Square {
-    solids: Arc<Vec<Listed>>,
+    stuff: Stuff,
     /// Corners and the height most of it stays below.
     min: Vec3,
     max: Vec3,
@@ -99,6 +112,18 @@ fn close(q: &crate::graphics::Quality) -> f32 {
         Medium => 55.0,
         High => 80.0,
         Ultra => 100.0,
+    }
+}
+
+/// The same for a house, and with it everything in its rooms. From further off nobody could
+/// make out more than that there is a light on.
+fn close_house(q: &crate::graphics::Quality) -> f32 {
+    use crate::settings::Preset::*;
+    match q.preset {
+        Low => 24.0,
+        Medium => 32.0,
+        High => 42.0,
+        Ultra => 52.0,
     }
 }
 
@@ -184,7 +209,7 @@ fn dress(e: &mut EntityCommands, mats: &CityMaterials, look: Look) {
 }
 
 fn thrower(commands: &mut Commands, mats: &CityMaterials, mesh: Handle<Mesh>) -> Entity {
-    commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(mesh), MeshMaterial3d(mats.plain[&Look::Paint].clone()), Transform::IDENTITY, RenderLayers::layer(SHADES))).id()
+    commands.spawn((CityPart, Drawn, crate::rays::NotForRays, Mesh3d(mesh), MeshMaterial3d(mats.plain[&Look::Paint].clone()), Transform::IDENTITY, RenderLayers::layer(SHADES))).id()
 }
 
 /// Work through a list on all cores.
@@ -209,10 +234,10 @@ fn spread<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     out.into_iter().map(|o| o.1).collect()
 }
 
-/// Sort a city into squares.
-fn squares(city: &City) -> Vec<Square> {
+/// Sort a city into squares and houses.
+fn squares(city: &City, cleared: bool) -> Vec<Square> {
     let mut by: BTreeMap<(i32, i32), Vec<Listed>> = BTreeMap::new();
-    for (i, s) in city.solids.iter().enumerate() {
+    for (i, s) in city.solids.iter().enumerate().filter(|(_, s)| street_side(s, cleared)) {
         by.entry(at(s)).or_default().push((*s, i));
     }
     let mut street: Vec<Listed> = street::furniture().into_iter().map(|s| (s, 0)).collect();
@@ -231,17 +256,63 @@ fn squares(city: &City) -> Vec<Square> {
             tops.sort_by(f32::total_cmp);
             let top = tops.get(tops.len() * 19 / 20).copied().unwrap_or(5.0) + 2.0;
             let min = Vec3::new(i as f32, 0.0, j as f32) * CELL;
-            Square { solids: Arc::new(solids), min, max: min + Vec3::new(CELL, top, CELL), near: Near::No }
+            Square { stuff: Stuff::Street(Arc::new(solids)), min, max: min + Vec3::new(CELL, top, CELL), near: Near::No }
         })
+        .chain(houses(city).into_iter().map(|h| {
+            let (min, max) = h.hull.aabb();
+            Square { stuff: Stuff::House(Arc::new(h)), min, max, near: Near::No }
+        }))
         .collect()
 }
 
-pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City) {
-    let squares = squares(city);
-    let made = spread(&squares, |q| (build(&q.solids, Grade::Plain).into_iter().map(|(k, b)| (k, b.mesh())).collect::<Vec<_>>(), shade(&q.solids, false)));
+/// Neither a house to go into, which is a thing of its own, nor cleared away.
+fn street_side(s: &Solid, cleared: bool) -> bool {
+    s.part == Part::City || s.part == Part::Clutter && !cleared
+}
+
+impl Stuff {
+    fn plain(&self) -> Made {
+        match self {
+            Self::Street(s) => (vec![], shade(s, false)),
+            Self::House(h) => (h.plain().into_iter().map(|((.., look), b)| (look, b.mesh())).collect(), shade(&h.whole(), false)),
+        }
+    }
+
+    fn fine(&self) -> Made {
+        match self {
+            Self::Street(solids) => {
+                // Near by, all of one look is one piece, large and small.
+                let mut one: BTreeMap<Look, Batch> = BTreeMap::new();
+                for ((_, _, layer, look), b) in build(solids, Grade::Fine) {
+                    if layer != Layer::Far {
+                        one.entry(look).or_default().append(b);
+                    }
+                }
+                (one.into_iter().map(|(l, b)| (l, b.mesh())).collect(), shade(solids, true))
+            }
+            Self::House(h) => {
+                let (plain, lit) = h.fine();
+                let mut all: Vec<(Look, Mesh)> = plain.into_iter().map(|(l, b)| (l, b.mesh())).collect();
+                all.extend(lit.into_iter().map(|(l, (b, light))| (l, b.mesh().with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, light))));
+                (all, shade(&h.shades(), true))
+            }
+        }
+    }
+}
+
+pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City, cleared: bool) {
+    let squares = squares(city, cleared);
+    let made = spread(&squares, |q| {
+        let (looks, shade) = q.stuff.plain();
+        let looks: Vec<(Layer, Look, Mesh)> = match &q.stuff {
+            Stuff::Street(s) => build(s, Grade::Plain).into_iter().map(|((_, _, layer, look), b)| (layer, look, b.mesh())).collect(),
+            Stuff::House(_) => looks.into_iter().map(|(look, m)| (Layer::Main, look, m)).collect(),
+        };
+        (looks, shade)
+    });
     for (square, (looks, shade)) in made.into_iter().enumerate() {
-        for ((_, _, layer, look), mesh) in looks {
-            let mut e = commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(mesh)), Transform::IDENTITY, NotShadowCaster));
+        for (layer, look, mesh) in looks {
+            let mut e = commands.spawn((CityPart, Drawn, crate::rays::NotForRays, Mesh3d(meshes.add(mesh)), Transform::IDENTITY, NotShadowCaster));
             dress(&mut e, mats, look);
             if layer != Layer::Far {
                 e.insert(Plain { square, detail: layer == Layer::Detail });
@@ -252,7 +323,26 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMate
             commands.entity(e).insert(Plain { square, detail: false });
         }
     }
-    commands.insert_resource(Cells { all: squares });
+    commands.insert_resource(Cells { all: squares, cleared });
+}
+
+/// Clear away what only stands about, or put it back, as the settings say.
+pub fn tidy(
+    mut commands: Commands,
+    cells: Option<Res<Cells>>,
+    settings: Res<crate::settings::Settings>,
+    drawn: Query<Entity, With<Drawn>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    (mats, city): (Res<CityMaterials>, Res<CityRes>),
+) {
+    let cleared = settings.gameplay.disable_props;
+    if cells.is_none_or(|c| c.cleared == cleared) {
+        return;
+    }
+    let began = std::time::Instant::now();
+    drawn.iter().for_each(|e| commands.entity(e).try_despawn());
+    spawn(&mut commands, &mut meshes, &mats, &city.city, cleared);
+    info!("props {} in {:.0} ms", if cleared { "cleared" } else { "put back" }, began.elapsed().as_secs_f32() * 1000.0);
 }
 
 /// Which squares are drawn how: fine near the eye, plain further off, and beyond where one
@@ -269,30 +359,22 @@ pub fn refine(
 ) {
     let Ok(cam) = cam.single() else { return };
     let eye = cam.translation;
-    let (near, first) = (close(&quality), *calm < 40);
+    let (street, house, first) = (close(&quality), close_house(&quality), *calm < 40);
+    let reach: Vec<f32> = cells.all.iter().map(|c| if matches!(c.stuff, Stuff::House(_)) { house } else { street }).collect();
     *calm = if last.distance(eye) > 60.0 { 0 } else { *calm + 1 };
     *last = eye;
     // New ones go to the card a few at a time, or one would feel it.
     let mut room = if first { 6 } else { 1 };
     let far: Vec<f32> = cells.all.iter().map(|c| c.distance(eye)).collect();
-    let mut order: Vec<usize> = (0..far.len()).filter(|i| far[*i] < near + 45.0 || !matches!(cells.all[*i].near, Near::No)).collect();
+    let mut order: Vec<usize> = (0..far.len()).filter(|i| far[*i] < reach[*i] + 45.0 || !matches!(cells.all[*i].near, Near::No)).collect();
     order.sort_by(|a, b| far[*a].total_cmp(&far[*b]));
     for i in order {
-        let c = &mut cells.all[i];
+        let (c, near) = (&mut cells.all[i], reach[i]);
         match &mut c.near {
-            Near::No if far[i] < near + 30.0 => {
-                let solids = c.solids.clone();
-                c.near = Near::Coming(AsyncComputeTaskPool::get().spawn(async move {
-                    let looks = build(&solids, Grade::Fine);
-                    // Near by, all of one look is one piece, large and small.
-                    let mut one: BTreeMap<Look, Batch> = BTreeMap::new();
-                    for ((_, _, layer, look), b) in looks {
-                        if layer != Layer::Far {
-                            one.entry(look).or_default().append(b);
-                        }
-                    }
-                    (one.into_iter().map(|(l, b)| (l, b.mesh())).collect(), shade(&solids, true))
-                }));
+            // A house takes longer to make, and is to be ready before anybody is at the door.
+            Near::No if far[i] < near + if matches!(c.stuff, Stuff::House(_)) { 42.0 } else { 30.0 } => {
+                let stuff = c.stuff.clone();
+                c.near = Near::Coming(AsyncComputeTaskPool::get().spawn(async move { stuff.fine() }));
             }
             Near::Coming(task) if room > 0 => {
                 if let Some((looks, shade)) = future::block_on(future::poll_once(task)) {
@@ -300,7 +382,7 @@ pub fn refine(
                     let mut put: Vec<Entity> = looks
                         .into_iter()
                         .map(|(look, mesh)| {
-                            let mut e = commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(mesh)), Transform::IDENTITY, NotShadowCaster));
+                            let mut e = commands.spawn((CityPart, Drawn, crate::rays::NotForRays, Mesh3d(meshes.add(mesh)), Transform::IDENTITY, NotShadowCaster));
                             dress(&mut e, &mats, look);
                             e.id()
                         })
@@ -331,19 +413,28 @@ pub fn refine(
 /// The whole city once more for rays: few and big pieces, as few as possible of them in
 /// one place, and nothing that is only painted light. Colours sit in the tangents, which
 /// rays have no use for.
-pub fn ray_batches(city: &City) -> Vec<(Look, Mesh)> {
+pub fn ray_batches(city: &City, cleared: bool) -> Vec<(Look, Mesh)> {
     const CHUNK: f32 = 450.0;
     let mut by: BTreeMap<(i32, i32), Vec<Listed>> = BTreeMap::new();
     let mut street = street::furniture();
     street::kerbs(&mut street, false);
-    for s in city.solids.iter().copied().enumerate().map(|(i, s)| (s, i)).chain(street.into_iter().map(|s| (s, 0))) {
+    for s in city.solids.iter().copied().enumerate().filter(|(_, s)| street_side(s, cleared)).map(|(i, s)| (s, i)).chain(street.into_iter().map(|s| (s, 0))) {
         by.entry(((s.0.center.x / CHUNK).floor() as i32, (s.0.center.z / CHUNK).floor() as i32)).or_default().push(s);
     }
-    let parts: Vec<Vec<Listed>> = by.into_values().collect();
-    spread(&parts, |solids| {
+    let mut parts: Vec<(Vec<Listed>, Vec<House>)> = by.into_values().map(|s| (s, vec![])).collect();
+    // Houses by the street they are on: a few to a piece.
+    let mut near: BTreeMap<(i32, i32), Vec<House>> = BTreeMap::new();
+    for h in houses(city) {
+        near.entry(((h.hull.center.x / CHUNK).floor() as i32, (h.hull.center.z / CHUNK).floor() as i32)).or_default().push(h);
+    }
+    parts.extend(near.into_values().map(|h| (vec![], h)));
+    spread(&parts, |(solids, houses)| {
         let mut one = BTreeMap::new();
         for (s, i) in solids {
             emit(&mut one, s, *i, Grade::Ray);
+        }
+        for h in houses {
+            h.rays(&mut one);
         }
         let mut all: BTreeMap<Look, Batch> = BTreeMap::new();
         for ((_, _, _, look), b) in one {
@@ -373,31 +464,35 @@ mod tests {
     #[test]
     fn rays_meet_the_same_city() {
         let city = City::generate(shared::DEFAULT_SEED);
-        let met = ray_batches(&city);
+        let met = ray_batches(&city, false);
         let count: usize = met.iter().map(|(_, m)| m.indices().unwrap().len() / 3).sum();
         // One layout only, or rays would silently miss it.
         for (_, m) in &met {
             let ids: Vec<_> = m.attributes().map(|a| a.0.id).collect();
             assert_eq!(ids, [Mesh::ATTRIBUTE_POSITION.id, Mesh::ATTRIBUTE_NORMAL.id, Mesh::ATTRIBUTE_UV_0.id, Mesh::ATTRIBUTE_TANGENT.id]);
         }
-        println!("{} pieces, {count} triangles for rays", met.len());
-        assert!(met.len() < 900 && (1_500_000..4_500_000).contains(&count), "{} {count}", met.len());
+        let mut rooms = BTreeMap::new();
+        houses(&city).iter().for_each(|h| h.rays(&mut rooms));
+        let mut most: Vec<(usize, Look)> = rooms.iter().map(|(k, b)| (b.idx.len() / 3, k.3)).collect();
+        most.sort();
+        println!("{} pieces, {count} triangles for rays, {} of them in rooms: {:?}", met.len(), most.iter().map(|m| m.0).sum::<usize>(), most.iter().rev().take(9).collect::<Vec<_>>());
+        assert!(met.len() < 1000 && (1_500_000..4_900_000).contains(&count), "{} {count}", met.len());
     }
 
     /// Everything one can walk on or run into is there in every grade, and throws a shadow.
     #[test]
     fn no_grade_leaves_out_anything_solid() {
         let city = City::generate(shared::DEFAULT_SEED);
-        let all = squares(&city);
+        let all: Vec<Arc<Vec<Listed>>> = squares(&city, false).into_iter().filter_map(|q| if let Stuff::Street(s) = q.stuff { Some(s) } else { None }).collect();
         let (mut plain, mut fine, mut shades) = (0, 0, 0);
         for q in &all {
-            for (s, _) in q.solids.iter() {
+            for (s, _) in q.iter() {
                 assert!(!(s.collides() && s.role != Role::Hidden && Grade::Plain.skips(s)), "{s:?} vanishes at a distance");
             }
-            let count = |g| build(&q.solids, g).values().map(|b| b.idx.len() / 3).sum::<usize>();
+            let count = |g| build(q, g).values().map(|b| b.idx.len() / 3).sum::<usize>();
             plain += count(Grade::Plain);
             fine += count(Grade::Fine);
-            shades += shade(&q.solids, false).map_or(0, |m| m.indices().unwrap().len() / 3);
+            shades += shade(q, false).map_or(0, |m| m.indices().unwrap().len() / 3);
         }
         println!("{} squares: {plain} triangles plain, {fine} fine, {shades} for shadows", all.len());
         assert!(plain * 2 < fine && shades < plain && plain > 1_000_000);

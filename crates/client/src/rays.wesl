@@ -258,12 +258,14 @@ struct Met {
     emissive: vec3<f32>,
     roughness: f32,
     metallic: f32,
-    // One of the strips of neon that `neon_on` knows.
+    // One of the strips of neon that `neon_on` knows, or a panel on a ceiling.
     tube: bool,
+    panel: bool,
 }
 
 // What marks their material; see `rays::TUBE`.
 const TUBE = 0.123;
+const PANEL = 0.131;
 
 // `width` is how wide the ray has become by the time it gets there: textures are read
 // as coarse as that, or far walls would glitter.
@@ -299,7 +301,8 @@ fn meet(hit: RayIntersection, d: vec3<f32>, width: f32) -> Met {
     }
     m.roughness = material.perceptual_roughness;
     m.metallic = material.metallic;
-    m.tube = abs(material.reflectance - TUBE) < 0.0005;
+    m.panel = abs(material.reflectance - PANEL) < 0.0005;
+    m.tube = m.panel || abs(material.reflectance - TUBE) < 0.0005;
     if material.metallic_roughness_texture_id != TEXTURE_MAP_NONE {
         let t = paint(material.metallic_roughness_texture_id, uv, spread);
         m.roughness *= t.g;
@@ -361,9 +364,9 @@ fn neon_on(p: vec3<f32>, n: vec3<f32>, throws: u32, rng: ptr<function, u32>) -> 
     return light * (total / f32(throws) / chosen) * f32(count) / PI;
 }
 
-// Neon met by chance has been counted already.
+// Neon met by chance has been counted already. With one bounce only the lamps of rooms are.
 fn unlit_by_chance(m: Met) -> vec3<f32> {
-    return select(m.emissive, vec3<f32>(0.0), m.tube);
+    return select(m.emissive, vec3<f32>(0.0), select(m.panel && rays.more.y > 0.0, m.tube, traced_all_the_way()));
 }
 
 // --- light remembered in the world --------------------------------------------------
@@ -553,14 +556,19 @@ fn one_bounce(s: Surface, r: vec2<f32>, rng: ptr<function, u32>, reach: ptr<func
     let p = s.position + s.normal * (0.012 + s.far * 0.0008);
     let d = cosine(s.normal, r);
     let hit = trace_ray(p, d, beyond(s), RAY_T_MAX, RAY_FLAG_NONE);
+    // In rooms, the lamps on their ceilings.
+    var lamps = vec3<f32>(0.0);
+    if rays.more.y > 0.0 {
+        lamps = neon_on(p, s.normal, 6u, rng);
+    }
     if hit.kind == RAY_QUERY_INTERSECTION_NONE {
         *reach += 60.0;
-        return sky(d, false);
+        return sky(d, false) + lamps;
     }
     *reach += min(hit.t, 60.0);
     // A wide cone: bounced light needs no detail.
     let m = meet(hit, d, hit.t * 0.25);
-    return plain(m, m.emissive, rng) + matte_of(m) * around(m.position, m.normal, in_a, in_b);
+    return plain(m, unlit_by_chance(m), rng) + matte_of(m) * around(m.position, m.normal, in_a, in_b) + lamps;
 }
 
 // As many as there are: from where the first ray ends the table knows the rest, or a

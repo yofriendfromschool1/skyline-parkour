@@ -76,8 +76,8 @@ pub struct Session {
     pub boards: HashMap<(u8, bool), Vec<BoardEntry>>,
     /// Every race anybody has a place in.
     pub races: HashMap<u8, RaceState>,
-    /// Doors others have just gone through.
-    pub doors: Vec<usize>,
+    /// What others have done to doors, and how long ago.
+    pub doors: Vec<(usize, shared::movement::DoorAct, f32)>,
     /// Shown on the menu after a failed or lost connection.
     pub problem: Option<String>,
     pub label: String,
@@ -107,6 +107,7 @@ impl Session {
         self.hosted = None;
         self.boards.clear();
         self.races.clear();
+        self.doors.clear();
         self.remote_address = None;
         let cfg = Config {
             seed: args.seed.unwrap_or(shared::DEFAULT_SEED),
@@ -258,8 +259,8 @@ pub fn receive(
                     for e in &parts {
                         commands.entity(e).despawn();
                     }
-                    city.city = City::generate(seed);
-                    spawn_city(&mut commands, &mut meshes, &city_mats, &city.city);
+                    *city = CityRes::new(City::generate(seed));
+                    spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
                 }
                 if !again {
                     let sp = city.city.spawn(District::Starter);
@@ -363,7 +364,7 @@ pub fn receive(
                     r.lines = at.into_iter().map(|(a, b)| shared::world::Zipline { a, b }).collect();
                 }
             }
-            NetEvent::Door(i) => s.doors.push(i),
+            NetEvent::Door { index, act, ago } => s.doors.push((index, act, ago)),
             NetEvent::Climate(c) => {
                 room.clock = clock;
                 crate::room::hear(&mut room, c);

@@ -5,13 +5,13 @@
 use super::r#gen::Gen;
 use super::{BLOCKS, Building, District, Fan, KERB, Tree, block_center};
 use crate::rng::Rng;
-use crate::world::{BARK, BIN, CLOTHS, Door, Pad, Role, Solid, Surface};
+use crate::world::{BARK, BIN, CLOTHS, Door, DoorKind, Pad, Role, Solid, Surface};
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
 /// Radius of the orb at an anchor spot, for whoever draws it.
 pub const ORB: f32 = 0.42;
 /// Inner size of a door in an access tunnel.
-const DOOR: Vec2 = Vec2::new(0.95, 2.25);
+pub const DOOR: Vec2 = Vec2::new(0.95, 2.25);
 
 /// Everything solid, sorted by where it is, so that nobody has to look through all of it.
 struct Blocks(std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>>);
@@ -66,11 +66,15 @@ impl Gen {
             // What already stands on this roof.
             let near = blocks.on(&bl);
             let mut taken: Vec<(Vec2, f32)> = Vec::new();
-            if r.chance(0.95)
+            if let Some(&(_, p, turn)) = self.heads.iter().find(|h| h.0 == b) {
+                taken.push((p, 4.2));
+                self.access_tunnel(&bl, p, turn, true);
+            } else if r.chance(0.95)
                 && let Some(p) = self.clearing(b, &bl, &near, &taken, 4.2, &mut r)
             {
                 taken.push((p, 4.2));
-                self.access_tunnel(&bl, p, &mut r);
+                let turn = r.chance(0.5);
+                self.access_tunnel(&bl, p, turn, false);
             }
             if r.chance(0.40)
                 && let Some(p) = self.clearing(b, &bl, &near, &taken, 1.6, &mut r)
@@ -83,6 +87,7 @@ impl Gen {
     /// What roofs are full of: panels that face the sun, plant that hums, and the pipes
     /// and drains between. The large things have colliders and stay off every line.
     pub fn roof_plant(&mut self) {
+        let from = self.solids.len();
         let blocks = Blocks::new(&self.solids);
         for b in 0..self.buildings.len() {
             let bl = self.buildings[b].clone();
@@ -121,6 +126,7 @@ impl Gen {
                 }
             }
         }
+        self.clutter_from(from);
     }
 
     /// Two or three rows of panels on low racks, leaning south to the sun.
@@ -168,6 +174,7 @@ impl Gen {
     /// Trees in planters along the kerbs, half way between the lamps, with a bench or a
     /// bin beside some of them.
     pub fn street_trees(&mut self) {
+        let begin = self.solids.len();
         let mut r = self.rng(0, 0, 92);
         let cloth = |k: usize| (k as f32 + 0.5) / CLOTHS as f32;
         // Whatever comes down to the street has to stay free.
@@ -215,6 +222,7 @@ impl Gen {
                 }
             }
         }
+        self.clutter_from(begin);
     }
 
     /// A free spot of radius `size` on a roof, off every line across it.
@@ -236,9 +244,9 @@ impl Gen {
         })
     }
 
-    /// A short passage over the roof stairs, open at both ends but for the doors.
-    fn access_tunnel(&mut self, bl: &Building, p: Vec2, r: &mut Rng) {
-        let turn = r.chance(0.5);
+    /// A short passage over the roof stairs, open at both ends but for the doors. Over a
+    /// house one can go into it is the head of the shaft, with a door at one end only.
+    fn access_tunnel(&mut self, bl: &Building, p: Vec2, turn: bool, head: bool) {
         let y = bl.roof;
         let half = |along: f32, h: f32, across: f32| if turn { Vec3::new(across, h, along) } else { Vec3::new(along, h, across) };
         let at = |along: f32, h: f32, across: f32| if turn { Vec3::new(p.x + across, y + h, p.y + along) } else { Vec3::new(p.x + along, y + h, p.y + across) };
@@ -251,7 +259,12 @@ impl Gen {
             self.solids.push(Solid::block(at(side * 2.34, top + 0.02, 0.0), half(0.03, 0.05, w), Surface::NeonAmber, Role::Decor));
             self.solids.push(Solid::block(at(side * 3.0, 0.012, 0.0), half(0.55, 0.012, DOOR.x), Surface::RunnerRed, Role::Decor));
             let normal = if turn { Vec3::Z } else { Vec3::X };
-            self.way_doors.push(Door { pos: at(side * 2.2, 0.0, 0.0), normal, half_width: DOOR.x, height: DOOR.y });
+            if head && side < 0.0 {
+                self.solids.push(Solid::block(at(-2.2, top * 0.5, 0.0), half(0.10, top * 0.5, w), Surface::Concrete, Role::Prop));
+                continue;
+            }
+            // The leaf fills the frame, so that nobody squeezes by.
+            self.way_doors.push(Door { pos: at(side * 2.2, 0.0, 0.0), normal, half_width: w - 0.14, height: top, kind: DoorKind::Red });
         }
         self.solids.push(Solid::block(at(0.0, top + 0.10, 0.0), half(2.42, 0.10, w + 0.30), Surface::White, Role::Prop));
         self.solids.push(Solid::block(at(0.0, top - 0.06, 0.0), half(1.7, 0.03, 0.06), Surface::Skylight, Role::Decor));

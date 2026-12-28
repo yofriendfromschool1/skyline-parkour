@@ -10,7 +10,6 @@ use crate::profile::Profile;
 use crate::session::Screen;
 use crate::settings::Settings;
 use crate::sky::Skies;
-use avian3d::prelude::*;
 use bevy::app::PluginGroupBuilder;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -53,7 +52,7 @@ impl Game {
         let spawn = city.spawn(District::Starter);
         let mut app = App::new();
         app.add_plugins(plugins(size))
-            .add_plugins((PhysicsPlugins::default(), crate::laps::LapsPlugin, crate::interface))
+            .add_plugins((crate::laps::LapsPlugin, crate::interface))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
             .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
             .init_asset::<crate::veil::Veil>()
@@ -63,15 +62,7 @@ impl Game {
             .insert_resource(Settings::default())
             .insert_resource(Args::default())
             .insert_resource(Player::new(spawn.pos, spawn.yaw));
-        // Just the roofs nearby: enough world for this.
-        for s in city.solids.iter().filter(|s| s.collides() && s.center.distance(spawn.pos) < 60.0) {
-            app.world_mut().spawn((
-                RigidBody::Static,
-                Collider::cuboid(s.half.x * 2.0, s.half.y * 2.0, s.half.z * 2.0),
-                Transform::from_translation(s.center).with_rotation(s.rot),
-            ));
-        }
-        app.insert_resource(CityRes { city });
+        app.insert_resource(CityRes::new(city));
         app.world_mut().spawn((MainCamera, crate::upscale::Lens, Camera3d::default()));
         // The player's own hands, dressed the way the game does it.
         app.add_systems(Startup, (crate::rig::setup, crate::viewmodel::setup).chain()).add_systems(Update, (crate::viewmodel::dress, crate::player::camera, crate::viewmodel::animate, crate::viewmodel::body, crate::viewmodel::see_through).chain().in_set(crate::Phase::Camera).run_if(in_state(Screen::Playing)));

@@ -103,8 +103,6 @@ const AWAY: f32 = -0.5;
 const REGRAB: f32 = 1.7;
 /// Rising faster than this, Up held since the take-off does not catch a wall yet.
 const RISING: f32 = 3.0;
-/// How long after the winch has turned a deadly fall a wallrun still takes it.
-const CATCH_TURN: f32 = 0.75;
 /// How far from its wall a bounce off the rail may have gone for a wall jump.
 const MAG_REACH: f32 = 2.6;
 /// How long a wall jump waits for the view to finish turning.
@@ -473,11 +471,11 @@ impl PlayerSim {
     pub(super) fn try_wallrun(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
         let moving = self.speed();
         let speed = moving.max(self.carry);
-        // A dive is a fall on purpose: the wall takes it.
-        if self.hook_debt && self.ago(T::HookFall) > CATCH_TURN {
-            // Too late: the yank is over and the fall is not.
+        // A fall that the winch has turned ends in one way only: see `catch_save`.
+        if self.hook_debt {
             return false;
         }
+        // A dive is a fall on purpose: the wall takes it.
         if speed < 5.0 || self.ago(T::Jump) < 0.06 || (self.honest_fall(-self.vel.y, tune) > 15.0 && !self.catches_falls(tune)) {
             return false;
         }
@@ -565,10 +563,10 @@ impl PlayerSim {
         let rail = self.ago(T::Mag).min(self.ago(T::MagBlocked)) < 0.45 && -self.vel.y < tune.mag_limit * tune.mag_rescue;
         // One dived into gets the time it has taken so far, not the depth.
         let dived = self.dived_from.is_some_and(|(_, vy)| tune.gravity_down * self.ago(T::Dived) - vy < tune.slj_fall);
-        self.dive.is_some() || dived || rail || (self.ago(T::Hook) < 0.7 && !self.hook_debt)
+        self.dive.is_some() || dived || rail || self.ago(T::Hook) < 0.7
     }
 
-    fn begin_run(&mut self, side: usize, wall: Wall, ahead: Vec3, speed: f32, gap: f32, tune: &Tuning) {
+    pub(super) fn begin_run(&mut self, side: usize, wall: Wall, ahead: Vec3, speed: f32, gap: f32, tune: &Tuning) {
         self.use_arm(side);
         self.wall = Some(wall);
         self.run_wall = Some(wall);
@@ -578,11 +576,7 @@ impl PlayerSim {
         if self.ago(T::MagBlocked) < 0.45 {
             self.forget(T::MagBlocked);
             self.trick(Trick::MagFallCancel);
-        } else if self.hook_debt {
-            // The yank turned the fall, and the wall took it.
-            self.trick(Trick::GrappleCancel);
         }
-        self.hook_debt = false;
         self.run_fall = if self.dive.take().is_some() { 0.0 } else { self.honest_fall(-self.vel.y, tune).max(0.0) };
         self.fall_peak = 0.0;
         self.run_held = 0.0;

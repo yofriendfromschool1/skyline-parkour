@@ -91,6 +91,12 @@ pub enum Sfx {
     Stim,
     /// A door off its hinges.
     Smash,
+    /// A handle and its latch, a door falling to, glass leaves on their rail, and a pane
+    /// in pieces.
+    Latch,
+    Shut,
+    Slide,
+    Shatter,
     /// A tab pulled and a swallow.
     Can,
     /// Cut out of the world for a moment.
@@ -115,11 +121,11 @@ pub enum Sfx {
 }
 
 impl Sfx {
-    const ALL: [Sfx; 52] = {
+    const ALL: [Sfx; 56] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), Splash,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), Splash,
         ]
     };
 }
@@ -338,6 +344,37 @@ fn synth(s: Sfx) -> Pcm {
             let planks: f32 = [0.09f32, 0.17, 0.24, 0.36, 0.47].iter().map(|at| if t < *at { 0.0 } else { tone(t - at, 190.0 + at * 420.0) * env(t - at, 0.002, 0.03) }).sum();
             h.next(1500.0) * env(t, 0.002, 0.07) * 1.3 + tone(t, 105.0 - 60.0 * t) * env(t, 0.002, 0.09) * 1.0 + planks * 0.42
         }),
+        Sfx::Latch => render(0.42, move |t| {
+            // Handle down, the bolt out of its plate, and the leaf stirring the air.
+            let click = |u: f32, f: f32| if u < 0.0 { 0.0 } else { (tone(u, f) * 0.34 + tone(u, f * 2.71) * 0.15) * env(u, 0.0008, 0.011) };
+            let metal = click(t, 880.0) + click(t - 0.058, 1310.0) * 0.9 + click(t - 0.071, 610.0) * 0.7;
+            let grit = env(t, 0.0008, 0.006) + if t > 0.058 { env(t - 0.058, 0.0008, 0.007) } else { 0.0 };
+            metal + h.next(3400.0) * grit * 0.55 + h.next(520.0) * env((t - 0.07).max(0.0), 0.06, 0.09) * 0.50
+        }),
+        Sfx::Shut => render(0.62, move |t| {
+            // Air pushed ahead of it, the leaf against the frame, the bolt home.
+            let u = t - 0.36;
+            let air = h.next(420.0 + 500.0 * t) * (t / 0.36).min(1.0).powi(2) * if u < 0.0 { 0.42 } else { (-u * 40.0).exp() * 0.42 };
+            if u < 0.0 { return air; }
+            let bolt = if u > 0.022 { (tone(u, 1180.0) * 0.26 + tone(u, 2050.0) * 0.12) * env(u - 0.022, 0.0008, 0.013) } else { 0.0 };
+            air + tone(u, 104.0 - 60.0 * u) * env(u, 0.002, 0.050) * 1.0 + h.next(1300.0) * env(u, 0.001, 0.020) * 0.75 + bolt
+        }),
+        Sfx::Slide => render(0.66, move |t| {
+            // Rollers on a rail: a rush that swells and slows, and a soft stop.
+            let run = (t / 0.09).min(1.0) * (1.0 - (t / 0.50).min(1.0)).powf(0.8);
+            let wheels = 0.72 + 0.28 * (t * (92.0 - 70.0 * t) * TAU).sin();
+            let stop = if t > 0.47 { tone(t, 142.0) * env(t - 0.47, 0.002, 0.026) * 0.45 + h.next(900.0) * env(t - 0.47, 0.002, 0.014) * 0.35 } else { 0.0 };
+            h.next(1500.0 + 1500.0 * run) * run * wheels * 0.62 + tone(t, 2350.0) * env(t, 0.001, 0.007) * 0.12 + stop
+        }),
+        Sfx::Shatter => render(1.5, {
+            let mut r = Rng::new(23);
+            // The crack, and then every piece with a pitch of its own as it comes down.
+            let bits: Vec<(f32, f32, f32)> = (0..46).map(|k| (0.015 + (k as f32 / 46.0).powf(1.6) * 1.05 + r.range(0.0, 0.05), r.range(2300.0, 7800.0), r.range(0.25, 1.0) * (1.0 - k as f32 / 60.0))).collect();
+            move |t| {
+                let ring: f32 = bits.iter().filter(|b| t > b.0 && t < b.0 + 0.22).map(|b| tone(t - b.0, b.1) * env(t - b.0, 0.0006, 0.026) * b.2).sum();
+                h.next(6800.0) * (env(t, 0.0008, 0.045) * 1.25 + env(t, 0.02, 0.24) * 0.28) + ring * 0.17 + tone(t, 150.0 - 90.0 * t) * env(t, 0.001, 0.035) * 0.60
+            }
+        }),
         Sfx::Can => render(0.8, move |t| {
             let gulp = |u: f32| if u < 0.0 { 0.0 } else { tone(u, 170.0 + 260.0 * u) * env(u, 0.012, 0.035) };
             h.next(7500.0) * (env(t, 0.001, 0.012) + env((t - 0.02).max(0.0), 0.02, 0.09) * 0.45) * 0.9 + (gulp(t - 0.30) + gulp(t - 0.46) + gulp(t - 0.62)) * 0.55
@@ -431,32 +468,32 @@ fn setup(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>) {
 /// What the city is made of, for what it sounds like under a shoe.
 #[derive(Resource)]
 pub struct Floor {
-    world: shared::BoxWorld,
     made_of: Vec<Surface>,
 }
 
 impl Floor {
     fn new(city: &shared::city::City) -> Self {
-        Self { world: shared::BoxWorld::new(&city.solids), made_of: city.solids.iter().filter(|s| s.collides()).map(|s| s.surface).collect() }
+        // In the order the world has them; whatever comes after is a door.
+        Self { made_of: city.solids.iter().filter(|s| s.collides()).map(|s| s.surface).collect() }
     }
 
     /// 0 stone, 1 metal, 2 glass, 3 soft: below the feet, or beside them on a wall.
-    pub fn under(&self, p: &PlayerSim) -> u8 {
+    pub fn under(&self, p: &PlayerSim, world: &shared::BoxWorld) -> u8 {
         let (from, way) = match p.wall_normal().filter(|_| !p.grounded) {
             Some(n) => (p.pos + Vec3::Y * 0.8, -n),
             None => (p.pos + Vec3::Y * 0.3, Vec3::NEG_Y),
         };
-        self.world.pick(from, way, 1.6).map_or(0, |(i, h)| sounds_like(self.made_of[i], h.normal.y > 0.5))
+        world.pick(from, way, 1.6).map_or(0, |(i, h)| sounds_like(self.made_of.get(i).copied().unwrap_or(Surface::Pane), h.normal.y > 0.5))
     }
 }
 
 fn sounds_like(s: Surface, top: bool) -> u8 {
     match s {
         Surface::Metal | Surface::Duct | Surface::RunnerRed | Surface::RunnerOrange | Surface::RunnerCyan | Surface::RunnerYellow | Surface::Beacon | Surface::Sign => 1,
-        Surface::Skylight | Surface::Solar | Surface::Shop => 2,
+        Surface::Skylight | Surface::Solar | Surface::Shop | Surface::Pane => 2,
         // Their roofs are roofs like any other.
         Surface::FacadeGlass if !top => 2,
-        Surface::Grass | Surface::MatRed => 3,
+        Surface::Grass | Surface::MatRed | Surface::Carpet => 3,
         _ => 0,
     }
 }
@@ -502,15 +539,25 @@ pub fn play(commands: &mut Commands, sounds: &Sounds, s: Sfx, volume: f32, speed
     }
 }
 
-pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, mut trials: ResMut<Trials>, settings: Res<Settings>, floor: Res<Floor>, room: Res<crate::room::Room>, mut n: Local<u32>) {
+#[allow(clippy::too_many_arguments)]
+pub fn react(
+    mut commands: Commands,
+    sounds: Res<Sounds>,
+    player: Res<Player>,
+    mut trials: ResMut<Trials>,
+    settings: Res<Settings>,
+    (floor, city): (Res<Floor>, Res<crate::city_view::CityRes>),
+    room: Res<crate::room::Room>,
+    mut n: Local<u32>,
+) {
     let v = settings.audio.master * settings.audio.sfx;
     let mut out = |s: Sfx, vol: f32, speed: f32| play(&mut commands, &sounds, s, vol * v, speed);
     for e in &player.events {
         *n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         let vary = 0.94 + (*n >> 16 & 0xFF) as f32 / 255.0 * 0.12;
         match e {
-            MoveEvent::Step if room.air.white > 0.35 && player.sim.grounded => out(Sfx::Crunch((*n >> 20) as u8 % 3), 0.42 + player.sim.speed() * 0.014, vary),
-            MoveEvent::Step => out(Sfx::Step(floor.under(&player.sim) * 3 + (*n >> 20) as u8 % 3), 0.30 + player.sim.speed() * 0.012, vary),
+            MoveEvent::Step if room.air.white > 0.35 && player.sim.grounded && city.city.house_at(player.sim.pos).is_none() => out(Sfx::Crunch((*n >> 20) as u8 % 3), 0.42 + player.sim.speed() * 0.014, vary),
+            MoveEvent::Step => out(Sfx::Step(floor.under(&player.sim, &city.world) * 3 + (*n >> 20) as u8 % 3), 0.30 + player.sim.speed() * 0.012, vary),
             MoveEvent::Jump => out(Sfx::Jump, 0.5, vary),
             MoveEvent::Land { impact } => out(Sfx::Land, (impact * 0.055).clamp(0.15, 0.9), vary),
             MoveEvent::HardLanding { .. } => out(Sfx::Slam, 1.0, 1.0),
@@ -581,7 +628,8 @@ pub fn react(mut commands: Commands, sounds: Res<Sounds>, player: Res<Player>, m
                 out(Sfx::Boost, 0.95, 0.75);
                 out(Sfx::Slam, 0.5, 1.5);
             }
-            MoveEvent::Door { hard, .. } => out(if *hard { Sfx::Smash } else { Sfx::Grab }, if *hard { 0.9 } else { 0.5 }, vary),
+            // Those are heard from where they are, whoever opens them.
+            MoveEvent::Door { .. } => {}
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
             // The better the timing, the brighter the ring.
@@ -699,10 +747,12 @@ pub fn heartbeat(mut commands: Commands, player: Res<Player>, mut pulse: ResMut<
     }
 }
 
-pub fn loops(player: Res<Player>, settings: Res<Settings>, room: Res<crate::room::Room>, mut q: Query<(&Loop, &mut AudioSink)>, mut level: Local<[f32; 5]>, time: Res<Time>) {
+pub fn loops(player: Res<Player>, settings: Res<Settings>, (room, city): (Res<crate::room::Room>, Res<crate::city_view::CityRes>), mut q: Query<(&Loop, &mut AudioSink)>, mut level: Local<[f32; 5]>, time: Res<Time>) {
     let p = &player.sim;
     let v = p.vel.length();
     let ease = 1.0 - (-9.0 * time.delta_secs()).exp();
+    // Walls keep most of the weather out, for the ears as well.
+    let out = if city.city.house_at(p.pos).is_some() { 0.30 } else { 1.0 };
     for (kind, mut sink) in &mut q {
         let (want, speed) = match kind {
             // It is the air that rushes: hardly there on foot, and full only in a real fall.
@@ -714,8 +764,8 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, room: Res<crate::room
                 let on = matches!(p.state, MoveState::Slide | MoveState::Skate) || p.state.is_wallrun();
                 (if on { 0.10 + v * 0.008 } else { 0.0 }, 0.7 + v * 0.025)
             }
-            Loop::Rain => (0.55 * room.air.rain.powf(0.7), 0.92 + 0.16 * room.air.rain),
-            Loop::Gale => (0.42 * room.air.storm + 0.12 * room.air.snow, 0.9 + 0.2 * room.air.wind),
+            Loop::Rain => (0.55 * room.air.rain.powf(0.7) * out, (0.92 + 0.16 * room.air.rain) * (0.55 + 0.45 * out)),
+            Loop::Gale => ((0.42 * room.air.storm + 0.12 * room.air.snow) * out, (0.9 + 0.2 * room.air.wind) * (0.6 + 0.4 * out)),
             Loop::Cable => (if p.state == MoveState::Zipline { 0.32 } else { 0.0 }, 0.6 + v * 0.032),
         };
         let l = &mut level[*kind as usize];
@@ -900,12 +950,12 @@ mod tests {
         assert!(shape(Sfx::Step(3), 0.05).0 > shape(Sfx::Step(0), 0.05).0 * 1.5);
         // And the city has all of them where they belong.
         let city = shared::city::City::generate(shared::DEFAULT_SEED);
-        let floor = Floor::new(&city);
+        let (floor, world) = (Floor::new(&city), city.world());
         let mut met = [0; 4];
         for s in city.solids.iter().filter(|s| s.collides() && s.rot == Quat::IDENTITY && s.half.x > 0.6 && s.half.z > 0.6) {
             let mut p = PlayerSim::new(s.center + Vec3::Y * (s.half.y + 0.01), 0.0);
             p.grounded = true;
-            met[floor.under(&p) as usize] += 1;
+            met[floor.under(&p, &world) as usize] += 1;
         }
         println!("{met:?}");
         assert!(met.iter().all(|n| *n > 20), "{met:?}");

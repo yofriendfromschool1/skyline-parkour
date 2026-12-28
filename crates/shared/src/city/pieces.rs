@@ -170,7 +170,7 @@ impl Gen {
         let mut path = vec![Waypoint::new(f.at(s, lane, y), Leg::Run)];
         let stages = if rise > SHAFT { 2 } else { 1 };
         let h = rise / stages as f32;
-        let head = y + rise + 1.6;
+        let head = y + rise + 2.2;
         self.solids.push(f.block([s + FIN, s + FIN + FIN_THICK], [0.0, 3.5], [y + 2.4, head], Surface::Concrete, Role::Route));
         for k in 0..stages {
             let (y0, y1) = (y + h * k as f32, y + h * (k + 1) as f32);

@@ -67,6 +67,8 @@ pub struct Bot {
     /// Jump is being held since the last take-off.
     held: bool,
     backing: bool,
+    /// Backed up as far as the floor goes: from here it has to do.
+    cornered: bool,
     /// The vault key is down.
     swapping: bool,
 }
@@ -77,7 +79,7 @@ fn flat(v: Vec3) -> Vec3 {
 
 impl Bot {
     pub fn new(path: Vec<Waypoint>, start: Vec3) -> Self {
-        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: 0.0, held: false, backing: false, swapping: false }
+        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: 0.0, held: false, backing: false, cornered: false, swapping: false }
     }
 
     pub fn done(&self) -> bool {
@@ -180,28 +182,42 @@ impl Bot {
             // Held only while the edge is out of reach: into something low it
             // would mean a springboard.
             // At the pace of a jump off an edge there is no catching hold of a wall.
-            Leg::Climb if !p.grounded && self.airborne && !self.held && p.speed() > 12.0 && dist < p.speed() * 0.6 => input.wish.y = -1.0,
+            Leg::Climb if !p.grounded && self.airborne && !self.held && p.speed() > 13.4 && dist < p.speed() * 0.6 => input.wish.y = -1.0,
             Leg::Climb => jump = at_edge || (!p.grounded && self.held && wp.pos.y - p.pos.y > 2.2) || (p.grounded && dist < 2.2),
+            // Vaulted up and over it already: down onto it, not past it.
+            Leg::Ledge if !p.grounded && p.state != MoveState::Vault && p.pos.y > wp.pos.y + 0.15 => self.drop_onto(wp.pos, p, &mut input),
             Leg::Ledge => {
                 let rise = wp.pos.y - p.pos.y;
                 // Ran underneath the platform: back out for another go.
                 if p.grounded && rise > 1.2 {
-                    self.backing = if self.backing { dist < 3.5 } else { dist < 2.3 };
+                    self.backing = if self.cornered { dist < 1.0 } else if self.backing { dist < 3.5 } else { dist < 2.3 };
+                    self.cornered &= dist >= 1.0;
                 } else {
-                    self.backing = false;
+                    (self.backing, self.cornered) = (false, false);
                 }
                 if self.backing {
                     let away = flat(self.from - wp.pos).normalize_or_zero();
-                    let floor = world.cast_ray(p.pos + away * 0.7 + Vec3::Y * 0.5, Vec3::NEG_Y, 1.0).is_some();
+                    // No floor behind, or a wall: this is all the room there is.
+                    let wall = world.cast_ray(p.pos + Vec3::Y * 1.15, away, 0.6).is_some();
+                    let floor = !wall && world.cast_ray(p.pos + away * 0.7 + Vec3::Y * 0.5, Vec3::NEG_Y, 1.0).is_some();
                     self.backing = floor;
+                    self.cornered = !floor;
                     if floor {
                         self.yaw = yaw_of(away);
                         input.wish.y = 0.6;
                     }
                 }
+                // One right beside, a pull up: on the spot first, and leaning over to it only
+                // once hands can reach it, or the head is under it.
+                let beside = dist < 1.75 && rise > 1.9;
+                if beside && !self.backing {
+                    input.wish.y = if !p.grounded && rise < 2.2 || p.grounded && p.speed() > 1.0 { input.wish.y * !p.grounded as u8 as f32 } else { 0.0 };
+                }
                 // Wait until any old momentum has turned toward the platform.
-                let turned = p.vel.dot(ahead) > (p.speed() * 0.75).max(0.5);
-                jump = !self.backing && if p.grounded { rise > 0.5 && dist < 4.4 && turned } else { rise > 1.45 };
+                // Flat against the wall below it there is none, and no need to wait.
+                let at_wall = world.cast_ray(p.pos + Vec3::Y * 1.15, ahead, 0.7).is_some();
+                let turned = at_wall || beside && p.speed() < 1.0 || p.vel.dot(ahead) > (p.speed() * 0.75).max(0.5);
+                jump = !self.backing && if p.grounded { rise > 0.5 && dist < 4.4 && turned && !(beside && self.held) } else { rise > 1.45 };
             }
             Leg::Chimney if p.grounded => {
                 // Walk up to the pillar, then a fresh press starts the climb.
@@ -371,6 +387,12 @@ impl Bot {
             input.down = world.cast_ray(p.pos + Vec3::Y * 0.2, Vec3::NEG_Y, look + 0.2).is_some();
         }
         input.yaw = self.yaw;
+        // Turning back is at full pace at once, which on a small platform leads off its other
+        // side. Gently, the nearer it is; and for a platform overhead hardly more than on the
+        // spot, or the jump is under it before it is up.
+        if p.grounded && input.wish.x == 0.0 && input.wish.y > 0.0 && p.speed() > 1.5 && flat(p.vel).dot(look_flat(self.yaw)) < -0.2 * p.speed() && !p.state.is_wallrun() {
+            input.wish.y = if wp.leg == Leg::Ledge { 0.09 } else { input.wish.y * (dist * 0.3).clamp(0.2, 1.0) };
+        }
         input
     }
 

@@ -6,10 +6,7 @@ use crate::args::Args;
 use crate::binds::Action;
 use crate::profile::Profile;
 use crate::settings::{Settings, Thrusters};
-use crate::contest::{Contest, Now};
-use crate::trials::Trials;
 use crate::city_view::CityRes;
-use crate::collision::AvianWorld;
 use bevy::camera::Hdr;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -191,6 +188,7 @@ struct Taps {
     back: bool,
     leg: bool,
     hip: bool,
+    interact: bool,
     quickturn: bool,
 }
 
@@ -301,6 +299,7 @@ pub fn look(
     taps.back |= hit(Action::UseBackGear);
     taps.leg |= hit(Action::UseRightLeg);
     taps.hip |= hit(Action::UseLeftLeg);
+    taps.interact |= hit(Action::Interact);
     // Number keys swap the left arm without opening the loadout.
     for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8].into_iter().zip(LeftGear::ALL) {
         if keys.just_pressed(k) && profile.data.has(*g) && profile.data.loadout.left != *g {
@@ -313,27 +312,17 @@ pub fn look(
 /// One controller step at 120 Hz.
 pub fn simulate(
     mut player: ResMut<Player>,
-    world: AvianWorld,
     city: Res<CityRes>,
     focus: Res<Focus>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     settings: Res<Settings>,
     profile: Res<Profile>,
-    (trials, contest): (Res<Trials>, Res<Contest>),
-    mut settle: Local<u32>,
     (streets, room, fixed): (Option<Res<Streets>>, Res<Room>, Res<Time<Fixed>>),
     mut clock: Local<f64>,
 ) {
-    // Give the collider trees a moment after a city swap.
-    if city.is_changed() {
-        *settle = 30;
-    }
-    if *settle > 0 {
-        *settle -= 1;
-        return;
-    }
     let p = &mut *player;
+    let world = &city.world;
     let held = |a: Action| focus.game && settings.binds.pressed(a, &keys, &mouse);
     let axis = |a: Action, b: Action| held(a) as i32 as f32 - held(b) as i32 as f32;
     let taps = std::mem::take(&mut p.taps);
@@ -353,30 +342,35 @@ pub fn simulate(
         back: held(Action::UseBackGear) || taps.back,
         leg: held(Action::UseRightLeg) || (own_key && p.loadout.leg == LegGear::Thrusters && held(Action::Thrusters)) || taps.leg,
         hip: held(Action::UseLeftLeg) || taps.hip,
+        interact: held(Action::Interact) || taps.interact,
         quickturn: taps.quickturn,
     };
     if p.held {
         // On the grid: looking round is all one can do.
         input = MoveInput { yaw: p.yaw, pitch: p.pitch, ..default() };
     }
-    p.loadout = p.lent.unwrap_or(profile.data.loadout);
+    let own = profile.data.loadout;
+    p.loadout = p.lent.map_or(own, |l| l.lent_to(&own));
     p.sim.loadout = p.loadout;
     p.sim.level = profile.data.gear_level();
     p.sim.axe_tap = settings.gameplay.tap_to_ice_axe;
     p.sim.downshift_mode = settings.gameplay.downshift_mode;
     p.sim.downshift_boots = settings.gameplay.downshift_requires_boots;
+    p.sim.allow_downslam = settings.gameplay.allow_downslam;
+    if world.clutter_cleared() != settings.gameplay.disable_props {
+        world.clear_clutter(settings.gameplay.disable_props);
+    }
     p.sim.vault_control = settings.gameplay.vault_control;
     p.sim.thrusters_key = own_key;
     // The runner lets go of Up when it likes.
     p.sim.hold_to_wallrun = settings.gameplay.hold_to_wallrun && p.bot.is_none();
-    p.sim.even = trials.active.is_some() || contest.now != Now::Free;
     p.level = profile.data.level();
 
     if let Some(bot) = &mut p.bot {
         if bot.done() {
             p.bot = None;
         } else {
-            input = bot.think(&p.sim, &world, shared::SIM_DT);
+            input = bot.think(&p.sim, world, shared::SIM_DT);
             // Turn the view smoothly even though the bot snaps its heading.
             let want = input.yaw;
             p.yaw = shared::interp::lerp_angle(p.yaw, want, 0.07);
@@ -390,8 +384,8 @@ pub fn simulate(
     let now = room.clock - fixed.overstep().as_secs_f64();
     *clock = if (*clock - now).abs() > 0.2 { now } else { *clock + shared::SIM_DT as f64 + (now - *clock).clamp(-0.02, 0.02) * 0.05 };
     match &streets {
-        Some(s) => p.sim.step_among(&input, &world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock),
-        None => p.sim.step(&input, &world, &city.city.features, &p.tune, shared::SIM_DT),
+        Some(s) => p.sim.step_among(&input, world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock),
+        None => p.sim.step(&input, world, &city.city.features, &p.tune, shared::SIM_DT),
     }
     // On the roof of a car that turns, the view turns too.
     p.yaw = (p.yaw + std::mem::take(&mut p.sim.turned)).rem_euclid(TAU);
@@ -422,8 +416,9 @@ pub fn camera(
     settings: Res<Settings>,
     args: Res<Args>,
     shot: Res<crate::debug::ShotIndex>,
-    (session, world): (Res<crate::session::Session>, AvianWorld),
+    (session, city): (Res<crate::session::Session>, Res<CityRes>),
 ) {
+    let world = &city.world;
     let Ok((mut tf, mut proj)) = cam.single_mut() else { return };
     if args.follow > 0 {
         // Chase camera, for watching how other players look.
@@ -476,7 +471,7 @@ pub fn camera(
                 p.cam.dip_v += 2.4;
                 p.cam.punch = 0.9;
             }
-            MoveEvent::Door { hard: true, .. } => p.cam.dip_v -= 0.9,
+            MoveEvent::Door { act: DoorAct::Smash, .. } => p.cam.dip_v -= 0.9,
             MoveEvent::Trick(Trick::SpringVault | Trick::DeckLanding | Trick::StimLeap | Trick::CanHop | Trick::AxeLeap | Trick::TetherLaunch) => {
                 p.cam.dip_v += 1.3;
                 p.cam.punch = 0.8;
@@ -684,7 +679,7 @@ mod tests {
         };
         assert_eq!(states(KeyCode::ShiftLeft, true), MoveState::Slide);
         assert_eq!(states(KeyCode::ControlLeft, true), MoveState::Crouch);
-        assert_eq!(states(KeyCode::KeyC, false), MoveState::Crouch);
+        assert_eq!(states(KeyCode::ControlLeft, false), MoveState::Crouch);
         assert_eq!(states(KeyCode::ShiftLeft, false), MoveState::Idle);
         // The wheel button and Space together are a high jump; Q turns round.
         let mut g = Game::playing();
@@ -758,20 +753,22 @@ mod tests {
     /// Through the real camera, in both views: a hard turn under the glider must not
     /// tip the picture by even a tenth of a degree.
     #[test]
-    fn the_glider_never_tilts_the_view() {
-        for third in [false, true] {
+    fn neither_glider_nor_suit_ever_tilts_the_view() {
+        use shared::loadout::BackGear;
+        for (third, back) in [(false, BackGear::Glider), (true, BackGear::Glider), (false, BackGear::Wingsuit), (true, BackGear::Wingsuit)] {
             let mut g = Game::playing();
             g.app.world_mut().resource_mut::<Settings>().visuals.third_person = third;
             let mut p = g.app.world_mut().resource_mut::<Player>();
             p.sim.pos.y += 90.0;
-            p.sim.vel = look_flat(p.yaw) * 16.0;
+            p.sim.vel = look_flat(p.yaw) * 20.0;
             p.sim.state = MoveState::Air;
             p.sim.grounded = false;
             g.app.world_mut().resource_mut::<Profile>().data.sandbox = true;
-            g.app.world_mut().resource_mut::<Profile>().data.loadout.back = shared::loadout::BackGear::Glider;
-            g.frames(30);
+            g.app.world_mut().resource_mut::<Profile>().data.loadout.back = back;
+            g.frames(12);
             g.tap(KeyCode::KeyR);
-            assert_eq!(g.player().sim.state, MoveState::Glide);
+            let state = if back == BackGear::Glider { MoveState::Glide } else { MoveState::Wingsuit };
+            assert_eq!(g.player().sim.state, state);
             g.press(KeyCode::KeyD);
             let mut side = 0f32;
             for k in 0..90 {
@@ -780,11 +777,90 @@ mod tests {
                 side = side.max(vel.dot(Vec3::new(yaw.cos(), 0.0, -yaw.sin())).abs());
                 if k > 5 {
                     let tilt = g.camera().right().y.asin().to_degrees();
-                    assert!(tilt.abs() < 0.1, "tilted by {tilt} degrees in frame {k}, third person {third}");
+                    assert!(tilt.abs() < 0.1, "{back:?} tilted by {tilt} degrees in frame {k}, third person {third}");
                 }
             }
-            assert!(side > 4.0 && g.player().sim.state == MoveState::Glide, "{side} {:?}", g.player().sim.state);
+            assert!(side > 4.0 && g.player().sim.state == state, "{side} {:?}", g.player().sim.state);
         }
+    }
+
+    /// What the telemetry says of the glove, through everything that used to make it forget:
+    /// a trial begun by brushing its first ring, another cancelled, falls, the sandbox, other
+    /// gloves, a profile read again.
+    #[test]
+    fn the_glove_on_the_display_is_the_glove_on_the_hand() {
+        use crate::contest::{Now, Stage};
+        use bevy::ecs::system::SystemState;
+        use shared::loadout::Glove;
+        use shared::progress::Progress;
+        let mut g = Game::playing();
+        g.app.world_mut().resource_mut::<Settings>().gameplay.telemetry = true;
+        let mut p = Progress::default();
+        while p.level() < 12 {
+            p.earn(200);
+        }
+        g.app.world_mut().resource_mut::<Profile>().data = p;
+        let said = |g: &mut Game, why: &str| {
+            g.frames(3);
+            let profile = &g.app.world().resource::<Profile>().data;
+            let (level, glove) = (profile.gear_level(), g.player().loadout.glove);
+            let want = Loadout { glove, ..default() }.perks(level);
+            let sim = g.player().sim.powers();
+            assert_eq!((sim.climb, sim.wallrun), (want.climb, want.wallrun), "{why}: {glove:?} at level {level}");
+            let words = format!("{:.0}% / {:.0}%", want.climb * 100.0, want.wallrun * 100.0);
+            assert!(g.sees(&words), "{why}: no \"{words}\" for {glove:?}, level {level}");
+            words
+        };
+        let wear = |g: &mut Game, glove: Glove, sandbox: bool| {
+            let mut p = g.app.world_mut().resource_mut::<Profile>();
+            (p.data.loadout.glove, p.data.sandbox) = (glove, sandbox);
+        };
+        let start = |g: &mut Game, now: Now| {
+            let mut state = SystemState::<Stage>::new(g.app.world_mut());
+            state.get_mut(g.app.world_mut()).expect("the stage").table().start(now);
+        };
+        for round in 0..2 {
+            for (glove, sandbox) in [(Glove::Adaptive, true), (Glove::Celestial, true), (Glove::Adaptive, false), (Glove::Radiant, true), (Glove::Adaptive, true)] {
+                wear(&mut g, glove, sandbox);
+                let before = said(&mut g, "put on");
+                assert_ne!(before, "100% / 100%", "{glove:?}");
+                // The very thing on the picture: into the first ring of a trial, with gear on.
+                let gate = g.app.world().resource::<CityRes>().city.courses[round].gates.clone();
+                g.app.world_mut().resource_mut::<Player>().teleport(gate[0] + Vec3::Y * 0.05, 0.0);
+                g.frames(10);
+                g.app.world_mut().resource_mut::<Player>().sim.pos += (gate[1] - gate[0]).normalize() * 6.0;
+                g.frames(4);
+                assert!(g.app.world().resource::<crate::trials::Trials>().active.is_some(), "no trial began");
+                assert_eq!(said(&mut g, "in a trial"), before);
+                g.app.world_mut().resource_mut::<Player>().sim.strike(500.0);
+                g.frames(90);
+                assert_eq!(said(&mut g, "after a fall in it"), before);
+                for now in [Now::Trial(1, true), Now::Trial(2, false), Now::Mission(0), Now::Lesson(0, 0), Now::Free] {
+                    start(&mut g, now);
+                    assert_eq!(said(&mut g, &format!("{now:?}")), before);
+                }
+                // Read back from what is saved.
+                let text = toml::to_string_pretty(&g.app.world().resource::<Profile>().data).unwrap();
+                g.app.world_mut().resource_mut::<Profile>().data = toml::from_str(&text).unwrap();
+                assert_eq!(said(&mut g, "after reading the file"), before);
+            }
+        }
+        wear(&mut g, Glove::Adaptive, true);
+        assert_eq!(said(&mut g, "at last"), "309% / 178%");
+    }
+
+    /// Both new switches of the gameplay page do what they say while playing.
+    #[test]
+    fn the_downslam_and_the_clutter_follow_their_switches() {
+        let mut g = Game::playing();
+        assert!(g.player().sim.allow_downslam && !g.app.world().resource::<CityRes>().world.clutter_cleared());
+        let mut s = g.app.world_mut().resource_mut::<Settings>();
+        (s.gameplay.allow_downslam, s.gameplay.disable_props) = (false, true);
+        g.frames(2);
+        assert!(!g.player().sim.allow_downslam && g.app.world().resource::<CityRes>().world.clutter_cleared());
+        g.app.world_mut().resource_mut::<Settings>().gameplay.disable_props = false;
+        g.frames(2);
+        assert!(!g.app.world().resource::<CityRes>().world.clutter_cleared());
     }
 
     #[test]

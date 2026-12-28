@@ -1,7 +1,6 @@
-//! Turns the shared city into batched meshes, materials and Avian colliders.
+//! Turns the shared city into batched meshes and materials.
 
 use crate::textures::{self, FACADE_M, Kind, SurfaceMaps};
-use avian3d::prelude::*;
 use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -11,19 +10,28 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use shared::city::City;
 use shared::rng::Rng;
-use shared::world::{CLOTHS, Role, Shape, Solid, Surface};
+use shared::world::{BoxWorld, CLOTHS, PAINTS, Part, Role, Shape, Solid, Surface};
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
-/// The generated city plus its headless collision world (used by the bot).
+/// The generated city and all there is in it to bump into: the very world the tests run on.
 #[derive(Resource)]
 pub struct CityRes {
     pub city: City,
+    pub world: BoxWorld,
+}
+
+impl CityRes {
+    pub fn new(city: City) -> Self {
+        Self { world: city.world(), city }
+    }
 }
 
 mod cells;
+mod house;
 mod street;
-pub use cells::{Grade, SHADES, ray_batches, refine};
+pub use cells::{Grade, SHADES, ray_batches, refine, tidy};
+use house::{House, houses};
 pub use street::{Signals, furnish, furniture, prune, switch_signals};
 
 /// Everything spawned for the current city, so it can be swapped for another seed.
@@ -70,9 +78,26 @@ pub enum Look {
     Plate,
     /// Glass of a shop, with the shop behind it.
     Shop,
+    /// Outer walls of a house one can go into, and its panes as seen from afar.
+    Clad,
+    Vista,
+    Plaster,
+    Marble,
+    Wood,
+    Carpet,
+    LampWarm,
+    LampCool,
 }
 
-const LOOKS: [Look; 35] = [
+const LOOKS: [Look; 43] = [
+    Look::Clad,
+    Look::Vista,
+    Look::Plaster,
+    Look::Marble,
+    Look::Wood,
+    Look::Carpet,
+    Look::LampWarm,
+    Look::LampCool,
     Look::Shop,
     Look::Net,
     Look::Grate,
@@ -135,6 +160,11 @@ impl Look {
             Look::Skylight => Kind::Skylight,
             Look::Solar => Kind::Solar,
             Look::Sign => Kind::Signs,
+            Look::Clad => Kind::Paint,
+            Look::Plaster => Kind::Plaster,
+            Look::Marble => Kind::Marble,
+            Look::Wood => Kind::Wood,
+            Look::Carpet => Kind::Carpet,
             Look::CueRed | Look::CueOrange | Look::CueCyan | Look::CueYellow => Kind::Cue,
             _ => return None,
         })
@@ -162,7 +192,7 @@ impl Look {
 
     /// Plain things out in the weather. Lamps and shadows are not things.
     pub fn outdoor(self) -> bool {
-        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign | Look::Plate) && !self.open()
+        !self.special() && neon_color(self).is_none() && !matches!(self, Look::Contact | Look::Pool | Look::Beacon | Look::Skylight | Look::Sign | Look::Plate | Look::LampWarm | Look::LampCool) && !self.open()
     }
 
     /// One sees through it: only drawn from close by, and nothing to rays.
@@ -172,7 +202,7 @@ impl Look {
 
     /// Drawn by our own shader instead of the plain one.
     fn special(self) -> bool {
-        self.is_facade() || self.floor().is_some() || self == Look::Shop
+        self.is_facade() || self.floor().is_some() || matches!(self, Look::Shop | Look::Clad | Look::Vista)
     }
 }
 
@@ -229,6 +259,9 @@ pub struct Outdoor {
     /// As [`Scene::ground`].
     #[uniform(100)]
     pub ground: Vec4,
+    /// Indoors: lamplight on what it falls on, and the share of sky that gets in.
+    #[uniform(101)]
+    pub room: Vec4,
 }
 
 impl MaterialExtension for Outdoor {
@@ -289,6 +322,24 @@ pub fn neon_color(l: Look) -> Option<LinearRgba> {
     })
 }
 
+/// Paint on walls indoors, in the order the houses count them: white, pale grey, greige,
+/// slate, a cold grey for stores and garages, deep green, charcoal in the shafts, sand.
+const PAINT: [Vec3; PAINTS] = [
+    Vec3::new(0.78, 0.775, 0.76),
+    Vec3::new(0.56, 0.565, 0.57),
+    Vec3::new(0.60, 0.555, 0.49),
+    Vec3::new(0.155, 0.185, 0.215),
+    Vec3::new(0.42, 0.425, 0.42),
+    Vec3::new(0.150, 0.185, 0.170),
+    Vec3::new(0.135, 0.14, 0.15),
+    Vec3::new(0.62, 0.50, 0.36),
+];
+
+/// Of four or so sorts of a thing, the one a tint stands for.
+fn pick<const N: usize>(from: [[f32; 3]; N], tint: f32) -> Vec3 {
+    from[((tint * N as f32) as usize).min(N - 1)].into()
+}
+
 /// Colours for [`Surface::Cloth`], in its order.
 const CLOTH: [Vec3; CLOTHS] = [
     Vec3::new(0.050, 0.053, 0.060),
@@ -315,7 +366,8 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::White => (Look::Paint, Vec3::new(0.80, 0.81, 0.82)),
         Surface::Grass => (Look::Grass, Vec3::new(0.16, 0.34, 0.10)),
         Surface::MatRed => (Look::Mat, Vec3::new(0.62, 0.030, 0.026)),
-        Surface::Metal => (Look::Steel, Vec3::new(0.46, 0.48, 0.51)),
+        // Indoors it comes in black, grey and bright.
+        Surface::Metal => (Look::Steel, Vec3::new(0.46, 0.48, 0.51) * (tint * 2.0).clamp(0.12, 1.5)),
         Surface::Duct => (Look::Duct, Vec3::new(0.82, 0.84, 0.86)),
         Surface::RunnerRed => (Look::CueRed, Vec3::ONE),
         Surface::RunnerOrange => (Look::CueOrange, Vec3::ONE),
@@ -343,6 +395,13 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Water => (Look::Water, Vec3::new(0.018, 0.045, 0.052)),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
+        Surface::Plaster => (Look::Plaster, PAINT[((tint * PAINTS as f32) as usize).min(PAINTS - 1)]),
+        // Black granite, travertine, pale terrazzo, sealed concrete.
+        Surface::Marble => (Look::Marble, pick([[0.085, 0.088, 0.095], [0.66, 0.585, 0.485], [0.70, 0.70, 0.69], [0.33, 0.33, 0.325]], tint)),
+        // Oak, ash, walnut, and nearly black.
+        Surface::Wood => (Look::Wood, pick([[0.42, 0.275, 0.165], [0.50, 0.385, 0.265], [0.215, 0.125, 0.075], [0.085, 0.062, 0.050]], tint)),
+        Surface::Carpet => (Look::Carpet, pick([[0.105, 0.108, 0.118], [0.120, 0.142, 0.172], [0.215, 0.200, 0.180], [0.150, 0.150, 0.146]], tint)),
+        Surface::Lamp => (if tint < 0.5 { Look::LampWarm } else { Look::LampCool }, Vec3::ONE),
     };
     (look, color, scale_of(look))
 }
@@ -350,6 +409,18 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
 /// The material family of a surface that glows by itself.
 pub fn look_of(s: Surface) -> Option<Look> {
     Some(style(s, 0.5).0).filter(|l| neon_color(*l).is_some())
+}
+
+/// How bright a panel on a ceiling is. At any hour: nobody switches them off.
+pub const LAMP: f32 = 5.5;
+
+/// Colour of the light of ceiling lamps.
+pub fn lamp_glow(l: Look) -> Option<LinearRgba> {
+    Some(match l {
+        Look::LampWarm => LinearRgba::rgb(1.0, 0.76, 0.50),
+        Look::LampCool => LinearRgba::rgb(0.86, 0.94, 1.0),
+        _ => return None,
+    })
 }
 
 /// Metres per texture repeat.
@@ -409,7 +480,7 @@ pub fn make_materials(
                 mat.reflectance = 0.95;
                 rooms = Some(Rooms { glow: glow.clone().expect("facades glow"), orm: orm.clone(), scene: Scene::default() });
             }
-            if l.floor().is_some() {
+            if l.floor().is_some() || l == Look::Clad {
                 rooms = Some(Rooms { glow: orm.clone(), orm: orm.clone(), scene: Scene::default() });
             }
             if l == Look::Skylight {
@@ -446,7 +517,14 @@ pub fn make_materials(
             mat.fog_enabled = false;
             mat.base_color = Color::BLACK;
         }
-        if l == Look::Shop {
+        if let Some(c) = lamp_glow(l) {
+            mat.base_color = Color::LinearRgba(c);
+            mat.emissive = LinearRgba { alpha: 1.0, ..c * LAMP };
+        }
+        if matches!(l, Look::Marble | Look::Wood) {
+            mat.reflectance = 0.5;
+        }
+        if matches!(l, Look::Shop | Look::Vista) {
             mat.perceptual_roughness = 0.06;
             mat.reflectance = 0.9;
             // It paints everything itself; the pictures are only there because the others
@@ -579,6 +657,10 @@ fn chunk(l: Layer) -> f32 {
 /// edges catch the light the way real ones do.
 fn bevel(s: &Solid) -> f32 {
     let least = s.half.min_element();
+    // In a room there are thousands of small things, and their edges are never in the sun.
+    if matches!(s.part, Part::Inside(_)) && s.half.max_element() < 0.6 {
+        return 0.0;
+    }
     if s.shape != Shape::Box || s.role == Role::Ground || least < 0.05 || matches!(s.surface, Surface::Sign | Surface::Plate | Surface::Net | Surface::Grate | Surface::Pane | Surface::Asphalt | Surface::Sidewalk | Surface::Crates | Surface::Water) {
         0.0
     } else if s.surface.is_facade() {
@@ -1016,20 +1098,6 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
     }
 }
 
-/// Nothing in the city ever moves, so the solver only has to run long enough to
-/// build the collider trees. After that the trees keep answering queries while
-/// the simulation rests, which saves a pass over 20,000 bodies every tick.
-pub fn rest_physics(city: Res<CityRes>, mut time: ResMut<Time<Physics>>, mut ticks: Local<u32>) {
-    if city.is_changed() {
-        *ticks = 0;
-        time.unpause();
-    }
-    *ticks += 1;
-    if *ticks == 24 {
-        time.pause();
-    }
-}
-
 /// Something small on its own, with its place: hidden when far away.
 #[derive(Component)]
 pub struct Detail(Vec2);
@@ -1126,11 +1194,11 @@ fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
     }
 }
 
-pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City) {
+pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City, cleared: bool) {
     let began = std::time::Instant::now();
-    cells::spawn(commands, meshes, mats, city);
+    cells::spawn(commands, meshes, mats, city, cleared);
     let mut batches = BTreeMap::new();
-    for s in &city.solids {
+    for s in city.solids.iter().filter(|s| matches!(s.part, Part::City | Part::Hull(_))) {
         wall_wash(&mut batches, s);
     }
     for z in &city.features.zips {
@@ -1156,19 +1224,6 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         }
     }
     info!("city drawn up in {:.0} ms", began.elapsed().as_secs_f32() * 1000.0);
-    commands.spawn_batch(
-        city.solids
-            .iter()
-            .filter(|s| s.collides())
-            .map(|s| {
-                let shape = match s.shape {
-                    Shape::Box => Collider::cuboid(s.half.x * 2.0, s.half.y * 2.0, s.half.z * 2.0),
-                    Shape::Cylinder => Collider::cylinder(s.half.x, s.half.y * 2.0),
-                };
-                (CityPart, RigidBody::Static, shape, Transform::from_translation(s.center).with_rotation(s.rot))
-            })
-            .collect::<Vec<_>>(),
-    );
 }
 
 #[cfg(test)]

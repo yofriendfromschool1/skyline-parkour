@@ -68,6 +68,12 @@ pub struct Gen {
     /// Orbs to swing from, and doors to run through.
     pub anchors: Vec<Vec3>,
     pub way_doors: Vec<Door>,
+    /// Which of the solids each building's block is.
+    pub hulls: Vec<usize>,
+    /// Houses that are to be gone into, and where their stairhead is to stand: its middle, and
+    /// whether it runs along z.
+    pub heads: Vec<(usize, Vec2, bool)>,
+    pub interiors: Vec<Interior>,
 }
 
 /// One straight crossing between two facing buildings.
@@ -145,6 +151,7 @@ impl Gen {
             Solid::from_min_max(Vec3::new(min.x, 0.0, min.y), Vec3::new(max.x, roof, max.y), surface, Role::Building)
                 .tinted(tint),
         );
+        self.hulls.push(self.solids.len() - 1);
         self.buildings.push(Building { block, district, min, max, roof, tower: None });
         self.looks.push(Look { surface, tint });
         self.lanes.push(Vec::new());
@@ -1003,6 +1010,9 @@ pub fn generate(seed: u64) -> City {
         stashes: Vec::new(),
         anchors: Vec::new(),
         way_doors: Vec::new(),
+        hulls: Vec::new(),
+        heads: Vec::new(),
+        interiors: Vec::new(),
     };
     g.blocks();
     g.alley();
@@ -1020,6 +1030,7 @@ pub fn generate(seed: u64) -> City {
     g.street_pads();
     g.long_lines();
     g.cable_courses();
+    g.choose_houses();
     g.furnish();
     g.hide_stashes();
     g.backdrop();
@@ -1029,6 +1040,7 @@ pub fn generate(seed: u64) -> City {
     g.street_trees();
     g.street_life();
     g.roof_plant();
+    g.go_inside();
     g.courses.sort_by_key(|c| c.level);
     g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));
     City {
@@ -1045,5 +1057,6 @@ pub fn generate(seed: u64) -> City {
         missions: g.missions,
         stages: g.stages,
         spawns: g.spawns,
+        interiors: g.interiors,
     }
 }

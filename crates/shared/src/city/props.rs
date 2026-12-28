@@ -4,9 +4,12 @@ use super::r#gen::{Gen, Lane};
 use super::pieces::Face;
 use super::{Building, District, Fan, HALF_EXTENT};
 use crate::rng::Rng;
-use crate::world::{CLOTHS, Role, Solid, Surface};
+use crate::world::{CLOTHS, Part, Role, Solid, Surface};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
+
+/// How far trim stands out from what it is on: hardly, for nobody can feel it.
+pub const COPING: f32 = 0.035;
 
 struct Roof {
     min: Vec2,
@@ -60,6 +63,7 @@ impl Gen {
                 lanes.push(Lane { a: c, b: c, w: t * 1.45 });
             }
             let mut roof = Roof { min: bl.min, max: bl.max, y: bl.roof, lanes, placed: vec![] };
+            let from = self.solids.len();
             let area = (bl.max - bl.min).element_product();
             let count = if bare { 2 } else { ((area / 95.0) as usize).clamp(2, 14) };
             for _ in 0..count {
@@ -69,6 +73,7 @@ impl Gen {
                     self.prop(&mut roof, bl.district, &mut r);
                 }
             }
+            self.clutter_from(from);
             if bl.tower.is_none() {
                 self.lane_rails(b, &bl, &roof, &mut r);
             }
@@ -78,7 +83,13 @@ impl Gen {
         }
     }
 
-    /// Kerb round the roof with painted openings where lines cross it.
+    /// Everything put up since then is clutter.
+    pub fn clutter_from(&mut self, from: usize) {
+        self.solids[from..].iter_mut().for_each(|s| s.part = Part::Clutter);
+    }
+
+    /// A coping round the roof with painted openings where lines cross it. It is there to be
+    /// seen: what the feet and hands meet is the roof and the wall, and nothing on them.
     fn edges(&mut self, b: usize, bl: &Building, kerbs: bool) {
         let half = (bl.max - bl.min) * 0.5;
         let c = bl.center();
@@ -108,7 +119,7 @@ impl Gen {
                 spans.push((s, f.half));
             }
             for (a, z) in spans.into_iter().filter(|_| kerbs) {
-                self.solids.push(f.block([a, z], [-0.4, 0.06], [bl.roof - 0.25, bl.roof + 0.32], Surface::White, Role::Prop));
+                self.solids.push(f.block([a, z], [-0.42, COPING], [bl.roof - 0.24, bl.roof + COPING], Surface::White, Role::Decor));
             }
             let accent = match bl.district {
                 District::Starter => Surface::RunnerOrange,
@@ -135,12 +146,12 @@ impl Gen {
         let band = |g: &mut Gen, (p, h): (Vec3, f32), out: f32, s: Surface| {
             g.solids.push(Solid::block(p, Vec3::new(half.x + out, h, half.y + out), s, Role::Decor).tinted(look.tint));
         };
-        band(self, y(2.1, 2.1), 0.12, Surface::Concrete);
-        band(self, y(4.4, 0.14), 0.3, Surface::White);
+        band(self, y(2.1, 2.1), 0.05, Surface::Concrete);
+        band(self, y(4.4, 0.14), 0.075, Surface::White);
         if look.surface != Surface::FacadeGlass {
             let mut h = 4.4 + 14.0;
             while h < bl.roof - 7.0 {
-                band(self, y(h, 0.16), 0.14, Surface::White);
+                band(self, y(h, 0.16), 0.06, Surface::White);
                 h += 14.0;
             }
         }

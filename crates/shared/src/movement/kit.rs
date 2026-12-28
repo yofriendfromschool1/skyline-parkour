@@ -14,9 +14,10 @@ pub(super) struct Counts {
     pub right: u8,
 }
 
-/// The faster the suit flies, the sooner it is spent: this many times the usual.
-fn wing_thirst(speed: f32) -> f32 {
-    1.0 + (speed - 28.0).max(0.0) / 12.0
+/// The faster the suit flies, the sooner it is spent, and soonest of all going down: this
+/// many times the usual.
+fn wing_thirst(vel: Vec3) -> f32 {
+    1.0 + (vel.length() - 24.0).max(0.0) / 13.0 + (-vel.y - 9.0).max(0.0) / 16.0
 }
 
 /// Radius of a deployed spring pad.
@@ -66,7 +67,7 @@ impl PlayerSim {
     pub fn flight_left(&self, tune: &Tuning) -> Option<(f32, f32)> {
         let full = match self.loadout.back {
             BackGear::Glider => tune.glide_time,
-            BackGear::Wingsuit => tune.wing_time / if self.state == MoveState::Wingsuit { wing_thirst(self.vel.length()) } else { 1.0 },
+            BackGear::Wingsuit => tune.wing_time / if self.state == MoveState::Wingsuit { wing_thirst(self.vel) } else { 1.0 },
             _ => return None,
         };
         let left = self.glide_fuel.clamp(0.0, 1.0);
@@ -191,22 +192,23 @@ impl PlayerSim {
             self.vel = self.vel.normalize_or_zero() * (v + 6.0).min(self.top_speed(tune));
         }
         self.trick(if dashed { Trick::WingDash } else { Trick::Wingsuit });
-        self.fall_peak = 0.0;
-        self.dive = None;
+        self.fall_over();
         self.enter(MoveState::Wingsuit);
     }
 
     /// Flying: the nose sets the course, height is speed and speed is height.
     pub(super) fn step_wingsuit(&mut self, input: &MoveInput, wish: Vec3, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
         let mut speed = self.vel.length();
-        self.glide_fuel -= dt / tune.wing_time * wing_thirst(speed);
-        self.fall_peak = 0.0;
+        // It costs all the time, and most in a dive.
+        self.glide_fuel -= dt / tune.wing_time * wing_thirst(self.vel);
+        // However it goes down, this is how hard the ground would be right now.
+        self.fall_peak = (-self.vel.y).max(0.0);
         if self.dive_pressed() && self.try_dive(world, tune, false) {
             return;
         }
         // Skimming an obstacle with the hands gives the suit its lift back.
         if self.try_vault(flat(self.vel).normalize_or(wish), world, tune) {
-            self.glide_fuel = 1.0;
+            self.glide_refill = 1.0;
             self.trick(Trick::WingVault);
             return;
         }
@@ -244,12 +246,14 @@ impl PlayerSim {
         if self.vel.y <= 0.5
             && let Some((d, n)) = self.probe_ground(world, 0.05)
         {
-            // Down on the feet and running, however hard it came in.
+            // A landing like any other: what counts is how fast it came down. Flared, the
+            // feet just run on; flown into the ground, it is a fall from as high up as that
+            // speed takes.
             self.pos.y -= d - GAP;
             self.vel = flat(before);
-            self.fall_peak = 0.0;
+            self.fall_peak = (-before.y).max(0.0);
             self.land(n, features, input, tune, world);
-            if self.speed() > 9.0 && self.state != MoveState::Slide {
+            if self.speed() > 9.0 && self.state == MoveState::Run {
                 self.start_roll(flat(self.vel), world);
             }
         } else if hit.is_some() && self.vel.length() < v * 0.5 {
@@ -343,11 +347,12 @@ impl PlayerSim {
         let speed = self.speed().max(self.air_best);
         self.vel = dir * speed + Vec3::Y * tune.jet_vy;
         self.jet_used = true;
-        self.dive = None;
+        // From however high it came, the fall ends here.
+        self.fall_over();
+        self.let_loose();
         // The same press is not a dive as well.
         self.crouch_spent = true;
         (self.diving, self.dived_from) = (false, None);
-        self.fall_peak = 0.0;
         self.forget(T::JumpPress);
         self.forget(T::CrouchPress);
         self.mark(T::Kick);
@@ -363,7 +368,9 @@ impl PlayerSim {
     fn aim_blink(&self, world: &impl CollisionWorld, tune: &Tuning) -> Option<Vec3> {
         let eye = self.anchor() + Vec3::Y * self.eye_height();
         let dir = look_dir(self.yaw, self.pitch);
-        let fits = |p: Vec3| !world.overlaps(STAND, p) && p.distance(self.pos) > 1.5;
+        // Not on the spot, unless the ground is about to come: then anywhere will do.
+        let least = if !self.grounded && self.vel.y < -tune.hard_fall { 0.02 } else { 1.5 };
+        let fits = |p: Vec3| !world.overlaps(STAND, p) && p.distance(self.pos) > least;
         let direct = match world.cast_ray(eye, dir, tune.blink_range) {
             Some(h) if h.dist > 0.0 && h.normal.y > WALKABLE => h.point + Vec3::Y * 0.06,
             Some(h) => h.point + h.normal * (STAND.radius + 0.08) - Vec3::Y * EYE_STAND,
@@ -382,8 +389,10 @@ impl PlayerSim {
         let from = self.anchor();
         self.pos = to;
         self.cap = STAND;
+        // Whoever arrives is not falling, and never was.
         self.vel.y = self.vel.y.max(0.0);
-        self.fall_peak = 0.0;
+        self.fall_over();
+        (self.diving, self.dived_from) = (false, None);
         self.let_loose();
         self.leave_ground();
         self.enter(MoveState::Air);

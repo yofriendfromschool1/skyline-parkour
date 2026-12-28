@@ -5,6 +5,7 @@ mod courses;
 mod districts;
 mod dressing;
 mod extras;
+mod interiors;
 mod r#gen;
 mod pieces;
 mod props;
@@ -15,12 +16,13 @@ mod spire;
 pub use districts::QUAY;
 pub use dressing::PLATES;
 pub use extras::ORB;
+pub use interiors::{Interior, Lamp, Rooms};
 
 use crate::bot::Waypoint;
 use crate::lessons::Stage;
 use crate::missions::Mission;
 use crate::loadout::{BackGear, Item, LeftGear, Loadout};
-use crate::world::{BoxWorld, Features, Role, Solid};
+use crate::world::{BoxWorld, Door, Features, Role, Solid, Tag};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -266,6 +268,8 @@ pub struct City {
     pub missions: Vec<Mission>,
     pub stages: Vec<Stage>,
     pub spawns: Vec<Spawn>,
+    /// Houses one can go into.
+    pub interiors: Vec<Interior>,
 }
 
 impl City {
@@ -274,7 +278,14 @@ impl City {
     }
 
     pub fn world(&self) -> BoxWorld {
-        BoxWorld::new(&self.solids)
+        let leaves: Vec<Solid> = self.features.doors.iter().map(Door::leaf).collect();
+        let shut = leaves.iter().enumerate().map(|(i, s)| (s, Tag::Leaf(i as u16)));
+        BoxWorld::tagged(self.solids.iter().map(|s| (s, if s.clutter() { Tag::Clutter } else { Tag::Fixed })).chain(shut), leaves.len())
+    }
+
+    /// The house somebody is in, if they are in one.
+    pub fn house_at(&self, p: Vec3) -> Option<usize> {
+        self.interiors.iter().position(|i| p.cmpgt(i.min + Vec3::new(0.05, -1.0, 0.05)).all() && p.cmplt(i.max - Vec3::new(0.05, 0.25, 0.05)).all())
     }
 
     pub fn spawn(&self, d: District) -> Spawn {

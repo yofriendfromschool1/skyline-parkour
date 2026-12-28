@@ -84,8 +84,8 @@ slot! {
         None, "Nothing", 1, 0, "Travel light.";
         ZipPack, "Zipline Pack", 9, 25, "Plant a pole where you stand, go to the other end and plant the second: up to three cables of your own. Face one and press again to take it back.";
         Springs, "Spring Pack", 7, 30, "Up to three spring pads, dropped where you aim. They throw anyone high and catch any fall.";
-        Glider, "Aero Glider", 6, 30, "Ten seconds of gliding between districts. Charge pushes it on, Charge then Crouch slams down out of it.";
-        Wingsuit, "Apex Wingsuit", 14, 45, "Dive for speed, pull up to spend it. Charge fires it forward, vaults refill it, landings never hurt.";
+        Glider, "Aero Glider", 6, 30, "Ten seconds of gliding between districts. Charge pushes it straight on, never up. Charge then Crouch slams down out of it.";
+        Wingsuit, "Apex Wingsuit", 14, 45, "Dive for speed, pull up to spend it. Charge fires it forward, vaults refill it. Flare before you touch down: it lands as hard as it comes in.";
         Overdrive, "Overdrive Stim", 10, 50, "A third faster at everything while it is in, and long jumps with Crouch held go twice as high. Pull it late for a short wait; forget it and it kills you.";
         Resetter, "Kinetic Resetter", 11, 40, "Once before you land: wallruns, climb boosts and midair gear all back at once.";
         Sword, "Phase Sword", 22, 60, "Just before the ground, turns the fall into speed. At a wall, goes straight through the building. Hold it to slip through props by yourself.";
@@ -99,8 +99,8 @@ slot! {
     LegGear = None {
         None, "Nothing", 1, 0, "Just shoes.";
         Impact, "Impact Boots", 3, 20, "Take nine metres off every fall, and slam down with the leg key.";
-        Thrusters, "Pulse Thrusters", 12, 35, "Crouch and jump in midair for a second jump, with the best speed you had since you left the ground.";
-        Phase, "Phase Boots", 16, 45, "Hold the leg key to aim, let go to be there: up to nineteen metres away.";
+        Thrusters, "Pulse Thrusters", 12, 35, "A second jump in midair that ends any fall, with the best speed you had since you left the ground.";
+        Phase, "Phase Boots", 16, 45, "Hold the leg key to aim, let go to be there: up to nineteen metres away, and the fall stays behind.";
         Scope, "Range Scope", 2, 0, "A closer look at towers, routes and stash bags. The wheel zooms. You walk while it is up.";
         Radio, "Pocket Radio", 2, 0, "Music for the run. Each press is the next station.";
     }
@@ -310,6 +310,15 @@ impl Glove {
 pub const FLOW: u32 = 300;
 
 impl Loadout {
+    /// Lent to somebody who wears `own`: all of it but the glove, for which one's own stays on.
+    /// Unless what is lent is a tool for that arm, or one's own is.
+    pub fn lent_to(self, own: &Loadout) -> Self {
+        if self.glove != Glove::default() || own.glove.is_tool() {
+            return self;
+        }
+        Self { glove: own.glove, glove_skin: own.glove_skin, accent: own.accent, glowing: own.glowing, cycle: own.cycle, ..self }
+    }
+
     /// Flow the whole loadout can still reach. An adaptive glove hinders as much as
     /// it helps.
     pub fn flow(&self, level: u32) -> u32 {
@@ -321,7 +330,7 @@ impl Loadout {
         FLOW.saturating_sub(all)
     }
 
-    /// Time trials allow no gear beyond gloves, so everyone runs with the same body.
+    /// What a gearless time trial allows: a glove, whichever, and nothing beyond it.
     pub fn trial_legal(&self) -> bool {
         !self.glove.is_tool() && self.left == LeftGear::None && self.back == BackGear::None && self.leg == LegGear::None && self.hip == HipGear::None
     }

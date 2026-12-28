@@ -68,6 +68,8 @@ enum Act {
 enum Knob {
     Downshift,
     Boots,
+    Downslam,
+    Props,
     Vault,
     Telemetry,
     Timing,
@@ -181,6 +183,8 @@ fn knob_value(k: Knob, s: &Settings, room: &Room) -> String {
         }
         .into(),
         Knob::Boots => onoff(s.gameplay.downshift_requires_boots),
+        Knob::Downslam => if s.gameplay.allow_downslam { "Enabled" } else { "Disabled" }.into(),
+        Knob::Props => onoff(s.gameplay.disable_props),
         Knob::Vault => match s.gameplay.vault_control {
             VaultControl::Toggle => format!("{} Toggle", s.binds.short(Action::VaultSwap)),
             VaultControl::Auto => "Auto".into(),
@@ -254,6 +258,8 @@ fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
     match k {
         Knob::Downshift => s.gameplay.downshift_mode = cycle(&DownshiftMode::ALL, s.gameplay.downshift_mode, d),
         Knob::Boots => s.gameplay.downshift_requires_boots = !s.gameplay.downshift_requires_boots,
+        Knob::Downslam => s.gameplay.allow_downslam = !s.gameplay.allow_downslam,
+        Knob::Props => s.gameplay.disable_props = !s.gameplay.disable_props,
         Knob::Vault => s.gameplay.vault_control = cycle(&VaultControl::ALL, s.gameplay.vault_control, d),
         Knob::Telemetry => s.gameplay.telemetry = !s.gameplay.telemetry,
         Knob::Timing => s.visuals.timing = !s.visuals.timing,
@@ -345,12 +351,14 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
             k(Knob::Vault, "Vault control"),
             k(Knob::Downshift, "Downshift mode"),
             k(Knob::Boots, "Downshift needs boots"),
+            k(Knob::Downslam, "Downslam"),
             k(Knob::HoldWallrun, "Hold to wallrun"),
             k(Knob::Thrusters, "Thrusters input"),
             k(Knob::IceAxe, "Tap to Ice Axe"),
             k(Knob::Quickturn, "Quickturn"),
             k(Knob::Timing, "Timing readouts (ms)"),
             k(Knob::Telemetry, "Debug telemetry"),
+            k(Knob::Props, "Disable all props"),
             back,
         ],
         Page::Visuals => vec![
@@ -438,6 +446,8 @@ enum Dial {
 fn dial(k: Knob, s: &Settings, room: &Room) -> Dial {
     match k {
         Knob::Boots => Dial::Switch(s.gameplay.downshift_requires_boots),
+        Knob::Downslam => Dial::Switch(s.gameplay.allow_downslam),
+        Knob::Props => Dial::Switch(s.gameplay.disable_props),
         Knob::Telemetry => Dial::Switch(s.gameplay.telemetry),
         Knob::HoldWallrun => Dial::Switch(s.gameplay.hold_to_wallrun),
         Knob::Timing => Dial::Switch(s.visuals.timing),
@@ -1418,7 +1428,7 @@ mod tests {
         };
         let jets = |g: &Game| !g.player().sim.jet_ready();
         fly(&mut g);
-        g.tap(KeyCode::KeyF);
+        g.tap(KeyCode::KeyC);
         g.tap(KeyCode::KeyV);
         assert!(!jets(&g), "neither key means anything yet");
         g.press(KeyCode::ControlLeft);
@@ -1434,16 +1444,19 @@ mod tests {
             let plus = g.texts().into_iter().find(|t| t.1 == "\u{203A}" && (t.2.center().y - y).abs() < 12.0).expect("nothing to press on that row");
             g.click_at(plus.2.center(), MouseButton::Left);
         }
-        assert!(g.sees("Key (V or F)") && g.settings().gameplay.hold_to_wallrun);
+        assert!(g.sees("Key (V or C)") && g.settings().gameplay.hold_to_wallrun);
         for _ in 0..3 {
             g.tap(KeyCode::Escape);
         }
         assert_eq!(g.page(), Page::Closed);
         g.frames(2);
         assert!(g.player().sim.hold_to_wallrun && g.player().sim.thrusters_key);
-        for key in [KeyCode::KeyF, KeyCode::KeyV] {
+        for key in [KeyCode::KeyC, KeyCode::KeyV] {
             g.app.world_mut().resource_mut::<Player>().sim.grounded = true;
             fly(&mut g);
+            // F is for doors now, and for nothing else.
+            g.tap(KeyCode::KeyF);
+            g.frames(2);
             assert!(!jets(&g));
             g.tap(key);
             g.frames(2);

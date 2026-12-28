@@ -348,7 +348,7 @@ pub fn automate(
     if let Some(path) = &args.shot {
         // One picture per view, or a single one of whatever is on screen.
         let n = args.views.len().max(args.follow).max(1);
-        if *stage >= 1 && *clock > args.after + (*stage - 1) as f32 * 0.9 {
+        if *stage >= 1 && *clock > args.after + (*stage - 1) as f32 * 1.6 {
             let i = *stage as usize - 1;
             if i < n {
                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -361,7 +361,7 @@ pub fn automate(
         }
         // Switch a little after each capture so it is not cut short.
         let due = (*stage as usize).saturating_sub(1);
-        if due > 0 && *clock > args.after + (due - 1) as f32 * 0.9 + 0.3 {
+        if due > 0 && *clock > args.after + (due - 1) as f32 * 1.6 + 0.3 {
             shot.0 = due.min(n - 1);
         }
     }

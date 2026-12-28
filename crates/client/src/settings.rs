@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Bumped when the meaning of a field changes; see [`Settings::parse`].
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Preset {
@@ -221,6 +221,11 @@ pub struct Gameplay {
     pub downshift_mode: DownshiftMode,
     /// Only with Shock Boots on, as later versions had it.
     pub downshift_requires_boots: bool,
+    /// Whether a downshift out of a coil slams straight down. Off, it is a plain one.
+    pub allow_downslam: bool,
+    /// The city without its clutter: no machines on the roofs, no benches in the street, and
+    /// nothing of them to bump into.
+    pub disable_props: bool,
     /// `"toggle"` (a key switches) or `"auto"` (by how Up is pressed).
     #[serde(deserialize_with = "vault")]
     pub vault_control: VaultControl,
@@ -434,7 +439,7 @@ impl Default for Profile {
 }
 impl Default for Gameplay {
     fn default() -> Self {
-        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default(), best_ghost: true, pacer: Pacer::default() }
+        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, allow_downslam: true, disable_props: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default(), best_ghost: true, pacer: Pacer::default() }
     }
 }
 impl Default for Controls {
@@ -514,6 +519,9 @@ impl Settings {
         let head: Head = toml::from_str(text)?;
         if head.version.is_some_and(|v| v <= 2) {
             s.binds = Binds::from_v2(&head.binds);
+        }
+        if head.version.is_none_or(|v| v <= 3) {
+            s.binds.make_room_for_interact(&head.binds);
         }
         s.version = VERSION;
         s.repair();
@@ -739,15 +747,51 @@ mod tests {
         assert_eq!(s.binds, Binds::default());
         assert_eq!((s.version, s.player.name.as_str(), s.view.fov), (VERSION, "Kes", 100.0));
         assert_eq!((s.gameplay.downshift_mode, s.gameplay.telemetry), (DownshiftMode::New, true));
-        // Written back it is an ordinary version 3 file, which is left alone from then on.
+        // Written back it is an ordinary file of today, which is left alone from then on.
         let text = s.to_toml();
-        assert!(text.contains("version = 3") && text.contains("DownMovement = [\"LeftShift\"]") && text.contains("Loadout = [\"Tab\"]"), "{text}");
+        assert!(text.contains("version = 4") && text.contains("DownMovement = [\"LeftShift\"]") && text.contains("Loadout = [\"Tab\"]"), "{text}");
         assert!(!text.contains("GearLoadout"));
         assert_eq!(Settings::parse(&text).unwrap(), s);
         let mut mine = s.clone();
         mine.binds.set(Action::Charge, 0, Bind::Key(KeyCode::KeyF));
         mine.binds.set(Action::Quickturn180, 0, Bind::Key(KeyCode::KeyX));
         assert_eq!(Settings::parse(&mine.to_toml()).unwrap(), mine);
+    }
+
+    /// Doors came with version 4, on the key the thrusters had.
+    #[test]
+    fn version_3_files_make_room_for_the_key_that_opens_doors() {
+        let v3 = |binds: &str| Settings::parse(&format!("version = 3\n[gameplay]\nthrusters_input = \"dedicated\"\n[binds]\n{binds}")).unwrap();
+        // As every untouched file has them.
+        let s = v3("Crouch = [\"LeftControl\", \"C\"]\nThrusters = [\"F\"]\nUseLeftArmGear = [\"E\"]\nUseRightLeg = [\"V\"]\nUseLeftLeg = [\"X\"]\n");
+        assert_eq!([Action::Interact, Action::Thrusters, Action::Crouch, Action::UseLeftArmGear].map(|a| s.binds.text(a)), ["F", "C", "LeftControl", "E"]);
+        assert_eq!(s.binds, Binds::default());
+        // Thrusters on a key of somebody's own stay there, and C goes on crouching.
+        let s = v3("Crouch = [\"LeftControl\", \"C\"]\nThrusters = [\"Z\"]\n");
+        assert_eq!([Action::Interact, Action::Thrusters, Action::Crouch].map(|a| s.binds.text(a)), ["F", "Z", "LeftControl / C"]);
+        // F given to something else: doors get another key, never one that is taken.
+        let s = v3("Charge = [\"F\"]\nThrusters = [\"MouseForward\"]\n");
+        assert_eq!(s.binds.text(Action::Charge), "F");
+        assert!(s.binds.get(Action::Interact).len() == 1 && s.binds.owner(s.binds.get(Action::Interact)[0]) == Some(Action::Interact), "{}", s.binds.text(Action::Interact));
+        // C on something of one's own: then the right-leg key fires the thrusters.
+        let s = v3("Chat = [\"C\"]\nCrouch = [\"LeftControl\"]\nThrusters = [\"F\"]\n");
+        assert_eq!([Action::Chat, Action::Interact, Action::Thrusters].map(|a| s.binds.text(a)), ["C", "F", "unbound"]);
+        // Nobody ever shares a key, and it happens only once.
+        for a in Action::ALL {
+            assert!(s.binds.get(*a).iter().all(|k| s.binds.owner(*k) == Some(*a)));
+        }
+        assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+    }
+
+    #[test]
+    fn the_new_switches_are_kept_and_start_as_things_were() {
+        let d = Settings::default().gameplay;
+        assert!(d.allow_downslam && !d.disable_props);
+        let s = Settings { gameplay: Gameplay { allow_downslam: false, disable_props: true, ..default() }, ..default() };
+        let text = s.to_toml();
+        assert!(text.contains("allow_downslam = false") && text.contains("disable_props = true"), "{text}");
+        assert_eq!(Settings::parse(&text).unwrap(), s);
+        assert_eq!(Settings::parse("version = 3\n[gameplay]\ntelemetry = true\n").unwrap().gameplay, Gameplay { telemetry: true, ..default() });
     }
 
     #[test]

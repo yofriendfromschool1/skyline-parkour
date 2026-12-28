@@ -6,7 +6,7 @@ use shared::city::{BLOCKS, City, District, LinkKind, PITCH, Rarity};
 use shared::glam::{Vec2, Vec3};
 use shared::movement::{MoveEvent, MoveInput, MoveState, PlayerSim, STAND, Tuning, ZIP_HANG, yaw_of};
 use shared::trials::{Run, TrialEvent};
-use shared::world::{Capsule, CollisionWorld, Role, Solid};
+use shared::world::{Capsule, CollisionWorld, DoorKind, Role, Solid};
 use shared::{BoxWorld, DEFAULT_SEED, SIM_DT};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -184,22 +184,28 @@ fn anchor_spots_doors_and_pyramids_are_where_they_can_be_used() {
         assert!(near, "nobody can reach the anchor at {a}");
     }
     for d in &f.doors {
-        // One can stand on the threshold and walk out on both sides of it.
-        for k in [-1.6f32, -0.8, 0.0, 0.8, 1.6] {
+        // One can stand before it and behind it. Not outside a pane high up, which is the
+        // point of it, nor far behind the door of a stairhead, where the shaft is.
+        let head = d.kind == DoorKind::Red && c.interiors.iter().any(|i| Vec2::new(d.pos.x, d.pos.z).distance(i.shaft) < 2.5);
+        for k in [-1.6f32, -0.8, 0.8, 1.6] {
             let p = d.pos + d.normal * k + Vec3::Y * 0.05;
-            assert!(!w.overlaps(STAND, p) && w.cast_ray(p + Vec3::Y * 0.3, Vec3::NEG_Y, 0.6).is_some(), "door blocked at {p}");
+            if d.kind == DoorKind::Pane && k > 0.0 || head && k == -1.6 {
+                continue;
+            }
+            assert!(!w.overlaps(STAND, p) && w.cast_ray(p + Vec3::Y * 0.3, Vec3::NEG_Y, 0.6).is_some(), "{:?} door blocked at {p}", d.kind);
         }
     }
     // Straight through a tunnel at a run: both doors smashed, nothing lost.
-    let d = f.doors[0];
-    let other = f.doors[1];
+    let w = &c.world();
+    let k = (0..f.doors.len() - 1).find(|k| f.doors[*k].kind == DoorKind::Red && f.doors[k + 1].kind == DoorKind::Red && f.doors[*k].pos.distance(f.doors[k + 1].pos) < 5.0).expect("a tunnel");
+    let (d, other) = (f.doors[k], f.doors[k + 1]);
     let way = (other.pos - d.pos).normalize();
     let mut p = PlayerSim::new(d.pos - way * 1.2 + Vec3::Y * 0.05, yaw_of(way));
     p.vel = way * 10.0;
     for _ in 0..60 {
         p.step(&MoveInput { wish: Vec2::Y, yaw: yaw_of(way), ..Default::default() }, w, f, &Tuning::default(), SIM_DT);
     }
-    assert!(p.doors_open.len() == 2 && p.speed() > 10.0 && p.state == MoveState::Run, "{:?} {} {:?}", p.doors_open, p.speed(), p.state);
+    assert!(w.door_open(k) && w.door_open(k + 1) && p.speed() > 10.0 && p.state == MoveState::Run, "{} {:?}", p.speed(), p.state);
 }
 
 #[test]

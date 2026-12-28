@@ -25,6 +25,8 @@ import bevy_render::globals::Globals;
 
 // Water on the ground, snow on it, rain falling, wind.
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> air: vec4<f32>;
+// Indoors: how strong lamplight is, how much of what was worked out about the sky counts.
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> room: vec4<f32>;
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
@@ -55,7 +57,19 @@ fn value_noise(p: vec2<f32>) -> f32 {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
     pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
-    if air.x + air.y > 0.001 {
+    var under_roof = false;
+@if(VERTEX_UVS_B) {
+    // In a room. What each spot sees of the sky and of the lamps was worked out beforehand;
+    // no rain falls here. Where rays do the light they find all this out themselves.
+    under_roof = true;
+    let sky = clamp(in.uv_b.x, 0.0, 1.0);
+    let lamps = in.uv_b.y;
+    let base = pbr.material.base_color.rgb * (1.0 - 0.75 * pbr.material.metallic);
+    pbr.diffuse_occlusion *= mix(1.0, sky, room.y);
+    pbr.material.reflectance *= mix(1.0, 0.36 + 0.64 * sqrt(sky), room.y);
+    pbr.material.emissive += vec4<f32>(base * vec3<f32>(1.0, 0.90, 0.78) * lamps * room.x, 0.0);
+}
+    if !under_roof && air.x + air.y > 0.001 {
         let p = in.world_position.xyz;
         let pixel = max(length(dpdx(p)), length(dpdy(p)));
         let dry = Soaked(pbr.material.base_color.rgb, pbr.material.perceptual_roughness, pbr.material.metallic, pbr.material.reflectance.g, pbr.N);

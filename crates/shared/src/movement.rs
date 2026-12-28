@@ -21,7 +21,7 @@ pub use drops::{DownshiftMode, FallRisk};
 pub use gear::{Senses, mag_spin};
 pub use harm::{RollGrade, RollTime};
 pub use kit::SPRING_RADIUS;
-pub use legs::{Can, STATIONS};
+pub use legs::{Can, RUSH, STATIONS};
 pub use lines::POLE;
 pub use ropes::{Rope, RopeKind};
 pub use vaults::{VAULT_POSE, VaultControl, VaultMode};
@@ -29,7 +29,7 @@ pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
 use crate::loadout::{BackGear, HipGear, LeftGear, LegGear, Loadout, Perks};
 pub use crate::tricks::{Flow, Grade, MAX_TIER, Trick};
-use crate::world::{Capsule, CollisionWorld, Features, Hit, Zipline};
+use crate::world::{Capsule, CollisionWorld, Door, DoorKind, Features, Hit, Zipline};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -199,9 +199,21 @@ pub enum MoveEvent {
     Drink,
     CanThrown { at: Vec3, vel: Vec3 },
     Upshift,
-    /// Through a rooftop door: which, and whether it was fast enough to smash it.
-    Door { index: usize, hard: bool },
+    /// Something was done to a door.
+    Door { index: usize, act: DoorAct },
 }
+
+/// What can be done to a door.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DoorAct {
+    Open,
+    Shut,
+    /// Off its hinges, or in pieces. It is back after a while.
+    Smash,
+}
+
+/// Seconds until a smashed door is back.
+pub const DOOR_BACK: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MoveInput {
@@ -232,6 +244,8 @@ pub struct MoveInput {
     pub hip: bool,
     /// Pulse: the view just flipped 180 degrees.
     pub quickturn: bool,
+    /// Open or shut the door at hand.
+    pub interact: bool,
 }
 
 /// Every number that shapes the feel. Metres, seconds.
@@ -463,6 +477,14 @@ pub struct Tuning {
     /// Speed of the slow reel with Crouch held, and how long it may last.
     pub hook_crawl: f32,
     pub hook_crawl_time: f32,
+    /// Out of a deadly fall: how fast the winch hauls to the wall it was aimed at and how
+    /// quickly that takes hold, how near the wall has to be for the feet to reach it, and
+    /// how long before and after that moment Up catches it.
+    pub save_speed: f32,
+    pub save_pull: f32,
+    pub save_reach: f32,
+    pub save_early: f32,
+    pub save_late: f32,
     /// The rail: how fast a bounce goes out and up, looking along the wall and
     /// looking up; how long its speed holds; and the fall it stops working at,
     /// which a wallrun straight after can still stretch to `mag_rescue` times.
@@ -474,6 +496,9 @@ pub struct Tuning {
     pub mag_limit: f32,
     pub mag_rescue: f32,
     pub mag_dash: f32,
+    /// How fast a dash off the rail leaves its wall while the view goes along it: near
+    /// enough that turning back has it again.
+    pub mag_dash_out: f32,
     pub mag_cd: f32,
     /// How soon after a bounce a jump turns it into a dash.
     pub mag_link: f32,
@@ -502,10 +527,13 @@ pub struct Tuning {
     pub blink_cd: f32,
     pub glide_time: f32,
     pub glide_sink: f32,
-    /// Speed a charge adds in midglide, and how long that, or whatever was brought
-    /// into the glide, is kept whole.
+    /// Speed a charge adds in midglide, all of it level, and how long that, or whatever was
+    /// brought into the glide, is kept whole. Then how fast the charge's share fades, and
+    /// the most of it there can be.
     pub glide_burst: f32,
     pub glide_hold: f32,
+    pub glide_fade: f32,
+    pub glide_push: f32,
     /// The stim: how long until an overdose, what it multiplies speed by, the wait
     /// after pulling it at once and at the last moment, and what of the gauge
     /// has to be gone for a perfect pull and its even shorter wait.
@@ -709,6 +737,11 @@ impl Default for Tuning {
             hook_high: 13.0,
             hook_crawl: 6.0,
             hook_crawl_time: 3.0,
+            save_speed: 24.0,
+            save_pull: 11.0,
+            save_reach: 1.7,
+            save_early: 0.100,
+            save_late: 0.120,
             mag_out: 4.6,
             mag_out_up: 3.2,
             mag_vy: 7.8,
@@ -718,6 +751,7 @@ impl Default for Tuning {
             // Twice the height is the root of two in speed.
             mag_rescue: std::f32::consts::SQRT_2,
             mag_dash: 10.8,
+            mag_dash_out: 1.7,
             mag_cd: 1.5,
             mag_link: 0.32,
             grip_up: 6.5,
@@ -740,6 +774,8 @@ impl Default for Tuning {
             glide_sink: 2.3,
             glide_burst: 8.0,
             glide_hold: 1.5,
+            glide_fade: 0.9,
+            glide_push: 12.0,
             overdrive_time: 15.0,
             overdrive_speed: 1.3,
             overdrive_cd: 26.0,
@@ -806,6 +842,12 @@ const SLJ_REACH: f32 = 1.3;
 const SECOND_REACH: f32 = 2.4;
 /// A downshift this soon after coiling is a downslam.
 const COIL_LINGER: f32 = 0.25;
+/// Keys that point this far round from the way things go (the cosine) are for going back.
+const TURN_BACK: f32 = -0.2;
+/// Share of the pace that turning on the spot in midair keeps.
+const AIR_TURN: f32 = 0.55;
+/// Letting go of one key and pressing the opposite one takes about this long.
+const TURN_GAP: f32 = 0.14;
 /// Landing speed from which a roll is worth doing.
 const ROLL_FROM: f32 = 7.0;
 
@@ -906,16 +948,21 @@ pub struct PlayerSim {
     adrift: f32,
     /// A winch turned a fall that kills: until a wallrun has taken it, it still does.
     hook_debt: bool,
-    /// Whether that shot was aimed well enough to turn it at all.
+    /// Whether that shot was aimed well enough to turn it at all, the wall it leads to, and
+    /// how long ago the feet came within reach of that wall.
     hook_turns: bool,
+    hook_wall: Option<Wall>,
+    save_open: Option<f32>,
+    /// The way and the pace of the legs while keys were last held, and how long ago.
+    stride: (Vec3, f32),
+    /// The movement keys that were last held, as a direction.
+    keys: Vec2,
     /// The last roll out of a fall.
     pub last_roll: Option<RollTime>,
     pub flow: Flow,
     pub loadout: Loadout,
     /// For gear that grows with the player.
     pub level: u32,
-    /// Time trials: ignore stat bonuses so every runner has the same body.
-    pub even: bool,
     perks: Perks,
     pub hook: Option<Hook>,
     /// Waits, and how long each was to begin with.
@@ -927,8 +974,12 @@ pub struct PlayerSim {
     pub overdrive: f32,
     /// The clamp takes wallruns up and down where the player looks.
     pub powergrip: bool,
-    /// Left of a glide or a flight, 1 to 0.
+    /// Left of a glide or a flight, 1 to 0, and what is still flowing back into it.
     glide_fuel: f32,
+    glide_refill: f32,
+    /// Share of the speed that a charge under the glider gave. It only ever goes forward:
+    /// pulling up trades the rest for height, never this.
+    glide_thrust: f32,
     leg_cd: f32,
     leg_cd_from: f32,
     pulse_ready: u8,
@@ -969,8 +1020,6 @@ pub struct PlayerSim {
     hip_hold: Option<f32>,
     hip_cd: f32,
     hip_cd_from: f32,
-    /// Doors standing open, and for how much longer.
-    pub doors_open: Vec<(usize, f32)>,
     /// Fastest this airtime.
     air_best: f32,
     blink_aim: Option<Vec3>,
@@ -986,6 +1035,8 @@ pub struct PlayerSim {
     pub downshift_mode: DownshiftMode,
     /// Downshifts only with Shock Boots on.
     pub downshift_boots: bool,
+    /// Whether a downshift out of a coil slams. A setting; without it, it is a plain one.
+    pub allow_downslam: bool,
     dive: Option<drops::Dive>,
     /// Wallruns last as long as Up is held, and letting go kicks off. A setting.
     pub hold_to_wallrun: bool,
@@ -1074,6 +1125,7 @@ pub struct PlayerSim {
     leg_was: bool,
     hip_was: bool,
     swap_was: bool,
+    interact_was: bool,
 }
 
 const LONG_AGO: f32 = 100.0;
@@ -1134,8 +1186,6 @@ enum T {
     Hook,
     /// The sword was swung at the ground.
     Parry,
-    /// A line was too fast to catch.
-    ZipSlip,
     /// Wanted to slide with no legs left for it.
     Tired,
     /// Ran or flew into something upright.
@@ -1144,18 +1194,19 @@ enum T {
     Scraped,
     /// Began to dive.
     Dived,
+    /// Other movement keys than before.
+    Keys,
     Count,
 }
 
 /// How far the view leans, in degrees, for a body moving sideways at `side` m/s:
-/// away from walls, a little into strafes. Under a glider the horizon stays level,
-/// however hard the turn.
+/// away from walls, a little into strafes. Under a glider and in the suit the horizon
+/// stays level, however hard the turn.
 pub fn view_lean(state: MoveState, side: f32) -> f32 {
     match state {
         MoveState::WallrunL => -12.0,
         MoveState::WallrunR => 12.0,
-        MoveState::Glide => 0.0,
-        MoveState::Wingsuit => -side * 2.2,
+        MoveState::Glide | MoveState::Wingsuit => 0.0,
         MoveState::Slide => 2.5,
         MoveState::Zipline => -side * 0.5,
         _ => -side * 0.22,
@@ -1249,11 +1300,14 @@ impl PlayerSim {
             adrift: 0.0,
             hook_debt: false,
             hook_turns: false,
+            hook_wall: None,
+            save_open: None,
+            stride: (Vec3::ZERO, LONG_AGO),
+            keys: Vec2::ZERO,
             last_roll: None,
             flow: Flow::default(),
             loadout: Loadout::default(),
             level: 1,
-            even: false,
             perks: Loadout::default().perks(1),
             hook: None,
             left_cd: 0.0,
@@ -1263,6 +1317,8 @@ impl PlayerSim {
             overdrive: 0.0,
             powergrip: true,
             glide_fuel: 1.0,
+            glide_refill: 0.0,
+            glide_thrust: 0.0,
             leg_cd: 0.0,
             leg_cd_from: 1.0,
             pulse_ready: 2,
@@ -1291,7 +1347,6 @@ impl PlayerSim {
             hip_hold: None,
             hip_cd: 0.0,
             hip_cd_from: 1.0,
-            doors_open: Vec::new(),
             air_best: 0.0,
             blink_aim: None,
             counts: kit::Counts::default(),
@@ -1302,6 +1357,7 @@ impl PlayerSim {
             dash_ready: false,
             downshift_mode: DownshiftMode::default(),
             downshift_boots: false,
+            allow_downslam: true,
             dive: None,
             hold_to_wallrun: false,
             thrusters_key: false,
@@ -1365,12 +1421,13 @@ impl PlayerSim {
             leg_was: false,
             hip_was: false,
             swap_was: false,
+            interact_was: false,
         }
     }
 
     /// What the gear being worn is worth right now, as the rules apply it.
     pub fn powers(&self) -> Perks {
-        self.perks
+        self.loadout.perks(self.level)
     }
 
     pub fn speed(&self) -> f32 {
@@ -1392,10 +1449,16 @@ impl PlayerSim {
         if self.cap == COILED { self.pos - Vec3::Y * TUCK } else { self.pos }
     }
 
+    /// Whether the body goes where it is sent, and not along a vault or a ledge.
+    pub fn path_free(&self) -> bool {
+        self.path.is_none()
+    }
+
     /// Move the player somewhere else with a clean slate.
     pub fn teleport(&mut self, pos: Vec3, yaw: f32) {
         let (loadout, events, lock) = (self.loadout, std::mem::take(&mut self.events), self.lock_safe);
         let (downshift_mode, downshift_boots, vault_mode, vault_control) = (self.downshift_mode, self.downshift_boots, self.vault_mode, self.vault_control);
+        let (allow_downslam, powergrip) = (self.allow_downslam, self.powergrip);
         let (springs, other_springs, counts) = (std::mem::take(&mut self.springs), std::mem::take(&mut self.other_springs), self.counts);
         let (lines, other_lines) = (std::mem::take(&mut self.lines), std::mem::take(&mut self.other_lines));
         let (level, axe_tap, auto_phase, uncapped, radio) = (self.level, self.axe_tap, self.auto_phase, self.uncapped, self.radio);
@@ -1405,6 +1468,8 @@ impl PlayerSim {
             thrusters_key,
             downshift_mode,
             downshift_boots,
+            allow_downslam,
+            powergrip,
             vault_mode,
             vault_control,
             springs,
@@ -1446,6 +1511,16 @@ impl PlayerSim {
     /// Where the rope or cable in use is fixed, for drawing it.
     pub fn cable(&self) -> Option<Vec3> {
         self.hook.map(|h| h.anchor).or(self.rope.map(|r| r.anchor))
+    }
+
+    /// Whatever fall there was has ended, and counts for nothing any more: not its height,
+    /// not its speed, not what a winch still owed, nor a landing that was about to hurt.
+    fn fall_over(&mut self) {
+        self.fall_peak = 0.0;
+        self.hook_debt = false;
+        self.save_open = None;
+        self.dive = None;
+        self.pending = None;
     }
 
     /// Off everything that could be holding on.
@@ -1504,7 +1579,15 @@ impl PlayerSim {
         self.pitch = input.pitch;
         self.state_t += dt;
         self.clock.iter_mut().for_each(|t| *t += dt);
-        self.perks = if self.even { Loadout::default().perks(1) } else { self.loadout.perks(self.level) };
+        self.stride.1 += dt;
+        if let Some(keys) = input.wish.try_normalize() {
+            if self.keys != Vec2::ZERO && self.keys.dot(keys) < 0.5 {
+                self.mark(T::Keys);
+            }
+            self.keys = keys;
+        }
+        // What is worn is what counts, always: on the street, in a trial, after a fall.
+        self.perks = self.loadout.perks(self.level);
         self.flow.best = self.loadout.flow(self.level) as f32;
         // Gloves changed on the way down take their extras with them.
         self.wcb_charges = self.wcb_charges.min(self.perks.boosts);
@@ -1568,10 +1651,16 @@ impl PlayerSim {
         self.strafe = strafe;
 
         self.step_gear(input, world, features, tune, dt);
+        self.step_thrust(dt);
         if self.state == MoveState::Dead {
             return;
         }
         self.redirect(tune, dt);
+        if input.interact && !self.interact_was {
+            self.use_door(world, features);
+        }
+        self.interact_was = input.interact;
+        self.rush_doors(world, features, dt);
 
         match self.state {
             _ if self.path.is_some() => self.step_path(input, world, tune, dt),
@@ -1592,7 +1681,6 @@ impl PlayerSim {
         self.late_landing(world, tune);
         self.check_pads(features, tune);
         self.check_springs(tune);
-        self.check_doors(features, dt);
         self.settle_gear(tune);
         // A dive is over with the air it was in, and what it hurried counts no longer once
         // something has ended the fall.
@@ -1817,6 +1905,12 @@ impl PlayerSim {
         if height > max_h || height < 0.05 {
             return None;
         }
+        // It has to be the top of what was met. Behind a sheet of glass there may be a floor or
+        // a table at just this height, and that is no hold for anybody.
+        let over = Vec3::new(self.pos.x, top + 0.06, self.pos.z);
+        if world.cast_ray(over, dir, hit.dist + self.cap.radius + 0.16).is_some_and(|h| h.normal.dot(dir) < -0.4) {
+            return None;
+        }
         Some(Ledge { top, normal, gap: hit.dist, thin: thickness(world, hit.point, normal, top) })
     }
 
@@ -1827,7 +1921,8 @@ impl PlayerSim {
         }
         // Straight in: platforms can be narrow.
         let into = -l.normal;
-        let Some([up, over]) = self.way_over(world, &l, into, false) else {
+        // All the way over something thin, or just onto it if there is a wall behind.
+        let Some([up, over]) = self.way_over(world, &l, into, false).or_else(|| self.way_over(world, &Ledge { thin: None, ..l }, into, false)) else {
             return false;
         };
         let exit = into * self.speed().max(min_speed);
@@ -2022,21 +2117,25 @@ impl PlayerSim {
                     }
                 } else {
                     let dir = wish.normalize();
+                    // Round on the heel: the other way at once, with the pace the legs had a
+                    // moment ago. Nobody comes to a stop in between, not even while one key
+                    // is let go and the next not yet down.
+                    let had = if self.stride.1 < TURN_GAP { self.stride.0 } else { v };
+                    if had.length() > 0.5 && had.normalize().dot(dir) < TURN_BACK {
+                        v = dir * had.length().max(speed).min(cap);
+                        speed = v.length();
+                    }
+                    // As the last tick left it, so a wall run into has taken it already.
+                    self.stride = (v, 0.0);
                     if speed > 0.5 {
                         let cur = v / speed;
-                        if cur.dot(dir) > -0.2 {
-                            // Carve: redirect speed instead of losing it.
-                            let turned = rotate_toward(cur, dir, (13.0 - speed * 0.35).max(5.5) * dt);
-                            let angle = cur.dot(turned).clamp(-1.0, 1.0).acos();
-                            if self.redirecting <= 0.0 {
-                                speed *= 1.0 - 0.22 * angle;
-                            }
-                            v = turned * speed;
-                        } else {
-                            v *= (1.0 - 11.0 * dt).max(0.0);
-                            v += dir * 40.0 * dt;
-                            speed = v.length();
+                        // Carve: redirect speed instead of losing it.
+                        let turned = rotate_toward(cur, dir, (13.0 - speed * 0.35).max(5.5) * dt);
+                        let angle = cur.dot(turned).clamp(-1.0, 1.0).acos();
+                        if self.redirecting <= 0.0 {
+                            speed *= 1.0 - 0.22 * angle;
                         }
+                        v = turned * speed;
                     }
                     if speed < cap {
                         // Punchy off the line, then a smooth build to top speed.
@@ -2069,7 +2168,7 @@ impl PlayerSim {
         let hit = self.slide_move(world, dt).is_some();
         // The round feet ride up the edge of a kerb as if it were a ramp, and at speed off
         // it. On a level floor nothing lifts them but a step.
-        let ridden = !hit && self.ground_normal.y > 0.999 && self.vel.y > vel.y + 0.3;
+        let ridden = !hit && self.vel.y > vel.y + 0.3;
         if hit || ridden {
             // Blocked: try again from one step height up.
             let blocked = (self.pos, self.vel);
@@ -2085,8 +2184,20 @@ impl PlayerSim {
             let toe = self.pos + flat(vel).normalize_or_zero() * (self.cap.radius + 0.05);
             let from = Vec3::new(toe.x, before.y + 1.0, toe.z);
             let tall = world.cast_ray(from, Vec3::NEG_Y, 1.0 - STEP - 0.03).is_some();
+            // A ramp lifts by as much as it slopes. Anything that lifts more is an edge, be it
+            // of something level or of a ramp that does not begin quite at the floor.
+            let edge = |n: Vec3| {
+                let (rise, way) = (blocked.1.y / flat(blocked.1).length().max(0.1), flat(blocked.1).normalize_or_zero());
+                n.y > 0.999 && self.ground_normal.y > 0.999 || rise > -n.dot(way) / n.y + 0.06
+            };
             match landed {
-                Some((d, n)) if gained && !tall && (hit || n.y > 0.999) => self.pos.y -= d - GAP,
+                Some((d, n)) if gained && !tall && (hit || edge(n)) => {
+                    self.pos.y -= d - GAP;
+                    if !hit {
+                        // Up along what is there now, with nothing lost.
+                        self.vel = flat(vel) - Vec3::Y * (flat(vel).dot(n) / n.y);
+                    }
+                }
                 _ => (self.pos, self.vel) = blocked,
             }
             self.bumped(vel, tune);
@@ -2505,11 +2616,23 @@ impl PlayerSim {
         if speed > 1.0 {
             // Looking round with the keys still forward steers, however far; pulling
             // back on them brakes.
-            // Turning back to a wall just left is a return, not a wide curve.
-            let back = self.ago(T::LastRun) < 0.9 || self.ago(T::Pushed) < 0.6;
+            // Turning back to a wall just left is a return, not a wide curve, and so is a key
+            // pressed for it.
+            let back = self.ago(T::LastRun) < 0.9 || self.ago(T::Pushed) < 0.6 || self.ago(T::Keys) < 0.3;
             if v.dot(dir) < -0.3 * speed && (input.wish.y < 0.1 || back) {
-                speed = (speed - tune.air_control * 1.25 * grip * dt).max(0.0);
-                v = v.normalize() * speed;
+                // Out of a dash it brakes down to what legs can turn, and from there it is
+                // the other way at once: never slowly through nothing. Some of the pace goes
+                // with it, which the keys make good in a tenth of a second, so that tapping
+                // to and fro still brakes for a landing.
+                let most = self.run_cap(tune) * 1.05;
+                if speed > most {
+                    speed = (speed - tune.air_control * 1.6 * grip * dt).max(0.0);
+                    v = v.normalize() * speed;
+                }
+                if speed <= most && grip >= 0.5 * amount {
+                    speed = speed.min(most * amount) * AIR_TURN;
+                    v = dir * speed;
+                }
             } else {
                 // Faster flight takes a wider curve.
                 let turn = tune.air_strafe_turn * (13.0 / speed).clamp(0.45, 1.0);
@@ -2733,29 +2856,32 @@ impl PlayerSim {
         if (if sign < 0.0 { t } else { line.length() - t }) < 3.0 {
             return false;
         }
-        // A deadly fall only stops for hands that were ready for it.
+        // Any cable stops a fall, and all of the fall goes through the arms: it hurts as
+        // much as the ground would, and kills as surely, unless hands were made ready for it
+        // with Down just before.
         let fall = self.falling(tune);
         let deadly = fall > tune.deep_fall;
-        if deadly && self.ago(T::DownPress) > CATCH {
-            if self.ago(T::ZipSlip) > 1.0 {
-                self.events.push(MoveEvent::Denied(Denied::Catch));
-            }
-            self.mark(T::ZipSlip);
-            return false;
-        }
+        let jolt = self.softened(fall.max(0.0), tune);
+        let torn = jolt > tune.safe_impact && self.ago(T::DownPress) > CATCH;
         if self.cap == COILED {
             self.uncoil(world);
         }
         let dir = line.dir() * sign;
         let least = if dir.y > LEVEL && !rail { 0.0 } else { 8.0 };
         self.zip = Some(ZipRide { line, placed, t, sign, speed: self.vel.dot(dir).clamp(least, 24.0) });
-        self.fall_peak = 0.0;
-        self.dive = None;
+        self.fall_over();
         self.shed_dive(tune);
         self.deck = None;
         self.climb_ready = true;
         self.reload();
         self.enter(MoveState::Zipline);
+        if torn {
+            self.events.push(MoveEvent::Denied(Denied::Catch));
+            self.flow.reset();
+            let damage = self.fall_damage(jolt, 0.0, tune);
+            self.take_blow(damage);
+            return true;
+        }
         self.trick(if deadly { Trick::ZipCancel } else { Trick::Zipline });
         true
     }

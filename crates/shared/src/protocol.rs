@@ -4,12 +4,12 @@
 //! along in the same packets through a small ack-based ordered channel.
 
 use crate::climate::{Choice, Climate};
-use crate::movement::MoveState;
+use crate::movement::{DoorAct, MoveState};
 use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 12;
+pub const PROTOCOL: u16 = 13;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
@@ -101,8 +101,8 @@ pub enum ClientEvent {
     Springs(Vec<Vec3>),
     /// The same for the cables of a zipline pack, end to end.
     Lines(Vec<(Vec3, Vec3)>),
-    /// Went through a rooftop door.
-    Door(u16),
+    /// Opened a door, shut it, or went right through it.
+    Door { index: u16, act: DoorAct },
     /// Another hour or another weather, for everybody.
     Climate(Choice),
 }
@@ -168,7 +168,9 @@ pub enum ServerEvent {
     Race(RaceState),
     Springs { owner: PlayerId, at: Vec<Vec3> },
     Lines { owner: PlayerId, at: Vec<(Vec3, Vec3)> },
-    Door { by: PlayerId, index: u16 },
+    /// What somebody did with a door, `ago` milliseconds since. For whoever did it as well:
+    /// the order these come in is the same for all, and the last one counts.
+    Door { by: PlayerId, index: u16, act: DoorAct, ago: u16 },
     Climate(Climate),
 }
 

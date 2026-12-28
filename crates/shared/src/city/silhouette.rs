@@ -43,7 +43,7 @@ impl Gen {
         let half = (bl.max - bl.min) * 0.5;
         for side in (0..4).filter(|s| self.doors[b].iter().all(|d| d.0 != *s)) {
             let f = Face::of(bl.center(), half, side);
-            let (y, w) = (bl.roof + 0.32, f.half - 0.25);
+            let (y, w) = (bl.roof + super::props::COPING, f.half - 0.25);
             let n = (w * 2.0 / 3.0).ceil() as i32;
             for k in 0..=n {
                 let s = -w + w * 2.0 * k as f32 / n as f32;

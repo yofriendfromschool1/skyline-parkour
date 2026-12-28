@@ -259,7 +259,8 @@ fn rail_hangs_for_as_long_as_it_is_held() {
     l.run(0.2);
     l.input.yaw = -0.4;
     l.tap_jump();
-    assert!(l.did(Trick::MagDash) && l.p.vel.x > 3.0, "{:?} {}", l.tricks(), l.p.vel);
+    // Off the wall, but only a step.
+    assert!(l.did(Trick::MagDash) && (1.0..3.0).contains(&l.p.vel.x), "{:?} {}", l.tricks(), l.p.vel);
 }
 
 #[test]
