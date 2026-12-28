@@ -317,7 +317,7 @@ impl Gen {
         self.pillar(r.f, 313.0, 353.0, far - 0.5);
         r.lesson(
             "Wingsuit",
-            "Leap off and press {UseBackGear}. Dive for speed, pull up to spend it on height, and fire yourself on with {Charge}. Landings never hurt in it.",
+            "Leap off and press {UseBackGear}. Dive for speed, pull up to spend it on height, and fire yourself on with {Charge}. Pull up before you land: it is as hard as you come in.",
             r.at(222.0, land),
             r.at(332.0, far),
             &[Trick::WingBoost],
@@ -336,7 +336,7 @@ impl Gen {
         let both = Loadout { left: LeftGear::Grappler, ..Loadout::default() };
         r.lesson(
             "Out of a deadly fall",
-            "Forty-five metres: no roll takes that. Fall, hook the wall below with {UseLeftArmGear}, looking down along it, and press {UpMovement} as you reach it, for a wallrun. Cable, then wall, and only both together, cancel the fall.",
+            "Forty-five metres: no roll takes that. Fall, look a little down along the wall, hook it with {UseLeftArmGear}, and press {UpMovement} the moment you reach it. That moment is a fifth of a second. Hit it and you run along the wall unhurt.",
             r.at(374.0, high),
             r.at(430.0, high - 45.5),
             &[Trick::GrappleCancel],

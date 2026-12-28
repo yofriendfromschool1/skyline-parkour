@@ -393,13 +393,6 @@ fn plate(z: f32, y: f32) -> Vec<Mesh> {
     vec![dyed(slab(Vec3::new(0.0, y, z), Vec3::new(0.27, 0.065, 0.012), 0.008), DARK), dyed(slab(Vec3::new(0.0, y, z + out * 0.008), Vec3::new(0.25, 0.050, 0.010), 0.006), [0.70, 0.71, 0.68])]
 }
 
-/// A lamp that follows the corner of a car: across from `x0` to `x1`, `turn` metres back
-/// along the side.
-fn lamp(x0: f32, x1: f32, y: f32, z: f32, turn: f32, tall: f32) -> Mesh {
-    let back = -z.signum();
-    both(sweep(&[(Vec3::new(x0, y, z), 0.02, tall * 0.7), (Vec3::new((x0 + x1) * 0.5, y + tall * 0.1, z + back * 0.02), 0.03, tall), (Vec3::new(x1, y + tall * 0.25, z + back * turn * 0.35), 0.03, tall), (Vec3::new(x1 + 0.035, y + tall * 0.4, z + back * turn), 0.02, tall * 0.6)], Vec3::Z, 8, 3.0))
-}
-
 /// What sedans, coupes and hatchbacks have in common.
 struct Shell<'a> {
     body: &'a [Station],
@@ -618,7 +611,8 @@ fn hatch() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
 fn van() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     let r = 0.385;
     let axles = vec![Vec3::new(0.0, r, -2.15), Vec3::new(0.0, r, 1.75)];
-    let cab = shell(&[(-3.13, 0.80, 0.42, 0.86), (-3.02, 0.94, 0.34, 1.02), (-2.60, 0.99, 0.30, 1.19), (-2.10, 1.00, 0.30, 1.27), (-1.40, 1.00, 0.30, 1.28), (-1.12, 1.00, 0.30, 1.28)]);
+    let st = [(-3.13, 0.80, 0.42, 0.86), (-3.02, 0.94, 0.34, 1.02), (-2.60, 0.99, 0.30, 1.19), (-2.10, 1.00, 0.30, 1.27), (-1.40, 1.00, 0.30, 1.28), (-1.12, 1.00, 0.30, 1.28)];
+    let cab = shell(&st);
     let upper = cabin(&[(-2.62, 0.90, 1.18, 1.185), (-2.30, 0.92, 1.24, 1.66), (-1.98, 0.93, 1.26, 2.06), (-1.60, 0.93, 1.27, 2.14), (-1.14, 0.93, 1.27, 2.14)], 0.10);
     let mut paint = vec![cab, slab(Vec3::new(0.0, 2.145, -1.55), Vec3::new(0.82, 0.045, 0.45), 0.03)];
     let rail = |a: Vec3, b: Vec3, w: f32| both(sweep(&[(a, w, 0.022), ((a + b) * 0.5 + Vec3::Y * 0.01, w, 0.022), (b, w, 0.022)], Vec3::Z, 8, 3.0));
@@ -638,7 +632,12 @@ fn van() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     trim.push(dyed(slab(Vec3::new(0.0, 0.46, 3.06), Vec3::new(1.02, 0.065, 0.10), 0.03), DARK));
     trim.push(dyed(slab(Vec3::new(0.0, 0.52, 0.95), Vec3::new(0.42, 0.10, 2.10), 0.03), DARK));
     trim.push(dyed(slab(Vec3::new(0.0, 0.44, -3.10), Vec3::new(0.84, 0.10, 0.09), 0.04), DARK));
-    trim.push(dyed(slab(Vec3::new(0.0, 0.72, -3.115), Vec3::new(0.50, 0.075, 0.045), 0.02), [0.014, 0.014, 0.016]));
+    // A wide mouth with bars, and housings for the lamps beside it.
+    trim.push(dyed(wrap(&st, true, (-0.56, 0.56), 0.645, 0.075, 0.006), PIT));
+    for k in 0..4 {
+        trim.push(dyed(wrap(&st, true, (-0.54, 0.54), 0.594 + k as f32 * 0.034, 0.0050, 0.016), STEEL));
+    }
+    trim.push(dyed(both(wrap(&st, true, (0.46, 0.90), 0.785, 0.048, 0.008)), PIT));
     trim.push(dyed(both(slab(Vec3::new(1.12, 1.50, -2.30), Vec3::new(0.055, 0.15, 0.035), 0.02)), DARK));
     trim.push(dyed(both(slab(Vec3::new(1.03, 1.42, -2.28), Vec3::new(0.09, 0.014, 0.014), 0.006)), DARK));
     for z in [-2.02, -1.22] {
@@ -648,8 +647,15 @@ fn van() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     for (a, side) in axles.iter().zip([0.985, 1.02]) {
         trim.extend(arch(side, *a, r).into_iter().map(both));
     }
-    let front = lamp(0.50, 0.86, 0.80, -3.145, 0.26, 0.060);
-    let back = both(slab(Vec3::new(1.00, 0.86, 3.12), Vec3::new(0.055, 0.15, 0.020), 0.015));
+    // A line of light over all of the front with two lenses a side; behind, a tall ribbon at
+    // either edge and a third light above the door.
+    let mut front = vec![wrap(&st, true, (-0.90, 0.90), 0.822, 0.0095, 0.022)];
+    for x in [0.58, 0.74] {
+        front.push(both(wrap(&st, true, (x - 0.056, x + 0.056), 0.772, 0.020, 0.018)));
+    }
+    let front = joined(front);
+    trim.push(dyed(both(slab(Vec3::new(1.020, 0.98, 3.118), Vec3::new(0.052, 0.30, 0.010), 0.008)), PIT));
+    let back = joined([both(slab(Vec3::new(1.030, 0.98, 3.130), Vec3::new(0.013, 0.28, 0.010), 0.005)), both(slab(Vec3::new(0.996, 0.80, 3.130), Vec3::new(0.013, 0.10, 0.010), 0.005)), slab(Vec3::new(0.0, 2.665, 3.09), Vec3::new(0.34, 0.011, 0.012), 0.005)]);
     (paint, vec![upper], trim, axle(0.90, r, 0.26, 5), axles, front, back)
 }
 
@@ -667,6 +673,14 @@ fn bus() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     );
     let glass = hull(vec![section(-5.76, 1.08, 1.02, 2.66), section(-5.62, 1.20, 1.02, 2.70), section(-5.35, 1.235, 1.02, 2.70), section(5.55, 1.235, 1.02, 2.70), section(5.72, 1.14, 1.02, 2.68)]);
     let mut trim = Vec::new();
+    // The skirt once more as stations, for whatever is wrapped round its ends.
+    let st = [(-5.80, 1.10, 0.40, 1.08), (-5.70, 1.22, 0.32, 1.10), (-5.40, 1.265, 0.30, 1.10), (5.60, 1.265, 0.30, 1.10), (5.74, 1.22, 0.34, 1.10), (5.79, 1.14, 0.42, 1.08)];
+    trim.push(dyed(wrap(&st, true, (-0.62, 0.62), 0.665, 0.070, 0.006), PIT));
+    for k in 0..3 {
+        trim.push(dyed(wrap(&st, true, (-0.60, 0.60), 0.625 + k as f32 * 0.040, 0.0055, 0.016), STEEL));
+    }
+    trim.push(dyed(both(wrap(&st, true, (0.68, 1.06), 0.735, 0.055, 0.008)), PIT));
+    trim.push(dyed(both(wrap(&st, false, (0.74, 1.10), 0.800, 0.110, 0.008)), PIT));
     // Posts between the windows; doors on the kerb side.
     for k in 0..9 {
         let z = -4.35 + k as f32 * 1.17;
@@ -696,8 +710,9 @@ fn bus() -> (Vec<Mesh>, Vec<Mesh>, Vec<Mesh>, Mesh, Vec<Vec3>, Mesh, Mesh) {
     for a in &axles {
         trim.extend(arch(1.262, *a, r).into_iter().map(both));
     }
-    let front = joined([lamp(0.66, 1.00, 0.68, -5.78, 0.14, 0.060), slab(Vec3::new(0.0, 2.50, -5.795), Vec3::new(0.62, 0.030, 0.006), 0.003)]);
-    let back = both(joined([slab(Vec3::new(1.03, 0.82, 5.79), Vec3::new(0.060, 0.17, 0.018), 0.012), slab(Vec3::new(0.80, 2.82, 5.72), Vec3::new(0.11, 0.022, 0.016), 0.01)]));
+    let lens = |x: f32| both(wrap(&st, true, (x - 0.060, x + 0.060), 0.715, 0.022, 0.018));
+    let front = joined([wrap(&st, true, (-1.06, 1.06), 0.778, 0.0100, 0.022), lens(0.78), lens(0.95), slab(Vec3::new(0.0, 2.50, -5.795), Vec3::new(0.62, 0.030, 0.006), 0.003)]);
+    let back = joined([both(wrap(&st, false, (0.78, 1.08), 0.880, 0.0110, 0.020)), both(wrap(&st, false, (0.78, 1.08), 0.800, 0.0110, 0.020)), both(wrap(&st, false, (0.78, 1.08), 0.720, 0.0110, 0.020)), slab(Vec3::new(0.0, 2.83, 5.735), Vec3::new(0.80, 0.011, 0.012), 0.005)]);
     (vec![skirt, roof], vec![glass], trim, axle(1.10, r, 0.29, 5), axles, front, back)
 }
 

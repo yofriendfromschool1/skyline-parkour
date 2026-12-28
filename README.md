@@ -90,9 +90,9 @@ cargo run --release -p server --example ping -- <address>
 ```
 
 Everyone gets the host's city automatically, and everyone needs the same version
-of the game (network protocol 12). The server keeps leaderboards in `skyline-leaderboard.tsv`,
+of the game (network protocol 13). The server keeps leaderboards in `skyline-leaderboard.tsv`,
 one without gear and one with for every trial. Cars, clouds, rain and lightning are the same for
-all, at the same moment.
+all, at the same moment, and so is every door: opened, shut or in pieces.
 
 ## Controls
 
@@ -105,7 +105,7 @@ this table. You always sprint; there is no key for it.
 | `W A S D`, mouse | Run and look |
 | `Space` | Up: jump, vault, pull up on a ledge, wallclimb, wallrun |
 | `Shift` | Down: slide at speed, dropdown beside a roof edge (held: hang on to the wall), coil in the air, roll just before landing |
-| `Ctrl` or `C` | Crouch and crawl, which heals faster; in the air, dive; after Charge in the air, downshift |
+| `Ctrl` | Crouch and crawl, which heals faster; in the air, dive; after Charge in the air, downshift |
 | Middle mouse button | Charge: then `Space` for a high jump, a long jump at an edge or a static long jump off a wall behind you; then `Ctrl` in the air for a downshift |
 | Left mouse button | Anchor Hook, if that is what the right arm wears |
 | `G` or `J` | Switch vaults between Monkey and Speed |
@@ -113,7 +113,8 @@ this table. You always sprint; there is no key for it.
 | `E` | Left-arm gear. First of all: let go of a rope, set the far end of a cable, catch an anchor spot or a cable in reach |
 | `R` | Back gear |
 | `V` | Right-leg gear |
-| `F` | Pulse Thrusters, if *Settings, Gameplay, Thrusters input* is on *Key* |
+| `F` | Interact: open or shut the door you look at |
+| `C` | Pulse Thrusters, if *Settings, Gameplay, Thrusters input* is on *Key* |
 | `X` | Left-leg gear |
 | Mouse wheel | Zoom, while looking through the Range Scope |
 | `Tab` | Gear & Gloves |
@@ -133,7 +134,7 @@ this table. You always sprint; there is no key for it.
 | `Esc` | Menu |
 
 Settings from an older version are carried over: keys you had changed stay put, the
-rest move to this table.
+rest move to this table. `F` used to be the Thrusters and `C` a second Crouch.
 
 ## Moves
 
@@ -162,7 +163,7 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Dropdown** | `Shift` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven. Held, your arms hold on for 2.2 s, 3.3 s with the Mag Rail or the Clamp Gauntlet; a gauge shows what is left |
 | **Dive** | `Ctrl` in the air, at any speed, for as long as you hold it | Head first and down. Keeps your forward speed and can be steered; the slower you are, the steeper. It lands as hard as the height it came from, and goes over into a wallrun or a roll |
 | **Downshift** | Charge then `Ctrl` in the air | 24 m/s straight down, no forward speed lost |
-| **Downslam** | Downshift out of a coil | 32 m/s down and nearly on the spot |
+| **Downslam** | Downshift out of a coil | 32 m/s down and nearly on the spot. *Settings, Gameplay, Allow Downslam* off makes it a plain downshift |
 | **Slide** | `Shift` at speed, or held through a roll | Under pipes, faster downhill |
 | **Slide jump** | `Space` in a slide | The faster the slide, the higher and further |
 | **Roll** | Tap `Shift` just before landing, or hold it out of a downshift | No damage, no lost speed |
@@ -186,7 +187,8 @@ for Speed. Ledges at chest height and above also want `Space`.
 **In the air** you steer with the keys and the mouse. `W A S D` turn you 90 degrees within
 0.21 s at a run and 0.41 s at 22 m/s without costing speed, `S` stops you, and speed you
 brought along stays. A key to the side with the mouse turning the same way carries you
-round a corner.
+round a corner. The opposite key turns you round at once, on the ground and in the air: no
+skid, no crawl through zero. Only a slide and speed no legs could run brake first.
 
 **Boost timing** is counted from the moment you grab the wall and shown as
 `WCB 64ms`. Up to 140 ms is crisp (green), up to 220 ms still good (amber). After
@@ -252,9 +254,18 @@ They begin to heal after 3 s. Duck down (`Ctrl` on the ground) and it begins aft
 that is moving kills.
 
 Past 32 m/s you are **skydiving**: lie flat and the keys carry you across at up to 16 m/s, look down
-to dive at 74. At a speed that would kill, a cable or an anchor spot only holds if you press `Shift`
-just before you catch it, and the Winch Grappler only helps if you aim it down and forward and are on
-a wallrun at once.
+to dive at 74. A cable takes a fall no better than the ground does: it hurts or kills just the same,
+unless you press `Shift` within 0.35 s before you catch it, and then it costs nothing from any height. An
+anchor spot wants the same press. The Winch Grappler ends any fall if you aim it a little down along
+a wall and press `Space` as you reach it, in a moment a fifth of a second wide; early, late, level or
+into the ground it does not. Pulse Thrusters and Phase Boots begin a new fall where you use them.
+
+**Indoors.** Forty houses, some in every district, can be gone into: lobbies, offices, stores, arcades,
+parking decks and long corridors to wallrun, 274 floors in all. Each has stairs and an open shaft to climb by
+wall jumps, and glass bridges join eleven pairs of them. `F` opens or shuts the door you look at; run or dash
+into one and it flies open or breaks. The large windows high up break as well, for whoever comes at them at a
+run. Broken things are whole again after 14 seconds. *Settings, Gameplay, Disable Props* clears everything off
+roofs and streets that only stands about; routes, cables, pads and mats stay.
 
 **Flow.** Different moves in a row fill the meter, which raises your top speed;
 repeating one is worth less each time. The longer the combo lasts, the more each move
@@ -297,7 +308,7 @@ and, from the Twin Star up, a light that runs through all colours.
 |---|---|---|---|
 | Gearless | 1 | 0% | |
 | Tether Rope | 2 | -15% | Swing from the mirror balls over the streets, from up to 28 m away. The keys pump, `Shift` lets out rope, `Space` throws you off. `Shift` just before `E` stops any fall |
-| Winch Grappler | 4 | -50% | One tap: a steady haul at 14 m/s in a straight line to a wall, ledge, prop or cable, 14.5 m away or up to 24 m at speed. Tap again to let go. Jumping out of it makes no speed but as the timed dash. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil. It does not save from a deadly fall by itself |
+| Winch Grappler | 4 | -50% | One tap: a steady haul at 14 m/s in a straight line to a wall, ledge, prop or cable, 14.5 m away or up to 24 m at speed. Tap again to let go. Jumping out of it makes no speed but as the timed dash. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil. Out of a deadly fall it takes the wall and the timing described under *Falling* |
 | Mag Rail | 5 | -60% | Tap at a wall to pop off it, never further than you can turn back to it. `Space` at once **mag dashes**, taking that arm's wallrun. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Pulls you along any cable at 19 m/s, uphill too. Wallruns are level and last half again as long |
 | Clamp Gauntlet | 8 | -40% | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. `E` in the air holds on |
 | Pulse Gauntlet | 10 | -50% | Punches the air and throws you 13.5 m/s faster where the chevrons point. Two charges; one comes back in midair once both are gone |
@@ -306,12 +317,12 @@ and, from the Twin Star up, a light that runs through all colours.
 
 | Back (`R`) | Level | Flow | |
 |---|---|---|---|
-| Aero Glider | 6 | -30% | Ten seconds of gliding, view always level. Keeps the speed you open it with, Charge throws it 8 m/s faster, Charge then `Ctrl` slams down out of it |
+| Aero Glider | 6 | -30% | Ten seconds of gliding, view always level. Keeps the speed you open it with, Charge throws it 8 m/s faster, dead level, never up, Charge then `Ctrl` slams down out of it |
 | Spring Pack | 7 | -30% | Up to three spring pads, dropped where you aim. They throw anyone 7 m up from any fall |
 | Zipline Pack | 9 | -25% | `R` plants a pole within arm's reach, `R` again at the other end, up to 60 m away: three cables of your own, for everyone, both ways. Uphill they take a run-up or a Mag Rail. Face one and press `R` to take it back |
 | Overdrive Stim | 10 | -50% | `R` puts it in: 30% faster at everything. `R` pulls it out: early means a wait of up to 26 s, late as little as 5, the last second almost none. Left in for 15 s it kills. With `Ctrl` held a long jump goes twice as high |
 | Kinetic Resetter | 11 | -40% | In midair, once before you land: wallruns, climb boosts and all midair gear back |
-| Apex Wingsuit | 14 | -45% | Dive for speed, pull up to turn it back into height. Charge fires it forward, vaults refill it, a gauge shows what is left, landings never hurt |
+| Apex Wingsuit | 14 | -45% | Dive for speed, pull up to turn it back into height. Charge fires it forward, vaults refill it, a gauge shows what is left, any fall drains it, faster the steeper. The horizon stays level. A landing is as hard as you come in: pull up first, or roll |
 | Street Deck | 15 | -30% | Ride at 17 m/s, hopping small things by itself; `Space` ollies, `Ctrl` gets off. Pressed in midair, the next landing rolls the fall out forward and leaves you free to jump |
 | Phase Sword | 22 | -60% | Just before the ground: the fall becomes forward speed, from up to twice the deadly height. At a wall: straight through the building with your speed, every 5 s. Held: slips through props by itself above 14 m/s |
 | Uncapper Module | 26 | -100% | Switches the 75 m/s limit off, and with it the shrinking gains of jumps and dashes. Ends the combo |
@@ -321,8 +332,8 @@ and, from the Twin Star up, a light that runs through all colours.
 | Range Scope | 2 | 0% | Two to fourteen times closer, with the distance. You walk while it is up |
 | Pocket Radio | 2 | 0% | Four stations, all made by the game |
 | Impact Boots | 3 | -20% | 9 m off every fall; `V` in midair downshifts without a roll |
-| Pulse Thrusters | 12 | -35% | `Ctrl` + `Space` in midair, or a key of its own: a second jump with the best speed you had. `Shift` lets go of it |
-| Phase Boots | 16 | -45% | Hold `V` to aim a hologram up to 19 m away, let go to be there. Every 4 s |
+| Pulse Thrusters | 12 | -35% | `Ctrl` + `Space` in midair, or a key of its own: a second jump with the best speed you had, and whatever you had fallen is forgotten. `Shift` lets go of it |
+| Phase Boots | 16 | -45% | Hold `V` to aim a hologram up to 19 m away, let go to be there, without the fall you were in. Every 4 s |
 
 | Left leg (`X`) | Level | Flow | |
 |---|---|---|---|
@@ -468,12 +479,12 @@ are carried over.
 ```
 crates/shared   city generator, movement controller, protocol, trials, bot (no engine)
 crates/server   headless UDP server
-crates/client   Bevy 0.20 + Avian 0.8 game
+crates/client   Bevy 0.20 game
 ```
 
 - **Movement** is a pure 120 Hz state machine that only sees a small
-  `CollisionWorld` trait. The game backs it with Avian shapecasts, the tests
-  with a headless world, and a test checks that both give the same answers.
+  `CollisionWorld` trait. Game, server and tests all use the same small one, made of boxes in a
+  grid, so what a test proves is what the game does.
 - **The city never lies.** Every crossing the generator adds comes with the line
   that does it, and `cargo test` drives the real controller along all of them
   (7,910) and through every time trial, race, mission and lesson. Six other seeds are checked too; there

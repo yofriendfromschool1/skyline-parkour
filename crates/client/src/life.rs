@@ -56,10 +56,11 @@ pub struct Body {
     signs: [Entity; 2],
 }
 
-/// Standing side by side here instead, for pictures.
-fn parked(args: &Args, index: usize) -> Option<Vec3> {
+/// Standing side by side here instead, for pictures: the first car there is of every model.
+fn parked(args: &Args, models: &[Model], index: usize) -> Option<Vec3> {
     let [x, z] = args.parade?;
-    (index < Model::ALL.len()).then(|| Vec3::new(x + (index as f32 - 2.5) * 3.3, 0.0, z))
+    let place = Model::ALL.iter().position(|m| *m == models[index])?;
+    (models.iter().position(|m| *m == models[index]) == Some(index)).then(|| Vec3::new(x + (place as f32 - 2.5) * 3.3, 0.0, z))
 }
 
 /// What cars are painted in, kept to give a borrowed body the right coat.
@@ -89,6 +90,8 @@ pub struct TrafficGlow {
     red: [Handle<StandardMaterial>; 2],
     white: Handle<StandardMaterial>,
     amber: Handle<StandardMaterial>,
+    /// The dark under a car.
+    under: Handle<StandardMaterial>,
 }
 
 /// Small coloured meshes, a box or a sheet at a time.
@@ -244,6 +247,37 @@ fn hull(model: Model) -> Mesh {
     b.mesh()
 }
 
+/// The dark a car keeps under itself, soft for a stretch around it. Wet asphalt there would
+/// mirror the car's belly, which is never on the screen, and took the sky for it instead.
+fn under(model: Model) -> Mesh {
+    const ROUND: usize = 20;
+    let mut b = Builder::default();
+    let (w, l) = (model.girth().0, model.length() * 0.5);
+    b.pos.push([0.0; 3]);
+    b.col.push([0.0, 0.0, 0.0, 0.94]);
+    // Rings from under the sills outwards, their corners ever rounder.
+    for (out, dark) in [(-0.12f32, 0.94), (0.06, 0.78), (0.28, 0.42), (0.62, 0.13), (1.05, 0.0)] {
+        for k in 0..ROUND {
+            let a = (k as f32 + 0.5) / ROUND as f32 * TAU;
+            let r = 0.22 + out.max(0.0) * 0.9;
+            let (c, s) = (a.cos(), a.sin());
+            b.pos.push([c.signum() * (w + out - r) + c * r, 0.0, s.signum() * (l + out - r) + s * r]);
+            b.col.push([0.0, 0.0, 0.0, dark]);
+        }
+    }
+    b.nor = vec![[0.0, 1.0, 0.0]; b.pos.len()];
+    let n = ROUND as u32;
+    for k in 0..n {
+        let m = (k + 1) % n;
+        b.idx.extend([0, 1 + m, 1 + k]);
+        for ring in 0..4 {
+            let (i, o) = (1 + ring * n, 1 + (ring + 1) * n);
+            b.idx.extend([i + k, i + m, o + k, i + m, o + m, o + k]);
+        }
+    }
+    b.mesh()
+}
+
 /// The amber lamps on one side of a car, front and back.
 fn indicators(model: Model, side: f32) -> Mesh {
     let mut b = Builder::default();
@@ -278,6 +312,7 @@ pub fn populate(
         mats.add(StandardMaterial { base_color: Color::LinearRgba(c), unlit: true, alpha_mode: AlphaMode::Add, fog_enabled: false, ..default() })
     };
     let (head, tail, far_glow) = (glow(LinearRgba::BLACK), glow(LinearRgba::BLACK), glow(LinearRgba::BLACK));
+    let dark = mats.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, fog_enabled: false, ..default() });
     let mut bulb = |c: [f32; 3]| mats.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.18, ..default() });
     let (white, red) = (bulb([0.80, 0.82, 0.85]), [bulb([0.30, 0.012, 0.010]), bulb([0.42, 0.015, 0.012])]);
     let amber = bulb([0.9, 0.35, 0.02]);
@@ -310,6 +345,7 @@ pub fn populate(
         far.push((m, p.far.map(&mut add), add(far_lights(m)), add(hull(m))));
         let [coat, glass, bits, axle, lamps, tails] = [p.paint, p.glass, p.trim, p.axle, p.front_lamps, p.back_lamps].map(&mut add);
         let beams = [add(beam(-half, -half - 14.5, 1.9)), add(beam(half, half + 8.5, 1.5))];
+        let belly = add(under(m));
         let amber_side = [add(indicators(m, -1.0)), add(indicators(m, 1.0))];
         // Buses are rare, and two of them near are plenty.
         let count = match m {
@@ -330,6 +366,7 @@ pub fn populate(
                     c.spawn((part(&glass, &pane), NotShadowCaster));
                     c.spawn((part(&bits, &trim), NotShadowCaster));
                     c.spawn((part(&lamps, &white), NotShadowCaster));
+                    c.spawn((part(&belly, &dark), Transform::from_xyz(0.0, 0.035, 0.0), NotShadowCaster, crate::rays::NotForRays));
                     for (m, h) in beams.iter().zip([&head, &tail]) {
                         c.spawn((part(m, h), Transform::from_xyz(0.0, 0.05, 0.0), NotShadowCaster));
                     }
@@ -345,7 +382,7 @@ pub fn populate(
     }
     commands.insert_resource(Fleet { paints, paint, models: traffic.cars.iter().map(|c| c.model).collect(), wholes: far.into_iter().map(|f| f.1).collect() });
     commands.insert_resource(Streets(traffic));
-    commands.insert_resource(TrafficGlow { head, tail, far: far_glow, red, white, amber });
+    commands.insert_resource(TrafficGlow { head, tail, far: far_glow, red, white, amber, under: dark });
     if quality.fans {
         let mut r = Rng::new(city.city.seed ^ 0xFA25);
         let blades = meshes.add(fan_mesh());
@@ -390,7 +427,7 @@ pub fn drive(
     let mut near: Vec<(f32, usize, Pose)> = Vec::new();
     for (mut c, mut tf, mut v, mut mesh) in &mut cars {
         let mut p = streets.0.pose(c.index, room.clock);
-        if let Some(at) = parked(&args, c.index) {
+        if let Some(at) = parked(&args, &fleet.models, c.index) {
             p = Pose { pos: at, yaw: 0.0, speed: 0.0, braking: true, signs: 0, rolled: 0.0 };
         }
         let far = p.pos.distance(eye);
@@ -511,7 +548,7 @@ pub fn throw(
     if on > 0.02 && eye.y < 90.0 {
         for (k, model) in fleet.models.iter().enumerate() {
             let mut p = streets.0.pose(k, room.clock);
-            if let Some(at) = parked(&args, k) {
+            if let Some(at) = parked(&args, &fleet.models, k) {
                 p = Pose { pos: at, yaw: 0.0, speed: 0.0, braking: true, signs: 0, rolled: 0.0 };
             }
             let far = p.pos.distance(eye);
@@ -564,13 +601,20 @@ pub fn spin(quality: Res<Quality>, settings: Res<crate::settings::Settings>, cam
 }
 
 /// Red beacons breathe in and out; headlights come on with the dark.
-pub fn lights(skies: Res<Skies>, set: Res<CityMaterials>, glow: Option<Res<TrafficGlow>>, mut mats: ResMut<Assets<StandardMaterial>>, time: Res<Time>, mut last: Local<Option<f32>>) {
+pub fn lights((skies, room, rays): (Res<Skies>, Res<Room>, Query<(), With<crate::rays::Traced>>), set: Res<CityMaterials>, glow: Option<Res<TrafficGlow>>, mut mats: ResMut<Assets<StandardMaterial>>, time: Res<Time>, mut last: Local<Option<f32>>) {
     let beat = (time.elapsed_secs() * 0.62).fract();
     let on = if beat < 0.5 { (beat * TAU).sin().max(0.0).powf(0.6) } else { 0.0 };
     if let Some(mut m) = set.plain.get(&Look::Beacon).and_then(|h| mats.get_mut(h)) {
         m.emissive = LinearRgba::rgb(1.0, 0.07, 0.03) * (0.25 + skies.beacon() * on);
     }
     let Some(glow) = glow else { return };
+    // Rays see for themselves how dark it is under a car. By day in the dry it is less so.
+    let dark = if rays.is_empty() { 0.55 + 0.45 * room.air.wet } else { 0.0 };
+    if mats.get(&glow.under).is_some_and(|m| (m.base_color.alpha() - dark).abs() > 0.004)
+        && let Some(mut m) = mats.get_mut(&glow.under)
+    {
+        m.base_color.set_alpha(dark);
+    }
     let k = skies.beams();
     if !glow.is_added() && last.is_some_and(|l| (l - k).abs() < 0.004) {
         return;
