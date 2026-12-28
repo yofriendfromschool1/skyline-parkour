@@ -6,8 +6,8 @@ multiplayer. Everything in it (city, textures, sky, characters, brands, sound) i
 made by code in this repository; there are no asset files and nothing is taken
 from another game.
 
-![Neon Night over Downtown, ray traced](docs/night.jpg)
-![Another player running along a wall at sunset](docs/multiplayer.jpg)
+![A crossing at night, path traced](docs/night.jpg)
+![Another player on the roofs, over the network](docs/multiplayer.jpg)
 ![Gear & Gloves with the runner beside it](docs/loadout.jpg)
 
 ## Play
@@ -31,6 +31,7 @@ That opens the main menu. To skip it:
 | `--windowed 1600x900` | Window instead of fullscreen |
 | `--quality high` | `low`, `medium`, `high` or `ultra`, for this run only |
 | `--lighting traced` | `standard`, `traced` or `pathtraced`, for this run only |
+| `--upscale 67` | Draw the city at 77, 67, 59 or 50% and enlarge it with FSR 1, for this run only |
 | `--latency pacing` | `off`, `on` or `pacing`, for this run only |
 | `--bot 2` | Watch the built-in runner do course 1-4 |
 | `--seed 7` | A different city (solo and host) |
@@ -69,7 +70,7 @@ cargo run --release -p server --example ping -- <address>
 ```
 
 Everyone gets the host's city automatically, and everyone needs the same version
-of the game (network protocol 8). The server keeps leaderboards in `skyline-leaderboard.tsv`.
+of the game (network protocol 9). The server keeps leaderboards in `skyline-leaderboard.tsv`.
 
 ## Controls
 
@@ -84,11 +85,13 @@ this table. You always sprint; there is no key for it.
 | `Shift` | Down: slide at speed, dropdown beside a roof edge, coil in the air, roll just before landing |
 | `Ctrl` or `C` | Crouch and crawl; after Charge in the air, downshift |
 | Middle mouse button | Charge: then `Space` for a high jump, a long jump at an edge or a static long jump off a wall behind you; then `Ctrl` in the air for a downshift |
+| Left mouse button | Anchor Hook, if that is what the right arm wears |
 | `G` or `J` | Switch vaults between Monkey and Speed |
 | `Q` or mouse back | Quickturn |
 | `E` | Left-arm gear. First of all: let go of a rope, set the far end of a cable, catch an anchor spot or a cable in reach |
 | `R` | Back gear |
 | `V` | Right-leg gear |
+| `F` | Pulse Thrusters, if *Settings, Gameplay, Thrusters input* is on *Key* |
 | `X` | Left-leg gear |
 | Mouse wheel | Zoom, while looking through the Range Scope |
 | `Tab` | Gear & Gloves |
@@ -119,19 +122,22 @@ Speeds are measured by the test suite. A plain run is 10.7 m/s.
 | **Speed vault** | `G` first, then `Space` | One hand on it, no height at all, 4.2 m/s faster, and your momentum follows where you look |
 | **Springboard** | Monkey: jump at something low and keep `Space` held | A high arc off the top of it. Tap Charge on the way for a dash |
 | **Wall climb** | `Space` facing a wall, from the ground or while rising. No `WASD` needed | 3.4 m up. Never while falling |
-| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with the Runner Glove, 11 m with the best |
-| **Double WCB** | Turn back to the wall, `Space`, and do it again | 10 m up one flat wall, 21 m with the best gloves |
+| **Climb boost (WCB)** | The moment you grab on: flick up and away, tap `Space`. No `WASD` needed | Straight up: 5.2 m with the Runner Glove, 15.5 m with the best |
+| **Double WCB** | Turn back to the wall, `Space`, and do it again | 10 m up one flat wall, 30 m with the best gloves |
 | **Static long jump (SLJ)** | Charge then `Space` with a wall at your back in midair | Off along your keys, or with no keys 2.75 m straight up |
-| **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 16 m up a bare wall with bare hands, 29 m with the best gloves |
-| **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. Your speed comes along and fades slowly |
+| **Height combo** | WCB, SLJ with no keys, WCB, wallrun, SLJ | 15 m up a bare wall with bare hands, 40 m with the best gloves |
+| **Wallrun** | Jump along a wall, `Space` held | 1.35 s and 14 m, once per arm. You sink a little all the way: only the Clamp Gauntlet climbs, and only the Mag Rail stays level. *Hold to wallrun* can be switched off |
 | **Double wallrun** | Turn round on the wall, or kick off and turn: `Space` again | Back along the same wall with the other arm |
-| **Wall kick** | `Space` more than 0.45 s into a wallrun | Launches you where you look |
+| **Wall kick** | `Space` more than 0.45 s into a wallrun | Launches you where you look, always clear of the wall |
+| **Ledge speed vault** | Speed mode: `Space` at the edge of a roof, off a wallrun beside it, from below, or at a run | 14.9 m/s on and 5.6 up. Into a slide it keeps everything |
 | **Dropdown** | `Shift` within a metre of an edge, standing or moving | Down the wall, 25% slower, with 7.5 m of the fall forgiven |
 | **Downshift** | Charge then `Ctrl` in the air | 24 m/s straight down, no forward speed lost |
 | **Downslam** | Downshift out of a coil | 32 m/s down and nearly on the spot |
 | **Slide** | `Shift` at speed, or held through a roll | Under pipes, faster downhill |
 | **Slide jump** | `Space` in a slide | The faster the slide, the higher and further |
 | **Roll** | Tap `Shift` just before landing, or hold it out of a downshift | No damage, no lost speed |
+
+**Speed is for the air and for slides.** Legs do 10.7 m/s. Land faster and run on, and it is gone within 0.25 to 0.5 s; slide, and it stays.
 
 **Every airtime has a budget:** one wallrun on the left arm, one on the right, and
 two climb boosts. Only ground or a springboard gives them back; another wall does
@@ -227,20 +233,20 @@ gloves has to come off for time trials, and the server checks.
 | Aegis Glove | 36 | 25 | 106 | -45% | |
 | Radiant, Gilded, Celestial Glove | 42, 46, 50 | 26 | 107 | -50% | Ribbon trail |
 | Adaptive Glove | 5 | 12 to 26 | 80 to 107 | up to -50% | Grows with your level, looks included |
-| Anchor Hook | 6 | 14 | 85 | -20% | Swings from anchor spots 14 m away, 28 m with a Tether Rope |
+| Anchor Hook | 6 | 14 | 85 | -20% | Swings from anchor spots 28 m away, 47 m with a Tether Rope, on the left mouse button |
 | Cyber Arm | 18 | 16 | 90 | -40% | Two wallruns on the same side. Lean back to the wall, or press `Space` again |
 | Vault Hook | 14 | 12 | 81 | -75% | Vaults turn 1.7 times your falling speed into forward speed, reach 0.8 m further, take a press half a second early, and forgive 6 m of the fall after |
 
-WCP is wallclimb power: climb speed and height of a boost, 4.2 m at 12 and 11.3 m at 26.
+WCP is wallclimb power: climb speed and height of a boost, 4.3 m at 12 and 15.5 m at 26.
 WRP is wallrun power: how long a run lasts. Under the gloves sit an accent colour, a glow
 and, from the Twin Star up, a light that runs through all colours.
 
 | Left arm (`E`) | Level | Flow | |
 |---|---|---|---|
 | Gearless | 1 | 0% | |
-| Tether Rope | 2 | -15% | Swing from the mirror balls over the streets, from up to 14 m away. The keys pump, `Shift` lets out rope, `Space` throws you off. `Shift` just before `E` stops any fall |
-| Winch Grappler | 4 | -50% | One hard yank in a straight line toward a wall, ledge, prop or cable, 10.5 m away or up to 18.5 m at speed. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil |
-| Mag Rail | 5 | -60% | Tap at a wall to bounce off it the way you look. `Space` at once **mag dashes**, taking that arm's wallrun. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Rides cables uphill. Wallruns last half again as long |
+| Tether Rope | 2 | -15% | Swing from the mirror balls over the streets, from up to 28 m away. The keys pump, `Shift` lets out rope, `Space` throws you off. `Shift` just before `E` stops any fall |
+| Winch Grappler | 4 | -50% | A steady haul at 14 m/s in a straight line to a wall, ledge, prop or cable, 10.5 m away or up to 18.5 m at speed. Jumping out of it makes no speed but as the timed dash. Once per airtime, reloaded by ground, pads, cables, the resetter or a perfect stim pull; from the ground it is free. `Space` at once dashes, under something it throws you up. `Ctrl` reels slowly, `Shift` as it lets go leaves in a coil |
+| Mag Rail | 5 | -60% | Tap at a wall to pop off it, never further than you can turn back to it. `Space` at once **mag dashes**, taking that arm's wallrun. In a hard fall press `Shift` first; past 31.5 m/s it only works straight into a wallrun (**mag fall cancel**). Ready again in 1.5 s. Hold on a left wall to hang. Pulls you along any cable at 19 m/s, uphill too. Wallruns are level and last half again as long |
 | Clamp Gauntlet | 8 | -40% | Climb and boost while falling. Wallruns last half again as long and go up or down where you look; `E` on the wall switches that. `E` in the air holds on |
 | Pulse Gauntlet | 10 | -50% | Punches the air and throws you 13.5 m/s faster where the chevrons point. Two charges; one comes back in midair once both are gone |
 | Ice Axe | 13 | -35% | Sticks in any upright wall within 9 m, reels you in and holds you there. Three throws an airtime. `Space` leaps off, up or along your keys. *Settings, Gameplay, Tap to Ice Axe* off means holding `E` |
@@ -250,10 +256,10 @@ and, from the Twin Star up, a light that runs through all colours.
 |---|---|---|---|
 | Aero Glider | 6 | -30% | Ten seconds of gliding, view always level. Keeps the speed you open it with, Charge throws it 8 m/s faster, Charge then `Ctrl` slams down out of it |
 | Spring Pack | 7 | -30% | Up to three spring pads, dropped where you aim. They throw anyone 7 m up from any fall |
-| Zipline Pack | 9 | -25% | `R` sets a pole, `E` the far end, up to 60 m away: three cables of your own, for everyone, both ways. Face one and press `R` to take it back |
+| Zipline Pack | 9 | -25% | `R` plants a pole within arm's reach, `R` again at the other end, up to 60 m away: three cables of your own, for everyone, both ways. Uphill they take a run-up or a Mag Rail. Face one and press `R` to take it back |
 | Overdrive Stim | 10 | -50% | `R` puts it in: 30% faster at everything. `R` pulls it out: early means a wait of up to 26 s, late as little as 5, the last second almost none. Left in for 15 s it kills. With `Ctrl` held a long jump goes twice as high |
 | Kinetic Resetter | 11 | -40% | In midair, once before you land: wallruns, climb boosts and all midair gear back |
-| Apex Wingsuit | 14 | -45% | Dive for speed, pull up to turn it back into height. Vaults refill it, dashes throw it on, landings never hurt |
+| Apex Wingsuit | 14 | -45% | Dive for speed, pull up to turn it back into height. Charge fires it forward, vaults refill it, a gauge shows what is left, landings never hurt |
 | Street Deck | 15 | -30% | Ride at 17 m/s, hopping small things by itself; `Space` ollies, `Ctrl` gets off. Pressed in midair, the next landing rolls the fall out forward and leaves you free to jump |
 | Phase Sword | 22 | -60% | Just before the ground: the fall becomes forward speed, from up to twice the deadly height. At a wall: straight through the building with your speed, every 5 s. Held: slips through props by itself above 14 m/s |
 | Uncapper Module | 26 | -100% | Switches the 75 m/s limit off, and with it the shrinking gains of jumps and dashes. Ends the combo |
@@ -263,7 +269,7 @@ and, from the Twin Star up, a light that runs through all colours.
 | Range Scope | 2 | 0% | Two to fourteen times closer, with the distance. You walk while it is up |
 | Pocket Radio | 2 | 0% | Four stations, all made by the game |
 | Impact Boots | 3 | -20% | 9 m off every fall; `V` in midair downshifts without a roll |
-| Pulse Thrusters | 12 | -35% | `Ctrl` + `Space` in midair: a second jump with the best speed you had. `Shift` lets go of it |
+| Pulse Thrusters | 12 | -35% | `Ctrl` + `Space` in midair, or a key of its own: a second jump with the best speed you had. `Shift` lets go of it |
 | Phase Boots | 16 | -45% | Hold `V` to aim a hologram up to 19 m away, let go to be there. Every 4 s |
 
 | Left leg (`X`) | Level | Flow | |
@@ -295,6 +301,9 @@ off at a run, and cost you nothing either way.
 - **Industrial** (north-west): ducts, cranes to run along, cables.
 - **The Spire** (centre): 226 m to the crown.
 
+Four lanes run between the blocks. Traffic rides a green wave: it never meets at a crossing,
+and the signals show why. Clouds drift over with the wind, and so do their shadows.
+
 Each district has a time trial. Run through a teal ring to start; your best run
 comes back as a ghost, and a fall costs time but not the run.
 
@@ -313,6 +322,7 @@ Everything under *Settings, Graphics* changes live. Four presets:
 |---|---|---|---|---|
 | Surface textures | 512 | 1024 | 2048 | 2048 |
 | Sky | painted | simulated | simulated | simulated |
+| Clouds, as volumes: map of the sky | 640 | 896 | 1280 | 1536 |
 | Shadows | 2 cascades, 1K | 3, 2K | 4, 2K | 4, 2K |
 | Ambient occlusion, TAA | | | yes | yes |
 | Screen space reflections | | | 28 steps | 36 steps |
@@ -326,7 +336,10 @@ Everything under *Settings, Graphics* changes live. Four presets:
 |---|---|
 | *Standard* | Shadow maps and a panorama of the city; on High and Ultra ambient occlusion and screen space reflections as well |
 | *Ray Traced GI* | Hardware rays through the real geometry for sunlight, one bounce of light and reflections, so mirrors also show what is behind you. Needs a card with ray queries under Vulkan; without one the game stays on Standard and the menu says so |
-| *Path Traced* | Twice the rays and three bounces. Experimental: for looking around more than for racing |
+| *Path Traced* | Light goes on bouncing until it is gone, and neon and street lamps really light the street. Eyes get used to the dark. The dearest of the three; with FSR at 67% it costs less than Ray Traced without |
+
+**Upscaling** draws the city smaller and enlarges it with AMD FSR 1 (edge-adaptive, then
+sharpened): 77, 67, 59 or 50% of the window's width and height. Menus and gauges stay native.
 
 **Low latency mode** shortens the way from the mouse to the picture:
 
@@ -336,11 +349,13 @@ Everything under *Settings, Graphics* changes live. Four presets:
 | *On* | One frame in flight: mouse and keys are read once the card has only the newest frame left to do |
 | *On + Input Pacing* | Works out when the card will come free and reads mouse and keys just in time for it. The quickest, for about 4% fewer frames |
 
-This is the game's own code, not NVIDIA Reflex, and there is no DLSS. The telemetry (`=`)
+This is the game's own code, not NVIDIA Reflex, and there is no DLSS and no frame generation;
+the report says why. The telemetry (`=`)
 shows frame time and the measured time from input to screen, so you can see what each
 setting does. *Display sync* is Off, Fast (Mailbox) or VSync.
 
-Frame rates and latency for all of these are in [POLISH_RT_REPORT.md](POLISH_RT_REPORT.md);
+Frame rates for all of these are in [V4_AAA_POLISH_REPORT.md](V4_AAA_POLISH_REPORT.md), latency in
+[POLISH_RT_REPORT.md](POLISH_RT_REPORT.md);
 what every piece of gear is tested for is in
 [LEGACY_PARITY_REPORT.md](LEGACY_PARITY_REPORT.md).
 
@@ -375,8 +390,8 @@ crates/client   Bevy 0.20 + Avian 0.8 game
   occlusion, glow and height; normal maps come from the heights. Windows are not
   painted on: a small shader follows your view into a room behind each pane, and
   works out what the pane mirrors (sky, sun, two rows of buildings) from the
-  direction alone, so far towers keep their depth. The same shader puts puddles on
-  the roofs.
+  direction alone, so far towers keep their depth. The same shader lays each roof
+  in one of five ways, wears down roads and pavements, and leaves puddles.
 - **Networking** sends 60 snapshots a second at about 37 bytes per player over
   plain `UdpSocket`s. Each remote player is played back through a jitter buffer.
   Players simulate themselves, so a modified client could cheat at movement; the

@@ -28,6 +28,8 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --third                 Start with the camera behind the runner
   --orbit <degrees>       With --third: look at the runner from another side
   --close <metres>        With --third: how far away
+  --sky-clock <seconds>   How long the wind has blown already
+  --parade <x,z>          Park one of each vehicle side by side there
   --fade <body,arms>      Start with the runner this see-through, 0 to 1
   --gear <g,l,b,leg[,gs,ls]>  Wear these (numbers from 0), without saving
   --after <seconds>       When to take the screenshot

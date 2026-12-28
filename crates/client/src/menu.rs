@@ -560,7 +560,7 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool) -> (St
             Lighting::Standard => "Shadow maps, a panorama of the city, and on High and Ultra reflections found on screen",
             _ if !able => "This graphics card cannot trace rays: the standard lighting is used",
             Lighting::Traced => "Hardware rays for sunlight, reflections and one bounce of light, cleaned of noise",
-            Lighting::PathTraced => "Twice the rays, three bounces deep. For looking around more than for racing",
+            Lighting::PathTraced => "Light bounces on until it is gone, and street lamps and neon really light the street. The dearest",
         }),
         Some(Act::Adjust(Knob::Upscaling)) => Some(match settings.graphics.upscaling {
             Upscaling::Off => "The city is drawn with every pixel the window has",
