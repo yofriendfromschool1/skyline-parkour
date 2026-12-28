@@ -5,6 +5,7 @@
 mod args;
 mod audio;
 mod binds;
+mod bones;
 mod city_view;
 mod clouds;
 mod collision;
@@ -12,6 +13,7 @@ mod corner;
 mod curtain;
 mod debug;
 mod dlss;
+mod flesh;
 mod fonts;
 mod fx;
 mod gauges;
@@ -27,6 +29,7 @@ mod menu;
 mod models;
 mod pace;
 mod player;
+mod pose;
 mod profile;
 mod rays;
 mod rig;
@@ -80,6 +83,8 @@ enum Phase {
 
 fn main() {
     let args = args::parse();
+    // What runners are made of takes a second, and nobody has to wait for it.
+    rig::prepare();
     let mut settings = Settings::load();
     settings.gameplay.telemetry |= args.telemetry;
     if args.automated() {
@@ -150,7 +155,7 @@ fn main() {
                     (fx::speed_lines, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
                     (toys::furnish, toys::near, (toys::orbs, toys::doors, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
-                    (rig::attire, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
+                    (rig::attire, rig::lod, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
                     (city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::spin, life::lights).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),

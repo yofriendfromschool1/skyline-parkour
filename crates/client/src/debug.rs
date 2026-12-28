@@ -515,7 +515,14 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "stand" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.12, &[]),
         // Down from eighteen metres with a roll in time, and a fall that nobody survives.
         "roll" => (Vec3::new(113.0, 84.0, -300.0), Vec3::new(9.0, 0.0, 0.0), 0.0, -0.20, &[(MoveForward, 0.0, 9.0), (DownMovement, 1.17, 1.23)]),
+        // Head first toward the street.
+        "dive" => (Vec3::new(120.0, 118.0, -300.0), Vec3::new(12.0, 2.0, 0.0), 0.0, -0.45, &[(MoveForward, 0.0, 9.0), (Crouch, 0.25, 9.0)]),
         "fall" => (Vec3::new(20.0, 160.0, -300.0), Vec3::new(9.0, -21.0, 0.0), 0.0, -0.35, &[(MoveForward, 0.0, 9.0)]),
+        // Ducked, wherever `--at` says.
+        "duck" => {
+            focus.game = true;
+            return vec![(Crouch, t > 0.3)];
+        }
         _ => return vec![],
     };
     focus.game = true;

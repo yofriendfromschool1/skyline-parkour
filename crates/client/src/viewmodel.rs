@@ -8,9 +8,13 @@ use crate::rig::{self, Dress, Drive, Rig, RigInput, RigMeshes, Skin};
 use crate::settings::Settings;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use crate::models::{self, Form, Paint, Piece};
+use crate::models::{self, Form, Layer, Paint, Piece};
 use crate::rays::NotForRays;
+use crate::bones::{self, Bone};
+use crate::flesh::Part;
 use crate::sculpt::chamfered;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::mesh::skinning::SkinnedMesh;
 use crate::veil::{Veil, Veiled, cover};
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, skin};
 use shared::movement::*;
@@ -25,6 +29,10 @@ pub struct Arm {
     /// Recoil along the arm, metres, and its speed.
     kick: f32,
     kick_v: f32,
+    /// How far the fingers are closed: 0 loose, 1 a fist, below that flat.
+    grip: f32,
+    /// Wrist, knuckles, middle joints, thumb.
+    joints: [Entity; 4],
 }
 
 /// Rebuilt whenever the loadout changes.
@@ -67,9 +75,6 @@ pub struct Parts {
     cone: Handle<Mesh>,
     /// The sword: its light and its core.
     blade: [Handle<Mesh>; 2],
-    /// Left and right: palm, digits, guards, grip.
-    hands: [[Handle<Mesh>; 4]; 2],
-    sleeve: [Handle<Mesh>; 2],
     /// Glow of the left gear, flashed on discharge.
     pub glow: Handle<StandardMaterial>,
     /// Lights that tell something: charges left, a target in reach, coils filling up.
@@ -110,14 +115,6 @@ pub fn setup(
             let (light, core) = models::blade();
             [meshes.add(light), meshes.add(core)]
         },
-        hands: [-1.0, 1.0].map(|s| {
-            let h = models::hand(s);
-            [h.palm, h.digits, h.guards, h.pads].map(|m| meshes.add(m))
-        }),
-        sleeve: {
-            let (cloth, trim) = models::sleeve();
-            [meshes.add(cloth), meshes.add(trim)]
-        },
         glow: mats.add(StandardMaterial::default()),
         pips: std::array::from_fn(|_| mats.add(StandardMaterial::default())),
         lock: mats.add(StandardMaterial::default()),
@@ -128,18 +125,26 @@ pub fn setup(
         for side in [-1.0, 1.0] {
             let arm = commands
                 .spawn((
-                    Arm { side, hand: Vec3::new(side * 0.3, -0.6, -0.3), elbow: Vec3::new(side * 0.4, -0.8, 0.0), kick: 0.0, kick_v: 0.0 },
                     Transform::default(),
                     Visibility::default(),
                 ))
                 .id();
+            let mut joint = |parent: Entity, at: Vec3| {
+                let e = commands.spawn((Transform::from_translation(Vec3::new(at.x * side, at.y, at.z)), Visibility::default())).id();
+                commands.entity(parent).add_child(e);
+                e
+            };
+            let wrist = joint(arm, Vec3::Y * models::WRIST);
+            let knuckles = joint(wrist, bones::KNUCKLES);
+            let joints = [wrist, knuckles, joint(knuckles, bones::MIDDLES - bones::KNUCKLES), joint(wrist, bones::THUMB)];
+            commands.entity(arm).insert(Arm { side, hand: Vec3::new(side * 0.3, -0.6, -0.3), elbow: Vec3::new(side * 0.4, -0.8, 0.0), kick: 0.0, kick_v: 0.0, grip: 0.1, joints });
             commands.entity(cam).add_child(arm);
         }
     }
     let body = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Own(rig::accent(0)));
     commands.entity(body).insert((OwnBody, rig::Dress::default()));
     let mut canvas = StandardMaterial { base_color: Color::srgb(0.92, 0.34, 0.08), perceptual_roughness: 0.72, double_sided: true, cull_mode: None, ..default() };
-    rig_meshes.woven(&mut canvas, 0.0);
+    rig_meshes.sailcloth(&mut canvas);
     let (cloth, frame) = rig_meshes.wing();
     let steel = mats.add(StandardMaterial { base_color: Color::srgb(0.42, 0.44, 0.47), perceptual_roughness: 0.32, metallic: 0.9, ..default() });
     commands.spawn((Canopy, Mesh3d(cloth), MeshMaterial3d(mats.add(canvas)), Transform::default(), Visibility::Hidden)).with_child((Mesh3d(frame), MeshMaterial3d(steel), Transform::default()));
@@ -167,7 +172,8 @@ pub fn dress(
     }
     *worn = Some(l);
     for e in &old {
-        commands.entity(e).despawn();
+        // Those in a frame of tools go with it.
+        commands.entity(e).try_despawn();
     }
     let ls = skin(l.left_skin);
     if let Some(mut g) = mats.get_mut(&parts.glow) {
@@ -176,9 +182,7 @@ pub fn dress(
     let mut mat = |c: Color, rough: f32, metal: f32| {
         mats.add(StandardMaterial { base_color: c, perceptual_roughness: rough, metallic: metal, reflectance: 0.45, ..default() })
     };
-    let sleeve = mat(Color::srgb(0.82, 0.83, 0.86), 0.78, 0.0);
     let grip = mat(Color::srgb(0.07, 0.075, 0.085), 0.93, 0.0);
-    let skin_tone = mat(Color::srgb(0.58, 0.42, 0.33), 0.62, 0.0);
     let tape = mat(Color::srgb(0.86, 0.83, 0.76), 0.92, 0.0);
     let steel = mat(Color::srgb(0.42, 0.44, 0.47), 0.32, 0.9);
     let dark = mat(Color::srgb(0.055, 0.06, 0.07), 0.5, 0.3);
@@ -193,11 +197,14 @@ pub fn dress(
         m.emissive = shine * look.wash;
         rig_meshes.woven(&mut m, look.metal);
     }
-    for h in [&sleeve, &tape] {
-        if let Some(mut m) = mats.get_mut(h) {
-            rig_meshes.woven(&mut m, 0.0);
-        }
+    if let Some(mut m) = mats.get_mut(&tape) {
+        rig_meshes.woven(&mut m, 0.0);
     }
+    // Copies: one's own arms can fade.
+    let [sleeve, skin_tone] = [Part::Sleeve, Part::Hand].map(|p| {
+        let m = mats.get(&rig_meshes.material(p)).cloned().unwrap_or_default();
+        mats.add(m)
+    });
     for h in [&dark, &rail_base] {
         if let Some(mut m) = mats.get_mut(h) {
             rig_meshes.fibre(&mut m);
@@ -213,67 +220,72 @@ pub fn dress(
 
     for (arm, a) in &arms {
         let s = a.side;
-        commands.entity(arm).with_children(|p| {
-            let mut put = |m: &Handle<Mesh>, c: &Handle<StandardMaterial>, t: Transform| {
-                p.spawn((Dressing, Mesh3d(m.clone()), MeshMaterial3d(c.clone()), t, NotShadowCaster, NotForRays)).id()
+        let [wrist, knuckles, middles, thumb] = a.joints;
+        // Skins know the bones of a whole body; here all but the fingers are the wrist.
+        let skeleton: Vec<Entity> = bones::ALL
+            .iter()
+            .map(|b| match b {
+                Bone::FingL | Bone::FingR => knuckles,
+                Bone::TipsL | Bone::TipsR => middles,
+                Bone::ThumbL | Bone::ThumbR => thumb,
+                _ => wrist,
+            })
+            .collect();
+        let mut pull_on = |p: Part, c: &Handle<StandardMaterial>| {
+            let (mesh, binds) = rig_meshes.own_arm(p, s > 0.0);
+            let e = commands.spawn((Dressing, Mesh3d(mesh), MeshMaterial3d(c.clone()), SkinnedMesh { inverse_bindposes: binds, joints: skeleton.clone() }, NoFrustumCulling, Transform::IDENTITY, NotShadowCaster, NotForRays)).id();
+            commands.entity(arm).add_child(e);
+        };
+        pull_on(Part::Sleeve, &sleeve);
+        let paint_of = |p: Paint| match p {
+            Paint::Base => &fabric,
+            Paint::Trim => &trim,
+            Paint::Glow => &lit,
+            Paint::Dark => &dark,
+            Paint::Steel => &steel,
+            Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &lit,
+        };
+        for (p, layer) in models::layers(l.glove, level, s > 0.0) {
+            let mat = match layer {
+                Layer::Skin => &skin_tone,
+                Layer::Tape => &tape,
+                Layer::Paint(Paint::Dark) if p == Part::Grip => &grip,
+                Layer::Paint(p) => paint_of(p),
             };
-            let at = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
-
-            // The whole arm, for poses that show the elbow, and its cuff.
-            put(&parts.sleeve[0], &sleeve, Transform::IDENTITY);
-            put(&parts.sleeve[1], &dark, Transform::IDENTITY);
-            // Hand.
-            let palm = match l.glove {
-                Glove::Bare => &skin_tone,
-                Glove::CyberArm => &steel,
-                g if g.is_tool() => &tape,
-                _ => &fabric,
-            };
-            let digits = if l.glove == Glove::CyberArm && s > 0.0 { &steel } else if l.glove == Glove::Bare || l.glove.is_tool() { &skin_tone } else { &fabric };
-            let shape = &parts.hands[(s > 0.0) as usize];
-            put(&shape[0], palm, Transform::IDENTITY);
-            put(&shape[1], digits, Transform::IDENTITY);
-            let gloved = l.glove != Glove::Bare && !l.glove.is_tool();
-            if gloved || l.glove == Glove::CyberArm {
-                put(&shape[3], if models::rank(l.glove, level) >= 9 { &trim } else { &grip }, Transform::IDENTITY);
-            }
-            if gloved && models::rank(l.glove, level) >= 3 {
-                put(&shape[2], if models::rank(l.glove, level) >= 10 { &steel } else { &trim }, Transform::IDENTITY);
-            }
-
-            // Wrist, and whatever else the glove has on it.
-            let paint_of = |p: Paint| match p {
-                Paint::Base => &fabric,
-                Paint::Trim => &trim,
-                Paint::Glow => &lit,
-                Paint::Dark => &dark,
-                Paint::Steel => &steel,
-                Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &lit,
-            };
-            let plain = l.glove == Glove::Bare || l.glove.is_tool();
-            if plain {
-                put(&parts.rod, &skin_tone, at(0.0, 0.135, 0.0, 0.070, 0.060, 0.058));
-            }
-            if l.glove.is_tool() && l.glove != Glove::CyberArm {
-                for (i, y) in [0.120, 0.140].into_iter().enumerate() {
-                    put(&parts.rod, &tape, Transform::from_xyz(0.0, y, 0.0).with_rotation(Quat::from_rotation_z([0.12, -0.10][i])).with_scale(Vec3::new(0.079, 0.018, 0.068)));
+            pull_on(p, mat);
+        }
+        let mut put = |parent: Entity, form: Form, c: &Handle<StandardMaterial>, t: Transform| {
+            let e = commands.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(c.clone()), t, NotShadowCaster, NotForRays)).id();
+            commands.entity(parent).add_child(e);
+        };
+        if !l.glove.is_tool() {
+            for p in models::glove(l.glove, level) {
+                // Mirrored for the other hand, so the thumb side stays the thumb side.
+                let mut tf = p.tf;
+                tf.translation.x *= s;
+                if tf.translation.y > 0.094 {
+                    tf.translation -= bones::KNUCKLES;
+                    put(knuckles, p.form, paint_of(p.paint), tf);
+                } else {
+                    put(wrist, p.form, paint_of(p.paint), tf);
                 }
             }
-            if !l.glove.is_tool() {
-                for Piece { form, paint, tf } in models::glove(l.glove, level) {
-                    // Mirrored for the other hand, so the thumb side stays the thumb side.
-                    put(parts.form(form), paint_of(paint), tf);
+        }
+        // Tools sit in a frame of their own, for they were measured on a thicker arm.
+        let snug = Transform::from_xyz(0.0, models::WRIST * (1.0 - models::SNUG), 0.0).with_scale(Vec3::splat(models::SNUG));
+        if s > 0.0 {
+            for p in models::right_tool(l.glove) {
+                let on_hand = l.glove == Glove::CyberArm && p.tf.translation.y > 0.150;
+                if on_hand {
+                    put(wrist, p.form, paint_of(p.paint), Transform::from_xyz(0.0, 0.0, -0.006).with_scale(Vec3::new(0.86, 0.92, 0.80)) * Transform::from_xyz(0.0, -models::WRIST, 0.0) * p.tf);
+                } else {
+                    put(arm, p.form, paint_of(p.paint), snug * p.tf);
                 }
             }
-            if s > 0.0 {
-                for Piece { form, paint, tf } in models::right_tool(l.glove) {
-                    put(parts.form(form), paint_of(paint), tf);
-                }
-            }
-            if s > 0.0 {
-                return;
-            }
-
+        }
+        let tools = commands.spawn((Dressing, snug, Visibility::default())).id();
+        commands.entity(arm).add_child(tools);
+        if s < 0.0 {
             // Left-arm gear on top of the forearm.
             for Piece { form, paint, tf } in models::left_tool(l.left) {
                 let m = match paint {
@@ -286,14 +298,14 @@ pub fn dress(
                     Paint::Lock => &parts.lock,
                     Paint::Coil(k) => &parts.coils[k as usize % 5],
                 };
+                let e = commands.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays)).id();
                 // Everything of the axe but its straps goes with it.
                 if l.left == LeftGear::IceAxe && paint != Paint::Dark {
-                    p.spawn((Dressing, Moving::Strapped, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays));
-                } else {
-                    p.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays));
+                    commands.entity(e).insert(Moving::Strapped);
                 }
+                commands.entity(tools).add_child(e);
             }
-        });
+        }
         let mut hidden = |what: Moving, tf: Transform, bits: &[(&Handle<Mesh>, &Handle<StandardMaterial>, Transform)]| {
             let e = commands.spawn((Dressing, what, tf, Visibility::Hidden)).id();
             commands.entity(arm).add_child(e);
@@ -330,7 +342,7 @@ pub fn dress(
             continue;
         }
         // Moving parts are their own entities with pivots.
-        commands.entity(arm).with_children(|p| match l.left {
+        commands.entity(tools).with_children(|p| match l.left {
             LeftGear::Grappler => {
                 p.spawn((Dressing, Moving::HookTip, Transform::from_xyz(0.0, 0.172, 0.082), Visibility::default())).with_children(|p| {
                     p.spawn((Mesh3d(parts.cone.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.020, 0.0).with_scale(Vec3::new(0.022, 0.046, 0.022)), NotShadowCaster, NotForRays));
@@ -457,6 +469,36 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
     }
 }
 
+/// How far each hand is closed: round what it holds, flat on what it leans on.
+fn grip_of(p: &PlayerSim, side: f32, braced: bool) -> f32 {
+    let moving = p.speed() > 5.0;
+    if let Some((mode, age)) = p.vault_pose() {
+        return match (mode, side < 0.0) {
+            (VaultMode::Monkey, _) | (VaultMode::Speed, true) => if age < 0.30 { -0.75 } else { 0.25 },
+            _ => 0.30,
+        };
+    }
+    match p.state {
+        MoveState::Tether | MoveState::Zipline | MoveState::Glide => 1.0,
+        MoveState::AxeHang => if side < 0.0 { 1.0 } else { -0.30 },
+        MoveState::Swing => if side < 0.0 { 0.85 } else { 0.25 },
+        MoveState::Phase => if side > 0.0 { 1.0 } else { 0.30 },
+        MoveState::WallClimb => 0.10,
+        MoveState::Mantle => -0.45,
+        MoveState::Dive => -0.45,
+        MoveState::Skydive | MoveState::Wingsuit => -0.35,
+        MoveState::Roll | MoveState::Downshift => 0.60,
+        MoveState::Slide => if side < 0.0 { -0.40 } else { 0.30 },
+        _ if braced => -0.55,
+        MoveState::Run if moving => 0.42,
+        MoveState::Air | MoveState::Boost => 0.12,
+        _ => 0.16,
+    }
+}
+
+/// What a closed hand holds, in the frame of its arm.
+const FIST: Vec3 = Vec3::new(0.0, models::WRIST + 0.084, -0.030);
+
 pub fn animate(
     player: Res<Player>,
     profile: Res<Profile>,
@@ -465,6 +507,7 @@ pub fn animate(
     cam: Query<&Transform, (With<MainCamera>, Without<Arm>, Without<Moving>)>,
     mut q: Query<(&mut Arm, &mut Transform, &mut Visibility), Without<Moving>>,
     mut moving: Query<(&Moving, &mut Transform, &mut Visibility), Without<Arm>>,
+    mut joints: Query<&mut Transform, (Without<Moving>, Without<Arm>, Without<MainCamera>)>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     time: Res<Time>,
     mut phase: Local<f32>,
@@ -547,6 +590,7 @@ pub fn animate(
     // The wall in camera space, for bracing hands.
     let wall = p.wall_normal().map(|n| cam.rotation.inverse() * (-n * (p.capsule().radius + 0.02)));
     let hidden = !args.views.is_empty() || args.follow > 0 || player.seen_from_outside(&settings) || settings.visuals.arms_transparency > 0.995 || p.scoped;
+    let mut arms = [Transform::IDENTITY; 2];
     for (mut a, mut t, mut vis) in &mut q {
         *vis = if hidden { Visibility::Hidden } else { Visibility::Inherited };
         let (mut goal, mut rate) = hand_pose(p, &profile.data.loadout, a.side, *phase, wall);
@@ -572,6 +616,25 @@ pub fn animate(
         let base = Quat::from_rotation_arc(Vec3::NEG_Z, d) * Quat::from_rotation_x(-FRAC_PI_2);
         let roll = if a.side < 0.0 { -0.28 } else { 0.22 };
         *t = Transform::from_translation(a.hand - d * (0.20 - a.kick)).with_rotation(base * Quat::from_rotation_y(roll));
+        // Fingers close and open a little after the arm.
+        let braced = wall.is_some() && matches!(p.state, MoveState::WallrunL | MoveState::WallrunR | MoveState::MagHang | MoveState::WallSlide | MoveState::Dropdown);
+        let held = (a.side < 0.0 && *sip > 0.0) || (a.side > 0.0 && *drawn > 0.0);
+        let want = if held { 1.0 } else { grip_of(p, a.side, braced) };
+        a.grip += (want - a.grip) * (1.0 - (-16.0 * dt).exp());
+        let g = a.grip;
+        let close = g.max(0.0);
+        let turns = [
+            // The hand gives a little against what it leans on.
+            Quat::from_rotation_x((-g).max(0.0) * 0.45),
+            Quat::from_rotation_x(-g * if g > 0.0 { 1.15 } else { 0.55 }),
+            Quat::from_rotation_x(-g * if g > 0.0 { 1.20 } else { 1.0 }),
+            Quat::from_rotation_y(-a.side * 0.75 * close) * Quat::from_rotation_x(-0.35 * close),
+        ];
+        for (e, turn) in a.joints.into_iter().zip(turns) {
+            if let Ok(mut j) = joints.get_mut(e) {
+                j.rotation = turn;
+            }
+        }
         // Off a wall the whole body whips round: the arms are flung with it.
         let spin = p.spin();
         if spin != 0.0 {
@@ -581,6 +644,7 @@ pub fn animate(
             t.translation += Vec3::new(-k * 0.20, -0.05 * k.abs(), 0.02 * k.abs());
             t.rotation = Quat::from_rotation_y(k * 0.30) * Quat::from_rotation_z(k * 0.55) * t.rotation;
         }
+        arms[(a.side > 0.0) as usize] = *t;
     }
     let want = if holding { 1.0 } else { 0.0 };
     *grab += (want - *grab) * (1.0 - (-18.0 * dt).exp());
@@ -599,6 +663,10 @@ pub fn animate(
                 vis.set_if_neq(if p.state == MoveState::AxeHang { Visibility::Hidden } else { Visibility::Inherited });
             }
             Moving::Bar => {
+                // From one fist to the other, wherever they are.
+                let [left, right] = arms;
+                let across = right.compute_affine().inverse().transform_point3(left * FIST) - FIST;
+                *t = Transform::from_translation(FIST).with_rotation(Quat::from_rotation_arc(Vec3::Y, across.normalize_or(Vec3::NEG_X)));
                 vis.set_if_neq(if p.state == MoveState::Glide { Visibility::Inherited } else { Visibility::Hidden });
             }
             Moving::Blade => {
@@ -673,7 +741,7 @@ pub fn body(
         }
         let there = outside || (v.first_person_body && v.body_transparency < 0.995);
         ids.0.iter().for_each(|e| show(e, there && !hidden && p.state != MoveState::Dead));
-        rig.in_the_way().into_iter().for_each(|e| show(e, outside));
+        rig.in_the_way().into_iter().for_each(|(e, outer)| show(e, outer == outside));
     }
     if let Ok(mut t) = wing.single_mut() {
         // From outside the runner's own rig carries the wing.
@@ -698,7 +766,7 @@ pub fn see_through(
     (settings, player): (Res<Settings>, Res<Player>),
     roots: Query<(Entity, Has<OwnBody>), Or<(With<OwnBody>, With<Arm>)>>,
     children: Query<&Children>,
-    made_of: Query<(&MeshMaterial3d<StandardMaterial>, &Mesh3d)>,
+    made_of: Query<(&MeshMaterial3d<StandardMaterial>, &Mesh3d, Option<&SkinnedMesh>), Without<crate::rig::Stiff>>,
     veiled: Query<(Entity, &ChildOf), With<Veiled>>,
     (mut mats, mut veils): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<Veil>>),
     mut veil: Local<Option<Handle<Veil>>>,
@@ -710,7 +778,7 @@ pub fn see_through(
         let gone = if is_body && outside { 0.0 } else if is_body { v.body_transparency } else { v.arms_transparency };
         let alpha = 1.0 - gone;
         for e in children.iter_descendants(root) {
-            let Ok((h, mesh)) = made_of.get(e) else { continue };
+            let Ok((h, mesh, skinned)) = made_of.get(e) else { continue };
             if !is_body && mats.get(&h.0).is_some_and(|m| m.clearcoat_perceptual_roughness != HAND)
                 && let Some(mut m) = mats.get_mut(&h.0)
             {
@@ -719,7 +787,7 @@ pub fn see_through(
             // Only the nearest layer of something half there is ever seen.
             let solid = mats.get(&h.0).is_some_and(|m| m.alpha_mode != AlphaMode::Add);
             match (solid && (0.002..0.998).contains(&alpha), covered.get(&e)) {
-                (true, None) => cover(&mut commands, e, &mesh.0, &veil),
+                (true, None) => cover(&mut commands, e, &mesh.0, skinned, &veil),
                 (false, Some(double)) => commands.entity(*double).despawn(),
                 _ => {}
             }
@@ -762,7 +830,9 @@ mod tests {
         let mut out = vec![];
         while let Some(e) = stack.pop() {
             stack.extend(w.get::<Children>(e).into_iter().flat_map(|c| c.iter()));
-            if let Some(m) = w.get::<MeshMaterial3d<StandardMaterial>>(e) {
+            if w.get::<crate::rig::Stiff>(e).is_none()
+                && let Some(m) = w.get::<MeshMaterial3d<StandardMaterial>>(e)
+            {
                 out.push(w.resource::<Assets<StandardMaterial>>().get(&m.0).unwrap().base_color.alpha());
             }
         }
@@ -772,7 +842,7 @@ mod tests {
     fn shown(g: &mut Game) -> (bool, bool, bool) {
         let w = g.app.world_mut();
         let (e, rig) = w.query_filtered::<(Entity, &Rig), With<OwnBody>>().single(w).unwrap();
-        let head = rig.in_the_way()[0];
+        let head = rig.in_the_way()[0].0;
         let seen = |w: &World, e| *w.get::<Visibility>(e).unwrap() != Visibility::Hidden;
         let arm = w.query_filtered::<Entity, With<Arm>>().iter(w).next().unwrap();
         (seen(w, e), seen(w, head), seen(w, arm))
@@ -782,7 +852,7 @@ mod tests {
     fn body_and_arms_fade_by_themselves() {
         let mut g = Game::playing();
         g.frames(3);
-        assert!(alphas(&mut g, true).len() > 40 && alphas(&mut g, false).len() > 8);
+        assert!(alphas(&mut g, true).len() > 14 && alphas(&mut g, false).len() > 5);
         assert!(alphas(&mut g, true).iter().chain(&alphas(&mut g, false)).all(|a| *a == 1.0));
         let set = |g: &mut Game, f: fn(&mut crate::settings::Visuals)| {
             f(&mut g.app.world_mut().resource_mut::<Settings>().visuals);

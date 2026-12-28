@@ -5,8 +5,10 @@
 //! depth. What is blended after it passes the depth test on the nearest layer alone.
 
 use bevy::asset::embedded_asset;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ColorWrites, RenderPipelineDescriptor, SpecializedMeshPipelineError};
@@ -67,8 +69,11 @@ impl Plugin for VeilPlugin {
 #[derive(Component)]
 pub struct Veiled;
 
-/// Give `mesh`, on `parent`, its double.
-pub fn cover(commands: &mut Commands, parent: Entity, mesh: &Handle<Mesh>, veil: &Handle<Veil>) {
+/// Give `mesh`, on `parent`, its double. One that bends takes the same bones.
+pub fn cover(commands: &mut Commands, parent: Entity, mesh: &Handle<Mesh>, skin: Option<&SkinnedMesh>, veil: &Handle<Veil>) {
     let double = commands.spawn((Veiled, Mesh3d(mesh.clone()), MeshMaterial3d(veil.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver)).id();
+    if let Some(s) = skin {
+        commands.entity(double).insert((s.clone(), NoFrustumCulling));
+    }
     commands.entity(parent).add_child(double);
 }

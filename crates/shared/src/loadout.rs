@@ -153,8 +153,8 @@ impl Need {
 use crate::city::Rarity::{Common, Epic, Rare};
 
 pub const SKINS: [Skin; 14] = [
-    Skin { name: "Signal Red", base: [0.62, 0.045, 0.03], trim: [0.05, 0.05, 0.06], glow: [1.0, 0.16, 0.06], needs: None },
-    Skin { name: "Graphite", base: [0.045, 0.05, 0.06], trim: [0.35, 0.37, 0.40], glow: [0.55, 0.85, 1.0], needs: None },
+    Skin { name: "Graphite", base: [0.045, 0.05, 0.06], trim: [0.115, 0.125, 0.145], glow: [0.55, 0.85, 1.0], needs: None },
+    Skin { name: "Signal Red", base: [0.40, 0.035, 0.026], trim: [0.05, 0.05, 0.06], glow: [1.0, 0.16, 0.06], needs: None },
     Skin { name: "Harbor Blue", base: [0.025, 0.11, 0.42], trim: [0.75, 0.78, 0.82], glow: [0.12, 0.55, 1.0], needs: Some(Need::Bags(Common, 3)) },
     Skin { name: "Citrus", base: [0.95, 0.38, 0.02], trim: [0.08, 0.08, 0.09], glow: [1.0, 0.55, 0.05], needs: Some(Need::Bags(Common, 8)) },
     Skin { name: "Mint Static", base: [0.20, 0.72, 0.50], trim: [0.92, 0.94, 0.95], glow: [0.15, 1.0, 0.62], needs: Some(Need::Bags(Common, 15)) },

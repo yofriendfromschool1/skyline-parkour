@@ -5,10 +5,6 @@ use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
-/// One cross-section: height, half width, half depth, and how far its middle is
-/// moved forward (negative) or back.
-pub type Ring = (f32, f32, f32, f32);
-
 /// Vertices with texture coordinates in metres, and triangles. `twins` are pairs that
 /// are the same place on either side of a seam in the texture.
 fn finish(pos: Vec<Vec3>, uv: Vec<[f32; 2]>, idx: Vec<u32>, twins: &[(usize, usize)]) -> Mesh {
@@ -53,37 +49,6 @@ fn outline(angle: f32, a: f32, b: f32, soft: f32) -> (f32, f32) {
     let (s, c) = angle.sin_cos();
     let f = |v: f32| v.signum() * v.abs().powf(2.0 / soft);
     (f(s) * a, -f(c) * b)
-}
-
-/// Skin over a stack of cross-sections, lowest or highest first, closed at both
-/// ends. Extra sections are blended in between so that a handful gives a curve.
-pub fn loft(rings: &[Ring], sides: usize, soft: f32) -> Mesh {
-    const FINE: usize = 3;
-    let at = |i: isize| Vec4::from(rings[i.clamp(0, rings.len() as isize - 1) as usize]);
-    let mut fine: Vec<Vec4> = Vec::new();
-    for i in 0..rings.len() as isize - 1 {
-        let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
-        for k in 0..FINE {
-            // Catmull-Rom through the given sections.
-            let t = k as f32 / FINE as f32;
-            let v = 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
-            fine.push(Vec4::new(v.x, v.y.max(0.002), v.z.max(0.002), v.w));
-        }
-    }
-    fine.push(at(rings.len() as isize - 1));
-    let up = fine.last().unwrap().x > fine[0].x;
-    let rows: Vec<Vec<Vec3>> = fine
-        .iter()
-        .map(|r| {
-            (0..=sides)
-                .map(|s| {
-                    let (x, z) = outline((s % sides) as f32 / sides as f32 * TAU, r.y, r.z, soft);
-                    Vec3::new(x, r.x, z + r.w)
-                })
-                .collect()
-        })
-        .collect();
-    skin(&rows, up)
 }
 
 /// Cover rows of points, each going once round and ending where it began, and close
@@ -160,29 +125,6 @@ pub fn sweep(path: &[(Vec3, f32, f32)], side: Vec3, sides: usize, soft: f32) -> 
     skin(&rows, true)
 }
 
-/// A strip of some thickness round an oval, standing up: collars, belts, straps. `from`
-/// and `to` are angles from straight behind (+Z), so a gap in front is easy to leave.
-pub fn band((low, high): (f32, f32), (x, z): (f32, f32), thick: f32, (from, to): (f32, f32), shift: f32) -> Mesh {
-    let n = (((to - from).abs() / TAU * 40.0) as usize).max(6);
-    let e = thick * 0.35;
-    // Cross-section with softened corners.
-    let (i, o) = (-thick * 0.5, thick * 0.5);
-    let section = [(i + e, low), (o - e, low), (o, low + e), (o, high - e), (o - e, high), (i + e, high), (i, high - e), (i, low + e)];
-    let rows: Vec<Vec<Vec3>> = (0..=n)
-        .map(|k| {
-            let a = from + (to - from) * k as f32 / n as f32;
-            let out = Vec3::new(a.sin(), 0.0, a.cos());
-            (0..=section.len())
-                .map(|i| {
-                    let (r, y) = section[i % section.len()];
-                    Vec3::new(out.x * (x + r), y, out.z * (z + r) + shift)
-                })
-                .collect()
-        })
-        .collect();
-    skin(&rows, true)
-}
-
 /// Cloth over a grid of points, its face toward `facing`.
 pub fn sheet(rows: &[Vec<Vec3>], facing: Vec3) -> Mesh {
     let wide = rows[0].len();
@@ -249,42 +191,6 @@ pub fn chamfered(bevel: f32) -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
-/// Cloth as it is worn: a little lighter on ridges and darker in folds, uneven all over,
-/// and dark where `panel` says another cloth is sewn in, given a place and the way it
-/// faces. The colours are in the vertices, to be multiplied with the material's.
-pub fn tailored(m: Mesh, panel: impl Fn(Vec3, Vec3) -> bool) -> Mesh {
-    let read = |a| m.attribute(a).and_then(|v: &VertexAttributeValues| v.as_float3()).map(|v| v.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>()).unwrap_or_default();
-    let (pos, nor) = (read(Mesh::ATTRIBUTE_POSITION), read(Mesh::ATTRIBUTE_NORMAL));
-    // How the skin bends along its length: neighbours above and below lean apart on a
-    // ridge and together in a fold.
-    let mut bend = vec![0.0f32; pos.len()];
-    if let Some(i) = m.indices() {
-        let i: Vec<usize> = i.iter().collect();
-        for t in i.chunks(3) {
-            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let d = pos[b] - pos[a];
-                let k = (nor[b] - nor[a]).dot(d) / d.length_squared().max(1e-8);
-                bend[a] += k;
-                bend[b] += k;
-            }
-        }
-    }
-    let colors: Vec<[f32; 4]> = pos
-        .iter()
-        .zip(&nor)
-        .zip(&bend)
-        .map(|((p, n), k)| {
-            let q = *p * 46.0;
-            let uneven = (q.x.sin() * (q.y * 1.3 + 0.7).cos() + (q.z * 1.7 + q.y * 0.6).sin()) * 0.035;
-            let fold = (k * 0.0016).clamp(-0.26, 0.10);
-            let v = 1.0 + uneven + fold;
-            let c = if panel(*p, *n) { Vec3::new(0.115, 0.125, 0.150) } else { Vec3::ONE } * v;
-            [c.x, c.y, c.z, 1.0]
-        })
-        .collect();
-    m.with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-}
-
 /// Several shapes as one.
 pub fn joined(parts: impl IntoIterator<Item = Mesh>) -> Mesh {
     let mut parts = parts.into_iter();
@@ -312,41 +218,6 @@ pub fn mirrored(m: &Mesh) -> Mesh {
     m
 }
 
-/// The same lying down: sections run from the heel (+Z) to the toe (-Z), the third
-/// number is half the height and the fourth how high the middle is.
-pub fn loft_forward(rings: &[Ring], sides: usize, soft: f32) -> Mesh {
-    loft(rings, sides, soft).rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-}
-
-/// A curved plate: part of an ellipsoid of these radii, `wide` radians to either
-/// side of straight ahead (-Z) and from `low` to `high` radians up, with an edge
-/// turned in so it looks as if it had some thickness.
-pub fn plate(radii: Vec3, wide: f32, low: f32, high: f32) -> Mesh {
-    let (n, m) = (14usize, 8usize);
-    let (mut pos, mut uv) = (Vec::new(), Vec::new());
-    for j in 0..=m {
-        for i in 0..=n {
-            let (u, v) = (i as f32 / n as f32 * 2.0 - 1.0, j as f32 / m as f32 * 2.0 - 1.0);
-            // Rounded corners, and the rim sinks in.
-            let rim = u.abs().max(v.abs());
-            let squeeze = 1.0 - 0.16 * (u * v).abs();
-            let (a, b) = (u * wide * squeeze, low + (high - low) * (v * squeeze * 0.5 + 0.5));
-            let r = if rim > 0.99 { 0.90 } else { 1.0 };
-            pos.push(Vec3::new(a.sin() * b.cos(), b.sin(), -a.cos() * b.cos()) * radii * r);
-            uv.push([a * radii.x, b * radii.y]);
-        }
-    }
-    let mut idx = Vec::new();
-    for j in 0..m {
-        for i in 0..n {
-            let a = (j * (n + 1) + i) as u32;
-            let up = a + n as u32 + 1;
-            idx.extend([a, up, a + 1, a + 1, up, up + 1]);
-        }
-    }
-    finish(pos, uv, idx, &[])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,9 +240,9 @@ mod tests {
         let finger = sweep(&[(Vec3::ZERO, 0.01, 0.01), (Vec3::Y * 0.04, 0.011, 0.011), (Vec3::new(0.0, 0.05, -0.03), 0.009, 0.009), (Vec3::new(0.0, 0.03, -0.05), 0.007, 0.007)], Vec3::X, 12, 2.0);
         let (v, thick) = (volume(&finger), 0.115 * std::f32::consts::PI * 0.0095f32.powi(2));
         assert!(v > thick * 0.6 && v < thick * 1.3, "{v} for {thick}");
-        let collar = band((0.0, 0.05), (0.08, 0.07), 0.01, (-2.4, 2.4), 0.0);
-        let want = 0.05 * 0.01 * 4.8 * 0.075;
-        assert!((volume(&collar) / want - 1.0).abs() < 0.15, "{} for {want}", volume(&collar));
+        // A strap round half a wrist.
+        let collar = sweep(&[(Vec3::new(-0.08, 0.0, 0.0), 0.012, 0.004), (Vec3::new(0.0, 0.0, 0.07), 0.012, 0.004), (Vec3::new(0.08, 0.0, 0.0), 0.012, 0.004)], Vec3::Y, 12, 3.0);
+        assert!(volume(&collar) > 1.5e-5, "{}", volume(&collar));
         for m in [&cube, &finger, &collar] {
             assert!((volume(&mirrored(m)) - volume(m)).abs() < 1e-6, "inside out in the mirror");
             for a in [Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0, Mesh::ATTRIBUTE_TANGENT] {
@@ -386,9 +257,11 @@ mod tests {
     /// Whatever way it was built, the outside has to face out.
     #[test]
     fn shapes_are_closed_smooth_and_face_outward() {
-        let up: &[Ring] = &[(0.0, 0.1, 0.08, 0.0), (0.2, 0.2, 0.1, 0.0), (0.5, 0.05, 0.05, 0.0)];
-        let down: &[Ring] = &[(0.0, 0.1, 0.08, 0.0), (-0.2, 0.2, 0.1, 0.0), (-0.5, 0.05, 0.05, 0.0)];
-        for m in [loft(up, 16, 2.0), loft(down, 16, 2.6), loft_forward(up, 12, 2.4)] {
+        let v = Vec3::new;
+        let straight = sweep(&[(v(0.0, 0.0, 0.0), 0.10, 0.08), (v(0.0, 0.2, 0.0), 0.20, 0.10), (v(0.0, 0.5, 0.0), 0.05, 0.05)], Vec3::X, 16, 2.0);
+        let down = sweep(&[(v(0.0, 0.0, 0.0), 0.10, 0.08), (v(0.0, -0.2, 0.0), 0.20, 0.10), (v(0.0, -0.5, 0.0), 0.05, 0.05)], Vec3::X, 16, 2.6);
+        let ahead = sweep(&[(v(0.0, 0.0, 0.1), 0.05, 0.04), (v(0.0, 0.0, -0.1), 0.05, 0.05), (v(0.0, 0.0, -0.3), 0.02, 0.02)], Vec3::X, 12, 2.4);
+        for m in [straight, down, ahead] {
             let (pos, nor) = (read(&m, Mesh::ATTRIBUTE_POSITION), read(&m, Mesh::ATTRIBUTE_NORMAL));
             let middle = pos.iter().sum::<Vec3>() / pos.len() as f32;
             let out = pos.iter().zip(&nor).filter(|(p, n)| (**p - middle).dot(**n) > 0.0).count();
@@ -406,9 +279,5 @@ mod tests {
             }
             assert!(edges.values().all(|n| *n == 2), "there is a hole in it");
         }
-        let p = plate(Vec3::new(0.09, 0.07, 0.11), 1.2, -0.5, 0.5);
-        let (pos, nor) = (read(&p, Mesh::ATTRIBUTE_POSITION), read(&p, Mesh::ATTRIBUTE_NORMAL));
-        let out = pos.iter().zip(&nor).filter(|(p, n)| p.dot(**n) > 0.0).count();
-        assert!(out * 10 > pos.len() * 9 && nor.iter().all(|n| n.length() > 0.99), "{out} of {}", pos.len());
     }
 }

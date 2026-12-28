@@ -4,7 +4,9 @@
 //! Arm space: +Y runs from the elbow to the fingertips with the wrist at 0.13 and the
 //! knuckles at 0.24, +Z is the back of the hand, metres.
 
-use crate::sculpt::{Ring, band, chamfered, joined, loft, mirrored, sweep, tailored};
+use crate::bones::{self, Bone};
+use crate::flesh::{Part, Person};
+use crate::sculpt::{joined, sweep};
 use bevy::prelude::*;
 use shared::loadout::{ACCENTS, Glove, Item, LeftGear, Loadout, skin};
 use shared::progress::MAX_LEVEL;
@@ -69,82 +71,6 @@ fn loft_exact(rings: &[(f32, f32)], sides: usize) -> Mesh {
         .with_inserted_indices(bevy::mesh::Indices::U32(idx))
 }
 
-/// A hand in arm space, half closed as when running, in the parts that take different
-/// materials.
-pub struct Hand {
-    pub palm: Mesh,
-    pub digits: Mesh,
-    /// Shells over the first joints of the fingers.
-    pub guards: Mesh,
-    /// Grip on the inside.
-    pub pads: Mesh,
-}
-
-/// `side` is -1 for the left hand, 1 for the right: the thumb is on the inside.
-pub fn hand(side: f32) -> Hand {
-    // Built as a right hand with the thumb toward -X.
-    let palm: &[Ring] = &[(0.126, 0.029, 0.024, 0.000), (0.146, 0.033, 0.0235, 0.001), (0.176, 0.040, 0.0225, 0.002), (0.208, 0.0435, 0.0205, 0.003), (0.232, 0.0425, 0.0170, 0.003), (0.246, 0.0370, 0.0120, 0.001)];
-    let ball = sweep(&[(Vec3::new(-0.014, 0.138, -0.006), 0.012, 0.012), (Vec3::new(-0.026, 0.160, -0.013), 0.0175, 0.0165), (Vec3::new(-0.038, 0.186, -0.018), 0.0155, 0.0150), (Vec3::new(-0.044, 0.202, -0.021), 0.012, 0.012)], Vec3::X, 16, 2.0);
-    let heel = sweep(&[(Vec3::new(0.018, 0.142, -0.007), 0.010, 0.010), (Vec3::new(0.026, 0.172, -0.012), 0.0145, 0.0125), (Vec3::new(0.030, 0.206, -0.010), 0.011, 0.010)], Vec3::X, 14, 2.0);
-    let (mut digits, mut guards, mut pads) = (Vec::new(), Vec::new(), Vec::new());
-    for f in 0..4 {
-        let k = f as f32 - 1.5;
-        // Thumb side first: the middle finger is the longest, the little one curls more.
-        let (len, thick, curl) = [(0.95, 1.0, 0.0), (1.04, 1.03, 0.02), (1.0, 0.99, 0.06), (0.82, 0.88, 0.14)][f];
-        let mut p = Vec3::new(k * 0.0212, 0.232, 0.003);
-        let fan = k * 0.035;
-        let mut path = vec![(p - Vec3::Y * 0.010, 0.0112 * thick, 0.0108 * thick)];
-        for (j, (l, a, r)) in [(0.040, -0.42, [0.0114, 0.0100, 0.0109]), (0.027, -1.32, [0.0109, 0.0093, 0.0101]), (0.021, -2.12, [0.0098, 0.0088, 0.0068])].into_iter().enumerate() {
-            let a = a - curl * (j as f32 + 1.0);
-            let d = Vec3::new(fan * (1.0 - j as f32 * 0.6), a.cos(), a.sin()).normalize();
-            let out = Vec3::new(0.0, -a.sin(), a.cos());
-            let l = l * len;
-            // Thick at the knuckles, thin between them.
-            path.push((p + d * l * 0.06 + out * 0.0006, r[0] * thick, r[0] * thick * 0.98));
-            path.push((p + d * l * 0.52, r[1] * thick, r[1] * thick * 0.96));
-            if j < 2 {
-                let (w, t) = ([0.0094, 0.0084][j] * thick, 0.0034);
-                let lift = out * (r[1] * thick * 0.86);
-                guards.push(sweep(&[(p + d * l * 0.20 + lift, w * 0.72, t * 0.7), (p + d * l * 0.38 + lift * 1.06, w, t), (p + d * l * 0.72 + lift * 1.04, w * 0.96, t), (p + d * l * 0.88 + lift, w * 0.66, t * 0.7)], Vec3::X, 12, 3.0));
-            }
-            let under = -out * (r[1] * thick * 0.80);
-            pads.push(sweep(&[(p + d * l * 0.26 + under, 0.0060 * thick, 0.0022), (p + d * l * 0.55 + under * 1.06, 0.0072 * thick, 0.0028), (p + d * l * 0.82 + under, 0.0058 * thick, 0.0020)], Vec3::X, 10, 3.0));
-            p += d * l;
-            if j == 2 {
-                path.push((p - d * l * 0.10, r[2] * thick, r[2] * thick * 0.92));
-                path.push((p, 0.0030, 0.0030));
-            }
-        }
-        digits.push(sweep(&path, Vec3::X, 14, 2.15));
-    }
-    // The thumb lies across the first two fingers.
-    let thumb = [(Vec3::new(-0.036, 0.176, -0.015), 0.0140, 0.0135), (Vec3::new(-0.047, 0.200, -0.024), 0.0128, 0.0122), (Vec3::new(-0.0485, 0.222, -0.038), 0.0112, 0.0106), (Vec3::new(-0.0455, 0.233, -0.050), 0.0120, 0.0110), (Vec3::new(-0.0370, 0.238, -0.063), 0.0110, 0.0095), (Vec3::new(-0.0290, 0.237, -0.072), 0.0070, 0.0062), (Vec3::new(-0.0262, 0.236, -0.0745), 0.0025, 0.0025)];
-    digits.push(sweep(&thumb, Vec3::new(0.7, 0.0, 0.7), 14, 2.1));
-    guards.push(sweep(&[(Vec3::new(-0.0555, 0.203, -0.0165), 0.0060, 0.0026), (Vec3::new(-0.0590, 0.216, -0.0260), 0.0085, 0.0034), (Vec3::new(-0.0565, 0.230, -0.0385), 0.0070, 0.0028)], Vec3::new(0.35, 0.3, 0.9), 12, 3.0));
-    let flat = |x: f32, y: f32, z: f32, s: [f32; 3], turn: f32| chamfered(0.18).transformed_by(Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_z(turn)).with_scale(s.into()));
-    pads.extend([flat(0.004, 0.214, -0.0165, [0.066, 0.020, 0.007], 0.0), flat(0.024, 0.178, -0.0215, [0.020, 0.046, 0.007], -0.12), flat(-0.028, 0.170, -0.0290, [0.018, 0.034, 0.006], 0.42)]);
-    let mut h = Hand { palm: joined([loft(palm, 26, 2.6), ball, heel]), digits: joined(digits), guards: joined(guards), pads: joined(pads) };
-    if side < 0.0 {
-        h = Hand { palm: mirrored(&h.palm), digits: mirrored(&h.digits), guards: mirrored(&h.guards), pads: mirrored(&h.pads) };
-    }
-    h
-}
-
-/// Sleeve of the own arm in arm space, elbow to wrist, with the creases cloth gets
-/// there; and its cuff and trim.
-pub fn sleeve() -> (Mesh, Mesh) {
-    let arm: &[Ring] = &[
-        (-0.450, 0.050, 0.047, 0.0), (-0.330, 0.052, 0.049, 0.0), (-0.255, 0.0515, 0.0485, 0.001), (-0.215, 0.0480, 0.0460, 0.002), (-0.196, 0.0515, 0.0490, 0.001), (-0.172, 0.0480, 0.0455, 0.0),
-        (-0.150, 0.0505, 0.0475, -0.001), (-0.100, 0.0480, 0.0450, 0.0), (-0.030, 0.0440, 0.0415, 0.0), (0.035, 0.0395, 0.0370, 0.0), (0.062, 0.0375, 0.0350, 0.001), (0.078, 0.0395, 0.0370, 0.0), (0.096, 0.0365, 0.0340, 0.0),
-    ];
-    let ribs = (0..5).map(|k| band((0.094 + k as f32 * 0.0062, 0.0995 + k as f32 * 0.0062), (0.0365, 0.0340), 0.0062, (0.0, TAU), 0.0));
-    let seam = sweep(&[(Vec3::new(0.050, -0.30, 0.0), 0.0016, 0.0016), (Vec3::new(0.0485, -0.10, 0.0), 0.0016, 0.0016), (Vec3::new(0.0400, 0.035, 0.0), 0.0016, 0.0016), (Vec3::new(0.0380, 0.090, 0.0), 0.0016, 0.0016)], Vec3::Z, 6, 2.0);
-    let tab = chamfered(0.16).transformed_by(Transform::from_xyz(0.0, 0.108, 0.0385).with_scale(Vec3::new(0.034, 0.018, 0.006)));
-    // Another cloth along the inside, from the elbow to the wrist.
-    let cloth = tailored(loft(arm, 56, 2.15), |p, n| n.z > 0.30 && p.y > -0.31 && p.y < 0.070);
-    (cloth, joined(ribs.chain([seam.clone(), mirrored(&seam), tab])))
-}
-
 /// Which material a part takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paint {
@@ -185,6 +111,9 @@ pub fn rank(g: Glove, level: u32) -> usize {
     }
 }
 
+/// From this step on a glove can glow all over; below it only its marks do.
+const GLOWS: usize = 7;
+
 /// Colours and finish of a glove: base, trim, glow, roughness, metal.
 pub struct Finish {
     pub base: [f32; 3],
@@ -210,7 +139,8 @@ pub fn finish(l: &Loadout) -> Finish {
         // Black rubber is black rubber.
         Glove::Obsidian => ([0.012, 0.012, 0.015], s.trim, 0.42, 0.0),
         Glove::Mastery => (s.base, [0.80, 0.82, 0.85], 0.58, 0.0),
-        Glove::Custom => (own, [0.04, 0.04, 0.05], 0.50, 0.0),
+        // Dark cloth with a breath of the colour in it, and the plates in all of it.
+        Glove::Custom => (own.map(|c| 0.030 + c * 0.055), own.map(|c| 0.02 + c * 0.55), 0.50, 0.0),
         Glove::Prime => (s.base, s.trim, 0.38, 0.25),
         Glove::Twin => (s.base, [0.02, 0.03, 0.10], 0.34, 0.35),
         Glove::Luxe => (s.base, [0.62, 0.42, 0.20], 0.70, 0.0),
@@ -222,10 +152,46 @@ pub fn finish(l: &Loadout) -> Finish {
         _ => (s.base, s.trim, 0.60, 0.0),
     };
     let lit = l.glowing || l.cycle > 0;
-    Finish { base, trim, glow: if lit { own } else { s.glow }, rough, metal, light: if lit { 5.0 } else { 2.6 }, wash: if l.glowing { 0.55 } else { 0.0 } }
+    Finish { base, trim, glow: if lit { own } else { s.glow }, rough, metal, light: if lit { 5.0 } else { 2.6 }, wash: if l.glowing && rank(l.glove, MAX_LEVEL) >= GLOWS { 0.11 } else { 0.0 } }
 }
 
-/// Everything on a glove beyond palm and fingers.
+/// What a layer of a hand is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Skin,
+    Tape,
+    Paint(Paint),
+}
+
+/// The layers of a hand in a glove, from the skin out: bare, taped, in gloves without tips,
+/// or, from the third step up, in whole ones.
+pub fn layers(g: Glove, level: u32, right: bool) -> Vec<(Part, Layer)> {
+    let r = rank(g, level);
+    let gloved = g != Glove::Bare && !g.is_tool();
+    let paint = Layer::Paint;
+    let mut v = Vec::new();
+    if g == Glove::CyberArm && right {
+        v.push((Part::Glove, paint(Paint::Steel)));
+    } else if gloved && r >= 3 {
+        v.push((Part::Glove, paint(Paint::Base)));
+    } else {
+        v.push((Part::Hand, Layer::Skin));
+        if g != Glove::Bare {
+            v.push((Part::HalfGlove, if gloved { paint(Paint::Base) } else { Layer::Tape }));
+        }
+    }
+    if g != Glove::Bare {
+        v.push((Part::Strap, paint(if gloved { Paint::Trim } else { Paint::Dark })));
+        v.push((Part::Grip, paint(if gloved && r >= 9 { Paint::Trim } else { Paint::Dark })));
+    }
+    if gloved && r >= 2 {
+        v.push((Part::Guard, paint(if r >= 10 { Paint::Steel } else { Paint::Trim })));
+    }
+    v
+}
+
+/// Everything on a glove beyond cloth, strap and guards, in the frame of the hand: from the
+/// wrist, +Y to the fingertips, +Z its back. Low and thin: a hand has to look like one.
 pub fn glove(g: Glove, level: u32) -> Vec<Piece> {
     use Form::*;
     use Paint::*;
@@ -234,58 +200,52 @@ pub fn glove(g: Glove, level: u32) -> Vec<Piece> {
     if r == 0 || g == Glove::CyberArm {
         return v;
     }
-    let root = |f: i32| (f as f32 - 1.5) * 0.0205;
-    // Cuff.
-    v.push(at(Rod, Base, [0.0, 0.138, 0.0], [0.086, 0.050, 0.076]));
-    v.push(at(Rod, Trim, [0.0, 0.116, 0.0], [0.090, 0.010, 0.080]));
-    if r >= 2 {
-        // A guard over each finger root.
-        v.extend((0..4).map(|f| turned(Cube, Trim, [root(f), 0.236, 0.018], Quat::from_rotation_x(-0.35), [0.0165, 0.022, 0.010])));
-    }
+    /// The knuckles, and how far the back of the hand is from its middle.
+    const ROOT: [f32; 4] = [-0.0288, -0.0098, 0.0092, 0.0270];
+    const BACK: f32 = 0.0158;
     if g == Glove::Mastery {
         // Three bars: one for each boost.
-        v.extend((0..3).map(|k| at(Cube, Glow, [0.0, 0.184 + k as f32 * 0.014, 0.0245], [0.040, 0.005, 0.004])));
+        v.extend((0..3).map(|k| at(Cube, Glow, [0.002, 0.030 + k as f32 * 0.0095, BACK + 0.0012], [0.026, 0.0032, 0.0016])));
     } else if g == Glove::Custom {
-        v.push(at(Rod, Glow, [0.0, 0.152, 0.0], [0.088, 0.006, 0.078]));
-        v.push(turned(Cube, Glow, [0.0, 0.200, 0.0245], Quat::from_rotation_z(FRAC_PI_2 * 0.5), [0.022, 0.022, 0.004]));
+        v.push(turned(Cube, Glow, [0.002, 0.052, BACK + 0.0022], Quat::from_rotation_z(FRAC_PI_2 * 0.5), [0.0125, 0.0125, 0.0018]));
+        v.push(at(Cube, Glow, [0.0, -0.018, 0.0262], [0.020, 0.0030, 0.0016]));
     }
     if r >= 5 {
         // Impact plate.
-        v.push(at(Cube, Trim, [0.0, 0.200, 0.022], [0.056, 0.044, 0.010]));
-        v.push(at(Cube, Base, [0.0, 0.200, 0.028], [0.030, 0.026, 0.006]));
+        v.push(at(Cube, Trim, [0.002, 0.052, BACK + 0.0018], [0.034, 0.026, 0.0034]));
+        v.push(at(Cube, Base, [0.002, 0.052, BACK + 0.0038], [0.020, 0.015, 0.0020]));
     }
     if r >= 6 {
-        v.extend((0..4).map(|f| turned(Cube, Trim, [root(f), 0.262, -0.004], Quat::from_rotation_x(-0.75), [0.0145, 0.024, 0.006])));
-        v.extend([-0.022, 0.022].map(|x| at(Rod, Steel, [x, 0.158, 0.030], [0.006, 0.060, 0.006])));
+        // And one on the first bone of each finger.
+        v.extend((0..4).map(|f| turned(Cube, Trim, [ROOT[f], 0.1080 - (f as f32 - 1.0).abs() * 0.0022, 0.0076], Quat::from_rotation_x(-0.26), [0.0105, 0.0170, 0.0030])));
     }
     if r == 7 {
         // Two stars.
-        for x in [-0.014, 0.014] {
-            v.extend([0.0, FRAC_PI_2 * 0.5].map(|a| turned(Cube, Glow, [x, 0.200, 0.0325], Quat::from_rotation_z(a), [0.012, 0.012, 0.003])));
+        for x in [-0.007, 0.011] {
+            v.extend([0.0, FRAC_PI_2 * 0.5].map(|a| turned(Cube, Glow, [x, 0.052, BACK + 0.0054], Quat::from_rotation_z(a), [0.0070, 0.0070, 0.0014])));
         }
     }
     if r == 8 {
         // Stitches.
-        v.extend((0..6).map(|k| at(Cube, Glow, [-0.030 + k as f32 * 0.012, 0.226, 0.024], [0.006, 0.002, 0.003])));
-        v.extend((0..6).map(|k| at(Cube, Glow, [-0.030 + k as f32 * 0.012, 0.174, 0.024], [0.006, 0.002, 0.003])));
+        for y in [0.036, 0.068] {
+            v.extend((0..6).map(|k| at(Cube, Glow, [-0.016 + k as f32 * 0.0072, y, BACK + 0.0010], [0.0040, 0.0012, 0.0016])));
+        }
     }
     if r >= 9 {
-        v.push(at(Ring, Trim, [0.0, 0.126, 0.0], [0.098, 0.070, 0.088]));
+        v.push(at(Cube, Trim, [0.0, -0.018, 0.0258], [0.030, 0.0130, 0.0024]));
     }
     if r >= 10 {
         // Plated knuckles.
-        v.extend((0..4).map(|f| turned(Cube, Steel, [root(f), 0.244, 0.021], Quat::from_rotation_x(-0.45), [0.018, 0.018, 0.012])));
-        v.push(at(Cube, Steel, [0.0, 0.158, 0.034], [0.050, 0.036, 0.008]));
+        v.extend((0..4).map(|f| turned(Cube, Steel, [ROOT[f], 0.0885, 0.0140], Quat::from_rotation_x(-0.20), [0.0130, 0.0115, 0.0056])));
     }
     if r >= 11 {
-        v.push(at(Ring, Glow, [0.0, 0.108, 0.0], [0.094, 0.060, 0.084]));
-        v.push(turned(Cube, Glow, [0.0, 0.200, 0.032], Quat::from_rotation_z(FRAC_PI_2 * 0.5), [0.015, 0.015, 0.004]));
-        v.extend([-0.030, 0.030].map(|x| at(Cube, Glow, [x, 0.200, 0.026], [0.0035, 0.046, 0.005])));
-        v.extend((0..4).map(|f| at(Cube, Glow, [root(f), 0.232, 0.0265], [0.010, 0.0035, 0.003])));
+        v.push(at(Cube, Glow, [0.0, -0.018, 0.0274], [0.022, 0.0032, 0.0014]));
+        v.push(turned(Cube, Glow, [0.002, 0.052, BACK + 0.0056], Quat::from_rotation_z(FRAC_PI_2 * 0.5), [0.0090, 0.0090, 0.0016]));
+        v.extend([-0.0165, 0.0205].map(|x| at(Cube, Glow, [x, 0.052, BACK + 0.0030], [0.0016, 0.026, 0.0016])));
     }
     if g == Glove::Celestial {
         // A handful of stars.
-        v.extend([(-0.018, 0.186, 0.7), (0.012, 0.178, 1.0), (0.020, 0.212, 0.6), (-0.008, 0.222, 0.9), (0.0, 0.142, 0.8), (-0.026, 0.146, 0.6)].map(|(x, y, k)| at(Ball, Glow, [x, y, 0.0335], [0.005 * k, 0.005 * k, 0.004])));
+        v.extend([(-0.018, 0.034, 0.7), (0.012, 0.026, 1.0), (0.020, 0.072, 0.6), (-0.008, 0.076, 0.9), (0.004, 0.010, 0.8), (-0.022, 0.060, 0.6)].map(|(x, y, k)| at(Ball, Glow, [x, y, BACK + 0.0004], [0.0036 * k, 0.0036 * k, 0.0022])));
     }
     v
 }
@@ -336,7 +296,7 @@ pub fn right_tool(g: Glove) -> Vec<Piece> {
         }
         _ => {}
     }
-    v
+    cinched(v)
 }
 
 /// Tools for the left arm, but for the parts that move.
@@ -490,7 +450,7 @@ pub fn left_tool(g: LeftGear) -> Vec<Piece> {
         }
         _ => {}
     }
-    v
+    cinched(v)
 }
 
 /// The moving parts of the same tools at rest, for the runner seen from outside.
@@ -564,10 +524,60 @@ pub fn blade() -> (Mesh, Mesh) {
     (run(0.026, 0.0065, 0.90), run(0.0085, 0.0040, 0.84))
 }
 
-/// From arm space to the runner's forearm, which hangs the other way up.
-pub fn on_runner(p: &Piece) -> Transform {
-    let flip = Transform { translation: Vec3::new(0.0, -0.075, 0.0), rotation: Quat::from_rotation_z(std::f32::consts::PI), scale: Vec3::splat(0.98) };
-    flip * p.tf
+/// Where the wrist is in the frame that tools for an arm are made in, from the elbow end
+/// (-Y) to the fingertips.
+pub const WRIST: f32 = 0.144;
+/// Tools were measured on a thicker arm.
+pub const SNUG: f32 = 0.93;
+
+/// A piece of a glove, on the bone it goes with.
+pub fn on_hand(p: &Piece, side: f32) -> (Bone, Transform) {
+    let turn = Transform::from_rotation(bones::hand_turn(side));
+    // What sits beyond the knuckles bends with the fingers.
+    let fingers = p.tf.translation.y > 0.094;
+    let (bone, from) = match (fingers, side < 0.0) {
+        (true, true) => (Bone::FingL, bones::KNUCKLES),
+        (true, false) => (Bone::FingR, bones::KNUCKLES),
+        (false, true) => (Bone::HandL, Vec3::ZERO),
+        (false, false) => (Bone::HandR, Vec3::ZERO),
+    };
+    (bone, turn * Transform::from_translation(-from) * p.tf)
+}
+
+/// How far a band about the forearm stays clear of the sleeve in it, where that is least.
+/// Nothing for what is no band.
+fn clearance(p: &Piece) -> Option<f32> {
+    let (at, size) = (p.tf.translation, p.tf.scale);
+    let y = (at.y - WRIST) * SNUG;
+    if p.form != Form::Rod || at.x.abs() + at.z.abs() > 0.008 || size.x < 0.08 || y > -0.030 {
+        return None;
+    }
+    let round = (0..48).map(|k| Vec2::from_angle(k as f32 / 48.0 * std::f32::consts::TAU) * Vec2::new(size.x, size.z) * 0.5 * SNUG);
+    Some(round.map(|r| Person::own_sleeve(Vec3::new(r.x, y, r.y))).fold(f32::MAX, f32::min))
+}
+
+/// Straps wide enough for the sleeve they go round.
+fn cinched(mut tool: Vec<Piece>) -> Vec<Piece> {
+    for p in &mut tool {
+        for _ in 0..3 {
+            let short = 0.0016 - clearance(p).unwrap_or(1.0);
+            if short > 0.0 {
+                p.tf.scale += Vec3::new(1.0, 0.0, 1.0) * short * 2.0 / SNUG;
+            }
+        }
+    }
+    tool
+}
+
+/// A tool on the forearm; `hand` puts what lies beyond the wrist on the hand.
+pub fn on_forearm(p: &Piece, side: f32, hand: bool) -> (Bone, Transform) {
+    let turn = Transform::from_rotation(bones::hand_turn(side)).with_scale(Vec3::splat(SNUG));
+    if hand && p.tf.translation.y > 0.150 {
+        // Flatter there than an arm is round.
+        let slim = Transform::from_xyz(0.0, 0.0, -0.006).with_scale(Vec3::new(0.86, 0.92, 0.80)) * Transform::from_xyz(0.0, -WRIST, 0.0) * p.tf;
+        return (if side < 0.0 { Bone::HandL } else { Bone::HandR }, Transform::from_rotation(bones::hand_turn(side)) * slim);
+    }
+    (if side < 0.0 { Bone::ForeL } else { Bone::ForeR }, turn * Transform::from_xyz(0.0, bones::FOREARM / SNUG - WRIST, 0.0) * p.tf)
 }
 
 #[cfg(test)]
@@ -579,7 +589,7 @@ mod tests {
         let print = |v: Vec<Piece>| format!("{:?}", v.iter().map(|p| (p.form, p.paint, p.tf.translation, p.tf.scale)).collect::<Vec<_>>());
         let look = |g: Glove| {
             let f = finish(&Loadout { glove: g, ..default() });
-            format!("{}{}{:?}{:?}{}{}", print(glove(g, 60)), print(right_tool(g)), f.base, f.trim, f.rough, f.metal)
+            format!("{:?}{}{}{:?}{:?}{}{}", layers(g, 60, true), print(glove(g, 60)), print(right_tool(g)), f.base, f.trim, f.rough, f.metal)
         };
         let all: Vec<String> = Glove::ALL.iter().map(|g| look(*g)).collect();
         for (i, a) in all.iter().enumerate() {
@@ -614,24 +624,48 @@ mod tests {
     }
 
     #[test]
-    fn hands_have_their_thumbs_on_the_inside() {
-        let reach = |m: &Mesh| {
-            let p = m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-            (p.iter().map(|p| p[0]).fold(f32::MAX, f32::min), p.iter().map(|p| p[0]).fold(f32::MIN, f32::max), p.iter().map(|p| p[1]).fold(f32::MIN, f32::max))
-        };
-        let (right, left) = (reach(&hand(1.0).digits), reach(&hand(-1.0).digits));
-        assert!(right.0 < -0.055 && right.1 < 0.050 && left.1 > 0.055 && left.0 > -0.050, "{right:?} {left:?}");
-        // Knuckles where the plates of the gloves expect them, and no giant.
-        assert!((0.255..0.290).contains(&right.2), "{}", right.2);
-        for h in [hand(1.0), hand(-1.0)] {
-            assert!(h.digits.count_vertices() + h.palm.count_vertices() + h.guards.count_vertices() + h.pads.count_vertices() < 14_000);
+    fn tools_sit_on_the_arm_and_gloves_on_the_hand() {
+        // The strap ends of a tool are between elbow and wrist, its back outward.
+        for side in [-1.0f32, 1.0] {
+            for p in left_tool(LeftGear::MagRail) {
+                let (bone, tf) = on_forearm(&p, side, false);
+                assert!(matches!(bone, Bone::ForeL | Bone::ForeR));
+                assert!((-0.33..0.12).contains(&tf.translation.y), "{} from {}", tf.translation, p.tf.translation);
+            }
+            let top = Piece { form: Form::Cube, paint: Paint::Base, tf: Transform::from_xyz(0.0, 0.0, 0.08) };
+            assert!(on_forearm(&top, side, false).1.translation.x * side > 0.05);
         }
+        // Finger plates go with the fingers.
+        let bones: Vec<Bone> = glove(Glove::Celestial, 60).iter().map(|p| on_hand(p, 1.0).0).collect();
+        assert!(bones.iter().filter(|b| **b == Bone::FingR).count() == 4 && bones.contains(&Bone::HandR));
+        // And nothing on a glove stands off further than a finger is thick.
+        for g in Glove::ALL {
+            for p in glove(*g, 60) {
+                assert!(p.tf.translation.z < 0.030, "{g:?} {}", p.tf.translation);
+            }
+        }
+    }
+
+    #[test]
+    fn straps_go_round_the_sleeve_and_not_through_it() {
+        let tools = LeftGear::ALL.iter().map(|g| (format!("{g:?}"), left_tool(*g))).chain(Glove::ALL.iter().map(|g| (format!("{g:?}"), right_tool(*g))));
+        let mut bands = 0;
+        for (name, tool) in tools {
+            for over in tool.iter().filter_map(clearance) {
+                assert!((0.0008..0.02).contains(&over), "{name}: {:.1} mm", over * 1000.0);
+                bands += 1;
+            }
+        }
+        assert!(bands > 10, "{bands}");
     }
 
     #[test]
     fn the_adaptive_glove_changes_as_it_grows() {
         let ranks: Vec<usize> = (1..=MAX_LEVEL).map(|l| rank(Glove::Adaptive, l)).collect();
         assert!(ranks.windows(2).all(|w| w[1] >= w[0]) && ranks[0] == 1 && *ranks.last().unwrap() == 13);
-        assert!(glove(Glove::Adaptive, 60).len() > glove(Glove::Adaptive, 1).len() + 15);
+        let count = |level| glove(Glove::Adaptive, level).len() + layers(Glove::Adaptive, level, true).len();
+        assert!(count(60) > count(1) + 12, "{} {}", count(60), count(1));
+        // Fingers bare at first, covered later.
+        assert!(layers(Glove::Adaptive, 1, true).iter().any(|l| l.0 == Part::Hand) && layers(Glove::Adaptive, 60, true).iter().all(|l| l.0 != Part::Hand));
     }
 }
