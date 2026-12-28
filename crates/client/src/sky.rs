@@ -512,10 +512,10 @@ pub fn apply(
     let sun = t.sky.sun;
     for (look, handle) in &mats.facades {
         let Some(mut m) = facades.get_mut(handle) else { continue };
-        let roof = look.is_roof();
-        m.base.emissive = if roof { LinearRgba::BLACK } else { LinearRgba::WHITE * t.windows };
+        let floor = look.floor();
+        m.base.emissive = if floor.is_some() { LinearRgba::BLACK } else { LinearRgba::WHITE * t.windows };
         m.extension.scene = Scene {
-            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, roof as u8 as f32),
+            power: Vec4::new(t.windows * 1.5 + 0.10, t.indoors, mip, floor.unwrap_or(0.0)),
             sky_top: top.extend(0.0),
             sky_low: low.extend(0.0),
             sun: t.sky.sun_dir.extend(glint),

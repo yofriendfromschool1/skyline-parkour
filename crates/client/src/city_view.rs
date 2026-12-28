@@ -44,6 +44,7 @@ pub enum Look {
     Grass,
     Mat,
     Skylight,
+    Solar,
     Sign,
     CueRed,
     CueOrange,
@@ -60,7 +61,7 @@ pub enum Look {
     Pool,
 }
 
-const LOOKS: [Look; 26] = [
+const LOOKS: [Look; 27] = [
     Look::Concrete,
     Look::Glass,
     Look::Brick,
@@ -75,6 +76,7 @@ const LOOKS: [Look; 26] = [
     Look::Grass,
     Look::Mat,
     Look::Skylight,
+    Look::Solar,
     Look::Sign,
     Look::CueRed,
     Look::CueOrange,
@@ -107,6 +109,7 @@ impl Look {
             Look::Grass => Kind::Grass,
             Look::Mat => Kind::Mat,
             Look::Skylight => Kind::Skylight,
+            Look::Solar => Kind::Solar,
             Look::Sign => Kind::Signs,
             Look::CueRed | Look::CueOrange | Look::CueCyan | Look::CueYellow => Kind::Cue,
             _ => return None,
@@ -122,9 +125,19 @@ impl Look {
         matches!(self, Look::RoofLight | Look::RoofDark)
     }
 
+    /// Everything one walks or drives on, worn in the shader: 1 for roofs, 2 for roads,
+    /// 3 for pavements.
+    pub fn floor(self) -> Option<f32> {
+        match self {
+            Look::Asphalt => Some(2.0),
+            Look::Sidewalk => Some(3.0),
+            _ => self.is_roof().then_some(1.0),
+        }
+    }
+
     /// Drawn by our own shader instead of the plain one.
     fn special(self) -> bool {
-        self.is_facade() || self.is_roof()
+        self.is_facade() || self.floor().is_some()
     }
 }
 
@@ -147,7 +160,7 @@ pub struct Rooms {
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct Scene {
     /// Lamp brightness, daylight indoors, mip holding one texel per window, and
-    /// whether this is a roof.
+    /// what kind of floor this is, if it is one.
     pub power: Vec4,
     pub sky_top: Vec4,
     pub sky_low: Vec4,
@@ -249,6 +262,7 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::NeonAmber => (Look::NeonAmber, Vec3::ONE),
         Surface::NeonGreen => (Look::NeonGreen, Vec3::ONE),
         Surface::Beacon => (Look::Beacon, Vec3::ONE),
+        Surface::Solar => (Look::Solar, Vec3::ONE),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         Surface::Cloth => (Look::Paint, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
     };
@@ -312,7 +326,7 @@ pub fn make_materials(
                 mat.reflectance = 0.95;
                 rooms = Some(Rooms { glow: glow.clone().expect("facades glow"), orm: orm.clone(), scene: Scene::default() });
             }
-            if l.is_roof() {
+            if l.floor().is_some() {
                 rooms = Some(Rooms { glow: orm.clone(), orm: orm.clone(), scene: Scene::default() });
             }
             if l == Look::Skylight {
@@ -594,6 +608,15 @@ fn relief(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
     }
 }
 
+/// The way a roof is laid, in the top three bits, and a number of its own below them;
+/// see `laid` in the shader. Pale roofs are pavers, screed or membrane, dark ones gravel
+/// or rolls.
+fn laid(look: Look, index: u64) -> u8 {
+    let mut r = Rng::new(index ^ 0x0700_F1E5);
+    let kinds: &[u8] = if look == Look::RoofLight { &[0, 3, 3, 4, 4] } else { &[1, 1, 2, 2] };
+    kinds[r.below(kinds.len())] << 5 | r.below(32) as u8
+}
+
 fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
     let lay = layer(s);
     let size = chunk(lay, style(s.surface, s.tint).0);
@@ -666,6 +689,11 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize) {
                     let inner = [p[0] + ua * off + va * off, p[1] - ua * off + va * off, p[2] - ua * off - va * off, p[3] + ua * off - va * off];
                     let b = batches.entry((cx, cz, lay, look)).or_default();
                     b.quad(inner.map(|q| s.center + r3 * q), wn, dirs, within(uv), color);
+                    if look.is_roof() {
+                        // How this roof is laid travels where nobody looks: in the alpha.
+                        let code = laid(look, index as u64);
+                        b.col.iter_mut().rev().take(4).for_each(|c| c[3] = code as f32 / 255.0);
+                    }
                 }
             }
         }

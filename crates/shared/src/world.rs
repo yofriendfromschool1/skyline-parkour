@@ -52,10 +52,12 @@ pub enum Surface {
     Beacon,
     /// Awnings, bark, bins: quiet colours, and the solid's tint picks which.
     Cloth,
+    /// Solar cells.
+    Solar,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 26] = [
+    pub const ALL: [Surface; 27] = [
         Surface::FacadeConcrete,
         Surface::FacadeGlass,
         Surface::FacadeBrick,
@@ -82,6 +84,7 @@ impl Surface {
         Surface::NeonGreen,
         Surface::Beacon,
         Surface::Cloth,
+        Surface::Solar,
     ];
 
     pub fn is_facade(self) -> bool {

@@ -66,6 +66,7 @@ pub enum Kind {
     Grass,
     Mat,
     Skylight,
+    Solar,
     Signs,
 }
 
@@ -86,6 +87,7 @@ impl Kind {
             Self::Sidewalk => Vec2::splat(5.4),
             Self::Grass | Self::Mat => Vec2::splat(2.0),
             Self::Skylight => Vec2::splat(2.4),
+            Self::Solar => Vec2::splat(0.96),
             _ => Vec2::new(16.0, 16.0),
         }
     }
@@ -210,6 +212,7 @@ impl Painter {
             Kind::Grass => self.grass(u, v),
             Kind::Mat => self.mat(u, v),
             Kind::Skylight => self.skylight(u, v),
+            Kind::Solar => self.solar(u, v),
             _ => sign(u, v),
         }
     }
@@ -519,6 +522,18 @@ impl Painter {
         let k = 0.72 + 0.26 * puff + 0.06 * s;
         let color = if stitch > 0.0 { [2.6, 2.2, 1.6] } else { [k; 3] };
         Texel { color, rough: 0.48 + 0.12 * s, ao: 0.55 + 0.45 * puff, height: 0.045 * puff + 0.0005 * s, ..default() }
+    }
+
+    /// Dark blue cells with cut corners, silver threads between and across them.
+    fn solar(&self, u: f32, v: f32) -> Texel {
+        let (x, y) = (u * 6.0, v * 6.0);
+        let (dx, dy) = (grid(x, 1.0), grid(y, 1.0));
+        let gap = dx.min(dy) < 0.022 || dx + dy < 0.14;
+        let wire = grid(x + 0.5, 0.333) < 0.012;
+        let one = self.fine.cell(x as i32 * 5, y as i32 * 3);
+        let dust = self.noise.fbm(u, v, 8.0);
+        let color = if gap { [0.30, 0.31, 0.33] } else if wire { [0.16, 0.18, 0.22] } else { [0.010 + 0.006 * one, 0.017 + 0.010 * one, 0.050 + 0.030 * one] };
+        Texel { color, rough: 0.10 + 0.14 * dust, height: if gap { 0.0008 } else { 0.0 }, ..default() }
     }
 
     fn skylight(&self, u: f32, v: f32) -> Texel {
@@ -867,9 +882,9 @@ pub fn surface(kind: Kind, size: usize, dir: Option<&Path>, threads: usize) -> S
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 16] = [
+    const ALL: [Kind; 17] = [
         Kind::Concrete, Kind::Glass, Kind::Brick, Kind::Panel, Kind::Paint, Kind::Cue, Kind::Steel, Kind::Duct, Kind::RoofLight, Kind::RoofDark,
-        Kind::Asphalt, Kind::Sidewalk, Kind::Grass, Kind::Mat, Kind::Skylight, Kind::Signs,
+        Kind::Asphalt, Kind::Sidewalk, Kind::Grass, Kind::Mat, Kind::Skylight, Kind::Solar, Kind::Signs,
     ];
 
     #[test]

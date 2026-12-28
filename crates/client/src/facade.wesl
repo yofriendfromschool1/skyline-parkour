@@ -5,7 +5,11 @@
 // pane, so ceilings, walls and furniture shift with parallax; and the pane mirrors
 // a sky and a skyline worked out from the reflected direction alone, each pane
 // tilted a hair its own way. That holds at any distance: far off, rooms become
-// their average colour, but the mirror stays. Roofs get puddles instead.
+// their average colour, but the mirror stays.
+//
+// Floors go through here too: roofs are laid in one of five ways, chosen for each, and
+// all of them, roads and pavements as well, are worn at several scales in world space,
+// so that no two places look alike. Roofs hold puddles.
 
 //
 // Drawn into the G-buffer (High and Ultra) the made-up skyline is left out: there the
@@ -29,7 +33,8 @@ import bevy_pbr::render::{
 
 struct Rooms {
     // x: brightness of lit rooms, y: daylight reaching unlit ones,
-    // z: mip level at which one window is one texel, w: 1 for roofs
+    // z: mip level at which one window is one texel, w: 1 for roofs, 2 for roads,
+    // 3 for pavements
     power: vec4<f32>,
     // Sky overhead and at the horizon, as seen in a mirror.
     sky_top: vec4<f32>,
@@ -161,6 +166,94 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), u.x), mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
 }
 
+// --- floors -------------------------------------------------------------------------
+
+struct Floor {
+    color: vec3<f32>,
+    rough: f32,
+    // How the surface leans, east and south.
+    lean: vec2<f32>,
+}
+
+// 1 on lines `every` metres apart and `wide` metres wide; never thinner than a pixel,
+// but paler instead.
+fn line(v: f32, every: f32, wide: f32, pixel: f32) -> f32 {
+    let d = abs(fract(v / every + 0.5) - 0.5) * every;
+    let w = max(wide, pixel);
+    return (1.0 - smoothstep(w * 0.5, w * 0.5 + pixel * 0.75 + 0.001, d)) * min(wide / w, 1.0) * (1.0 - smoothstep(every * 0.25, every * 0.6, pixel));
+}
+
+// Thin wandering cracks.
+fn cracks(w: vec2<f32>, pixel: f32) -> f32 {
+    let bent = w + (vec2<f32>(value_noise(w * 1.9), value_noise(w * 1.9 + 31.0)) - 0.5) * 0.5;
+    let d = abs(value_noise(bent * 0.33 + 7.0) - 0.5);
+    let some = smoothstep(0.55, 0.75, value_noise(w * 0.11 + 3.0));
+    return (1.0 - smoothstep(0.003, 0.007 + pixel * 0.25, d)) * some * (1.0 - smoothstep(0.03, 0.15, pixel));
+}
+
+fn tilt(id: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(hash(id + 5.0), hash(id + 91.0)) - 0.5;
+}
+
+// How a roof is laid at `w`, by kind: 1 gravel in tar, 2 rolls of bitumen, 3 screed with
+// joints, 4 a pale membrane. `own` is a number of the roof's own, 0 to 1.
+fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32) -> Floor {
+    var f: Floor;
+    let turned = select(w, w.yx, own > 0.5);
+    let near = 1.0 - smoothstep(0.02, 0.09, pixel);
+    if kind < 1.5 {
+        let stone = floor(w * 34.0);
+        let one = mix(0.5, hash(stone), near);
+        let some = mix(0.5, value_noise(w * 11.0), 1.0 - smoothstep(0.05, 0.25, pixel));
+        f.color = mix(vec3<f32>(0.115, 0.112, 0.108), vec3<f32>(0.215, 0.200, 0.178), own) * (0.62 + 0.42 * one + 0.34 * some);
+        // Where wind has swept the stones away, tar shows.
+        let bare = smoothstep(0.66, 0.74, value_noise(w * 0.42 + own * 50.0) * 0.75 + value_noise(w * 2.1) * 0.25);
+        f.color = mix(f.color, vec3<f32>(0.035, 0.034, 0.036), bare * 0.75);
+        f.rough = mix(0.96, 0.62, bare);
+        f.lean = tilt(stone) * 0.75 * near * (1.0 - bare);
+    } else if kind < 2.5 {
+        let roll = floor(turned.x / 1.04);
+        let along = turned.y + hash(vec2<f32>(roll, own * 60.0)) * 9.0;
+        let tone = hash(vec2<f32>(roll, floor(along / 9.0) + own * 70.0));
+        let grit = mix(0.5, hash(floor(w * 52.0)), near);
+        f.color = mix(vec3<f32>(0.066, 0.068, 0.073), vec3<f32>(0.098, 0.092, 0.086), own) * (0.80 + 0.30 * tone + 0.24 * grit);
+        let tar = max(line(turned.x, 1.04, 0.055, pixel), line(along, 9.0, 0.075, pixel));
+        f.color = mix(f.color, vec3<f32>(0.016, 0.016, 0.018), tar * 0.85);
+        f.rough = mix(0.90, 0.42, tar);
+        // One roll laps over the next.
+        let lap = line(turned.x + 0.05, 1.04, 0.030, pixel) * 0.35;
+        f.lean = select(vec2<f32>(lap, 0.0), vec2<f32>(0.0, lap), own > 0.5) + tilt(floor(w * 52.0)) * 0.20 * near;
+    } else if kind < 3.5 {
+        let bay = floor(w / 5.5);
+        let fine = mix(0.5, value_noise(w * 23.0), 1.0 - smoothstep(0.02, 0.12, pixel));
+        let float_marks = value_noise(vec2<f32>(turned.x * 0.9, turned.y * 5.5) + own * 30.0);
+        f.color = mix(vec3<f32>(0.285, 0.282, 0.272), vec3<f32>(0.365, 0.350, 0.325), own) * (0.86 + 0.14 * hash(bay + own * 40.0) + 0.10 * fine + 0.07 * float_marks);
+        let joint = max(line(w.x, 5.5, 0.030, pixel), line(w.y, 5.5, 0.030, pixel));
+        // Chipped and dirty along the joints.
+        let edge = max(line(w.x, 5.5, 0.34, pixel), line(w.y, 5.5, 0.34, pixel)) * smoothstep(0.35, 0.8, value_noise(w * 3.1));
+        f.color = f.color * (1.0 - 0.20 * edge) * (1.0 - 0.80 * joint) * (1.0 - 0.60 * cracks(w + own * 90.0, pixel));
+        f.rough = 0.80 + 0.12 * fine;
+    } else {
+        let sheet_ = floor(turned.x / 2.1);
+        f.color = mix(vec3<f32>(0.47, 0.475, 0.48), vec3<f32>(0.40, 0.415, 0.435), own) * (0.95 + 0.07 * hash(vec2<f32>(sheet_, own * 80.0)));
+        let weld = max(line(turned.x, 2.1, 0.045, pixel), line(turned.y + hash(vec2<f32>(sheet_, 3.0)) * 12.0, 12.0, 0.045, pixel));
+        // Dust gathers along the welds and runs with the rain.
+        let dust = line(turned.x + 0.10, 2.1, 0.40, pixel) * value_noise(vec2<f32>(turned.x * 2.0, turned.y * 0.6));
+        let runs = smoothstep(0.45, 0.95, value_noise(vec2<f32>(turned.x * 1.3, turned.y * 0.16) + own * 20.0));
+        f.color *= (1.0 - 0.20 * weld) * (1.0 - 0.34 * dust) * (1.0 - 0.22 * runs);
+        f.rough = 0.55 + 0.25 * runs + 0.1 * dust;
+        let lap = weld * 0.22;
+        f.lean = select(vec2<f32>(lap, 0.0), vec2<f32>(0.0, lap), own > 0.5);
+    }
+    return f;
+}
+
+// Years of weather, from patches as wide as a house to blots as wide as a hand.
+fn weather(w: vec2<f32>, pixel: f32) -> f32 {
+    let near = 1.0 - smoothstep(0.08, 0.5, pixel);
+    return 1.0 + (value_noise(w * 0.037) - 0.5) * 0.34 + (value_noise(w * 0.17 + 13.0) - 0.5) * 0.26 + (value_noise(w * 0.83 + 5.0) - 0.5) * 0.16 + (value_noise(w * 4.7) - 0.5) * 0.10 * near;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
@@ -172,12 +265,52 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rain that has not dried: shallow pools where the roof dips, a damp rim
         // round them. World space, so no two roofs repeat.
         let w = in.world_position.xz;
+        let pixel = max(length(dpdx(w)), length(dpdy(w)));
+        if in.world_normal.y > 0.9 {
+            var own = 0.0;
+@if(VERTEX_COLORS) {
+            let code = u32(round(in.color.a * 255.0));
+            own = f32(code & 31u) / 31.0;
+            let kind = f32(code >> 5u);
+            if rooms.power.w < 1.5 && kind > 0.5 && kind < 5.5 {
+                let f = laid(kind, own, w, pixel);
+                pbr.material.base_color = vec4<f32>(f.color, 1.0);
+                pbr.material.perceptual_roughness = f.rough;
+                pbr.material.metallic = 0.0;
+                pbr.N = normalize(vec3<f32>(f.lean.x, 1.0, f.lean.y));
+                pbr.diffuse_occlusion = vec3<f32>(1.0);
+            }
+}
+            var worn = weather(w + own * 700.0, pixel);
+            if rooms.power.w > 1.5 && rooms.power.w < 2.5 {
+                // Tyres polish two tracks in each lane, and oil drips between them.
+                let street = abs(w - round(w / 100.0) * 100.0);
+                let runs_x = street.y < street.x;
+                let o = select(street.x, street.y, runs_x);
+                let lane = abs(fract(o / 3.15) - 0.5) * 3.15;
+                let far_off = 1.0 - smoothstep(0.3, 1.2, pixel);
+                let track = (1.0 - smoothstep(0.10, 0.42, abs(lane - 0.78))) * far_off;
+                let oil = (1.0 - smoothstep(0.05, 0.40, lane)) * smoothstep(0.35, 0.75, value_noise(select(vec2<f32>(w.y * 0.35, 4.0), vec2<f32>(w.x * 0.35, 9.0), runs_x))) * far_off;
+                worn *= (1.0 + 0.16 * track) * (1.0 - 0.30 * oil);
+                pbr.material.perceptual_roughness -= 0.12 * track + 0.18 * oil;
+            } else if rooms.power.w > 2.5 {
+                // Joints every few slabs, stains, and gum trodden flat.
+                let joint = max(line(w.x, 5.4, 0.022, pixel), line(w.y, 5.4, 0.022, pixel));
+                let spot = floor(w * 2.3);
+                let at = (fract(w * 2.3) - 0.5 - tilt(spot) * 0.6) / 2.3;
+                let gum = step(0.86, hash(spot + 7.0)) * (1.0 - smoothstep(0.018, 0.026 + pixel, length(at))) * (1.0 - smoothstep(0.01, 0.04, pixel));
+                worn *= (1.0 - 0.55 * joint) * (1.0 - 0.45 * gum) * (1.0 - 0.35 * cracks(w, pixel));
+            }
+            pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * worn, pbr.material.base_color.a);
+        }
         let broad = value_noise(w * 0.19) * 0.62 + value_noise(w * 0.47 + 19.0) * 0.27 + value_noise(w * 1.7) * 0.11;
         let level = smoothstep(0.75, 1.0, in.world_normal.y);
         // From high above, blotches would only be noise.
         let far = 1.0 - 0.75 * smoothstep(60.0, 260.0, distance(in.world_position.xyz, view.world_position.xyz));
-        let damp = smoothstep(0.50, 0.70, broad) * level * far;
-        let pool = smoothstep(0.665, 0.700, broad) * level * far;
+        // Roads and pavements drain; the odd damp patch is left on them.
+        let dry = select(0.0, 0.075, rooms.power.w > 1.5);
+        let damp = smoothstep(0.50, 0.70, broad - dry) * level * far;
+        let pool = smoothstep(0.665, 0.700, broad - dry) * level * far;
         let rough = mix(pbr.material.perceptual_roughness, 0.42, damp * 0.55);
         pbr.material.perceptual_roughness = mix(rough, 0.06, pool);
         pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * mix(1.0, 0.80, damp) * mix(1.0, 0.70, pool), pbr.material.base_color.a);
@@ -209,6 +342,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let clear = textureSample(orm_texture, orm_sampler, in.uv).a;
         // Up close a pixel is glass or it is not; far off it is some of both.
         let glass = mix(smoothstep(0.15, 0.85, clear), step(0.5, clear), near);
+        // Rain has washed the walls unevenly, in streaks below the ledges, and the street
+        // has blackened their feet.
+        let p = in.world_position.xyz;
+        let side = select(p.x, p.z, abs(in.world_normal.x) > 0.5);
+        let fine = 1.0 - smoothstep(0.15, 0.8, grain);
+        let broad = value_noise(vec2<f32>(side * 0.045, p.y * 0.038) + floor(p.xz / 60.0) * 3.1);
+        let runs = value_noise(vec2<f32>(side * 1.35, p.y * 0.075)) * value_noise(vec2<f32>(side * 0.31 + 9.0, p.y * 0.21));
+        let foot = (1.0 - smoothstep(0.3, 7.0, p.y)) * (0.5 + 0.5 * value_noise(vec2<f32>(side * 0.6, p.y * 0.9)));
+        let washed = (1.0 + (broad - 0.5) * 0.30) * (1.0 - 0.55 * smoothstep(0.30, 0.62, runs) * fine) * (1.0 - 0.30 * foot);
+        pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * washed, pbr.material.base_color.a);
         if glass > 0.01 {
             let n = normalize(in.world_normal);
             let tangent = normalize(in.world_tangent.xyz);
