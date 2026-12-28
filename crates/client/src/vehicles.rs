@@ -33,8 +33,8 @@ pub struct Parts {
 /// Metres up to which the first two of [`Parts::far`] are used. A pixel is as wide as a
 /// hand at the first, and as a forearm at the second.
 pub const REACH: [f32; 2] = [145.0, 270.0];
-/// How coarse the other two are, metres.
-const CELL: [f32; 2] = [0.13, 0.30];
+/// How coarse the three are, metres.
+const CELL: [f32; 3] = [0.05, 0.15, 0.34];
 
 const TYRE: [f32; 3] = [0.018, 0.018, 0.020];
 const DARK: [f32; 3] = [0.030, 0.031, 0.034];
@@ -731,8 +731,8 @@ pub fn build(m: Model) -> Parts {
     let mut far = vec![dyed(paint.clone(), [1.0; 3]), dyed(glass.clone(), [0.03, 0.04, 0.05]), trim.clone()];
     far.extend(axles.iter().map(|a| axle.clone().translated_by(*a)));
     let far = joined(far);
-    let [mid, tiny] = CELL.map(|c| thinned(&far, c));
-    Parts { paint, glass, trim, axle, axles, front_lamps: front, back_lamps: back, far: [far, mid, tiny] }
+    let far = CELL.map(|c| thinned(&far, c));
+    Parts { paint, glass, trim, axle, axles, front_lamps: front, back_lamps: back, far }
 }
 
 #[cfg(test)]
@@ -759,9 +759,10 @@ mod tests {
             assert!(p.far[0].count_vertices() < 18_000, "{m:?}: {}", p.far[0].count_vertices());
             // Further away it is the same car, to the width of a pixel, for far less work.
             let faces = |m: &Mesh| m.indices().map_or(0, |i| i.len() / 3);
-            for (k, most) in [(1, 4600), (2, 1250)] {
+            println!("{m:?}: {:?} faces", [0, 1, 2].map(|k| faces(&p.far[k])));
+            for (k, most) in [(0, 12_500), (1, 3400), (2, 1050)] {
                 let (a, b) = bounds(&p.far[k]);
-                assert!((a - lo).abs().max_element() < CELL[k - 1] && (b - hi).abs().max_element() < CELL[k - 1], "{m:?} {k}: {a} {b} for {lo} {hi}");
+                assert!((a - lo).abs().max_element() < CELL[k] && (b - hi).abs().max_element() < CELL[k], "{m:?} {k}: {a} {b} for {lo} {hi}");
                 assert!(faces(&p.far[k]) < most, "{m:?} {k}: {} faces of {}", faces(&p.far[k]), faces(&p.far[0]));
                 assert!((volume(&p.far[k]) / volume(&p.far[0]) - 1.0).abs() < 0.32, "{m:?} {k}: {} of {}", volume(&p.far[k]), volume(&p.far[0]));
             }

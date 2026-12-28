@@ -1027,7 +1027,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
                     let (look, color, scale) = if slab && wn.y > 0.93 && hu.min(hv) > 0.95 {
                         // Large enough to walk about on: poured like a roof, not painted.
                         (Look::RoofLight, Vec3::ONE, scale_of(Look::RoofLight))
-                    } else if slab && s.rot == Quat::IDENTITY && axis != 1 && hu.min(hv) > 1.1 && grade != Grade::Ray {
+                    } else if slab && s.rot == Quat::IDENTITY && axis != 1 && hu.min(hv) > 1.1 && grade == Grade::Fine {
                         // And a wall of that size shows the boards it was cast between.
                         (Look::Clad, color, scale_of(Look::Clad))
                     } else if top {

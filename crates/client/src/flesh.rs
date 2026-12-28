@@ -1629,7 +1629,7 @@ impl Part {
             Part::Sling => net(&|p| who.sling(p, false), v(-0.225, 0.935, -0.200), v(0.225, 1.560, 0.210), 0.0020 * coarse.min(1.9)).painted(&|p| who.jacket(p).min(who.sling(p, true)), |p, _| one * worn(p)).tied(|p| who.tie_coat(p)).woven(round),
             Part::Pouch => net(&|p| who.sling(p, true), v(-0.150, 1.120, 0.040), v(0.120, 1.400, 0.215), 0.0045 * coarse).painted(&|p| who.jacket(p).min(who.sling(p, true)), |p, _| one * worn(p)).tied(|p| who.tie_coat(p)).woven(round),
             Part::Straps => net(&|p| who.straps(p), v(-0.225, 1.115, -0.200), v(0.225, 1.600, 0.200), 0.0021 * coarse.min(1.9)).painted(&|p| who.jacket(p).min(who.straps(p)), |p, _| one * worn(p)).tied(|p| who.tie_coat(p)).woven(round),
-            Part::Buckle => net(&|p| who.buckle(p), v(-0.225, 1.160, -0.205), v(0.225, 1.450, -0.030), 0.0015 * coarse.min(1.4)).painted(&|p| who.jacket(p).min(who.buckle(p)), |_, _| one).tied(|p| who.tie_coat(p)).woven(round),
+            Part::Buckle => net(&|p| who.buckle(p), v(-0.225, 1.160, -0.205), v(0.225, 1.450, -0.030), 0.0021 * coarse.min(1.4)).painted(&|p| who.jacket(p).min(who.buckle(p)), |_, _| one).tied(|p| who.tie_coat(p)).woven(round),
             Part::Thread => who.threads().tied(|p| if p.y > 0.90 { who.tie_coat(p) } else { who.tie_legs(p) }).woven(round),
             Part::Sleeve => net(&Person::own_sleeve, v(-0.068, -0.575, -0.066), v(0.068, -0.006, 0.076), 0.0040 * coarse)
                 .painted(&|q| Person::own_sleeve(q).min(Person::hand(q)), |q, _| one * worn(q))

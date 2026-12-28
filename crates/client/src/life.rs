@@ -25,7 +25,7 @@ use std::f32::consts::TAU;
 pub struct Streets(pub Traffic);
 
 /// Nearer than this a car has a body on loan, as long as there are some left.
-const NEAR: f32 = 120.0;
+const NEAR: f32 = 75.0;
 const BODIES: usize = 36;
 
 /// A car as one piece, by its number in the traffic.

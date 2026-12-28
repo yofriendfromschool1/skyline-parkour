@@ -500,15 +500,27 @@ fn line(v: f32, every: f32, wide: f32, pixel: f32) -> f32 {
 // How far it is, in the units of `q`, to the line where the noise is a half. By its slope, or
 // a line would run out into a lake wherever the noise lies flat.
 fn to_line(q: vec2<f32>) -> f32 {
-    let n = value_noise(q);
-    let e = 0.04;
-    let g = vec2<f32>(value_noise(q + vec2<f32>(e, 0.0)) - n, value_noise(q + vec2<f32>(0.0, e)) - n) / e;
-    return abs(n - 0.5) / max(length(g), 0.28);
+    // Noise and its slope in one go.
+    let i = vec2<i32>(floor(q));
+    let f = fract(q);
+    let u = f * f * (3.0 - 2.0 * f);
+    let v = 6.0 * f * (1.0 - f);
+    let a = corner(i);
+    let b = corner(i + vec2<i32>(1, 0)) - a;
+    let c = corner(i + vec2<i32>(0, 1)) - a;
+    let d = corner(i + vec2<i32>(1, 1)) - a - b - c;
+    let g = v * (vec2<f32>(b, c) + d * u.yx);
+    return abs(a + b * u.x + c * u.y + d * u.x * u.y - 0.5) / max(length(g), 0.28);
 }
 
 // Thin wandering cracks.
 fn cracks(w: vec2<f32>, pixel: f32) -> f32 {
-    let some = smoothstep(0.55, 0.75, value_noise(w * 0.11 + 3.0)) * (1.0 - smoothstep(0.03, 0.15, pixel));
+    // Millimetres wide: from a little way off there is nothing to be seen of them.
+    let near = 1.0 - smoothstep(0.03, 0.10, pixel);
+    if near <= 0.0 {
+        return 0.0;
+    }
+    let some = smoothstep(0.55, 0.75, value_noise(w * 0.11 + 3.0)) * near;
     if some <= 0.0 {
         return 0.0;
     }
@@ -547,7 +559,11 @@ fn stroke(d: f32, wide: f32, pixel: f32) -> f32 {
 
 // Cracks that somebody has gone after with a can of tar: wide, black, shiny, and lumpy.
 fn tarred(w: vec2<f32>, pixel: f32) -> f32 {
-    let some = smoothstep(0.44, 0.56, value_noise(w * 0.075 + 3.0));
+    let near = 1.0 - smoothstep(0.12, 0.30, pixel);
+    if near <= 0.0 {
+        return 0.0;
+    }
+    let some = smoothstep(0.44, 0.56, value_noise(w * 0.075 + 3.0)) * near;
     if some <= 0.0 {
         return 0.0;
     }
@@ -565,6 +581,8 @@ fn tarred(w: vec2<f32>, pixel: f32) -> f32 {
 fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32, grain: vec3<f32>, shine: f32) -> Floor {
     var f: Floor;
     f.lean = vec2<f32>(0.0);
+    // Whatever is smaller than a hand is only worked out where a pixel is.
+    let near = 1.0 - smoothstep(0.10, 0.24, pixel);
     let turned = select(w, w.yx, fract(own * 7.0) > 0.5);
     // Silt that rain has carried together, and what it leaves around the gullies.
     let silt = smoothstep(0.52, 0.80, value_noise(w * 0.16 + own * 31.0) * 0.6 + value_noise(w * 0.61 + 9.0) * 0.4);
@@ -572,7 +590,6 @@ fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32, grain: vec3<f32>, shine: 
     let cell = floor(w / 13.0);
     let gully = (cell + 0.5 + 0.55 * (vec2<f32>(hash(cell + own * 90.0), hash(cell + own * 90.0 + 47.0)) - 0.5)) * 13.0 - w;
     let off_ = length(gully);
-    let round_ = (1.0 - smoothstep(0.2, 2.3 + 1.2 * value_noise(w * 1.1), off_));
     if kind < 1.5 {
         f.color = mix(vec3<f32>(0.150, 0.143, 0.133), vec3<f32>(0.215, 0.198, 0.172), own) * grain;
         f.rough = shine;
@@ -600,9 +617,13 @@ fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32, grain: vec3<f32>, shine: 
         f.color = mix(f.color, vec3<f32>(0.017, 0.017, 0.019), max(tar * 0.8, rim_ * 0.8));
         f.rough = mix(0.88, 0.44, max(tar, rim_));
         // Blisters where the sun has lifted it.
-        let blister = smoothstep(0.76, 0.84, value_noise(w * 1.3 + own * 17.0));
-        f.color *= 1.0 + 0.10 * blister;
-        f.lean = (vec2<f32>(value_noise(w * 1.3 + vec2<f32>(0.1, 0.0) + own * 17.0), value_noise(w * 1.3 + vec2<f32>(0.0, 0.1) + own * 17.0)) - value_noise(w * 1.3 + own * 17.0)) * -1.4 * smoothstep(0.60, 0.80, value_noise(w * 1.3 + own * 17.0));
+        if near > 0.0 {
+            let high = value_noise(w * 1.3 + own * 17.0);
+            f.color *= 1.0 + 0.10 * smoothstep(0.76, 0.84, high) * near;
+            if high > 0.60 {
+                f.lean = (vec2<f32>(value_noise(w * 1.3 + vec2<f32>(0.1, 0.0) + own * 17.0), value_noise(w * 1.3 + vec2<f32>(0.0, 0.1) + own * 17.0)) - high) * -1.4 * smoothstep(0.60, 0.80, high) * near;
+            }
+        }
     } else if kind < 3.5 {
         // Bays as they were poured, each off_ another mix. The joints do not run through.
         let row = joints(turned.x, 6.7, own * 40.0);
@@ -612,23 +633,33 @@ fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32, grain: vec3<f32>, shine: 
         f.rough = shine;
         let edge = min(row.x, bay.x);
         // Sealed once; gone in places, and there it is green.
-        let sealed = value_noise(w * 1.4 + 50.0);
         let joint = stroke(edge, 0.016, pixel);
-        f.color *= 1.0 - joint * mix(0.42, 0.72, sealed);
-        let chipped = smoothstep(0.10, 0.0, edge) * smoothstep(0.55, 0.75, value_noise(w * 4.3));
-        f.color *= 1.0 - 0.22 * chipped;
-        let crack = cracks(w + own * 90.0, pixel);
-        f.color *= 1.0 - 0.62 * crack;
-        let moss = smoothstep(0.55, 0.78, value_noise(w * 0.23 + own * 70.0)) * (smoothstep(0.16, 0.01, edge) * smoothstep(0.42, 0.62, value_noise(w * 5.1)) + 0.7 * crack + 0.35 * smoothstep(0.66, 0.80, value_noise(w * 2.2 + 13.0)));
-        f.color = mix(f.color, vec3<f32>(0.070, 0.088, 0.040) * (0.6 + 0.8 * grain.g), clamp(moss, 0.0, 1.0) * 0.72);
-        f.rough = mix(f.rough, 0.97, clamp(moss, 0.0, 1.0));
+        if near > 0.0 {
+            let sealed = mix(0.5, value_noise(w * 1.4 + 50.0), near);
+            f.color *= 1.0 - joint * mix(0.42, 0.72, sealed);
+            if edge < 0.10 {
+                f.color *= 1.0 - 0.22 * near * smoothstep(0.10, 0.0, edge) * smoothstep(0.55, 0.75, value_noise(w * 4.3));
+            }
+            let crack = cracks(w + own * 90.0, pixel);
+            f.color *= 1.0 - 0.62 * crack;
+            let green = smoothstep(0.55, 0.78, value_noise(w * 0.23 + own * 70.0)) * near;
+            if green > 0.0 {
+                let moss = clamp(green * (smoothstep(0.16, 0.01, edge) * smoothstep(0.42, 0.62, value_noise(w * 5.1)) + 0.7 * crack + 0.35 * smoothstep(0.66, 0.80, value_noise(w * 2.2 + 13.0))), 0.0, 1.0);
+                f.color = mix(f.color, vec3<f32>(0.070, 0.088, 0.040) * (0.6 + 0.8 * grain.g), moss * 0.72);
+                f.rough = mix(f.rough, 0.97, moss);
+            }
+        } else {
+            f.color *= 1.0 - joint * 0.57;
+        }
         // Oil under machines that are long gone: a dark heart, a wide stain.
         let place = floor(w / 9.0);
         let to = w - (place + 0.5 + 0.6 * (vec2<f32>(hash(place + own * 60.0), hash(place + own * 60.0 + 13.0)) - 0.5)) * 9.0;
-        let r = length(to) + 0.5 * value_noise(w * 1.9) - 0.25;
-        let oil = step(0.62, hash(place + 7.0 + own * 20.0)) * (1.0 - smoothstep(0.12, 0.95, r));
-        f.color *= 1.0 - 0.62 * oil * oil - 0.18 * oil;
-        f.rough = mix(f.rough, 0.46, oil * oil);
+        let from_heart = length(to);
+        if from_heart < 1.2 && hash(place + 7.0 + own * 20.0) >= 0.62 {
+            let oil = 1.0 - smoothstep(0.12, 0.95, from_heart + 0.5 * value_noise(w * 1.9) - 0.25);
+            f.color *= 1.0 - 0.62 * oil * oil - 0.18 * oil;
+            f.rough = mix(f.rough, 0.46, oil * oil);
+        }
     } else if kind < 4.5 {
         let sheet_ = joints(turned.x, 2.05, own * 80.0);
         let across = joints(turned.y + hash(vec2<f32>(sheet_.y, 3.0)) * 12.0, 11.0, sheet_.y);
@@ -652,19 +683,25 @@ fn laid(kind: f32, own: f32, w: vec2<f32>, pixel: f32, grain: vec3<f32>, shine: 
         let track = (1.0 - smoothstep(0.05, 0.13, abs(abs(bend) - 0.72))) * smoothstep(0.35, 0.7, value_noise(w * 0.4 + 4.0)) * (0.55 + 0.45 * step(0.35, fract(turned.y * 7.0)));
         f.color *= 1.0 - 0.34 * track;
         // Paint for a landing or a store, long since walked off: grit is left of it.
-        let line_ = stroke(abs(turned.x - 5.2 + own * 3.0), 0.11, pixel);
-        let left = smoothstep(0.42, 0.66, value_noise(w * 3.4) * 0.6 + value_noise(w * 13.0) * 0.4) * step(0.45, fract(own * 13.0));
+        let line_ = stroke(abs(turned.x - 5.2 + own * 3.0), 0.11, pixel) * step(0.45, fract(own * 13.0));
+        var left = 0.5;
+        if line_ > 0.0 && near > 0.0 {
+            left = mix(0.5, smoothstep(0.42, 0.66, value_noise(w * 3.4) * 0.6 + value_noise(w * 13.0) * 0.4), near);
+        }
         f.color = mix(f.color, mix(vec3<f32>(0.40, 0.385, 0.35), vec3<f32>(0.42, 0.27, 0.045), step(0.7, fract(own * 29.0))) * (0.6 + 0.4 * grain), line_ * left * 0.62);
         let crack = cracks(w.yx + own * 60.0, pixel);
         f.color *= 1.0 - 0.5 * crack;
     }
     f.color *= mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.58, 0.52), silt * 0.45);
     // Whatever drains there leaves a dark ring, and the grate itself is iron.
-    f.color *= 1.0 - 0.46 * round_ * (0.6 + 0.4 * value_noise(w * 4.0));
-    let iron = 1.0 - smoothstep(0.155, 0.165 + pixel, off_);
-    let slot = step(0.45, fract(gully.x * 26.0)) * step(off_, 0.135);
-    f.color = mix(f.color, mix(vec3<f32>(0.085, 0.080, 0.078), vec3<f32>(0.004), slot), iron * (1.0 - smoothstep(0.02, 0.10, pixel)));
-    f.rough = mix(f.rough, 0.55, iron);
+    if off_ < 3.5 {
+        let round_ = 1.0 - smoothstep(0.2, 2.3 + 1.2 * value_noise(w * 1.1), off_);
+        f.color *= 1.0 - 0.46 * round_ * (0.6 + 0.4 * value_noise(w * 4.0));
+        let iron = 1.0 - smoothstep(0.155, 0.165 + pixel, off_);
+        let slot = step(0.45, fract(gully.x * 26.0)) * step(off_, 0.135);
+        f.color = mix(f.color, mix(vec3<f32>(0.085, 0.080, 0.078), vec3<f32>(0.004), slot), iron * (1.0 - smoothstep(0.02, 0.10, pixel)));
+        f.rough = mix(f.rough, 0.55, iron);
+    }
     return f;
 }
 
@@ -698,7 +735,10 @@ fn clad(kind: f32, own: f32, q: vec2<f32>, pixel: f32) -> Wall {
     o.glass = 0.0;
     let near = 1.0 - smoothstep(0.01, 0.06, pixel);
     let broad = value_noise(q * 0.23 + own * 90.0);
-    let grain = mix(0.5, value_noise(q * 31.0), near);
+    var grain = 0.5;
+    if near > 0.0 {
+        grain = mix(0.5, value_noise(q * 31.0), near);
+    }
     if kind < 0.5 || kind > 3.5 {
         // Slabs with open joints, or boards left standing in the cast.
         let raw = kind > 3.5;
@@ -713,10 +753,13 @@ fn clad(kind: f32, own: f32, q: vec2<f32>, pixel: f32) -> Wall {
         let boards = select(0.0, value_noise(vec2<f32>(q.x * 1.3, floor(q.y * 9.0) * 3.7)) - 0.5, raw);
         o.tone = vec3<f32>((0.86 + 0.14 * one + 0.20 * (broad - 0.5) + 0.12 * (grain - 0.5) + 0.22 * boards) * (1.0 - 0.72 * joint) * (1.0 - 0.7 * tie));
         // Pits where air was trapped.
-        let pit = step(0.93, hash(floor(q * 24.0) + own * 7.0)) * (1.0 - smoothstep(0.004, 0.02, pixel)) * (1.0 - smoothstep(0.004, 0.009, length(fract(q * 24.0) - 0.5) / 24.0));
-        o.tone *= 1.0 - 0.45 * pit;
         o.rough = 0.80 + 0.12 * grain;
-        o.lean = vec2<f32>(a.y, b.y) * 0.5 + (vec2<f32>(value_noise(q * 14.0), value_noise(q * 14.0 + 9.0)) - 0.5) * 0.10 * near;
+        o.lean = vec2<f32>(a.y, b.y) * 0.5;
+        if near > 0.0 {
+            let pit = step(0.93, hash(floor(q * 24.0) + own * 7.0)) * (1.0 - smoothstep(0.004, 0.02, pixel)) * (1.0 - smoothstep(0.004, 0.009, length(fract(q * 24.0) - 0.5) / 24.0));
+            o.tone *= 1.0 - 0.45 * pit;
+            o.lean += (vec2<f32>(value_noise(q * 14.0), value_noise(q * 14.0 + 9.0)) - 0.5) * 0.10 * near;
+        }
     } else if kind < 1.5 {
         // Bricks in stretcher bond, each fired a little differently.
         let row = floor(q.y / 0.075);
@@ -732,7 +775,10 @@ fn clad(kind: f32, own: f32, q: vec2<f32>, pixel: f32) -> Wall {
         o.tone = mix(vec3<f32>(tone * burnt) * mix(vec3<f32>(1.0), vec3<f32>(1.06, 0.95, 0.88), fired), vec3<f32>(1.15, 1.75, 2.0), mortar * 0.62);
         o.rough = 0.88;
         let side = vec2<f32>(sign(in_.x - 0.5) * step(min(in_.x, 1.0 - in_.x) * 0.225, 0.012), sign(in_.y - 0.5) * step(min(in_.y, 1.0 - in_.y) * 0.075, 0.012));
-        o.lean = side * 0.42 * fine + (vec2<f32>(value_noise(q * 60.0), value_noise(q * 60.0 + 5.0)) - 0.5) * 0.25 * near;
+        o.lean = side * 0.42 * fine;
+        if near > 0.0 {
+            o.lean += (vec2<f32>(value_noise(q * 60.0), value_noise(q * 60.0 + 5.0)) - 0.5) * 0.25 * near;
+        }
     } else if kind < 2.5 {
         // Folded sheets, each hung a little out of true.
         let size = vec2<f32>(1.6, 0.65);
@@ -765,7 +811,12 @@ fn clad(kind: f32, own: f32, q: vec2<f32>, pixel: f32) -> Wall {
 // Years of weather, from patches as wide as a house to blots as wide as a hand.
 fn weather(w: vec2<f32>, pixel: f32) -> f32 {
     let near = 1.0 - smoothstep(0.08, 0.5, pixel);
-    return 1.0 + (value_noise(w * 0.037) - 0.5) * 0.34 + (value_noise(w * 0.17 + 13.0) - 0.5) * 0.26 + (value_noise(w * 0.83 + 5.0) - 0.5) * 0.16 + (value_noise(w * 4.7) - 0.5) * 0.10 * near;
+    var tone = 1.0 + (value_noise(w * 0.037) - 0.5) * 0.34 + (value_noise(w * 0.17 + 13.0) - 0.5) * 0.26;
+    // The finer ones only where a pixel is.
+    if near > 0.0 {
+        tone += (value_noise(w * 0.83 + 5.0) - 0.5) * 0.16 * min(near * 2.0, 1.0) + (value_noise(w * 4.7) - 0.5) * 0.10 * near;
+    }
+    return tone;
 }
 
 @fragment
@@ -853,9 +904,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let code = u32(round(in.color.a * 255.0));
         let own = f32(code & 31u) / 31.0;
         let o = clad(f32(code >> 5u), own, vec2<f32>(side, p.y), size);
-        let runs = value_noise(vec2<f32>(side * 3.1, p.y * 0.12)) * value_noise(vec2<f32>(side * 0.83 + 9.0, p.y * 0.31));
-        let foot = (1.0 - smoothstep(0.2, 5.0, p.y)) * (0.45 + 0.55 * value_noise(vec2<f32>(side * 0.7, p.y * 1.1)));
         let matte_ = 1.0 - o.glass;
+        var runs = 0.0;
+        if size < 1.5 && matte_ > 0.0 {
+            runs = value_noise(vec2<f32>(side * 3.1, p.y * 0.12)) * value_noise(vec2<f32>(side * 0.83 + 9.0, p.y * 0.31));
+        }
+        var foot = 0.0;
+        if p.y < 5.0 {
+            foot = (1.0 - smoothstep(0.2, 5.0, p.y)) * (0.45 + 0.55 * value_noise(vec2<f32>(side * 0.7, p.y * 1.1)));
+        }
         let washed = (1.0 - 0.26 * matte_ * smoothstep(0.30, 0.70, runs) * (1.0 - smoothstep(0.3, 1.5, size))) * (1.0 - 0.34 * matte_ * foot);
         pbr.material.base_color = vec4<f32>(in.color.rgb * o.tone * washed, 1.0);
         pbr.material.perceptual_roughness = o.rough;
@@ -979,11 +1036,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if rooms.power.w < 1.5 {
                 // Its picture twice, at another size and turned, one or the other by turns:
                 // so nobody ever sees it repeat.
-                let again = vec2<f32>(in.uv.x * 0.527 - in.uv.y * 0.341, in.uv.x * 0.341 + in.uv.y * 0.527) + own * 3.7;
-                let other = textureSample(glow_texture, glow_sampler, again).rgb;
-                let part = smoothstep(0.38, 0.62, value_noise(w * 0.47 + own * 80.0));
+                let turn_ = mat2x2<f32>(0.527, 0.341, -0.341, 0.527);
                 let mean = select(vec3<f32>(0.375, 0.366, 0.350), vec3<f32>(0.165, 0.155, 0.143), rooms.sky_top.w > 0.5);
-                let grain = mix(pbr.material.base_color.rgb, other, part) / mean;
+                var grain = pbr.material.base_color.rgb / mean;
+                let ux = dpdx(in.uv);
+                let uy = dpdy(in.uv);
+                // Out where its grain is a blur both are the same.
+                let both_ = 1.0 - smoothstep(0.22, 0.40, pixel);
+                if both_ > 0.0 {
+                    let part = smoothstep(0.38, 0.62, value_noise(w * 0.47 + own * 80.0)) * both_;
+                    if part > 0.0 {
+                        grain = mix(grain, textureSampleGrad(glow_texture, glow_sampler, turn_ * in.uv + own * 3.7, turn_ * ux, turn_ * uy).rgb / mean, part);
+                    }
+                }
                 let f = laid(kind, own, w, pixel, clamp(grain, vec3<f32>(0.0), vec3<f32>(2.4)), pbr.material.perceptual_roughness);
                 pbr.material.base_color = vec4<f32>(f.color, 1.0);
                 pbr.material.perceptual_roughness = f.rough;
@@ -1062,15 +1127,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let side = select(p.x, p.z, abs(in.world_normal.x) > 0.5);
         let fine = 1.0 - smoothstep(0.15, 0.8, grain);
         let broad = value_noise(vec2<f32>(side * 0.045, p.y * 0.038) + floor(p.xz / 60.0) * 3.1);
-        let runs = value_noise(vec2<f32>(side * 3.3, p.y * 0.11)) * value_noise(vec2<f32>(side * 0.87 + 9.0, p.y * 0.29));
-        let foot = (1.0 - smoothstep(0.3, 7.0, p.y)) * (0.5 + 0.5 * value_noise(vec2<f32>(side * 0.6, p.y * 0.9)));
+        var runs = 0.0;
+        if fine > 0.0 {
+            runs = value_noise(vec2<f32>(side * 3.3, p.y * 0.11)) * value_noise(vec2<f32>(side * 0.87 + 9.0, p.y * 0.29));
+        }
+        var foot = 0.0;
+        if p.y < 7.0 {
+            foot = (1.0 - smoothstep(0.3, 7.0, p.y)) * (0.5 + 0.5 * value_noise(vec2<f32>(side * 0.6, p.y * 0.9)));
+        }
         let washed = (1.0 + (broad - 0.5) * 0.30) * (1.0 - 0.30 * smoothstep(0.30, 0.70, runs) * fine) * (1.0 - 0.30 * foot);
         pbr.material.base_color = vec4<f32>(pbr.material.base_color.rgb * washed, pbr.material.base_color.a);
-        // A balcony reaches past the glass that the picture knows of.
+        // Whole columns of bays are balconies, in houses people live in. They reach past the
+        // glass that the picture knows of; the wall between them does not look into any room.
         var wide = glass;
+        var recessed = false;
 @if(VERTEX_COLORS) {
-        if ((u32(round(in.color.a * 255.0)) >> 5u) & 1u) == 1u {
-            wide = 1.0;
+        let sign = u32(round(in.color.a * 255.0));
+        if ((sign >> 5u) & 1u) == 1u && hash(vec2<f32>(floor(cells.x) + f32(sign & 31u) / 31.0 * 53.0, 3.0)) < 0.34 {
+            recessed = true;
+            let q = fract(cells) * ROOM.xy;
+            if near > 0.0 && q.x > 0.33 && q.x < 2.87 && q.y > 0.29 && q.y < 3.17 {
+                wide = 1.0;
+            }
         }
 }
         if wide > 0.01 {
@@ -1107,7 +1185,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // A room from far away: its light, its walls, some blinds.
             let hue = max(mix(vec3<f32>(dot(lamp, vec3<f32>(0.33))), lamp, 1.7), vec3<f32>(0.0));
             var seen = hue * lit * 0.40 * mood * rooms.power.x + vec3<f32>(0.42, 0.45, 0.48) * mood * 0.5 * rooms.power.y;
-            if near > 0.0 {
+            if near > 0.0 && !recessed && rooms.power.w > -0.5 {
                 let d = normalize(vec3<f32>(dot(ray, tangent), dot(ray, down), max(-dot(ray, n), 0.02)));
                 let p = vec3<f32>(fract(cells) * ROOM.xy, 0.0);
                 var inside = room(p, d, id, lamp, lit);
@@ -1123,8 +1201,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let loose = 0.030 * (1.0 - smoothstep(0.45, 1.3, grain));
             let pane = normalize(n + (tangent * (hash(id + 23.0) - 0.5) + down * (hash(id + 57.0) - 0.5)) * loose);
             let open = rooms.power.w < -0.5;
-            // Whole columns of bays are balconies, in houses people live in.
-            let recessed = homes > 0.5 && hash(vec2<f32>(id.x + own * 53.0, 3.0)) < 0.34;
             if recessed {
                 let q = fract(cells) * ROOM.xy;
                 let inside_ = step(0.34, q.x) * step(q.x, 2.86) * step(0.30, q.y) * step(q.y, 3.16);
