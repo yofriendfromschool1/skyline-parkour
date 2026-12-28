@@ -253,13 +253,15 @@ impl Plugin for CityMaterialsPlugin {
     }
 }
 
-/// Paint colour of the runner cues. They glow after dark so routes stay readable.
+/// Paint colour of the runner cues. They glow after dark so routes stay readable. Deep, for
+/// in full sun the film-like curve takes colour off whatever is bright: a paler orange
+/// comes out as salmon.
 pub fn cue_color(l: Look) -> Option<LinearRgba> {
     Some(match l {
-        Look::CueRed => LinearRgba::rgb(0.86, 0.035, 0.025),
-        Look::CueOrange => LinearRgba::rgb(1.0, 0.24, 0.02),
-        Look::CueCyan => LinearRgba::rgb(0.02, 0.56, 0.72),
-        Look::CueYellow => LinearRgba::rgb(1.0, 0.55, 0.02),
+        Look::CueRed => LinearRgba::rgb(0.66, 0.016, 0.012),
+        Look::CueOrange => LinearRgba::rgb(0.80, 0.175, 0.002),
+        Look::CueCyan => LinearRgba::rgb(0.010, 0.43, 0.56),
+        Look::CueYellow => LinearRgba::rgb(0.80, 0.37, 0.003),
         _ => return None,
     })
 }

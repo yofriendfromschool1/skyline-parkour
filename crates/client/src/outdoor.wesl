@@ -32,11 +32,23 @@ fn hash(p: vec2<f32>) -> f32 {
     return fract((r.x + r.y) * r.x * 7.13);
 }
 
+// A number for every place on a grid. In whole numbers: with `hash` the card rounds a corner
+// a little differently for the cells on both sides of it, and a line that wanders over the
+// border breaks off and goes on a hand further.
+fn corner(p: vec2<i32>) -> f32 {
+    var v = bitcast<vec2<u32>>(p) * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> vec2<u32>(16u);
+    v.x += v.y * 1664525u;
+    return f32((v.x ^ (v.x >> 16u)) & 0xffffffu) / 16777215.0;
+}
+
 fn value_noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
+    let i = vec2<i32>(floor(p));
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), u.x), mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+    return mix(mix(corner(i), corner(i + vec2<i32>(1, 0)), u.x), mix(corner(i + vec2<i32>(0, 1)), corner(i + vec2<i32>(1, 1)), u.x), u.y);
 }
 
 @fragment
