@@ -26,6 +26,10 @@ const STAY: f32 = 0.9;
 /// How much may come on top once everything has been seen: megabytes on the card, and
 /// pictures (sizes of text that come up for the first time).
 const SPARE_MB: f32 = 12.0;
+/// Rays get a copy of each kind of car when the first of it comes near, so the count of
+/// meshes and materials follows the traffic a little. There are 24 switches between what
+/// is compared: one thing lost at every other of them is already too many.
+const SPARE_THINGS: usize = 12;
 const SPARE_IMAGES: usize = 6;
 
 #[derive(Default)]
@@ -93,7 +97,7 @@ pub fn run(
     if s.step > times {
         // The first two laps fill caches that are meant to stay.
         let (a, b) = (&s.laps[s.laps.len().min(3) - 1], s.laps.last().unwrap());
-        let ok = s.laps.len() < 4 || (b.mb - a.mb < SPARE_MB && b.assets[0] <= a.assets[0] + SPARE_IMAGES && b.assets[1..] == a.assets[1..]);
+        let ok = s.laps.len() < 4 || (b.mb - a.mb < SPARE_MB && b.assets[0] <= a.assets[0] + SPARE_IMAGES && (1..3).all(|k| b.assets[k] < a.assets[k] + SPARE_THINGS));
         println!("soak: {} {:+.1} MB, assets {:?} then {:?}", if ok { "PASSED" } else { "FAILED" }, b.mb - a.mb, a.assets, b.assets);
         exit.write(if ok { AppExit::Success } else { AppExit::error() });
         return;

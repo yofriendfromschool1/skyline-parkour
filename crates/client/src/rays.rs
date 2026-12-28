@@ -393,7 +393,7 @@ pub(crate) fn follow(
 fn eyes(hour: usize) -> AutoExposureCompensationCurve {
     // The usual brightness of the hour, in stops; how much of what is missing below that
     // is made up for; and at most.
-    let (usual, share, most) = [(-2.2, 0.86, 4.8), (-3.0, 0.76, 3.4), (-4.8, 0.50, 1.6)][hour.min(2)];
+    let (usual, share, most) = [(-2.75, 0.86, 4.6), (-3.0, 0.76, 3.4), (-4.8, 0.50, 1.6)][hour.min(2)];
     let knee = usual - most / share;
     let line = [Vec2::new(-12.0, most - 12.0), Vec2::new(knee, knee + most), Vec2::new(usual, usual), Vec2::new(9.0, 9.0)];
     // In sixty-fourths, which add up exactly: a gap of a rounding error counts as one.
@@ -451,7 +451,7 @@ pub fn switch(
             // One curve, bent to the hour.
             let h = curve.get_or_insert_with(|| curves.add(AutoExposureCompensationCurve::default())).clone();
             let _ = curves.insert(&h, eyes(skies.current));
-            commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.15..=0.85, speed_brighten: 2.2, speed_darken: 3.2, compensation_curve: h, ..default() });
+            commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: 2.2, speed_darken: 3.2, compensation_curve: h, ..default() });
         }
         let now = Traced { uniform: u, sky_seen: seen, sky_light: light };
         if let Ok(mut t) = traced.get_mut(e) {
