@@ -4,17 +4,17 @@ use crate::args::Args;
 use crate::city_view::FacadeMaterial;
 use crate::player::MainCamera;
 use crate::rays::{Able, lighting};
-use crate::settings::{Lighting, Preset, Settings};
+use crate::settings::{Lighting, Preset, Settings, Upscaling};
 use crate::sky::{Skies, Sun};
-use crate::upscale::Scale;
+use crate::upscale::{Scale, Want};
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, VolumetricFog, VolumetricLight};
 use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
-use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass};
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::pbr::{AtmosphereSettings, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, ScreenSpaceAmbientOcclusionQualityLevel as Ssao};
 use bevy::prelude::*;
-use bevy::render::camera::MipBias;
+use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::shader::Shader;
 
 /// Everything a preset decides.
@@ -135,7 +135,7 @@ pub fn apply(
     sun: Query<Entity, With<Sun>>,
     (mut plain, mut facades): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<FacadeMaterial>>),
     (able, scale): (Res<Able>, Res<Scale>),
-    mut was: Local<(bool, f32)>,
+    mut was: Local<Option<(bool, Want)>>,
 ) {
     let mode = lighting(&settings, &args, *able);
     let traced = mode != Lighting::Standard;
@@ -144,17 +144,19 @@ pub fn apply(
         // Rays find reflections and the shade in corners by themselves.
         (q.taa, q.ssr, q.ssao) = (true, None, false);
     }
-    if *quality == q && fresh.is_empty() && *was == (traced, scale.0) {
+    if *quality == q && fresh.is_empty() && *was == Some((traced, scale.0)) {
         return;
     }
     let deferred = q.ssr.is_some() || traced;
-    if (quality.ssr.is_some() || was.0) != deferred || !fresh.is_empty() {
+    if (quality.ssr.is_some() || was.is_some_and(|w| w.0)) != deferred || !fresh.is_empty() {
         commands.insert_resource(if deferred { DefaultOpaqueRendererMethod::deferred() } else { DefaultOpaqueRendererMethod::forward() });
         // Materials decide which way they are drawn when they are prepared.
         plain.iter_mut().for_each(|_| ());
         facades.iter_mut().for_each(|_| ());
     }
-    *was = (traced, scale.0);
+    *was = Some((traced, scale.0));
+    // DLSS smooths edges by itself, from pictures shifted by parts of a pixel.
+    let dlss = scale.0.kind == Upscaling::Dlss;
     *quality = q;
     commands.insert_resource(DirectionalLightShadowMap { size: q.shadow_map });
     for e in &sun {
@@ -176,14 +178,19 @@ pub fn apply(
     }
     for e in &camera {
         let mut c = commands.entity(e);
-        c.remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings)>();
+        c.remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings, TemporalJitter, MipBias)>();
+        // Whoever needs these brings them along again.
+        c.remove::<(DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
         // Both screen-space passes need single-sample buffers.
-        c.insert(if q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
-        if q.taa {
+        c.insert(if dlss || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
+        if dlss {
+            // As fine as the large picture needs its textures.
+            c.insert((TemporalJitter::default(), MipBias(scale.0.share.log2()), DepthPrepass, MotionVectorPrepass));
+        } else if q.taa {
             // The usual bias for a small picture too: with a finer one, the windows of
             // far towers fall between its pixels and take pieces of the tower along.
             c.insert((TemporalAntiAliasing::default(), MipBias::default()));
-            if scale.0 > 0.999 {
+            if scale.0.kind == Upscaling::Off {
                 // What blending frames softens, sharpening brings back. The upscaler has
                 // a pass of its own for it.
                 c.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false });

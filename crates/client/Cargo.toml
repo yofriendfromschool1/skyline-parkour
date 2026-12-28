@@ -5,7 +5,14 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# NVIDIA DLSS. Needs NVIDIA's SDK, clang and the Vulkan headers to build, and a GeForce RTX
+# card to run; see `scripts/get-dlss.ps1`, which also switches it on for this computer.
+dlss = ["dep:dlss_wgpu", "dep:uuid", "bevy/raw_vulkan_init"]
+
 [dependencies]
+dlss_wgpu = { version = "6.0.1", optional = true }
+uuid = { version = "1", optional = true }
 shared.workspace = true
 server.workspace = true
 bevy.workspace = true
@@ -13,3 +20,8 @@ avian3d.workspace = true
 serde.workspace = true
 toml = "1"
 lz4_flex = "1.0.0"
+
+[target.'cfg(dlss_sdk)'.dependencies]
+bevy = { workspace = true, features = ["raw_vulkan_init"] }
+dlss_wgpu = "6.0.1"
+uuid = "1"

@@ -10,6 +10,7 @@ mod clouds;
 mod collision;
 mod curtain;
 mod debug;
+mod dlss;
 mod fonts;
 mod fx;
 mod graphics;
@@ -96,10 +97,11 @@ fn main() {
     let measured = args.bench.is_some();
 
     let mut app = App::new();
+    dlss::DlssPlugin::prepare_card(&mut app);
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, curtain::CurtainPlugin))
+        .add_plugins((PhysicsPlugins::default(), pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, curtain::CurtainPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
@@ -166,6 +168,7 @@ fn interface(app: &mut App) {
         .init_resource::<Session>()
         .init_resource::<player::Focus>()
         .init_resource::<trials::Trials>()
+        .init_resource::<dlss::Support>()
         .init_resource::<hud::Feed>()
         .init_resource::<hud::Sensed>()
         .init_resource::<hud::ChatBox>()

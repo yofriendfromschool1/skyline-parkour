@@ -538,6 +538,10 @@ fn hazy(c: vec3<f32>, far: f32) -> vec3<f32> {
 
 // Every frame looks at another one of the four pixels a texel stands for.
 fn full(pixel: vec2<i32>) -> vec2<i32> {
+    if constants::STRIDE == 0u {
+        // For ray reconstruction every pixel has light of its own.
+        return pixel;
+    }
     let k = frame() % 4u;
     let last = vec2<i32>(textureDimensions(depth)) - 1;
     return min(pixel * 2 + vec2<i32>(i32(k & 1u), i32(k >> 1u) ^ i32(k & 1u)), last);
@@ -618,7 +622,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var rng = seed(texel, 1u);
-    let count = u32(rays.quality.x);
+    let count = select(u32(rays.quality.x), 1u, constants::STRIDE == 0u);
     var sum = vec3<f32>(0.0);
     var reach = 0.0;
     for (var k = 0u; k < count; k++) {
@@ -1037,24 +1041,8 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(out_a, pixel, vec4<f32>(mix(smoothed, old, keep), 1.0));
 }
 
-// in_a: smoothed light, in_b: guide, in_c: mirrored, in_d: flashes, in_e: sunlight.
-// out_a: the picture.
-@compute @workgroup_size(8, 8, 1)
-fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
-    let pixel = vec2<i32>(id.xy);
-    let whole = vec2<i32>(view.viewport.zw);
-    if any(pixel >= whole) {
-        return;
-    }
-    let s = surface(pixel);
-    if s.far == 0.0 {
-        return;
-    }
-    if s.unlit {
-        textureStore(out_a, pixel, vec4<f32>(s.emissive, 1.0));
-        return;
-    }
-    // Bounced light from the half-size texels that lie on the same surface.
+// Bounced light from the half-size texels that lie on the same surface.
+fn light_on(s: Surface, pixel: vec2<i32>) -> vec3<f32> {
     let size = vec2<i32>(textureDimensions(in_a));
     let at = (vec2<f32>(pixel) + 0.5) * 0.5 - 0.5;
     let base = vec2<i32>(floor(at));
@@ -1076,20 +1064,37 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         light += textureLoad(in_a, q, 0).rgb * w;
         total += w;
     }
-    light = select(rays.ambient.rgb, light / total, total > 0.0);
+    return select(rays.ambient.rgb, light / total, total > 0.0);
+}
 
+// What a surface does with light that comes from where it mirrors, and with all other.
+struct Paint {
+    gloss: vec3<f32>,
+    matte: vec3<f32>,
+}
+
+fn paint_of(s: Surface) -> Paint {
     let facing = clamp(dot(s.normal, s.eye), 0.001, 1.0);
     let f0 = mix(vec3<f32>(dielectric(s)), s.base, s.metallic);
-    let grazing = pow(1.0 - facing, 5.0);
+    var p: Paint;
+    p.gloss = f0 + (max(vec3<f32>(1.0 - s.roughness), f0) - f0) * pow(1.0 - facing, 5.0);
+    p.matte = s.base * (1.0 - s.metallic) * (1.0 - bright(p.gloss));
+    return p;
+}
+
+// The picture at one place, from bounced light, what is mirrored there (none where the
+// last channel is not above zero), and which share of the sun it sees.
+fn put_together(pixel: vec2<i32>, s: Surface, light: vec3<f32>, m: vec4<f32>, sun: f32) -> vec3<f32> {
+    let facing = clamp(dot(s.normal, s.eye), 0.001, 1.0);
+    let f0 = mix(vec3<f32>(dielectric(s)), s.base, s.metallic);
     let a = s.roughness * s.roughness;
-    let gloss = f0 + (max(vec3<f32>(1.0 - s.roughness), f0) - f0) * grazing;
-    let matte = s.base * (1.0 - s.metallic) * (1.0 - bright(gloss));
+    let paint = paint_of(s);
+    let gloss = paint.gloss;
+    let matte = paint.matte;
     var c = s.emissive + matte * light * s.occlusion;
 
     // The sun: a matte part and a glint.
-    let direct = textureLoad(in_d, pixel, 0);
-    let m = textureLoad(in_c, pixel, 0);
-    let lit = max(dot(s.normal, rays.sun.xyz), 0.0) * clamp(textureLoad(in_e, pixel, 0).x, 0.0, 1.0);
+    let lit = max(dot(s.normal, rays.sun.xyz), 0.0) * clamp(sun, 0.0, 1.0);
     if lit > 0.0 {
         let h = normalize(rays.sun.xyz + s.eye);
         let nh = max(dot(s.normal, h), 0.0);
@@ -1102,6 +1107,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         let shine = (f0 + (1.0 - f0) * pow(1.0 - vh, 5.0)) * spread * mask;
         c += (matte / PI + min(shine, vec3<f32>(30.0))) * rays.sun_light.rgb * under_clouds(s.position) * lit;
     }
+    let direct = textureLoad(in_d, pixel, 0);
     for (var k = 0; k < 4; k++) {
         let l = rays.flash_at[k];
         if l.w > 0.0 && (u32(direct.y) & (1u << u32(k))) != 0u {
@@ -1116,6 +1122,104 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     let rough = smoothstep(rays.quality.w - 0.12, rays.quality.w, s.roughness);
     let seen = select(light, mix(m.rgb, light, rough), m.a > 0.0);
     c += seen * gloss * mix(1.0, s.occlusion, smoothstep(0.1, 0.5, s.roughness));
+    return hazy(c, s.far);
+}
 
-    textureStore(out_a, pixel, vec4<f32>(hazy(c, s.far), 1.0));
+// in_a: smoothed light, in_b: guide, in_c: mirrored, in_d: flashes, in_e: sunlight.
+// out_a: the picture.
+@compute @workgroup_size(8, 8, 1)
+fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
+    let pixel = vec2<i32>(id.xy);
+    if any(pixel >= vec2<i32>(view.viewport.zw)) {
+        return;
+    }
+    let s = surface(pixel);
+    if s.far == 0.0 {
+        return;
+    }
+    if s.unlit {
+        textureStore(out_a, pixel, vec4<f32>(s.emissive, 1.0));
+        return;
+    }
+    let c = put_together(pixel, s, light_on(s, pixel), textureLoad(in_c, pixel, 0), textureLoad(in_e, pixel, 0).x);
+    textureStore(out_a, pixel, vec4<f32>(c, 1.0));
+}
+
+// --- for ray reconstruction ---------------------------------------------------------
+
+// NVIDIA's network takes the picture as few rays left it, noise and all, and wants to
+// know what the noise lies on.
+
+// in_a: bounced light, for every pixel (path traced) or cleaned at half size, in_b: its
+// guide, in_c: mirrored, in_d: sun and flashes. out_a: the picture.
+@compute @workgroup_size(8, 8, 1)
+fn compose_raw(@builtin(global_invocation_id) id: vec3<u32>) {
+    let pixel = vec2<i32>(id.xy);
+    if any(pixel >= vec2<i32>(view.viewport.zw)) {
+        return;
+    }
+    let s = surface(pixel);
+    if s.far == 0.0 {
+        return;
+    }
+    if s.unlit {
+        textureStore(out_a, pixel, vec4<f32>(s.emissive, 1.0));
+        return;
+    }
+    var light: vec3<f32>;
+    if traced_all_the_way() {
+        light = textureLoad(in_a, pixel, 0).rgb;
+    } else {
+        light = light_on(s, pixel);
+    }
+    let c = put_together(pixel, s, light, textureLoad(in_c, pixel, 0), textureLoad(in_d, pixel, 0).x);
+    textureStore(out_a, pixel, vec4<f32>(c, 1.0));
+}
+
+// out_a: what the surface makes of light from all round, out_b: of what it mirrors.
+@compute @workgroup_size(8, 8, 1)
+fn paints(@builtin(global_invocation_id) id: vec3<u32>) {
+    let pixel = vec2<i32>(id.xy);
+    if any(pixel >= vec2<i32>(view.viewport.zw)) {
+        return;
+    }
+    let s = surface(pixel);
+    if s.far == 0.0 || s.unlit {
+        textureStore(out_a, pixel, vec4<f32>(0.0));
+        textureStore(out_b, pixel, vec4<f32>(0.5));
+        return;
+    }
+    let p = paint_of(s);
+    textureStore(out_a, pixel, vec4<f32>(p.matte, 0.0));
+    textureStore(out_b, pixel, vec4<f32>(p.gloss, 0.0));
+}
+
+fn screen(m: mat4x4<f32>, p: vec3<f32>) -> vec2<f32> {
+    let c = m * vec4<f32>(p, 1.0);
+    return c.xy / c.w * vec2<f32>(0.5, -0.5);
+}
+
+// in_a: mirrored, and how far off that is. out_a: normal and roughness, out_b: how what
+// is mirrored has moved, which is not how the mirror has.
+@compute @workgroup_size(8, 8, 1)
+fn ways(@builtin(global_invocation_id) id: vec3<u32>) {
+    let pixel = vec2<i32>(id.xy);
+    if any(pixel >= vec2<i32>(view.viewport.zw)) {
+        return;
+    }
+    let s = surface(pixel);
+    var way = textureLoad(motion, pixel, 0).xy;
+    if s.far == 0.0 {
+        textureStore(out_a, pixel, vec4<f32>(0.0, 0.0, 1.0, 0.0));
+        textureStore(out_b, pixel, vec4<f32>(way, 0.0, 0.0));
+        return;
+    }
+    let off = textureLoad(in_a, pixel, 0).a;
+    if off > 0.0 && s.roughness < 0.3 && !s.hand {
+        // A mirror image sits behind the surface, as far as the thing is in front.
+        let image = s.position - s.eye * off;
+        way = screen(view.unjittered_clip_from_world, image) - screen(previous.unjittered_clip_from_world, image);
+    }
+    textureStore(out_a, pixel, vec4<f32>(s.normal, s.roughness));
+    textureStore(out_b, pixel, vec4<f32>(way, 0.0, 0.0));
 }

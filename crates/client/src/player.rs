@@ -190,6 +190,7 @@ pub struct CameraFeel {
 pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
     commands.spawn((
         MainCamera,
+        crate::upscale::Lens,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: settings.view.fov.to_radians() * 0.7,

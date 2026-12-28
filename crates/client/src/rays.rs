@@ -11,6 +11,7 @@ use crate::clouds::{Maps, Overcast};
 use crate::player::MainCamera;
 use crate::settings::{Lighting, Settings};
 use crate::sky::Skies;
+use crate::upscale::{Lens, Scale};
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::camera::CameraMainTextureUsages;
 use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
@@ -152,6 +153,8 @@ pub struct Traced {
     pub uniform: RaysUniform,
     pub sky_seen: Handle<Image>,
     pub sky_light: Handle<Image>,
+    /// Ray reconstruction cleans the noise.
+    pub raw: bool,
 }
 
 impl SyncComponent<RenderApp> for Traced {
@@ -414,12 +417,18 @@ pub fn switch(
     (mut frame, mut last): (Local<u32>, Local<Option<(Lighting, usize)>>),
     (city, mut strips, from): (Res<CityRes>, ResMut<Strips>, Query<&GlobalTransform, With<MainCamera>>),
     (mut curves, mut curve): (Option<ResMut<Assets<AutoExposureCompensationCurve>>>, Local<Option<Handle<AutoExposureCompensationCurve>>>),
+    (lens, scale): (Query<(Entity, Has<AutoExposure>), With<Lens>>, Res<Scale>),
 ) {
     let mode = lighting(&settings, &args, *able);
+    if mode == Lighting::Standard {
+        for (e, _) in lens.iter().filter(|l| l.1) {
+            commands.entity(e).remove::<AutoExposure>();
+        }
+    }
     for (e, has) in &camera {
         if mode == Lighting::Standard {
             if has {
-                commands.entity(e).remove::<(Traced, CameraMainTextureUsages, AutoExposure)>();
+                commands.entity(e).remove::<(Traced, CameraMainTextureUsages)>();
             }
             continue;
         }
@@ -445,7 +454,8 @@ pub fn switch(
             // Lumens into all directions.
             u.flash[k] = (l.color.to_linear().to_vec3() * l.intensity / (4.0 * std::f32::consts::PI) * u.sun_light.w).extend(0.0);
         }
-        if (fresh || !has)
+        if let Ok((e, open)) = lens.single()
+            && (fresh || !open)
             && let Some(curves) = &mut curves
         {
             // One curve, bent to the hour.
@@ -453,7 +463,7 @@ pub fn switch(
             let _ = curves.insert(&h, eyes(skies.current));
             commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: 2.2, speed_darken: 3.2, compensation_curve: h, ..default() });
         }
-        let now = Traced { uniform: u, sky_seen: seen, sky_light: light };
+        let now = Traced { uniform: u, sky_seen: seen, sky_light: light, raw: scale.0.rays };
         if let Ok(mut t) = traced.get_mut(e) {
             *t = now;
         } else {
@@ -499,9 +509,15 @@ enum Pass {
     Steady,
     Compose,
     Remember,
+    /// For ray reconstruction in place of our own cleaning: light for every pixel, the
+    /// picture from the bare rays, and what the network wants to know about surfaces.
+    ScatterRaw,
+    ComposeRaw,
+    Paints,
+    Ways,
 }
 
-const PASSES: [Pass; 14] = [
+const PASSES: [Pass; 18] = [
     Pass::Scatter,
     Pass::Gather,
     Pass::Settle(1),
@@ -515,6 +531,10 @@ const PASSES: [Pass; 14] = [
     Pass::Soften(4),
     Pass::Steady,
     Pass::Compose,
+    Pass::ScatterRaw,
+    Pass::ComposeRaw,
+    Pass::Paints,
+    Pass::Ways,
     Pass::Remember,
 ];
 
@@ -531,6 +551,24 @@ impl Pass {
             Self::Steady => ("steady", 1, "rays/steady"),
             Self::Compose => ("compose", 1, "rays/compose"),
             Self::Remember => ("remember", 1, "rays/remember"),
+            Self::ScatterRaw => ("scatter", 0, "rays/scatter"),
+            Self::ComposeRaw => ("compose_raw", 1, "rays/compose"),
+            Self::Paints => ("paints", 1, "rays/paints"),
+            Self::Ways => ("ways", 1, "rays/ways"),
+        }
+    }
+
+    /// Whether it runs: `raw` for ray reconstruction, `whole` for path traced light.
+    fn runs(self, raw: bool, whole: bool) -> bool {
+        match self {
+            // Only path traced light has anything to remember.
+            Self::Remember => whole,
+            Self::Mirror => true,
+            Self::ScatterRaw => raw && whole,
+            Self::ComposeRaw | Self::Paints | Self::Ways => raw,
+            // One bounce reads what was gathered before: that light stays cleaned by us.
+            Self::Scatter | Self::Gather | Self::Settle(_) => !(raw && whole),
+            Self::Shadow | Self::Soften(_) | Self::Steady | Self::Compose => !raw,
         }
     }
 }
@@ -614,13 +652,28 @@ pub struct Canvas {
     nothing: TextureView,
     unused: [TextureView; 2],
     odd: bool,
+    /// For ray reconstruction only.
+    pub guides: Option<Guides>,
+}
+
+/// What ray reconstruction wants to know about each pixel: what the surface does with
+/// light, matte and glossy, which way it faces and how rough it is, and how what it
+/// mirrors moves.
+pub struct Guides {
+    pub matte: TextureView,
+    pub gloss: TextureView,
+    pub normal: TextureView,
+    pub motion: TextureView,
+    /// Bounced light for every pixel, and its guide.
+    light: TextureView,
+    guide: TextureView,
 }
 
 fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut buffer: ResMut<RaysBuffer>, maps: Res<Maps>, mut views: Query<(Entity, &Traced, &Overcast, &ExtractedCamera, Option<&mut Canvas>)>) {
     for (e, traced, overcast, camera, canvas) in &mut views {
         let Some(size) = camera.physical_viewport_size else { continue };
         let mut uniform = traced.uniform;
-        if canvas.as_ref().is_none_or(|c| c.size != size) {
+        if canvas.as_ref().is_none_or(|c| c.size != size || c.guides.is_some() != traced.raw) {
             // Nothing in the new pictures yet.
             uniform.quality.z = 1.0;
         }
@@ -632,6 +685,7 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
         buffer.0.write_buffer(&device, &queue);
         if let Some(mut c) = canvas
             && c.size == size
+            && c.guides.is_some() == traced.raw
         {
             c.odd = !c.odd;
             continue;
@@ -666,6 +720,14 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
             nothing: make("rays_nothing", UVec2::ONE),
             unused: two("rays_unused", UVec2::ONE),
             odd: false,
+            guides: traced.raw.then(|| Guides {
+                matte: make("rays_matte", size),
+                gloss: make("rays_gloss", size),
+                normal: make("rays_normal", size),
+                motion: make("rays_motion", size),
+                light: make("rays_raw", size),
+                guide: make("rays_raw_guide", size),
+            }),
         });
     }
 }
@@ -735,7 +797,7 @@ fn light(
     let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("rays"), timestamp_writes: None });
     pass.set_bind_group(0, world, &[]);
     pass.set_bind_group(1, &common, &[at.offset, before.offset]);
-    for (what, pipe) in PASSES.iter().zip(&ready) {
+    for (what, pipe) in PASSES.iter().zip(&ready).filter(|p| p.0.runs(c.guides.is_some(), whole)) {
         let (group, size) = match what {
             Pass::Scatter => (group(&[&c.gathered[last], &c.guide[last]], &[&c.scattered, &c.guide[now]]), half),
             Pass::Gather => (group(&[&c.scattered, &c.guide[now], &c.gathered[last], &c.guide[last], &c.moments[last]], &[&c.gathered[now], &c.moments[now]]), half),
@@ -755,9 +817,18 @@ fn light(
             }
             Pass::Steady => (group(&[&c.mirrored, &c.steadied[last], &c.guide[last]], &[&c.steadied[now]]), c.size),
             Pass::Compose => (group(&[light, &c.guide[now], &c.steadied[now], &c.direct, sun], &[target.main_texture_view()]), c.size),
-            // Only path traced light has anything to remember.
-            Pass::Remember if whole => (group(&[], &[]), UVec2::new(CELLS as u32 / 256 * 8, 1)),
-            Pass::Remember => continue,
+            Pass::Remember => (group(&[], &[]), UVec2::new(CELLS as u32 / 256 * 8, 1)),
+            raw => {
+                let Some(g) = &c.guides else { continue };
+                let lit = if whole { (&g.light, &g.guide) } else { (light, &c.guide[now]) };
+                let group = match raw {
+                    Pass::ScatterRaw => group(&[&c.gathered[last], &c.guide[last]], &[&g.light, &g.guide]),
+                    Pass::ComposeRaw => group(&[lit.0, lit.1, &c.mirrored, &c.direct], &[target.main_texture_view()]),
+                    Pass::Paints => group(&[], &[&g.matte, &g.gloss]),
+                    _ => group(&[&c.mirrored], &[&g.normal, &g.motion]),
+                };
+                (group, c.size)
+            }
         };
         let span = timing.map(|t| t.time_span(&mut pass, what.of().2));
         pass.set_pipeline(pipe);

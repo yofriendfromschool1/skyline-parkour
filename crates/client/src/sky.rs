@@ -8,6 +8,7 @@ use crate::city_view::{CityMaterials, CityRes, FacadeMaterial, Look, Scene, cue_
 use crate::player::MainCamera;
 use crate::skybox::{Daylight, Panorama, SkyLook, Use, sky_cubemap};
 use crate::graphics::Quality;
+use crate::upscale::Lens;
 use crate::rays::{Able, RaysUniform, lighting};
 use bevy::asset::RenderAssetUsages;
 use bevy::light::atmosphere::ScatteringMedium;
@@ -410,8 +411,8 @@ pub fn apply(
     mut commands: Commands,
     skies: Res<Skies>,
     quality: Res<Quality>,
-    fresh: Query<(), Added<MainCamera>>,
-    camera: Query<Entity, With<MainCamera>>,
+    fresh: Query<(), Or<(Added<MainCamera>, Added<Lens>)>>,
+    (camera, lens): (Query<Entity, With<MainCamera>>, Query<Entity, With<Lens>>),
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut mist: Query<(&mut FogVolume, &mut Visibility), With<Mist>>,
     (settings, args, able): (Res<Settings>, Res<Args>, Res<Able>),
@@ -474,6 +475,10 @@ pub fn apply(
                 directional_light_exponent: 24.0,
                 falloff: FogFalloff::from_visibility_squared(if real { t.haze * 1.35 } else { t.haze }),
             },
+        ));
+    }
+    for e in &lens {
+        commands.entity(e).insert((
             Bloom { intensity: t.bloom, ..Bloom::NATURAL },
             ColorGrading {
                 global: ColorGradingGlobal { temperature: t.grade.0, post_saturation: t.grade.1, ..default() },

@@ -9,7 +9,8 @@ use crate::ui::{CYAN, DIM, FAINT, GLASS, HAIR, ORANGE, PAGE, PALE, rule};
 use crate::player::{Focus, MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::{Screen, Session};
-use crate::settings::{FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, UpscaleQuality, Upscaling, WindowKind};
+use crate::dlss::Support;
+use crate::settings::{DlssQuality, FPS_CAPS, Latency, Lighting, Preset, RESOLUTIONS, Settings, Sync, Thrusters, UpscaleQuality, Upscaling, WindowKind};
 use crate::sky::{NAMES, Skies};
 use crate::trials::{self, Trials};
 use bevy::input::ButtonState;
@@ -84,6 +85,7 @@ enum Knob {
     Lighting,
     Upscaling,
     UpscaleQuality,
+    RayReconstruction,
     FpsCap,
     Master,
     Wind,
@@ -192,7 +194,13 @@ fn knob_value(k: Knob, s: &Settings, sky: usize) -> String {
         Knob::LowLatency => s.graphics.low_latency.label().into(),
         Knob::Lighting => s.graphics.lighting.label().into(),
         Knob::Upscaling => s.graphics.upscaling.label().into(),
-        Knob::UpscaleQuality => if s.graphics.upscaling == Upscaling::Off { "Native (100%)" } else { s.graphics.upscale_quality.label() }.into(),
+        Knob::UpscaleQuality => match s.graphics.upscaling {
+            Upscaling::Off => "Native (100%)",
+            Upscaling::Fsr => s.graphics.upscale_quality.label(),
+            Upscaling::Dlss => s.graphics.dlss_quality.label(),
+        }
+        .into(),
+        Knob::RayReconstruction => onoff(s.graphics.ray_reconstruction),
         Knob::FpsCap => if s.graphics.fps_cap == 0 { "None".into() } else { s.graphics.fps_cap.to_string() },
         Knob::Master => pct(s.audio.master),
         Knob::Wind => pct(s.audio.wind),
@@ -244,9 +252,11 @@ fn turn(k: Knob, s: &mut Settings, skies: &mut Skies, d: f32) {
         Knob::LowLatency => s.graphics.low_latency = cycle(&Latency::ALL, s.graphics.low_latency, d),
         Knob::Lighting => s.graphics.lighting = cycle(&Lighting::ALL, s.graphics.lighting, d),
         Knob::Upscaling => s.graphics.upscaling = cycle(&Upscaling::ALL, s.graphics.upscaling, d),
-        // Choosing how much means wanting some.
-        Knob::UpscaleQuality if s.graphics.upscaling == Upscaling::Off => s.graphics.upscaling = Upscaling::Fsr,
+        // Off is off, whatever is pressed below it.
+        Knob::UpscaleQuality if s.graphics.upscaling == Upscaling::Off => {}
+        Knob::UpscaleQuality if s.graphics.upscaling == Upscaling::Dlss => s.graphics.dlss_quality = cycle(&DlssQuality::ALL, s.graphics.dlss_quality, d),
         Knob::UpscaleQuality => s.graphics.upscale_quality = cycle(&UpscaleQuality::ALL, s.graphics.upscale_quality, d),
+        Knob::RayReconstruction => s.graphics.ray_reconstruction = !s.graphics.ray_reconstruction,
         Knob::FpsCap => s.graphics.fps_cap = cycle(&FPS_CAPS, s.graphics.fps_cap, d),
         Knob::Master => step(&mut s.audio.master, 0.1),
         Knob::Wind => step(&mut s.audio.wind, 0.1),
@@ -326,6 +336,7 @@ fn rows(page: Page, s: &Settings, session: &Session, city: &CityRes, trials: &Tr
             k(Knob::Lighting, "Lighting mode"),
             k(Knob::Upscaling, "Upscaling"),
             k(Knob::UpscaleQuality, "Upscaling quality"),
+            k(Knob::RayReconstruction, "Ray reconstruction"),
             k(Knob::Window, "Window"),
             k(Knob::Resolution, "Resolution"),
             k(Knob::Sync, "Display sync"),
@@ -510,7 +521,7 @@ pub fn mark(
     menu: Res<Menu>,
     settings: Res<Settings>,
     session: Res<Session>,
-    able: Option<Res<crate::rays::Able>>,
+    (able, dlss): (Option<Res<crate::rays::Able>>, Res<Support>),
     mut rows: Query<(&Hit, &mut BorderColor, &mut BackgroundColor)>,
     mut names: Query<(&Name, &mut TextColor), Without<Note>>,
     mut note: Query<(&mut Text, &mut TextColor), With<Note>>,
@@ -526,14 +537,14 @@ pub fn mark(
         c.set_if_neq(TextColor(if n.0 == menu.selected { Color::WHITE } else { QUIET }));
     }
     for (mut t, mut c) in &mut note {
-        let (line, color) = words(&menu, &settings, &session, able.as_ref().is_some_and(|a| a.0));
+        let (line, color) = words(&menu, &settings, &session, able.as_ref().is_some_and(|a| a.0), *dlss);
         t.set_if_neq(Text(line));
         c.set_if_neq(TextColor(color));
     }
 }
 
 /// What the choice under the cursor means, where a name is not enough.
-fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool) -> (String, Color) {
+fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: Support) -> (String, Color) {
     let problem = session.problem.clone().filter(|_| menu.page == Page::Main);
     let connecting = session.net.is_some() && menu.page == Page::Main;
     let about = match menu.rows.get(menu.selected).map(|r| r.act) {
@@ -563,10 +574,21 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool) -> (St
             Lighting::PathTraced => "Light bounces on until it is gone, and street lamps and neon really light the street. The dearest",
         }),
         Some(Act::Adjust(Knob::Upscaling)) => Some(match settings.graphics.upscaling {
-            Upscaling::Off => "The city is drawn with every pixel the window has",
+            Upscaling::Off if dlss.scaling => "The city is drawn with every pixel the window has",
+            Upscaling::Off => dlss.why,
+            Upscaling::Dlss if !dlss.scaling => dlss.why,
+            Upscaling::Dlss => "A network on the RTX card builds each frame from several smaller ones. Close to native, and faster",
             Upscaling::Fsr => "Drawn smaller, then enlarged along its edges and sharpened. Menus stay native",
         }),
+        Some(Act::Adjust(Knob::UpscaleQuality)) if settings.graphics.upscaling == Upscaling::Off => Some("Upscaling is off: every pixel is drawn. Choose an upscaler above first"),
         Some(Act::Adjust(Knob::UpscaleQuality)) => Some("Share of the window's width and height the city is drawn at. Less is faster and softer"),
+        Some(Act::Adjust(Knob::RayReconstruction)) => Some(match &settings.graphics {
+            _ if !dlss.rays => "Needs NVIDIA DLSS on a GeForce RTX card",
+            g if g.upscaling != Upscaling::Dlss => "Works together with DLSS: choose it under Upscaling first",
+            g if g.lighting == Lighting::Standard => "Cleans the noise of rays: choose a ray traced lighting mode first",
+            g if g.ray_reconstruction => "NVIDIA's network cleans the rays' noise, in place of the game's own filters",
+            _ => "The game's own filters clean the rays' noise, and DLSS only enlarges",
+        }),
         Some(Act::Adjust(Knob::LowLatency)) => Some(match settings.graphics.low_latency {
             Latency::Off => "The usual queue: frames may wait for the graphics card after reading the mouse",
             Latency::On => "One frame in flight: the mouse is read once the card has only the newest frame left",
@@ -606,7 +628,7 @@ pub fn input(
     (screen, mut next, mut exit): (Res<State<Screen>>, ResMut<NextState<Screen>>, MessageWriter<AppExit>),
     mut chat: ResMut<ChatBox>,
     mut was_open: Local<bool>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    (windows, dlss): (Query<&Window, With<PrimaryWindow>>, Res<Support>),
     mut pointer: Local<(Option<Vec2>, u8)>,
 ) {
     // A pointer at rest leaves the choice to the arrow keys. What it is over is known a
@@ -736,6 +758,10 @@ pub fn input(
         && let Some(Act::Adjust(knob)) = menu.rows.get(i).map(|r| r.act)
     {
         turn(knob, &mut settings, &mut skies, d);
+        if knob == Knob::Upscaling && settings.graphics.upscaling == Upscaling::Dlss && !dlss.scaling {
+            // Not on this card: on to the next.
+            turn(knob, &mut settings, &mut skies, d);
+        }
         menu.dirty = true;
         save(&settings, &args);
         play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.2);

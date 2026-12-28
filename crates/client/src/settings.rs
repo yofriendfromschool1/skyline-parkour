@@ -89,15 +89,54 @@ pub enum Upscaling {
     Off,
     /// AMD FidelityFX Super Resolution 1.
     Fsr,
+    /// NVIDIA DLSS Super Resolution, on GeForce RTX cards.
+    Dlss,
 }
 
 impl Upscaling {
-    pub const ALL: [Self; 2] = [Self::Off, Self::Fsr];
+    pub const ALL: [Self; 3] = [Self::Off, Self::Fsr, Self::Dlss];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "Off (Native)",
             Self::Fsr => "AMD FSR 1",
+            Self::Dlss => "NVIDIA DLSS",
+        }
+    }
+}
+
+/// How much smaller the picture is that DLSS makes the whole one from. The shares are
+/// NVIDIA's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DlssQuality {
+    /// Every pixel of the window, and DLSS only smooths edges.
+    Dlaa,
+    #[default]
+    Quality,
+    Balanced,
+    Performance,
+}
+
+impl DlssQuality {
+    pub const ALL: [Self; 4] = [Self::Dlaa, Self::Quality, Self::Balanced, Self::Performance];
+
+    /// Share of the window's width and height.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Dlaa => 1.0,
+            Self::Quality => 1.0 / 1.5,
+            Self::Balanced => 0.58,
+            Self::Performance => 0.5,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dlaa => "DLAA (100%)",
+            Self::Quality => "Quality (67%)",
+            Self::Balanced => "Balanced (58%)",
+            Self::Performance => "Performance (50%)",
         }
     }
 }
@@ -282,6 +321,9 @@ pub struct Graphics {
     pub lighting: Lighting,
     pub upscaling: Upscaling,
     pub upscale_quality: UpscaleQuality,
+    pub dlss_quality: DlssQuality,
+    /// With DLSS and rays: NVIDIA's network cleans the rays' noise in place of our passes.
+    pub ray_reconstruction: bool,
     pub window: WindowKind,
     pub resolution: [u32; 2],
     pub sync: Sync,
@@ -339,7 +381,7 @@ impl Default for Audio {
 }
 impl Default for Graphics {
     fn default() -> Self {
-        Self { preset: Preset::Ultra, lighting: Lighting::default(), upscaling: Upscaling::default(), upscale_quality: UpscaleQuality::default(), window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
+        Self { preset: Preset::Ultra, lighting: Lighting::default(), upscaling: Upscaling::default(), upscale_quality: UpscaleQuality::default(), dlss_quality: DlssQuality::default(), ray_reconstruction: true, window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), vsync: None, fps_cap: 0 }
     }
 }
 impl Default for Settings {
