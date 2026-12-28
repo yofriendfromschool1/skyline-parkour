@@ -361,7 +361,7 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
             for i in 0..LABELS {
                 p.spawn((
                     WorldLabel(i),
-                    Node { padding: UiRect::axes(px(11), px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(7)), ..abs() },
+                    Node { padding: UiRect::axes(px(11), px(4)), left: px(0), top: px(0), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(7)), ..abs() },
                     Text::default(),
                     TextLayout::new(Justify::Center, LineBreak::NoWrap),
                     text(17.0, 600, PALE),
@@ -526,7 +526,7 @@ pub fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
 
 pub fn visibility(screen: Res<State<Screen>>, menu: Res<Menu>, args: Res<Args>, hidden: Res<crate::corner::Hidden>, mut q: Query<&mut Visibility, With<HudRoot>>) {
     for mut v in &mut q {
-        *v = if *screen.get() == Screen::Playing && menu.page == Page::Closed && args.views.is_empty() && !hidden.0 { Visibility::Inherited } else { Visibility::Hidden };
+        v.set_if_neq(if *screen.get() == Screen::Playing && menu.page == Page::Closed && args.views.is_empty() && !hidden.0 { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -643,7 +643,8 @@ pub fn update(
     let risk = telemetry.then(|| p.fall_risk(&world, &player.tune)).flatten();
 
     // The number is smoothed a touch so it can be read at a glance.
-    *shown += (p.vel.length() - *shown) * (1.0 - (-14.0 * dt).exp());
+    let speed = p.vel.length();
+    *shown = if (speed - *shown).abs() < 0.01 { speed } else { *shown + (speed - *shown) * (1.0 - (-14.0 * dt).exp()) };
     let fade = |age: f32, hold: f32| (1.0 - (age - hold) / 0.8).clamp(0.0, 1.0);
 
     let slots = slot_shares(&player);
@@ -710,7 +711,7 @@ pub fn update(
                 // Of all there could be with nothing on: gear leaves part of it empty.
                 width(node, p.flow.percent() / FLOW as f32);
                 if let Some(mut b) = bg {
-                    b.0 = flow_color(p.flow.percent());
+                    b.set_if_neq(BackgroundColor(flow_color(p.flow.percent())));
                 }
             }
             Item::FlowRow => {
@@ -750,9 +751,11 @@ pub fn update(
                     (_, Some(k)) => (k, if k > 0.0 { Color::srgb(0.45, 1.0, 0.6) } else { PALE }),
                     _ => (-1.0, Color::NONE),
                 };
-                if let Some(mut n) = node {
-                    let d = 20.0 + 26.0 * k.max(0.0);
-                    (n.width, n.height) = (px(d), px(d));
+                let d = px(20.0 + 26.0 * k.max(0.0));
+                if let Some(mut n) = node
+                    && n.width != d
+                {
+                    (n.width, n.height) = (d, d);
                 }
                 if let Some(mut b) = border {
                     b.set_if_neq(BorderColor::all(if k >= 0.0 { c.with_alpha(0.9) } else { Color::NONE }));
@@ -772,9 +775,12 @@ pub fn update(
                         let k = p.powers();
                         (format!("{:.0}% / {:.0}%", k.climb * 100.0, k.wallrun * 100.0), CYAN)
                     }
-                    Tele::State => (format!("{}  {:.2} s", p.state.label(), p.state_t), PALE),
+                    // Hundredths matter in the first moments; later nobody can read them.
+                    Tele::State => (format!("{}  {:.*} s", p.state.label(), if p.state_t < 3.0 { 2 } else { (p.state_t < 10.0) as usize }, p.state_t), PALE),
                     Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
                     Tele::Downshift => (format!("{}{}", p.downshift_mode.label().to_uppercase(), if p.downshift_boots { " + BOOTS" } else { "" }), PALE),
+                    // Five times a second: it is a little different in every picture.
+                    Tele::Frame if (time.elapsed_secs() * 5.0) as u32 == ((time.elapsed_secs() - dt) * 5.0) as u32 => continue,
                     Tele::Frame => {
                         let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
                         (format!("{ms:.1} ms  {:.0} FPS", 1000.0 / ms.max(0.1)), PALE)
@@ -901,7 +907,7 @@ pub fn update(
                 // Up pressed now would go over something: say so, and how.
                 let ready = p.vault_ahead(&world, &player.tune) || p.lip_ahead(&world, &player.tune);
                 if let Some(mut b) = bg {
-                    b.0 = if ready { vault_color(p.vault_mode).with_alpha(0.34) } else { Color::NONE };
+                    b.set_if_neq(BackgroundColor(if ready { vault_color(p.vault_mode).with_alpha(0.34) } else { Color::NONE }));
                 }
                 let (s, c) = match p.vault_control {
                     _ if ready => (
@@ -922,7 +928,7 @@ pub fn update(
                     _ => String::new(),
                 };
                 if let Some(mut b) = bg {
-                    b.0 = if s.is_empty() { Color::NONE } else { SLATE };
+                    b.set_if_neq(BackgroundColor(if s.is_empty() { Color::NONE } else { SLATE }));
                 }
                 set(text, s);
             }
@@ -936,7 +942,7 @@ pub fn update(
                         4 => p.can.is_some(),
                         _ => false,
                     };
-                    b.0 = if live { ORANGE.with_alpha(0.42) } else { Color::NONE };
+                    b.set_if_neq(BackgroundColor(if live { ORANGE.with_alpha(0.42) } else { Color::NONE }));
                 }
             }
             Item::SlotKey(i) | Item::SlotName(i) => {
@@ -1001,7 +1007,7 @@ pub fn update(
             Item::Stash => {
                 set(text, stash.0.map_or(String::new(), |(r, d)| format!("{} stash  {d:.0} m", crate::stash::name(r))));
                 if let Some(mut b) = bg {
-                    b.0 = if stash.0.is_some() { SLATE } else { Color::NONE };
+                    b.set_if_neq(BackgroundColor(if stash.0.is_some() { SLATE } else { Color::NONE }));
                 }
                 if let Some((r, _)) = stash.0 {
                     paint(color, Color::LinearRgba(crate::stash::color(r).mix(&LinearRgba::WHITE, 0.30)));
@@ -1016,16 +1022,16 @@ pub fn update(
             Item::Side(i) => {
                 if let Some(mut b) = bg {
                     // Lit while that arm has its run, a dull red once it is spent.
-                    b.0 = match near.sides[*i as usize] {
+                    b.set_if_neq(BackgroundColor(match near.sides[*i as usize] {
                         Some(true) => CYAN.with_alpha(0.95),
                         Some(false) => RED.with_alpha(0.45),
                         None => Color::NONE,
-                    };
+                    }));
                 }
             }
             Item::Edge => {
                 if let Some(mut b) = bg {
-                    b.0 = if near.ledge { PALE.with_alpha(0.95) } else { Color::NONE };
+                    b.set_if_neq(BackgroundColor(if near.ledge { PALE.with_alpha(0.95) } else { Color::NONE }));
                 }
             }
             Item::Lock => {
@@ -1037,7 +1043,7 @@ pub fn update(
             }
             Item::Dot => {
                 if let Some(mut b) = bg {
-                    b.0 = if near.target.is_some() { CYAN } else { Color::srgba(1.0, 1.0, 1.0, 0.80) };
+                    b.set_if_neq(BackgroundColor(if near.target.is_some() { CYAN } else { Color::srgba(1.0, 1.0, 1.0, 0.80) }));
                 }
             }
             Item::Chat(i) => {
@@ -1105,7 +1111,7 @@ pub fn labels(
     camera: Query<(&Camera, &Transform), With<MainCamera>>,
     ui: Res<UiScale>,
     windows: Query<&Window>,
-    mut q: Query<(&WorldLabel, &mut Text, &mut Node, &mut TextColor, &mut Visibility, &ComputedNode)>,
+    mut q: Query<(&WorldLabel, &mut Text, &mut UiTransform, &mut TextColor, &mut Visibility, &ComputedNode)>,
 ) {
     let Ok((cam, tf)) = camera.single() else { return };
     // The city may be drawn smaller than the window these labels are on.
@@ -1178,8 +1184,8 @@ pub fn labels(
         let half = size.size * size.inverse_scale_factor * 0.5;
         let spot = make_room(&placed, Rect::from_center_half_size(at * enlarged / ui.0 - Vec2::Y * half.y, half));
         placed.push(spot);
-        n.left = px(spot.min.x);
-        n.top = px(spot.min.y);
+        // Pushed, not laid out: nothing else moves for it.
+        n.set_if_neq(UiTransform::from_translation(Val2::px(spot.min.x.round(), spot.min.y.round())));
     }
 }
 
@@ -1197,6 +1203,57 @@ fn make_room(placed: &[Rect], mut r: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the display had to do since the last look, by kind.
+    #[derive(Resource, Default)]
+    struct Work(std::collections::BTreeMap<&'static str, usize>);
+
+    fn worked<C: Component>(what: &'static str) -> impl FnMut(Query<Option<&Name>, (Changed<C>, With<Node>)>, ResMut<Work>) {
+        move |q, mut w| {
+            let n = q.iter().count();
+            if n > 0 {
+                *w.0.entry(what).or_default() += n;
+            }
+        }
+    }
+
+    /// Somebody stands on a roof and nothing goes on: the display is drawn as it is, and
+    /// nothing in it is written, measured or laid out anew.
+    #[test]
+    fn a_display_at_rest_does_nothing() {
+        for telemetry in [false, true] {
+            let mut g = crate::harness::Game::playing();
+            {
+                let mut s = g.app.world_mut().resource_mut::<crate::settings::Settings>();
+                s.gameplay.telemetry = telemetry;
+            }
+            g.app.init_resource::<Work>().add_systems(
+                Last,
+                (
+                    worked::<Node>("Node"),
+                    worked::<ComputedNode>("ComputedNode"),
+                    worked::<Text>("Text"),
+                    worked::<TextFont>("TextFont"),
+                    worked::<TextColor>("TextColor"),
+                    worked::<bevy::text::TextLayoutInfo>("TextLayoutInfo"),
+                    worked::<BackgroundColor>("BackgroundColor"),
+                    worked::<BorderColor>("BorderColor"),
+                    worked::<ImageNode>("ImageNode"),
+                    worked::<Visibility>("Visibility"),
+                    worked::<UiTransform>("UiTransform"),
+                    worked::<MaterialNode<crate::glass::Glass>>("Glass"),
+                ),
+            );
+            // Hints fade and arms rest.
+            g.frames(600);
+            g.app.world_mut().resource_mut::<Work>().0.clear();
+            g.frames(60);
+            let w = &g.app.world().resource::<Work>().0;
+            // The readout counts the seconds of whatever is going on.
+            let most = telemetry as usize * 2;
+            assert!(w.values().all(|n| *n <= most), "telemetry {telemetry}: in 60 pictures {w:?}");
+        }
+    }
 
     #[test]
     fn labels_never_cover_each_other() {
