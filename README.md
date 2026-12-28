@@ -9,6 +9,7 @@ from another game.
 
 ![One rooftop in every weather and at every hour](docs/weather.jpg)
 ![A street at night in the rain, path traced](docs/night.jpg)
+![Down the open shaft of a house one can go into](docs/house.jpg)
 ![Two other players on the roofs, over the network](docs/multiplayer.jpg)
 ![Gear & Gloves, with the runner in the studio](docs/loadout.jpg)
 
@@ -495,7 +496,7 @@ crates/client   Bevy 0.20 game
   same place.
 - **What is far is drawn cheaply.** The city is kept in squares of 100 m, each in a plain form that
   is always there and a fine one, built in the background when somebody comes near. Shadows and rays
-  have simpler shapes of their own, and a car wears one of four, from 10,000 triangles down to 900.
+  have simpler shapes of their own, and a car wears one of four, from 28,000 triangles down to 900.
 - **A display at rest does nothing.** A test stands on a roof and counts: no text, colour or layout is
   touched in a second.
 - **Surfaces** are functions from a point on a tile to colour, roughness, metal,
