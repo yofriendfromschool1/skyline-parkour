@@ -255,14 +255,19 @@ impl Gen {
         path.push(wp(147.0, 0.0, y, Leg::Run));
         path.push(wp(155.6, 0.0, top, Leg::Chimney));
         gates.push(f.at(156.5, 0.0, top));
-        // 7: pad to the last stretch.
+        // 7: steel catwalk + vertical lattice Truss ladder to the last stretch (zero bounce pads!).
         let last = top + 8.0;
-        let (from, to) = (f.at(160.0, 0.0, top), f.at(175.0, 0.0, last));
-        self.pad(from, to, 3.2);
-        path.push(Waypoint::new(from, Leg::Pad));
-        path.push(Waypoint::new(to, Leg::Land));
+        deck(self, 159.0, 171.2, top);
+        self.trusses.push(crate::world::Truss {
+            base: f.at(170.95, 0.0, top),
+            height: 8.15,
+            normal: Vec3::new(-f.t.x, 0.0, -f.t.y),
+            half_width: 0.56,
+            pipe: false,
+        });
+        path.push(wp(170.2, 0.0, top, Leg::Run));
+        path.push(wp(174.0, 0.0, last, Leg::Truss));
         deck(self, 171.0, 186.0, last);
-        self.mat(f.at(175.0, 0.0, last), Vec2::new(2.2, 2.2));
         // 8: wall on the left, then the finish deck.
         wall(self, 185.0, 203.0, -1.0, last, Surface::RunnerCyan);
         path.push(wp(182.0, -1.5, last, Leg::Run));
@@ -340,5 +345,59 @@ impl Gen {
             side += 1 + r.below(2);
         }
         let _ = BALCONY;
+    }
+
+    /// 7 distinct named exterior-climbable Legacy Tall Skyscrapers (Tiers 1–4, 78 m to 286 m!)
+    /// placed cleanly along the outer skyline rim so zero existing blocks/links are disturbed.
+    pub fn legacy_tall_towers(&mut self) {
+        type TowerSpec = (&'static str, &'static str, Level, District, Vec2, f32, f32, Surface);
+        let specs: [TowerSpec; 7] = [
+            ("Harbor Watch Tower", "Tier 1 Novice: 78 m exterior steel truss climb", Level::Novice, District::Industrial, Vec2::new(-560.0, 955.0), 17.0, 78.0, Surface::FacadeConcrete),
+            ("Mercer Loft Tower", "Tier 1 Novice: 88 m brick-and-steel facade climb", Level::Novice, District::Starter, Vec2::new(180.0, 955.0), 17.0, 88.0, Surface::FacadeBrick),
+            ("Midtown Exchange Tower", "Tier 2 Intermediate: 136 m commercial tower climb", Level::Intermediate, District::Midtown, Vec2::new(955.0, 260.0), 19.0, 136.0, Surface::FacadePanel),
+            ("Steelworks Crane Tower", "Tier 2 Intermediate: 152 m industrial truss climb", Level::Intermediate, District::Industrial, Vec2::new(-180.0, -955.0), 19.0, 152.0, Surface::FacadeConcrete),
+            ("Citadel North Tower", "Tier 3 Advanced: 198 m high-altitude exterior climb", Level::Advanced, District::Downtown, Vec2::new(260.0, -955.0), 20.0, 198.0, Surface::FacadeGlass),
+            ("Vanguard Glass Tower", "Tier 3 Advanced: 224 m glass curtain-wall ascent", Level::Advanced, District::Downtown, Vec2::new(955.0, -260.0), 20.0, 224.0, Surface::FacadeGlass),
+            ("Apex East Megatower", "Tier 4 Master: 286 m extreme exterior truss gauntlet", Level::Master, District::Spire, Vec2::new(955.0, 0.0), 28.0, 286.0, Surface::FacadeGlass),
+        ];
+        for (name, blurb, level, district, c, h, roof, surf) in specs {
+            // Solid plaza base apron so spawn is supported cleanly above sea level.
+            let pad = h + 14.0;
+            self.solids.push(Solid::from_min_max(Vec3::new(c.x - pad, -1.0, c.y - pad), Vec3::new(c.x + pad, 0.20, c.y + pad), Surface::Sidewalk, Role::Ground));
+            // Multi-tier sculptural skyscraper: every climb stage <= 38 m with wide resting terraces!
+            let stages = ((roof / 38.0).ceil() as usize).max(2);
+            let step = ((h - 7.5) / stages as f32).max(1.8);
+            let mut prev_y = 0.20f32;
+            let mut path = vec![Waypoint::new(Vec3::new(c.x, 0.20, c.y + h + 4.0), Leg::Run)];
+            let mut gates = vec![Vec3::new(c.x, 0.20, c.y + h + 3.2)];
+            for s in 0..stages {
+                let frac = (s + 1) as f32 / stages as f32;
+                let top = if s + 1 == stages { roof } else { (roof * frac).round() };
+                let sh = (h - s as f32 * step).max(7.5);
+                let y0 = if s == 0 { 0.0 } else { prev_y - 0.1 };
+                self.solids.push(Solid::from_min_max(Vec3::new(c.x - sh, y0, c.y - sh), Vec3::new(c.x + sh, top, c.y + sh), surf, Role::Building));
+                self.solids.push(Solid::from_min_max(Vec3::new(c.x - sh - 0.2, top - 0.38, c.y - sh - 0.2), Vec3::new(c.x + sh + 0.2, top, c.y + sh + 0.2), Surface::Concrete, Role::Decor));
+                let tx = c.x + if s % 2 == 0 { -3.5 } else { 3.5 };
+                self.trusses.push(crate::world::Truss {
+                    base: Vec3::new(tx, prev_y, c.y + sh + 0.05),
+                    height: top - prev_y + 0.15,
+                    normal: Vec3::Z,
+                    half_width: 0.60,
+                    pipe: s % 2 == 1,
+                });
+                let land_z = if s + 1 < stages {
+                    let next_sh = (h - (s + 1) as f32 * step).max(7.5);
+                    (sh + next_sh) * 0.5
+                } else {
+                    sh - 2.6
+                };
+                path.push(Waypoint::new(Vec3::new(tx, prev_y, c.y + sh + 0.85), Leg::Run));
+                path.push(Waypoint::new(Vec3::new(tx, top, c.y + land_z), Leg::Truss));
+                gates.push(Vec3::new(tx, top, c.y + land_z));
+                prev_y = top;
+            }
+            let start_yaw = crate::movement::yaw_of(gates[0] - path[0].pos);
+            self.courses.push(super::Course { name, blurb, level, kit: super::Kit::None, district, gates, start_yaw, path });
+        }
     }
 }

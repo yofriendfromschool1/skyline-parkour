@@ -5,7 +5,7 @@
 use super::r#gen::Gen;
 use super::{BLOCKS, Building, District, Fan, KERB, Tree, block_center};
 use crate::rng::Rng;
-use crate::world::{BARK, BIN, CLOTHS, Door, DoorKind, Pad, Role, Solid, Surface};
+use crate::world::{BARK, BIN, CLOTHS, Door, DoorKind, Role, Solid, Surface};
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
 /// Radius of the orb at an anchor spot, for whoever draws it.
@@ -76,10 +76,10 @@ impl Gen {
                 let turn = r.chance(0.5);
                 self.access_tunnel(&bl, p, turn, false);
             }
-            if r.chance(0.40)
-                && let Some(p) = self.clearing(b, &bl, &near, &taken, 1.6, &mut r)
+            if r.chance(0.55)
+                && let Some(p) = self.clearing(b, &bl, &near, &taken, 2.2, &mut r)
             {
-                self.bounce_pyramid(&bl, p);
+                self.roof_planter(&bl, p, &mut r);
             }
         }
     }
@@ -279,15 +279,15 @@ impl Gen {
         }
     }
 
-    /// A green pyramid that throws whoever lands on it straight up.
-    fn bounce_pyramid(&mut self, bl: &Building, p: Vec2) {
-        let at = |h: f32| Vec3::new(p.x, bl.roof + h, p.y);
-        self.solids.push(Solid::block(at(0.11), Vec3::new(1.35, 0.11, 1.35), Surface::Metal, Role::Prop));
-        for k in 0..5 {
-            let k = k as f32;
-            self.solids.push(Solid::block(at(0.28 + k * 0.13), Vec3::new(1.18 - k * 0.24, 0.065, 1.18 - k * 0.24), if k as i32 % 2 == 0 { Surface::NeonGreen } else { Surface::Metal }, Role::Decor));
-        }
-        self.pads.push(Pad { pos: at(0.22), radius: 1.0, launch: Vec3::Y * 17.5 });
+    /// Landscaped rooftop planter with lush foliage tree (zero bounce pads!).
+    fn roof_planter(&mut self, bl: &Building, p: Vec2, r: &mut Rng) {
+        let y = bl.roof;
+        self.solids.push(Solid::from_min_max(Vec3::new(p.x - 1.5, y, p.y - 1.5), Vec3::new(p.x + 1.5, y + 0.42, p.y + 1.5), Surface::Wood, Role::Prop).tinted(0.28));
+        self.solids.push(Solid::from_min_max(Vec3::new(p.x - 1.32, y + 0.42, p.y - 1.32), Vec3::new(p.x + 1.32, y + 0.48, p.y + 1.32), Surface::Grass, Role::Decor));
+        self.trees.push(Tree {
+            pos: Vec3::new(p.x, y + 0.46, p.y),
+            size: r.range(3.6, 5.4),
+        });
     }
 
     /// Orbs hung on wires between houses on either side of a street, high enough to

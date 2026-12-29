@@ -150,10 +150,10 @@ impl Gen {
         );
         self.roof_course(
             Plan { name: "Container Hop", blurb: "Stack to stack along the quay", level: Level::Novice, area: &[Industrial], via: &[(-770.0, -760.0), (-850.0, -560.0), (-770.0, -380.0)] },
-            |l| matches!(l.kind, Jump | Climb | Bridge),
+            |l| matches!(l.kind, Jump | Climb | Bridge) && l.from != l.to,
         );
         self.roof_course(
-            Plan { name: "Crane & Cable Run", blurb: "Booms, ziplines and launch pads", level: Level::Intermediate, area: &[Industrial], via: &[(-171.0, -129.0), (-371.0, -229.0), (-329.0, -429.0)] },
+            Plan { name: "Crane & Cable Run", blurb: "Booms, ziplines and steel trusses", level: Level::Intermediate, area: &[Industrial], via: &[(-171.0, -129.0), (-371.0, -229.0), (-329.0, -429.0)] },
             |l| !matches!(l.kind, Scaffold | Chimney),
         );
         self.roof_course(
@@ -305,7 +305,7 @@ impl Gen {
     pub fn cable_courses(&mut self) {
         let any = |l: &Link| !matches!(l.kind, LinkKind::Scaffold | LinkKind::Chimney);
         // Out on the arm of a harbour crane, down its cable, and home over the yard.
-        let crane = self.links.iter().position(|l| l.kind == LinkKind::Pad && l.from == l.to && l.path.len() > 6 && self.cable_of(l.from, l.path.last().expect("not empty").pos).is_some());
+        let crane = self.links.iter().position(|l| l.kind == LinkKind::Climb && l.from == l.to && l.path.len() > 6 && self.cable_of(l.from, l.path.last().expect("not empty").pos).is_some());
         if let Some(k) = crane {
             let l = self.links[k].clone();
             let down = self.cable_of(l.from, l.path.last().expect("not empty").pos).expect("just found");

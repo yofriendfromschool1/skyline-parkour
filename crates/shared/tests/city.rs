@@ -124,7 +124,7 @@ fn skyline_has_the_promised_scale() {
         c.features.mats.len(),
         c.features.zips.len()
     );
-    assert!(c.features.zips.len() > 60 && c.features.pads.len() > 100);
+    assert!(c.features.zips.len() > 60 && c.features.pads.is_empty() && c.features.trusses.len() > 40);
     assert!(c.courses.len() >= 14);
 }
 

@@ -40,7 +40,7 @@ fn glass_city_generation_is_deterministic_futuristic_and_distinct_from_legacy() 
     assert!(reborn_a.features.billboards.len() >= 3, "expected Wallrun Billboards, got {}", reborn_a.features.billboards.len());
     assert!(reborn_a.features.doors.len() >= 12, "expected glass atrium sliding/smashable doors, got {}", reborn_a.features.doors.len());
     assert!(reborn_a.trees.len() >= 20, "expected rooftop sky-garden trees, got {}", reborn_a.trees.len());
-    assert_eq!(reborn_a.courses.len(), 8, "expected 8 dedicated Reborn Time Trials");
+    assert!(reborn_a.courses.len() >= 15, "expected 15+ dedicated Reborn Time Trials (8 core + 7 tall towers), got {}", reborn_a.courses.len());
     assert!(reborn_a.links.len() >= 15, "expected verified Glass City crossings, got {}", reborn_a.links.len());
 
     // District names reflect redesigned V9 futuristic Reborn districts.
@@ -241,7 +241,7 @@ fn reborn_bot_completes_every_glass_city_crossing_and_all_six_reborn_trials() {
         let yaw = yaw_of(link.path[1].pos - link.path[0].pos);
         let mut sim = reborn_sim(start, yaw);
         let mut bot = Bot::new(link.path.clone(), start);
-        for _ in 0..1500 {
+        for _ in 0..6500 {
             if bot.done() {
                 break;
             }
@@ -254,14 +254,14 @@ fn reborn_bot_completes_every_glass_city_crossing_and_all_six_reborn_trials() {
     }
     assert!(link_failures.is_empty(), "Failed Glass City crossings ({}/{}):\n{}", link_failures.len(), city.links.len(), link_failures.join("\n"));
 
-    // 2. Verify ALL 8 Reborn Time Trials end-to-end (passing every gate cleanly!).
-    assert_eq!(city.courses.len(), 8);
+    // 2. Verify ALL 15 Reborn Time Trials (8 core + 7 multi-tier climbable tall towers) end-to-end!
+    assert!(city.courses.len() >= 15, "expected 15+ Reborn courses, got {}", city.courses.len());
     for course in &city.courses {
         let start = course.path[0].pos + Vec3::Y * 0.08;
         let mut sim = reborn_sim(start, course.start_yaw);
         let mut bot = Bot::new(course.path.clone(), start);
         let mut next_gate = 0usize;
-        for _ in 0..6000 {
+        for _ in 0..12000 {
             let inp = bot.think(&sim, &world, SIM_DT);
             sim.step(&inp, &world, &city.features, &tune, SIM_DT);
             if let Some(&g) = course.gates.get(next_gate)

@@ -73,3 +73,36 @@ fn solid_non_interior_facade_glass_never_breaks() {
     assert!(sim.pos.z > 0.5, "non-interior FacadeGlass building wall must NEVER break (got z={:.2})", sim.pos.z);
     assert!(sim.events.iter().all(|e| !matches!(e, MoveEvent::Door { act: DoorAct::Smash, .. })));
 }
+
+#[test]
+fn both_cities_have_zero_world_springboards_dense_reborn_interiors_and_tall_towers() {
+    let legacy = shared::city::City::generate_mode(shared::DEFAULT_SEED, shared::GameMode::Legacy);
+    let reborn = shared::city::City::generate_mode(shared::DEFAULT_SEED, shared::GameMode::Reborn);
+
+    assert!(legacy.features.pads.is_empty(), "Legacy must have ZERO world springboards, found {}", legacy.features.pads.len());
+    assert!(reborn.features.pads.is_empty(), "Reborn must have ZERO world springboards, found {}", reborn.features.pads.len());
+
+    assert!(reborn.interiors.len() >= 60, "Reborn must have 60+ enterable multi-floor interiors, found {}", reborn.interiors.len());
+    assert!(reborn.trees.len() >= 100, "Reborn must have 100+ lush trees/sky-gardens, found {}", reborn.trees.len());
+    assert!(reborn.solids.len() < 35_000, "Reborn solid count must stay lean for < 5M RT tris, found {}", reborn.solids.len());
+
+    // Check Reborn has 6+ tall climbable skyscraper courses spanning Tiers 1-4.
+    let reborn_max = |c: &shared::city::Course| c.gates.iter().chain(c.path.iter().map(|w| &w.pos)).map(|p| p.y).fold(0.0f32, f32::max);
+    let r_t1 = reborn.courses.iter().filter(|c| (65.0..=98.0).contains(&reborn_max(c))).count();
+    let r_t2 = reborn.courses.iter().filter(|c| (120.0..=168.0).contains(&reborn_max(c))).count();
+    let r_t3 = reborn.courses.iter().filter(|c| (185.0..=238.0).contains(&reborn_max(c))).count();
+    let r_t4 = reborn.courses.iter().filter(|c| reborn_max(c) >= 270.0).count();
+    println!("Reborn stats: buildings={} interiors={} trees={} solids={} trusses={} tall_tiers=[{r_t1},{r_t2},{r_t3},{r_t4}]",
+        reborn.buildings.len(), reborn.interiors.len(), reborn.trees.len(), reborn.solids.len(), reborn.features.trusses.len());
+    assert!(r_t1 >= 2 && r_t2 >= 2 && r_t3 >= 2 && r_t4 >= 2, "Reborn must have 2+ tall climbable towers per Tier 1-4, got [{r_t1},{r_t2},{r_t3},{r_t4}]");
+
+    // Check Legacy also has 6+ named tall climbable skyscraper courses spanning Tiers 1-4 (65-300m+).
+    let leg_t1 = legacy.courses.iter().filter(|c| (65.0..=98.0).contains(&reborn_max(c))).count();
+    let leg_t2 = legacy.courses.iter().filter(|c| (120.0..=168.0).contains(&reborn_max(c))).count();
+    let leg_t3 = legacy.courses.iter().filter(|c| (185.0..=238.0).contains(&reborn_max(c))).count();
+    let leg_t4 = legacy.courses.iter().filter(|c| reborn_max(c) >= 270.0).count();
+    println!("Legacy stats: buildings={} interiors={} trees={} solids={} trusses={} tall_tiers=[{leg_t1},{leg_t2},{leg_t3},{leg_t4}]",
+        legacy.buildings.len(), legacy.interiors.len(), legacy.trees.len(), legacy.solids.len(), legacy.features.trusses.len());
+    assert!(leg_t1 >= 2 && leg_t2 >= 2 && leg_t3 >= 2 && leg_t4 >= 1, "Legacy must have tall climbable towers across Tiers 1-4, got [{leg_t1},{leg_t2},{leg_t3},{leg_t4}]");
+    assert!(legacy.features.trusses.len() >= 60, "Legacy must have rich exterior truss climbs");
+}

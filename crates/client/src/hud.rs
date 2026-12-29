@@ -1473,13 +1473,16 @@ pub fn labels(
         }
     }
     let here = player.sim.pos;
-    let way = |at: Vec3| (at + Vec3::Y * (GATE_LIFT + 2.9), format!("{:.0} m", at.distance(here)), ORANGE);
+    let way = |at: Vec3| (at + Vec3::Y * (GATE_LIFT + 2.9), format!("{:.0} m", at.distance(here)), ORANGE, true);
     let line = |at: Vec3, name: &str, near: String, c: Color| {
         let d = at.distance(here);
-        (d < 380.0).then(|| (at + Vec3::Y * (GATE_LIFT + 3.1), format!("{name}\n{}", if d < 60.0 { near } else { format!("{d:.0} m") }), c))
+        let landmark = name.contains("Tower") || name.contains("Spire") || name.contains("Ascent");
+        let cap = if landmark { 420.0 } else { 220.0 };
+        (d < cap).then(|| (at + Vec3::Y * (GATE_LIFT + 3.1), format!("{name}\n{}", if d < 60.0 { near } else { format!("{d:.0} m") }), c, false))
     };
     const TRIAL: Color = Color::srgb(0.45, 1.0, 0.88);
     const RACE: Color = Color::srgb(1.0, 0.55, 0.72);
+    let mut wanted: Vec<(Vec3, String, Color, bool)> = wanted.into_iter().map(|(p, s, c)| (p, s, c, true)).collect();
     let c = &city.city;
     if let Some(k) = trials.active {
         wanted.extend(c.courses[k].gates.get(trials.next_gate()).map(|g| way(*g)));
@@ -1490,40 +1493,53 @@ pub fn labels(
             Now::Race(r) => wanted.extend(racing.time().and_then(|_| c.races[r].gates.get(racing.next_gate())).map(|g| way(*g))),
             Now::Lesson(..) => wanted.extend(school.lesson(c).map(|l| way(l.ring))),
             Now::Free => {
+                let mut roam: Vec<(Vec3, String, Color, bool)> = Vec::new();
                 for (i, k) in c.courses.iter().enumerate() {
                     let best = trials.best.get(i).map_or(0, |b| b[!player.loadout.trial_legal() as usize].ms);
                     let near = if !k.kit.worn(&player.loadout) { format!("needs the {}", k.kit.name()) } else if best > 0 { format!("best {}", format_ms(best)) } else { k.blurb.into() };
-                    wanted.extend(line(k.gates[0], k.name, near, TRIAL));
+                    roam.extend(line(k.gates[0], k.name, near, TRIAL));
                 }
                 for k in &c.races {
-                    wanted.extend(line(k.gates[0], k.name, format!("race   [{}]", settings.binds.short(Action::RaceBoard)), RACE));
+                    roam.extend(line(k.gates[0], k.name, format!("race   [{}]", settings.binds.short(Action::RaceBoard)), RACE));
                 }
                 for m in &c.missions {
-                    wanted.extend(line(m.start, m.name, format!("{}   [{}]", m.kind.name(), settings.binds.short(Action::MissionBoard)), AMBER));
+                    roam.extend(line(m.start, m.name, format!("{}   [{}]", m.kind.name(), settings.binds.short(Action::MissionBoard)), AMBER));
                 }
+                // De-clutter: keep at most the nearest 6 free-roam world labels.
+                roam.sort_by(|a, b| a.0.distance(eye).total_cmp(&b.0.distance(eye)));
+                roam.truncate(6);
+                wanted.extend(roam);
             }
         }
     }
-    wanted.sort_by(|a, b| a.0.distance(eye).total_cmp(&b.0.distance(eye)));
+    wanted.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.distance(eye).total_cmp(&b.0.distance(eye))));
     let gt = GlobalTransform::from(*tf);
     let mut placed: Vec<Rect> = Vec::new();
+    let mut placed_centers: Vec<Vec2> = Vec::new();
     let mut slots: Vec<_> = q.iter_mut().collect();
-    // Nearest first, so what is close keeps its place and the rest makes room.
+    // Highest-priority & nearest first, so what matters keeps its place and stacked duplicates hide.
     slots.sort_by_key(|s| s.0.0);
     for (l, mut t, mut n, mut c, mut v, size) in slots {
         let screen = wanted.get(l.0).and_then(|w| cam.world_to_viewport(&gt, w.0).ok().map(|p| (p, w)));
-        let Some((at, (_, s, color))) = screen else {
+        let Some((at, (_, s, color, priority))) = screen else {
             v.set_if_neq(Visibility::Hidden);
             continue;
         };
+        let half = size.size * size.inverse_scale_factor * 0.5;
+        let center = at * enlarged / ui.0 - Vec2::Y * half.y;
+        // Suppress lower-priority free-roam markers stacked within 28 px of a higher-priority label.
+        if !*priority && placed_centers.iter().any(|p| p.distance(center) < 28.0) {
+            v.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         v.set_if_neq(Visibility::Inherited);
         if t.0 != *s {
             t.0 = s.clone();
         }
         c.set_if_neq(TextColor(*color));
-        let half = size.size * size.inverse_scale_factor * 0.5;
-        let spot = make_room(&placed, Rect::from_center_half_size(at * enlarged / ui.0 - Vec2::Y * half.y, half));
+        let spot = make_room(&placed, Rect::from_center_half_size(center, half));
         placed.push(spot);
+        placed_centers.push(spot.center());
         // Pushed, not laid out: nothing else moves for it.
         n.set_if_neq(UiTransform::from_translation(Val2::px(spot.min.x.round(), spot.min.y.round())));
     }

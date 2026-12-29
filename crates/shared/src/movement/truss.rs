@@ -149,7 +149,7 @@ impl PlayerSim {
         let vy = if fast_slide {
             -8.5
         } else if climb_up {
-            5.8
+            6.8
         } else if climb_down {
             -5.5
         } else {

@@ -416,16 +416,6 @@ impl GlassGen {
         );
     }
 
-    /// Electric cyan futuristic launch pad + crimson landing mat.
-    fn add_launch_pad(&mut self, from: Vec3, to: Vec3, clearance: f32) {
-        let launch = super::pieces::launch(from + Vec3::Y * 0.15, to, clearance);
-        self.pads.push(Pad { pos: from, radius: 1.35, launch });
-        self.solids.push(Solid::cylinder(from + Vec3::Y * 0.06, 1.45, 0.06, Surface::Metal, Role::Decor));
-        self.solids.push(Solid::cylinder(from + Vec3::Y * 0.13, 1.15, 0.03, Surface::NeonCyan, Role::Decor));
-        self.mats.push(LandingMat { pos: to, half: Vec2::splat(2.4) });
-        self.solids.push(Solid::block(to + Vec3::Y * 0.06, Vec3::new(2.2, 0.06, 2.2), Surface::RunnerRed, Role::Decor));
-    }
-
     /// Electric cyan Mag-Rope zipline with sleek white anchor pylons.
     fn add_zipline(&mut self, a: Vec3, b: Vec3) {
         self.zips.push(Zipline { a, b });
@@ -444,6 +434,50 @@ impl GlassGen {
     /// Climbable industrial steel lattice Truss OR yellow Reborn vertical pipe.
     fn add_truss(&mut self, base: Vec3, height: f32, normal: Vec3, half_width: f32, pipe: bool) {
         self.trusses.push(Truss { base, height, normal, half_width, pipe });
+    }
+
+    /// Signature climbable multi-tier Tall Skyscraper with exterior steel lattice Trusses / yellow pipes
+    /// AND a dedicated bot-verified vertical climb Course (`Leg::Truss`).
+    #[allow(clippy::too_many_arguments)]
+    fn build_climb_tower(
+        &mut self,
+        name: &'static str,
+        blurb: &'static str,
+        level: Level,
+        district: District,
+        center: Vec2,
+        half: Vec2,
+        roof: f32,
+        glass_heavy: bool,
+        salt: u64,
+    ) {
+        let mut r = self.rng(center.x as i64, center.y as i64, salt);
+        let mid_roof = (roof * 0.48).round();
+        let b0 = self.sculpted_tower((0, 0), district, center, half, mid_roof, glass_heavy, 0.0, &mut r);
+        let top_half = (half * 0.72).max(Vec2::splat(7.5));
+        let b1 = self.sculpted_tower((0, 0), district, center, top_half, roof, !glass_heavy, 0.0, &mut r);
+        self.sky_garden(center, (top_half * 0.45).min(Vec2::splat(4.0)), roof, true);
+
+        // South face truss climbing ground (0.20) -> mid_roof terrace -> upper setback -> summit roof!
+        let south_low = Vec3::new(center.x, 0.20, center.y + half.y + 0.05);
+        self.add_truss(south_low, mid_roof - 0.20 + 0.15, Vec3::Z, 0.62, false);
+        let south_hi = Vec3::new(center.x, mid_roof, center.y + top_half.y + 0.05);
+        self.add_truss(south_hi, roof - mid_roof + 0.15, Vec3::Z, 0.56, true);
+
+        let path = vec![
+            Waypoint::new(Vec3::new(center.x, 0.20, center.y + half.y + 4.0), Leg::Run),
+            Waypoint::new(Vec3::new(center.x, 0.20, center.y + half.y + 0.85), Leg::Run),
+            Waypoint::new(Vec3::new(center.x, mid_roof, center.y + top_half.y + 1.8), Leg::Truss),
+            Waypoint::new(Vec3::new(center.x, mid_roof, center.y + top_half.y + 0.85), Leg::Run),
+            Waypoint::new(Vec3::new(center.x, roof, center.y + top_half.y - 2.6), Leg::Truss),
+        ];
+        let gates = vec![
+            Vec3::new(center.x, 0.20, center.y + half.y + 3.2),
+            Vec3::new(center.x, mid_roof, center.y + top_half.y + 1.8),
+            Vec3::new(center.x, roof, center.y + top_half.y - 2.6),
+        ];
+        self.add_link(LinkKind::Climb, b0, b1, path.clone());
+        self.add_course(name, blurb, level, Kit::None, district, gates, path);
     }
 
     /// Open-plan Corporate Glass Lobby & Sunlit White Marble Atrium Building.
@@ -832,29 +866,30 @@ impl GlassGen {
         self.add_link(LinkKind::Jump, z3, z4, zephyr_path[7..=8].to_vec());
         self.add_course("Skyline Heights Flow", "Sunlit terraced white roofs, sky-gardens, crimson jump boards and glass skybridge", Level::Novice, Kit::None, District::Starter, zephyr_gates, zephyr_path);
 
-        // --- 2. GLASS ATRIUM RUSH (Novice — Starter) ---
-        let a_in = self.glass_atrium_building((8, 11), District::Starter, Vec2::new(-32.0, 286.0), Vec2::new(14.0, 14.0), 0.2, 22.0);
+        // --- 2. GLASS ATRIUM RUSH (Novice — Starter, ZERO bounce pads!) ---
+        let a_in = self.glass_atrium_building((8, 11), District::Starter, Vec2::new(-32.0, 286.0), Vec2::new(14.0, 14.0), 0.48, 22.0);
         let a_out = self.sculpted_tower((8, 10), District::Starter, Vec2::new(-32.0, 248.0), Vec2::new(14.0, 14.0), 18.0, true, 0.0, &mut self.rng(2, 1, 702));
-        let _a_south = self.glass_atrium_building((8, 12), District::Starter, Vec2::new(-32.0, 378.0), Vec2::new(14.0, 13.0), 0.2, 22.0);
+        let _a_south = self.glass_atrium_building((8, 12), District::Starter, Vec2::new(-32.0, 378.0), Vec2::new(14.0, 13.0), 0.48, 22.0);
         self.glass_skybridge(Vec3::new(-32.0, 22.0, 326.0), Vec3::new(-32.0, 22.0, 300.0), 2.8);
-        self.runner_jump_board(Vec3::new(-32.0, 22.0, 272.6), Vec3::NEG_Z);
+        // Steel Truss ascending outside the north facade of Glass Atrium up to the transit deck!
+        self.glass_skybridge(Vec3::new(-32.0, 0.48, 272.0), Vec3::new(-32.0, 0.48, 262.0), 2.8);
+        self.add_truss(Vec3::new(-32.0, 0.20, 262.05), 18.15, Vec3::Z, 0.62, false);
         let atrium_path = vec![
-            Waypoint::new(Vec3::new(-32.0, 0.2, 305.0), Leg::Run),
-            Waypoint::new(Vec3::new(-32.0, 0.2, 286.0), Leg::Run),
-            Waypoint::new(Vec3::new(-32.0, 0.2, 266.0), Leg::Run),
-            Waypoint::new(Vec3::new(-32.0, 0.2, 263.0), Leg::Pad),
-            Waypoint::new(Vec3::new(-32.0, 18.0, 254.0), Leg::Land),
+            Waypoint::new(Vec3::new(-32.0, 0.48, 305.0), Leg::Run),
+            Waypoint::new(Vec3::new(-32.0, 0.48, 286.0), Leg::Run),
+            Waypoint::new(Vec3::new(-32.0, 0.48, 266.0), Leg::Run),
+            Waypoint::new(Vec3::new(-32.0, 0.48, 262.85), Leg::Run),
+            Waypoint::new(Vec3::new(-32.0, 18.0, 254.0), Leg::Truss),
             Waypoint::new(Vec3::new(-32.0, 18.0, 244.0), Leg::Run),
         ];
-        self.add_launch_pad(Vec3::new(-32.0, 0.2, 263.0), Vec3::new(-32.0, 18.0, 254.0), 4.5);
         let atrium_gates = vec![
-            Vec3::new(-32.0, 0.2, 302.0),
-            Vec3::new(-32.0, 0.2, 286.0),
-            Vec3::new(-32.0, 0.2, 266.0),
+            Vec3::new(-32.0, 0.48, 302.0),
+            Vec3::new(-32.0, 0.48, 286.0),
+            Vec3::new(-32.0, 0.48, 266.0),
             Vec3::new(-32.0, 18.0, 244.0),
         ];
-        self.add_link(LinkKind::Pad, a_in, a_out, atrium_path[2..=4].to_vec());
-        self.add_course("Glass Atrium Rush", "Run straight through sunlit marble atrium sliding doors and launch onto the transit deck", Level::Novice, Kit::None, District::Starter, atrium_gates, atrium_path);
+        self.add_link(LinkKind::Climb, a_in, a_out, atrium_path[2..=4].to_vec());
+        self.add_course("Glass Atrium Rush", "Run through sunlit terrazzo atrium sliding doors and climb the steel Truss onto the transit deck", Level::Novice, Kit::None, District::Starter, atrium_gates, atrium_path);
 
         // --- 3. TRUSS TOWER CLIMB (Novice — Omni Transit Hub, `Leg::Truss`!) ---
         let tr0 = self.sculpted_tower((-4, 5), District::Industrial, Vec2::new(-440.0, 460.0), Vec2::new(14.0, 14.0), 16.0, false, 0.0, &mut self.rng(3, 9, 703));
@@ -953,15 +988,17 @@ impl GlassGen {
         let t3 = self.sculpted_tower((5, 5), District::Construction, Vec2::new(-320.0, -240.0), Vec2::new(16.0, 16.0), 50.0, true, 0.0, &mut self.rng(5, 4, 705));
         self.add_zipline(Vec3::new(-320.0, 49.1, -56.0), Vec3::new(-320.0, 37.1, -128.0));
         self.add_swing_bar(Vec3::new(-320.0, 37.0, -159.0), Vec3::X, 3.4);
-        self.add_launch_pad(Vec3::new(-320.0, 34.0, -195.0), Vec3::new(-320.0, 50.0, -230.0), 4.5);
+        // Zero bounce pads: skybridge + climbable yellow pipe up `t3`!
+        self.glass_skybridge(Vec3::new(-320.0, 34.0, -198.0), Vec3::new(-320.0, 34.0, -224.0), 2.5);
+        self.add_truss(Vec3::new(-320.0, 34.0, -223.95), 16.15, Vec3::Z, 0.56, true);
         let transit_path = vec![
             Waypoint::new(Vec3::new(-320.0, 46.0, -32.0), Leg::Run),
             Waypoint::new(Vec3::new(-320.0, 46.0, -56.0), Leg::Zip),
             Waypoint::new(Vec3::new(-320.0, 34.0, -134.0), Leg::Land),
             Waypoint::new(Vec3::new(-320.0, 34.0, -152.0), Leg::Run),
             Waypoint::new(Vec3::new(-320.0, 34.0, -174.0), Leg::SwingBar),
-            Waypoint::new(Vec3::new(-320.0, 34.0, -195.0), Leg::Pad),
-            Waypoint::new(Vec3::new(-320.0, 50.0, -230.0), Leg::Land),
+            Waypoint::new(Vec3::new(-320.0, 34.0, -223.15), Leg::Run),
+            Waypoint::new(Vec3::new(-320.0, 50.0, -230.0), Leg::Truss),
             Waypoint::new(Vec3::new(-320.0, 50.0, -248.0), Leg::Run),
         ];
         let transit_gates = vec![
@@ -972,23 +1009,24 @@ impl GlassGen {
         ];
         self.add_link(LinkKind::Zipline, t0, t1, transit_path[0..=2].to_vec());
         self.add_link(LinkKind::Jump, t1, t2, transit_path[3..=4].to_vec());
-        self.add_link(LinkKind::Pad, t2, t3, transit_path[5..=6].to_vec());
-        self.add_course("Omni Transit Line", "Ride Mag-Rope ziplines, swing canyon bars and launch above Omni Transit Hub", Level::Advanced, Kit::None, District::Industrial, transit_gates, transit_path);
+        self.add_link(LinkKind::Climb, t2, t3, transit_path[5..=6].to_vec());
+        self.add_course("Omni Transit Line", "Ride Mag-Rope ziplines, swing canyon bars and climb vertical pipes above Omni Transit Hub", Level::Advanced, Kit::None, District::Industrial, transit_gates, transit_path);
 
-        // --- 7. HELIOS RESEARCH RUN (Advanced — Helios Research) ---
+        // --- 7. HELIOS RESEARCH RUN (Advanced — Helios Research, ZERO bounce pads!) ---
         let h0 = self.sculpted_tower((2, -5), District::Construction, Vec2::new(80.0, -520.0), Vec2::new(16.0, 15.0), 42.0, false, 0.0, &mut self.rng(7, 1, 707));
         let h1 = self.sculpted_tower((3, -5), District::Construction, Vec2::new(126.0, -520.0), Vec2::new(16.0, 15.0), 42.0, true, 0.0, &mut self.rng(7, 2, 707));
         let h2 = self.sculpted_tower((4, -5), District::Construction, Vec2::new(178.0, -520.0), Vec2::new(16.0, 15.0), 58.0, false, 0.0, &mut self.rng(7, 3, 707));
         let h3 = self.sculpted_tower((5, -5), District::Construction, Vec2::new(236.0, -520.0), Vec2::new(16.0, 15.0), 58.0, true, 0.0, &mut self.rng(7, 4, 707));
         self.glass_skybridge(Vec3::new(96.0, 42.0, -520.0), Vec3::new(110.0, 42.0, -520.0), 2.4);
-        self.add_launch_pad(Vec3::new(138.0, 42.0, -520.0), Vec3::new(168.0, 58.0, -520.0), 5.0);
+        self.glass_skybridge(Vec3::new(142.0, 42.0, -520.0), Vec3::new(162.0, 42.0, -520.0), 2.4);
+        self.add_truss(Vec3::new(161.95, 42.0, -520.0), 16.15, Vec3::NEG_X, 0.62, false);
         self.add_swing_bar(Vec3::new(207.0, 61.0, -520.0), Vec3::Z, 3.4);
         self.runner_jump_board(Vec3::new(193.0, 58.0, -520.0), Vec3::X);
         let helios_path = vec![
             Waypoint::new(Vec3::new(72.0, 42.0, -520.0), Leg::Run),
             Waypoint::new(Vec3::new(120.0, 42.0, -520.0), Leg::Run),
-            Waypoint::new(Vec3::new(138.0, 42.0, -520.0), Leg::Pad),
-            Waypoint::new(Vec3::new(168.0, 58.0, -520.0), Leg::Land),
+            Waypoint::new(Vec3::new(161.15, 42.0, -520.0), Leg::Run),
+            Waypoint::new(Vec3::new(168.0, 58.0, -520.0), Leg::Truss),
             Waypoint::new(Vec3::new(190.0, 58.0, -520.0), Leg::Run),
             Waypoint::new(Vec3::new(224.0, 58.0, -520.0), Leg::SwingBar),
             Waypoint::new(Vec3::new(244.0, 58.0, -520.0), Leg::Run),
@@ -1000,46 +1038,54 @@ impl GlassGen {
             Vec3::new(244.0, 58.0, -520.0),
         ];
         self.add_link(LinkKind::Bridge, h0, h1, helios_path[0..=1].to_vec());
-        self.add_link(LinkKind::Pad, h1, h2, helios_path[2..=3].to_vec());
+        self.add_link(LinkKind::Climb, h1, h2, helios_path[2..=3].to_vec());
         self.add_link(LinkKind::Jump, h2, h3, helios_path[4..=5].to_vec());
-        self.add_course("Helios Research Run", "Cross amber-trimmed Helios towers via skybridges, launch pads and canyon bars", Level::Advanced, Kit::None, District::Construction, helios_gates, helios_path);
+        self.add_course("Helios Research Run", "Cross amber-trimmed Helios towers via skybridges, steel trusses and canyon bars", Level::Advanced, Kit::None, District::Construction, helios_gates, helios_path);
 
-        // --- 8. HELIOS APEX ASCENT (Master — 308 m+ Helios Apex Spire!) ---
+        // --- 8. HELIOS APEX ASCENT (Master — 308 m+ Helios Apex Spire, 100% Truss/Pipe Climb!) ---
         let mut apex_path = vec![Waypoint::new(Vec3::new(0.0, 0.35, 62.0), Leg::Run)];
         let mut apex_gates = vec![Vec3::new(0.0, 0.35, 56.0)];
-        let pads: [(Vec3, Vec3, f32); 7] = [
-            (Vec3::new(0.0, 0.35, 49.0), Vec3::new(0.0, 30.0, 39.5), 13.0),
-            (Vec3::new(40.0, 30.0, 0.0), Vec3::new(32.0, 64.0, 0.0), 14.0),
-            (Vec3::new(0.0, 64.0, -32.5), Vec3::new(0.0, 104.0, -25.0), 15.0),
-            (Vec3::new(-26.0, 104.0, 0.0), Vec3::new(-19.0, 148.0, 0.0), 17.0),
-            (Vec3::new(0.0, 148.0, 20.2), Vec3::new(0.0, 196.0, 13.8), 18.0),
-            (Vec3::new(15.0, 196.0, 0.0), Vec3::new(9.0, 250.0, 0.0), 19.0),
-            (Vec3::new(0.0, 250.0, -10.8), Vec3::new(0.0, 308.0, -5.0), 20.0),
+        let tiers: [(Vec3, Vec3, Vec3); 7] = [
+            (Vec3::new(0.0, 0.35, 44.05), Vec3::new(0.0, 30.0, 39.5), Vec3::Z),
+            (Vec3::new(36.05, 30.0, 0.0), Vec3::new(32.0, 64.0, 0.0), Vec3::X),
+            (Vec3::new(0.0, 64.0, -29.05), Vec3::new(0.0, 104.0, -25.0), Vec3::NEG_Z),
+            (Vec3::new(-23.05, 104.0, 0.0), Vec3::new(-19.0, 148.0, 0.0), Vec3::NEG_X),
+            (Vec3::new(0.0, 148.0, 17.55), Vec3::new(0.0, 196.0, 13.8), Vec3::Z),
+            (Vec3::new(12.55, 196.0, 0.0), Vec3::new(9.0, 250.0, 0.0), Vec3::X),
+            (Vec3::new(0.0, 250.0, -8.55), Vec3::new(0.0, 308.0, -5.0), Vec3::NEG_Z),
         ];
-        for (i, (from, to, clr)) in pads.into_iter().enumerate() {
-            self.add_launch_pad(from, to, clr);
-            self.solids.push(
-                Solid::cylinder(from.lerp(to, 0.5) + Vec3::new(2.2, 0.0, 2.2), 0.14, (to.y - from.y) * 0.5, Surface::RunnerYellow, Role::Decor),
-            );
+        for (i, (base, to, normal)) in tiers.into_iter().enumerate() {
+            let rise = to.y - base.y;
+            self.add_truss(base, rise + 0.15, normal, 0.60, i % 2 == 1);
             if i > 0 {
-                let prev = pads[i - 1].1;
+                let prev = tiers[i - 1].1;
                 let corner = Vec3::new(
-                    if prev.x.abs() > 1.0 { prev.x } else { from.x },
+                    if prev.x.abs() > 1.0 { prev.x } else { base.x },
                     prev.y,
-                    if prev.z.abs() > 1.0 { prev.z } else { from.z },
+                    if prev.z.abs() > 1.0 { prev.z } else { base.z },
                 );
                 apex_path.push(Waypoint::new(corner, Leg::Run));
             }
-            apex_path.push(Waypoint::new(from, Leg::Pad));
-            apex_path.push(Waypoint::new(to, Leg::Land));
+            let approach = base + normal * 0.85;
+            apex_path.push(Waypoint::new(approach, Leg::Run));
+            apex_path.push(Waypoint::new(to, Leg::Truss));
             apex_gates.push(to);
             if i + 1 < apex_tiers.len() {
-                self.add_link(LinkKind::Pad, apex_tiers[i], apex_tiers[i + 1], vec![Waypoint::new(from, Leg::Pad), Waypoint::new(to, Leg::Land)]);
+                self.add_link(LinkKind::Climb, apex_tiers[i], apex_tiers[i + 1], vec![Waypoint::new(approach, Leg::Run), Waypoint::new(to, Leg::Truss)]);
             }
         }
         apex_path.push(Waypoint::new(Vec3::new(0.0, 308.0, 4.8), Leg::Run));
         apex_gates.push(Vec3::new(0.0, 308.0, 4.8));
-        self.add_course("Helios Apex Ascent", "Scale the 308 m Helios Apex Spire to its panoramic summit sky-garden", Level::Master, Kit::None, District::Spire, apex_gates, apex_path);
+        self.add_course("Helios Apex Ascent", "Scale the 308 m Helios Apex Spire using industrial trusses and yellow vertical pipes", Level::Master, Kit::None, District::Spire, apex_gates, apex_path);
+
+        // --- Signature Multi-Tier Climbable Tall Skyscrapers (Tiers 1–4) ---
+        self.build_climb_tower("Zephyr Atrium Tower", "Tier 1 Novice: 76 m climb over sunlit white terraces", Level::Novice, District::Starter, Vec2::new(145.0, 360.0), Vec2::new(18.0, 18.0), 76.0, false, 901);
+        self.build_climb_tower("Cascade Terrace Tower", "Tier 1 Novice: 88 m stepped terrace climb", Level::Novice, District::Starter, Vec2::new(-165.0, 360.0), Vec2::new(18.0, 18.0), 88.0, true, 902);
+        self.build_climb_tower("Prism Gallery Tower", "Tier 2 Intermediate: 132 m glass curtain-wall climb", Level::Intermediate, District::Midtown, Vec2::new(430.0, 340.0), Vec2::new(20.0, 20.0), 132.0, true, 903);
+        self.build_climb_tower("Omni Transit Spire", "Tier 2 Intermediate: 154 m transit hub vertical ascent", Level::Intermediate, District::Industrial, Vec2::new(-440.0, -390.0), Vec2::new(20.0, 20.0), 154.0, false, 904);
+        self.build_climb_tower("Aegis Vault Tower", "Tier 3 Advanced: 196 m high-altitude steel climb", Level::Advanced, District::Downtown, Vec2::new(410.0, -360.0), Vec2::new(21.0, 21.0), 196.0, true, 905);
+        self.build_climb_tower("Cerulean Atrium Spire", "Tier 3 Advanced: 226 m glass megatower climb", Level::Advanced, District::Downtown, Vec2::new(165.0, 120.0), Vec2::new(21.0, 21.0), 226.0, true, 906);
+        self.build_climb_tower("Solstice Megatower", "Tier 4 Master: 282 m flagship climb above Helios Research", Level::Master, District::Construction, Vec2::new(-140.0, -490.0), Vec2::new(22.0, 22.0), 282.0, false, 907);
 
         // Races & Missions.
         for (c, name) in self.courses.iter().take(2).zip(["Skyline Grand Prix", "Glass City Sprint"]) {
@@ -1117,7 +1163,16 @@ impl GlassGen {
         // Scenic white coastal seawall rim on West bay side only.
         self.box_tinted(Vec3::new(-deck - 1.5, 0.2, -deck), Vec3::new(-deck + 1.2, 1.35, deck), Surface::White, Role::Prop, 0.98);
 
-        // Reserved corridors for hero courses, Apex Spire & elevated Monorails.
+        // Reserved corridors for hero courses, Apex Spire, 7 climbable tall towers & elevated Monorails.
+        let tower_zones: [(Vec2, f32); 7] = [
+            (Vec2::new(145.0, 360.0), 46.0),
+            (Vec2::new(-165.0, 360.0), 46.0),
+            (Vec2::new(430.0, 340.0), 48.0),
+            (Vec2::new(-440.0, -390.0), 48.0),
+            (Vec2::new(410.0, -360.0), 50.0),
+            (Vec2::new(165.0, 120.0), 50.0),
+            (Vec2::new(-140.0, -490.0), 52.0),
+        ];
         let reserved = |p: Vec2| -> bool {
             let zones: [(Vec2, Vec2); 8] = [
                 (Vec2::new(-120.0, -120.0), Vec2::new(120.0, 120.0)),   // Helios Apex Spire
@@ -1131,10 +1186,11 @@ impl GlassGen {
                 (Vec2::new(-1120.0, -1120.0), Vec2::new(-1030.0, 1120.0)),
             ];
             zones.iter().any(|(lo, hi)| p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y)
-                || (p.y - 215.0).abs() < 22.0
-                || (p.y + 250.0).abs() < 22.0
-                || (p.x + 250.0).abs() < 22.0
-                || (p.x - 250.0).abs() < 22.0
+                || tower_zones.iter().any(|(c, r)| p.distance(*c) < *r)
+                || (p.y - 215.0).abs() < 26.0
+                || (p.y + 250.0).abs() < 26.0
+                || (p.x + 250.0).abs() < 26.0
+                || (p.x - 250.0).abs() < 26.0
         };
 
         let district_of = |p: Vec2| -> District {
@@ -1154,33 +1210,45 @@ impl GlassGen {
         };
 
         let mut atrium_count = 0usize;
-        // Organic varied city grid with 120 m avenue pitch spanning -1000..+1000.
-        for gx in -8..=8 {
-            for gz in -8..=8 {
+        // Dense living futuristic megacity grid (`82 m` pitch spanning `-902..+902`, ZERO empty dead-zones!).
+        for gx in -11..=11 {
+            for gz in -11..=11 {
                 let mut r = self.rng(gx as i64, gz as i64, 888);
-                let cell = Vec2::new(gx as f32 * 120.0, gz as f32 * 120.0);
-                // Leave occasional wide sunlit plazas & sky-avenues while keeping skyline rich & cohesive!
-                if r.chance(0.05) {
+                let cell = Vec2::new(gx as f32 * 82.0, gz as f32 * 82.0);
+                if r.chance(0.03) {
                     continue;
                 }
-                let jitter = Vec2::new(r.range(-10.0, 10.0), r.range(-10.0, 10.0));
+                let jitter = Vec2::new(r.range(-4.0, 4.0), r.range(-4.0, 4.0));
                 let pos = cell + jitter;
                 if pos.abs().max_element() > REBORN_HALF_EXTENT - 75.0 || reserved(pos) {
                     continue;
                 }
                 let dist = district_of(pos);
                 let (hw, hd, roof) = match dist {
-                    District::Starter => (r.range(18.0, 30.0), r.range(16.0, 28.0), r.range(18.0, 38.0)),
-                    District::Downtown => (r.range(20.0, 34.0), r.range(20.0, 34.0), r.range(64.0, 185.0)),
-                    District::Midtown => (r.range(18.0, 30.0), r.range(18.0, 30.0), r.range(40.0, 112.0)),
-                    District::Construction => (r.range(20.0, 32.0), r.range(18.0, 28.0), r.range(38.0, 128.0)),
-                    District::Industrial => (r.range(18.0, 30.0), r.range(18.0, 30.0), r.range(26.0, 74.0)),
+                    District::Starter => (r.range(16.0, 24.0), r.range(16.0, 24.0), r.range(18.0, 38.0)),
+                    District::Downtown => (r.range(18.0, 26.0), r.range(18.0, 26.0), r.range(60.0, 185.0)),
+                    District::Midtown => (r.range(16.0, 24.0), r.range(16.0, 24.0), r.range(36.0, 108.0)),
+                    District::Construction => (r.range(17.0, 25.0), r.range(16.0, 24.0), r.range(34.0, 124.0)),
+                    District::Industrial => (r.range(16.0, 24.0), r.range(16.0, 24.0), r.range(24.0, 68.0)),
                     District::Spire => continue,
                 };
                 let half = Vec2::new(hw, hd);
-                // 10+ extra Glass Atriums scattered through districts.
-                if atrium_count < 11 && r.chance(0.09) && roof <= 48.0 && half.min_element() >= 14.0 {
-                    self.glass_atrium_building((gx, gz), dist, pos, half.min(Vec2::splat(16.0)), 0.2, roof);
+                // 64+ interconnected enterable multi-floor Glass Atriums & interior galleries!
+                if atrium_count < 64 && roof <= 52.0 && half.min_element() >= 14.0 && r.chance(0.45) {
+                    let ah = half.min(Vec2::splat(16.5));
+                    self.glass_atrium_building((gx, gz), dist, pos, ah, 0.48, roof.min(34.0));
+                    // Lush courtyard tree flanking the atrium entrance plaza.
+                    self.trees.push(Tree {
+                        pos: Vec3::new(pos.x + ah.x + 3.0, 0.20, pos.y + ah.y - 2.0),
+                        size: r.range(4.2, 6.2),
+                    });
+                    if atrium_count.is_multiple_of(2) {
+                        self.glass_skybridge(
+                            Vec3::new(pos.x + ah.x, 6.88, pos.y),
+                            Vec3::new(pos.x + ah.x + 18.0, 6.88, pos.y),
+                            2.1,
+                        );
+                    }
                     atrium_count += 1;
                     continue;
                 }
@@ -1190,15 +1258,15 @@ impl GlassGen {
                     District::Construction => r.chance(0.35),
                     _ => r.chance(0.32),
                 };
-                let crown = if matches!(dist, District::Downtown | District::Midtown | District::Construction) && r.chance(0.52) {
-                    r.range(18.0, 56.0)
+                let crown = if matches!(dist, District::Downtown | District::Midtown | District::Construction) && r.chance(0.42) {
+                    r.range(16.0, 48.0)
                 } else {
                     0.0
                 };
                 self.sculpted_tower((gx, gz), dist, pos, half, roof, glass_heavy, crown, &mut r);
 
-                // Attach climbable steel lattice Trusses & yellow pipes to exterior faces (well away from hero routes).
-                if self.trusses.len() < 48 && r.chance(0.26) && roof <= 90.0 {
+                // Attach climbable steel lattice Trusses & yellow pipes to exterior faces.
+                if self.trusses.len() < 96 && r.chance(0.24) && roof <= 90.0 {
                     let pipe = r.chance(0.38);
                     let (base, normal) = match r.below(4) {
                         0 => (Vec3::new(pos.x, 0.2, pos.y + hd + 0.05), Vec3::Z),
@@ -1209,17 +1277,23 @@ impl GlassGen {
                     self.add_truss(base, (roof + 0.1).min(52.0), normal, if pipe { 0.48 } else { 0.56 }, pipe);
                 }
 
-                // Rooftop sky-gardens, vault rails, grapple anchors & stashes.
-                if crown < 1.0 && r.chance(0.52) {
-                    self.sky_garden(pos + Vec2::new(r.range(-3.0, 3.0), r.range(-3.0, 3.0)), Vec2::new(4.4, 3.0), roof, r.chance(0.75));
+                // Abundant rooftop sky-gardens & street trees (`120+` trees total!).
+                if crown < 1.0 && r.chance(0.62) {
+                    self.sky_garden(pos + Vec2::new(r.range(-3.0, 3.0), r.range(-3.0, 3.0)), Vec2::new(4.4, 3.0), roof, true);
+                }
+                if self.trees.len() < 260 && r.chance(0.36) {
+                    self.trees.push(Tree {
+                        pos: Vec3::new(pos.x - hw - 3.2, 0.20, pos.y + r.range(-6.0, 6.0)),
+                        size: r.range(4.0, 6.8),
+                    });
                 }
                 if crown < 1.0 && r.chance(0.25) {
                     self.vault_rail(Vec3::new(pos.x, roof, pos.y + hd * 0.45), Vec3::X, 2.8);
                 }
-                if r.chance(0.20) {
+                if r.chance(0.18) {
                     self.anchors.push(Vec3::new(pos.x + hw + 10.0, roof + 8.0, pos.y));
                 }
-                if r.chance(0.10) && self.stashes.len() < 40 {
+                if r.chance(0.08) && self.stashes.len() < 40 {
                     let rarity = if roof > 90.0 { Rarity::Epic } else if roof > 48.0 { Rarity::Rare } else { Rarity::Common };
                     self.stashes.push(Stash { pos: Vec3::new(pos.x, roof, pos.y), rarity });
                 }

@@ -269,7 +269,7 @@ fn reborn_endless_city_has_trusses_trams_300m_apex_and_eight_bot_verified_trials
         let yaw = yaw_of(course.path[1].pos - course.path[0].pos);
         let mut sim = reborn_sim(start, yaw);
         let mut bot = Bot::new(course.path.clone(), start);
-        for _ in 0..6000 {
+        for _ in 0..12000 {
             if bot.done() {
                 break;
             }

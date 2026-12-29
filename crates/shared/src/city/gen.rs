@@ -1,6 +1,6 @@
 //! City assembly: blocks, connections between roofs, long cables, courses.
 
-use super::pieces::{Face, launch_arc};
+use super::pieces::Face;
 use super::*;
 use crate::bot::{Leg, Waypoint};
 use crate::lessons::Stage;
@@ -691,30 +691,27 @@ impl Gen {
             return;
         };
         let x = Cross { c, ..x };
-        let from = x.p(lo.inside(3.2), 0.0, lo.roof);
-        let to = x.p(hi.inside(hi.depth.min(9.0) * 0.55), 0.0, hi.roof);
-        // Raise the arc until it clears the far parapet.
-        let Some(clear) = (6..=18).map(|k| k as f32 * 0.5).find(|&c| {
-            let v = super::pieces::launch(from, to, c);
-            launch_arc(from, v, to.y).iter().all(|p| {
-                let u = if x.axis == 0 { p.x } else { p.z };
-                let outside = (u - hi.edge) * hi.out;
-                // Only the strip around the parapet matters; past it we land.
-                !(-1.2..=0.8).contains(&outside) || p.y > hi.roof + 0.9
-            })
-        }) else {
+        let rise = hi.roof - lo.roof;
+        if rise < 1.5 {
             return;
-        };
+        }
+        // Industrial sky-catwalk from `lo` across the avenue straight to a climbable steel Truss on `hi`.
         self.open_lane(&x, lo, 1.9);
         self.open_lane(&x, hi, 2.6);
-        self.pad(from, to, clear);
-        self.mat(to, Vec2::splat(2.4));
+        let p0 = x.p(lo.edge - lo.out * 0.2, 0.0, lo.roof);
+        let p1 = x.p(hi.edge + hi.out * 0.15, 0.0, lo.roof);
+        let deck_lo = Vec3::new(p0.x.min(p1.x), lo.roof - 0.30, p0.z.min(p1.z)) - if x.axis == 0 { Vec3::new(0.0, 0.0, 1.05) } else { Vec3::new(1.05, 0.0, 0.0) };
+        let deck_hi = Vec3::new(p0.x.max(p1.x), lo.roof, p0.z.max(p1.z)) + if x.axis == 0 { Vec3::new(0.0, 0.0, 1.05) } else { Vec3::new(1.05, 0.0, 0.0) };
+        self.solids.push(Solid::from_min_max(deck_lo, deck_hi, Surface::Grate, Role::Route));
+        let normal = if x.axis == 0 { Vec3::new(hi.out, 0.0, 0.0) } else { Vec3::new(0.0, 0.0, hi.out) };
+        let truss_base = x.p(hi.edge + hi.out * 0.05, 0.0, lo.roof);
+        self.trusses.push(crate::world::Truss { base: truss_base, height: rise + 0.15, normal, half_width: 0.56, pipe: false });
         let path = vec![
             Waypoint::new(x.p(lo.inside(lo.depth.min(9.0) - 1.2), 0.0, lo.roof), Leg::Run),
-            Waypoint::new(from, Leg::Pad),
-            Waypoint::new(to, Leg::Land),
+            Waypoint::new(x.p(hi.edge + hi.out * 0.85, 0.0, lo.roof), Leg::Run),
+            Waypoint::new(x.p(hi.inside(2.4), 0.0, hi.roof), Leg::Truss),
         ];
-        self.link(LinkKind::Pad, lo.b, hi.b, path);
+        self.link(LinkKind::Climb, lo.b, hi.b, path);
     }
 
     /// Tower crane whose boom crosses the avenue just above both roofs.
@@ -892,34 +889,37 @@ impl Gen {
                             continue;
                         }
                         let roof = bl.roof;
+                        if roof > 54.0 {
+                            continue;
+                        }
                         for s in [-(f.half - 2.6), f.half - 2.6] {
-                            // On the pavement, between the wall and the road. The closer to
-                            // the wall, the steeper it has to go.
+                            // Exterior vertical steel lattice Truss climbing cleanly from pavement to roof.
                             let to = f.at(s, -2.9, roof);
-                            let found = [(2.9, 6.0), (2.35, 6.0), (2.9, 8.5), (2.35, 8.5), (2.9, 12.0), (3.1, 16.0)].into_iter().find_map(|(out, high)| {
-                                let from = f.at(s, out, 0.18);
-                                let v = super::pieces::launch(from + Vec3::Y * 0.12, to, high);
-                                let arc = launch_arc(from + Vec3::Y * 0.15, v, roof + 0.4);
-                                let clear = arc.windows(2).all(|w| {
-                                    let d = w[1] - w[0];
-                                    world.cast_capsule(STAND, w[0], d.normalize_or(Vec3::Y), d.length()).is_none()
-                                });
-                                clear.then_some((from, high))
+                            let base = f.at(s, 0.05, 0.18);
+                            let shaft_clear = world.cast_capsule(STAND, base + Vec3::new(f.n.x, 0.0, f.n.y) * 0.45 + Vec3::Y * 0.3, Vec3::Y, (roof - 0.5).max(0.5)).is_none();
+                            let free = shaft_clear
+                                && !world.overlaps(STAND, to + Vec3::Y * 0.5)
+                                && self.trusses.iter().all(|t| t.base.distance(base) > 4.0);
+                            if !free {
+                                continue;
+                            }
+                            self.trusses.push(crate::world::Truss {
+                                base,
+                                height: (roof - 0.18 + 0.15).max(3.0),
+                                normal: Vec3::new(f.n.x, 0.0, f.n.y),
+                                half_width: 0.56,
+                                pipe: false,
                             });
-                            let free = !world.overlaps(STAND, to + Vec3::Y * 0.5) && self.pads.iter().all(|p| (p.pos.y - to.y).abs() > 2.0 || p.pos.distance(to) > 4.2);
-                            let Some((from, high)) = found.filter(|_| free) else { continue };
-                            self.pad(from, to, high);
-                            self.mat(to, Vec2::splat(2.2));
                             let p = Vec2::new(to.x, to.z);
                             self.lanes[b].push(Lane { a: p, b: p, w: 3.4 });
                             let door = if side % 2 == 0 { to.z } else { to.x };
                             self.doors[b].push((side, door, 2.2));
                             let path = vec![
-                                Waypoint::new(f.at(s - s.signum() * 5.0, 2.0, 0.18), Leg::Run),
-                                Waypoint::new(from, Leg::Pad),
-                                Waypoint::new(to, Leg::Land),
+                                Waypoint::new(f.at(s - s.signum() * 3.0, 2.0, 0.18), Leg::Run),
+                                Waypoint::new(f.at(s, 0.85, 0.18), Leg::Run),
+                                Waypoint::new(to, Leg::Truss),
                             ];
-                            self.link(LinkKind::Pad, b, b, path);
+                            self.link(LinkKind::Climb, b, b, path);
                             break 'found;
                         }
                     }
@@ -1028,6 +1028,7 @@ pub fn generate(seed: u64) -> City {
     g.spire_tower();
     g.megatower();
     g.courses();
+    g.legacy_tall_towers();
     g.school();
     g.street_pads();
     g.long_lines();

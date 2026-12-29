@@ -205,18 +205,26 @@ impl Gen {
             }
             self.solids.push(Solid::block(Vec3::new(x + 6.0, y - 14.4, z), Vec3::new(1.22, BOX * 0.5, 6.1), Surface::Cloth, Role::Decor).tinted(0.55));
 
-            // Up there from the stack below the arm's end.
+            // Up there from the stack via a steel catwalk + vertical lattice Truss ladder on the south edge (clear of stack-to-stack runs!).
             let from = Vec3::new(inner + 12.5, roof, z);
             let to = Vec3::new(inner - 6.5, y, z);
-            self.pad(from, to, 4.0);
-            self.mat(to, Vec2::new(2.2, 1.3));
+            let leg_x = inner + 0.05;
+            let tz = z - 1.3;
+            self.solids.push(Solid::from_min_max(Vec3::new(leg_x, roof - 0.30, z - 1.8), Vec3::new(from.x + 1.5, roof, z + 1.1), Surface::Grate, Role::Route));
+            self.trusses.push(crate::world::Truss {
+                base: Vec3::new(leg_x, roof, tz),
+                height: (y - roof + 0.15).max(3.0),
+                normal: Vec3::X,
+                half_width: 0.42,
+                pipe: false,
+            });
             let v = |p: Vec3| Vec2::new(p.x, p.z);
             self.lanes[stack].push(Lane { a: v(from), b: v(from) + Vec2::new(5.5, 0.0), w: 2.2 });
             let run = |x: f32, y: f32, leg: Leg| Waypoint::new(Vec3::new(x, y, z), leg);
             let path = vec![
                 run(from.x + 5.0, roof, Leg::Run),
-                Waypoint::new(from, Leg::Pad),
-                Waypoint::new(to, Leg::Land),
+                Waypoint::new(Vec3::new(leg_x + 0.85, roof, tz), Leg::Run),
+                run(to.x, y, Leg::Truss),
                 run(house + 12.0, y, Leg::Run),
                 run(house + 2.6, y + 2.5, Leg::Climb),
                 run(house - 2.8, y + 2.5, Leg::Run),
@@ -225,7 +233,7 @@ impl Gen {
                 run(fold - 8.0, y, Leg::Jump),
                 run(outer + 6.0, y, Leg::Run),
             ];
-            self.links.push(Link { kind: LinkKind::Pad, from: stack, to: stack, path });
+            self.links.push(Link { kind: LinkKind::Climb, from: stack, to: stack, path });
             self.high_points.push((Vec3::new(outer + 3.0, y, z), stack));
         }
     }

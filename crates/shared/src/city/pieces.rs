@@ -3,7 +3,7 @@
 use super::r#gen::Gen;
 use crate::bot::{Leg, Waypoint};
 use crate::movement::Tuning;
-use crate::world::{LandingMat, Pad, Role, Solid, Surface};
+use crate::world::{LandingMat, Role, Solid, Surface};
 use glam::{Vec2, Vec3};
 
 /// Local frame on a wall: `s` runs along it, `d` points out of it.
@@ -48,6 +48,7 @@ impl Face {
 
 /// Velocity that carries a runner from `from` to `to`, peaking `clear` above
 /// the higher of the two.
+#[allow(dead_code)]
 pub fn launch(from: Vec3, to: Vec3, clear: f32) -> Vec3 {
     let t = Tuning::default();
     let dh = to.y - from.y;
@@ -206,27 +207,20 @@ impl Gen {
     }
 
     pub fn pad_piece(&mut self, f: Face, s: f32, y: f32, rise: f32, exit_len: f32) -> (f32, Vec<Waypoint>) {
-        let from = f.at(s + 1.6, 2.0, y);
-        let to = f.at(s + 5.6 + 2.3, 2.0, y + rise);
-        self.balcony(f, s + 5.6, exit_len, y + rise, BALCONY);
-        self.pad(from, to, 2.8);
+        // Replaced bounce pad with authentic vertical steel lattice Truss climb onto upper balcony!
+        self.balcony(f, s + 2.2, exit_len, y + rise, BALCONY);
+        self.trusses.push(crate::world::Truss {
+            base: f.at(s + 2.15, 2.0, y),
+            height: rise + 0.15,
+            normal: Vec3::new(-f.t.x, 0.0, -f.t.y),
+            half_width: 0.56,
+            pipe: false,
+        });
         let path = vec![
-            Waypoint::new(f.at(s - 0.6, 2.0, y), Leg::Run),
-            Waypoint::new(from, Leg::Pad),
-            Waypoint::new(to, Leg::Land),
+            Waypoint::new(f.at(s + 1.3, 2.0, y), Leg::Run),
+            Waypoint::new(f.at(s + 4.4, 2.0, y + rise), Leg::Truss),
         ];
-        (s + 5.6 + 2.3, path)
-    }
-
-    /// Place a launch pad on a surface at `from`, aimed at `to`.
-    pub fn pad(&mut self, from: Vec3, to: Vec3, clear: f32) -> Vec3 {
-        let r = 1.05;
-        let top = from + Vec3::Y * 0.12;
-        self.solids.push(Solid::cylinder(from + Vec3::Y * 0.05, r + 0.15, 0.05, Surface::Metal, Role::Route));
-        self.solids.push(Solid::cylinder(from + Vec3::Y * 0.06, r, 0.06, Surface::NeonCyan, Role::Route));
-        let v = launch(top, to, clear);
-        self.pads.push(Pad { pos: top, radius: r, launch: v });
-        v
+        (s + 4.4, path)
     }
 
     pub fn mat(&mut self, at: Vec3, half: Vec2) {
