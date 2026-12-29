@@ -475,6 +475,7 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         }
         MoveState::Phase => (if side > 0.0 { v(0.10, -0.06, -0.56) } else { v(0.32, -0.34, -0.42) }, 28.0),
         MoveState::Swing => (if side < 0.0 { v(0.13, -0.10, -0.60) } else { v(0.34, -0.36, -0.42) }, 24.0),
+        MoveState::SwingBar => (v(0.24, 0.30, -0.34), 24.0),
         MoveState::Stagger | MoveState::Dead => (v(0.28, -0.42, -0.46), 12.0),
     }
 }
@@ -489,7 +490,7 @@ fn grip_of(p: &PlayerSim, side: f32, braced: bool) -> f32 {
         };
     }
     match p.state {
-        MoveState::Tether | MoveState::Zipline | MoveState::Glide => 1.0,
+        MoveState::Tether | MoveState::Zipline | MoveState::Glide | MoveState::SwingBar => 1.0,
         MoveState::AxeHang => if side < 0.0 { 1.0 } else { -0.30 },
         MoveState::Swing => if side < 0.0 { 0.85 } else { 0.25 },
         MoveState::Phase => if side > 0.0 { 1.0 } else { 0.30 },

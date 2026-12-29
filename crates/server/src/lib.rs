@@ -7,6 +7,7 @@
 mod races;
 
 use races::Race;
+use shared::GameMode;
 use shared::city::{City, Kit};
 use shared::climate::{Choice, Climate};
 use shared::glam::Vec3;
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug)]
 pub struct Config {
     pub seed: u64,
+    pub mode: GameMode,
     /// Snapshots per second.
     pub hz: u32,
     pub max_players: usize,
@@ -44,6 +46,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             seed: shared::DEFAULT_SEED,
+            mode: GameMode::Legacy,
             hz: 60,
             max_players: 32,
             board: None,
@@ -115,7 +118,7 @@ impl Server {
     pub fn bind(addr: impl ToSocketAddrs, cfg: Config) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_nonblocking(true)?;
-        let city = City::generate(cfg.seed);
+        let city = City::generate_mode(cfg.seed, cfg.mode);
         let mut s = Self {
             socket,
             players: Vec::new(),
@@ -247,7 +250,7 @@ impl Server {
                 self.join(from, name)
             }
         };
-        self.transmit(from, &ServerPacket::Welcome { id, token, seed: self.cfg.seed, hz: self.cfg.hz as u8, color, clock: self.clock_ms() });
+        self.transmit(from, &ServerPacket::Welcome { id, token, seed: self.cfg.seed, mode: self.cfg.mode, hz: self.cfg.hz as u8, color, clock: self.clock_ms() });
     }
 
     fn join(&mut self, addr: SocketAddr, name: &str) -> (PlayerId, u32, u8) {

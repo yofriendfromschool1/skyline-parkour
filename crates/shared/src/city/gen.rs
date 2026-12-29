@@ -1045,7 +1045,9 @@ pub fn generate(seed: u64) -> City {
     g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));
     City {
         seed,
+        mode: crate::GameMode::Legacy,
         fans: g.fans,
+        trams: Vec::new(),
         trees: g.trees,
         stashes: g.stashes,
         features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors),

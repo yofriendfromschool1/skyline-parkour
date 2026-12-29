@@ -589,6 +589,21 @@ pub fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             p.leg(L, 0.42 + sway, 0.03, -0.85, -0.35);
             p.leg(R, 0.12 - sway, 0.03, -0.48, -0.45);
         }
+        MoveState::SwingBar => {
+            // Two hands gripping an overhead horizontal Swing Bar while legs whip forward through the arc.
+            let arc = (t * 5.2).sin().clamp(-0.6, 1.0);
+            p.set(Hips, 0.48 * arc, 0.0, lean * 0.5);
+            p.bow(-0.18 * arc, 0.0, 0.0);
+            p.look(0.10 + d.pitch * 0.35, 0.0, 0.0);
+            for side in [L, R] {
+                p.set(pick(side, ClavL, ClavR), 0.0, 0.0, side * 0.45);
+                let at = Vec3::new(side * 0.24, 2.08, -0.06);
+                p.hang(side, at, Vec3::new(side * 0.7, -0.25, 0.35), Vec3::new(0.0, 1.0, 0.0), Vec3::new(side * 0.15, 0.0, 1.0));
+                p.grip(side, 1.0);
+            }
+            p.leg(L, 0.62 * arc + 0.18, 0.03, -0.70, -0.35);
+            p.leg(R, 0.52 * arc + 0.06, 0.03, -0.58, -0.40);
+        }
     }
     p.shrug();
     if d.spin != 0.0 && d.vault.is_none() {

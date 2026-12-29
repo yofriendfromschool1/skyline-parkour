@@ -102,8 +102,12 @@ fn main() {
         g.frame_gen = args.frame_gen.unwrap_or(false);
         settings.visuals = settings::Visuals { third_person: args.third, body_transparency: args.fade.first().copied().unwrap_or(0.0), arms_transparency: args.fade.get(1).copied().unwrap_or(0.0), ..default() };
     }
+    if let Some(m) = args.mode {
+        settings.gameplay.mode = m;
+    }
+    let initial_mode = args.mode.unwrap_or(settings.gameplay.mode);
     settings.visuals.show_fps |= args.fps;
-    let city = City::generate(args.seed.unwrap_or(shared::DEFAULT_SEED));
+    let city = City::generate_mode(args.seed.unwrap_or(shared::DEFAULT_SEED), initial_mode);
     let spawn = city.spawn(District::Starter);
 
     let g = &settings.graphics;
@@ -123,7 +127,8 @@ fn main() {
         ..default()
     };
 
-    let player = player::Player::new(spawn.pos, spawn.yaw);
+    let mut player = player::Player::new(spawn.pos, spawn.yaw);
+    player.sim.mode = initial_mode;
     let (measured, clear) = (args.bench.is_some(), args.clear);
 
     let mut app = App::new();
@@ -157,7 +162,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
+                (session::receive, session::sync_city_mode, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
                 (
                     (frame_warp::foresee, player::camera).chain().run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),

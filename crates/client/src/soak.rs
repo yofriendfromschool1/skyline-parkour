@@ -135,6 +135,8 @@ pub fn run(
             (g.preset, g.lighting, g.upscaling) = ROUND[k];
             g.frame_warp = k.is_multiple_of(2);
             g.frame_gen = k.is_multiple_of(3);
+            // Exercise live Legacy <-> Reborn city rebuilds mid-lap while returning to Legacy for each apples-to-apples lap check.
+            settings.gameplay.mode = if (4..=6).contains(&k) { shared::GameMode::Reborn } else { shared::GameMode::Legacy };
             settings.environment.weather = match k % 4 {
                 0 => shared::climate::Weather::Clear,
                 1 => shared::climate::Weather::Snow,

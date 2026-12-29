@@ -64,7 +64,10 @@ pub fn ground(p: Vec2) -> f32 {
 }
 
 /// Everything out there, by look.
-pub fn build(seed: u64) -> BTreeMap<Look, Batch> {
+pub fn build(seed: u64, mode: shared::GameMode) -> BTreeMap<Look, Batch> {
+    if mode == shared::GameMode::Reborn {
+        return build_reborn(seed);
+    }
     let mut all: BTreeMap<Look, Batch> = BTreeMap::new();
     land(&mut all);
     let mut things = Vec::new();
@@ -77,6 +80,52 @@ pub fn build(seed: u64) -> BTreeMap<Look, Batch> {
     let mut by = BTreeMap::new();
     for (k, s) in things.iter().enumerate() {
         emit(&mut by, s, k, if s.half.max_element() > 9.0 { Grade::Plain } else { Grade::Fine });
+    }
+    for ((.., look), b) in by {
+        all.entry(look).or_default().append(b);
+    }
+    all
+}
+
+/// Futuristic coastal ocean skyline for Reborn Glass City: gleaming white monolith
+/// islands and distant cerulean glass spires rising cleanly out of the azure sea.
+fn build_reborn(seed: u64) -> BTreeMap<Look, Batch> {
+    let mut all: BTreeMap<Look, Batch> = BTreeMap::new();
+    let mut things = Vec::new();
+    let mut r = Rng::new(seed ^ 0x61A5_5C17);
+    // Clean white coastal seawall promenade framing Glass City's waterfront.
+    for side in [-1.0f32, 1.0] {
+        things.push(Solid::block(Vec3::new(0.0, -1.5, side * (HALF_EXTENT + 20.0)), Vec3::new(HALF_EXTENT + 26.0, 2.5, 10.0), Surface::White, Role::Decor).tinted(0.96));
+        things.push(Solid::block(Vec3::new(side * (HALF_EXTENT + 20.0), -1.5, 0.0), Vec3::new(10.0, 2.5, HALF_EXTENT + 26.0), Surface::White, Role::Decor).tinted(0.96));
+    }
+    // Distant futuristic coastal clusters rising from white island terraces across the azure sea.
+    for cluster in [
+        Vec2::new(-1850.0, -900.0),
+        Vec2::new(1950.0, -1100.0),
+        Vec2::new(1750.0, 1250.0),
+        Vec2::new(-1650.0, 1450.0),
+        Vec2::new(200.0, -2100.0),
+        Vec2::new(-150.0, 2250.0),
+    ] {
+        // White futuristic sea terrace platform.
+        things.push(Solid::block(Vec3::new(cluster.x, 2.0, cluster.y), Vec3::new(340.0, 6.0, 280.0), Surface::White, Role::Decor).tinted(0.94));
+        for _ in 0..22 {
+            let off = Vec2::new(r.range(-290.0, 290.0), r.range(-230.0, 230.0));
+            let p = cluster + off;
+            let tall = r.range(48.0, 290.0) * (1.0 - (off.length() / 390.0).clamp(0.0, 0.72));
+            let hw = r.range(16.0, 40.0);
+            let hd = r.range(16.0, 40.0);
+            let surf = if r.chance(0.55) { Surface::White } else { Surface::FacadeGlass };
+            let tint = if surf == Surface::White { 0.96 } else { 0.22 + r.f() * 0.20 };
+            things.push(Solid::block(Vec3::new(p.x, tall * 0.5, p.y), Vec3::new(hw, tall * 0.5, hd), surf, Role::Decor).tinted(tint));
+            if tall > 150.0 {
+                things.push(Solid::block(Vec3::new(p.x, tall + 2.5, p.y), Vec3::new(hw * 0.6, 2.5, hd * 0.6), Surface::NeonCyan, Role::Decor));
+            }
+        }
+    }
+    let mut by = BTreeMap::new();
+    for (k, s) in things.iter().enumerate() {
+        emit(&mut by, s, k, Grade::Plain);
     }
     for ((.., look), b) in by {
         all.entry(look).or_default().append(b);
@@ -395,7 +444,7 @@ mod tests {
 
     #[test]
     fn the_land_is_cheap_to_draw() {
-        let all = build(2026);
+        let all = build(2026, shared::GameMode::Legacy);
         let count: usize = all.values().map(|b| b.idx.len() / 3).sum();
         println!("{} pieces, {count} triangles beyond the city", all.len());
         assert!(all.len() < 24 && count < 260_000);

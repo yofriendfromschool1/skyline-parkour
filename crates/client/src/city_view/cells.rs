@@ -240,14 +240,16 @@ fn squares(city: &City, cleared: bool) -> Vec<Square> {
     for (i, s) in city.solids.iter().enumerate().filter(|(_, s)| street_side(s, cleared)) {
         by.entry(at(s)).or_default().push((*s, i));
     }
-    let mut street: Vec<Listed> = street::furniture().into_iter().map(|s| (s, 0)).collect();
-    for (stones, number) in [(true, STONE), (false, BAR)] {
-        let mut kerb = vec![];
-        street::kerbs(&mut kerb, stones);
-        street.extend(kerb.into_iter().map(|s| (s, number)));
-    }
-    for (s, i) in street {
-        by.entry(at(&s)).or_default().push((s, i));
+    if city.mode == shared::GameMode::Legacy {
+        let mut street: Vec<Listed> = street::furniture().into_iter().map(|s| (s, 0)).collect();
+        for (stones, number) in [(true, STONE), (false, BAR)] {
+            let mut kerb = vec![];
+            street::kerbs(&mut kerb, stones);
+            street.extend(kerb.into_iter().map(|s| (s, number)));
+        }
+        for (s, i) in street {
+            by.entry(at(&s)).or_default().push((s, i));
+        }
     }
     by.into_iter()
         .map(|((i, j), solids)| {
@@ -416,8 +418,11 @@ pub fn refine(
 pub fn ray_batches(city: &City, cleared: bool) -> Vec<(Look, Mesh)> {
     const CHUNK: f32 = 450.0;
     let mut by: BTreeMap<(i32, i32), Vec<Listed>> = BTreeMap::new();
-    let mut street = street::furniture();
-    street::kerbs(&mut street, false);
+    let mut street = Vec::new();
+    if city.mode == shared::GameMode::Legacy {
+        street = street::furniture();
+        street::kerbs(&mut street, false);
+    }
     for s in city.solids.iter().copied().enumerate().filter(|(_, s)| street_side(s, cleared)).map(|(i, s)| (s, i)).chain(street.into_iter().map(|s| (s, 0))) {
         by.entry(((s.0.center.x / CHUNK).floor() as i32, (s.0.center.z / CHUNK).floor() as i32)).or_default().push(s);
     }

@@ -1,5 +1,6 @@
 //! Player settings, kept in `config/settings.toml`.
 
+use shared::GameMode;
 use shared::climate::{HOURS, Weather};
 use crate::binds::Binds;
 use bevy::prelude::*;
@@ -216,6 +217,9 @@ pub struct Profile {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gameplay {
+    /// Active game mode: Legacy city + Legacy rules, or Reborn Glass City + Reborn physics.
+    #[serde(deserialize_with = "game_mode")]
+    pub mode: GameMode,
     /// `"legacy"` (straight down) or `"new"` (down and forward).
     #[serde(deserialize_with = "downshift")]
     pub downshift_mode: DownshiftMode,
@@ -312,6 +316,9 @@ impl Thrusters {
 fn forgiving<'de, D: serde::Deserializer<'de>, T: Copy + Default>(d: D, all: &[T], name: fn(T) -> &'static str) -> Result<T, D::Error> {
     let word = String::deserialize(d)?;
     Ok(all.iter().copied().find(|m| name(*m).eq_ignore_ascii_case(word.trim())).unwrap_or_default())
+}
+fn game_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<GameMode, D::Error> {
+    forgiving(d, &GameMode::ALL, |m| if m == GameMode::Reborn { "reborn" } else { "legacy" })
 }
 fn downshift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DownshiftMode, D::Error> {
     forgiving(d, &DownshiftMode::ALL, DownshiftMode::label)
@@ -441,7 +448,7 @@ impl Default for Profile {
 }
 impl Default for Gameplay {
     fn default() -> Self {
-        Self { downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, allow_downslam: true, disable_props: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default(), best_ghost: true, pacer: Pacer::default() }
+        Self { mode: GameMode::default(), downshift_mode: DownshiftMode::default(), downshift_requires_boots: false, allow_downslam: true, disable_props: false, vault_control: VaultControl::default(), telemetry: false, tap_to_ice_axe: true, hold_to_wallrun: false, thrusters_input: Thrusters::default(), best_ghost: true, pacer: Pacer::default() }
     }
 }
 impl Default for Controls {

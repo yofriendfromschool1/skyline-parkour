@@ -322,6 +322,26 @@ fn cell(v: f32) -> i32 {
     (v / CELL).floor() as i32
 }
 
+/// Horizontal crimson/orange swing bar suspended across tower gaps in Reborn Glass City.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwingBar {
+    /// Center of the horizontal bar in world space.
+    pub pos: Vec3,
+    /// Unit horizontal axis along the bar's length.
+    pub axis: Vec3,
+    pub half_len: f32,
+}
+
+/// Angled or vertical Runner's Vision wallrun billboard hung off skyscraper facades.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Billboard {
+    pub pos: Vec3,
+    /// Outward surface normal.
+    pub normal: Vec3,
+    pub half_width: f32,
+    pub half_height: f32,
+}
+
 /// Interactive objects, with a grid so lookups stay cheap at 120 Hz.
 #[derive(Clone, Debug, Default)]
 pub struct Features {
@@ -331,10 +351,15 @@ pub struct Features {
     /// Glowing spots in the air to swing from.
     pub anchors: Vec<Vec3>,
     pub doors: Vec<Door>,
+    /// Horizontal swing poles (Reborn mode).
+    pub bars: Vec<SwingBar>,
+    /// Wallrun billboards (Reborn mode).
+    pub billboards: Vec<Billboard>,
     pad_grid: HashMap<(i32, i32), Vec<u32>>,
     mat_grid: HashMap<(i32, i32), Vec<u32>>,
     zip_grid: HashMap<(i32, i32), Vec<u32>>,
     door_grid: HashMap<(i32, i32), Vec<u32>>,
+    bar_grid: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl Features {
@@ -377,6 +402,50 @@ impl Features {
             }
         }
         self
+    }
+
+    pub fn with_bars(mut self, bars: Vec<SwingBar>) -> Self {
+        self.bars = bars;
+        for (i, b) in self.bars.iter().enumerate() {
+            let ext = b.axis.abs() * b.half_len + Vec3::splat(3.0);
+            for x in cell(b.pos.x - ext.x)..=cell(b.pos.x + ext.x) {
+                for z in cell(b.pos.z - ext.z)..=cell(b.pos.z + ext.z) {
+                    self.bar_grid.entry((x, z)).or_default().push(i as u32);
+                }
+            }
+        }
+        self
+    }
+
+    pub fn with_billboards(mut self, billboards: Vec<Billboard>) -> Self {
+        self.billboards = billboards;
+        self
+    }
+
+    /// Nearest horizontal swing bar within `max` metres of the hands (`p`).
+    pub fn bar_near(&self, p: Vec3, max: f32) -> Option<(usize, &SwingBar, Vec3)> {
+        let mut best: Option<(f32, usize, &SwingBar, Vec3)> = None;
+        for &i in self.bar_grid.get(&(cell(p.x), cell(p.z)))? {
+            let b = &self.bars[i as usize];
+            let along = (p - b.pos).dot(b.axis).clamp(-b.half_len, b.half_len);
+            let grip = b.pos + b.axis * along;
+            let d = p.distance(grip);
+            if d < max && best.is_none_or(|o| d < o.0) {
+                best = Some((d, i as usize, b, grip));
+            }
+        }
+        best.map(|(_, i, b, grip)| (i, b, grip))
+    }
+
+    /// Whether a wall point sits on one of Reborn's facade wallrun billboards.
+    pub fn billboard_near(&self, p: Vec3, wall_normal: Vec3) -> bool {
+        self.billboards.iter().any(|b| {
+            let d = p - b.pos;
+            b.normal.dot(wall_normal) > 0.75
+                && d.dot(b.normal).abs() < 1.35
+                && d.y.abs() < b.half_height + 1.0
+                && (d - Vec3::Y * d.y - b.normal * d.dot(b.normal)).length() < b.half_width + 1.2
+        })
     }
 
     /// Doors within a few steps of a point.

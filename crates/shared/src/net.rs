@@ -1,6 +1,7 @@
 //! Engine-free UDP client. The game, the bots and the integration tests all use
 //! this same code to talk to a server.
 
+use crate::GameMode;
 use crate::climate::{Choice, Climate};
 use crate::movement::DoorAct;
 use crate::protocol::*;
@@ -24,7 +25,7 @@ pub enum Status {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NetEvent {
-    Connected { id: PlayerId, seed: u64, color: u8 },
+    Connected { id: PlayerId, seed: u64, mode: GameMode, color: u8 },
     Rejected(String),
     Lost,
     Joined { id: PlayerId, name: String, color: u8 },
@@ -311,13 +312,13 @@ impl NetClient {
         self.stats.received += 1;
         self.stats.bytes_in += data.len() as u64;
         match packet {
-            ServerPacket::Welcome { id, token, seed, color, clock, .. } => {
+            ServerPacket::Welcome { id, token, seed, mode, color, clock, .. } => {
                 if self.status == Status::Connecting {
                     self.hear_clock(clock);
                     self.status = Status::Connected;
                     self.id = id;
                     self.token = token;
-                    events.push(NetEvent::Connected { id, seed, color });
+                    events.push(NetEvent::Connected { id, seed, mode, color });
                 }
             }
             ServerPacket::Reject(why) => {

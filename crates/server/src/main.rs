@@ -1,5 +1,5 @@
 use server::{Config, Server};
-use shared::DEFAULT_PORT;
+use shared::{DEFAULT_PORT, GameMode};
 use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
@@ -9,6 +9,7 @@ USAGE: server [OPTIONS]
 
   --bind <ip:port>   Address to listen on        [default: 0.0.0.0:7777]
   --seed <n>         City seed; clients follow   [default: 2026]
+  --mode <legacy|reborn>  Game mode & map        [default: legacy]
   --hz <n>           Snapshots per second, 30-60 [default: 60]
   --max <n>          Player limit                [default: 32]
   --board <file>     Leaderboard file            [default: skyline-leaderboard.tsv]
@@ -29,6 +30,10 @@ fn main() {
                 }
             }
             "--seed" => cfg.seed = number(&a, &value()),
+            "--mode" => {
+                let v = value();
+                cfg.mode = GameMode::parse(&v).unwrap_or_else(|| fail("--mode wants legacy or reborn"));
+            }
             "--hz" => cfg.hz = number::<u32>(&a, &value()).clamp(10, 128),
             "--max" => cfg.max_players = number::<usize>(&a, &value()).clamp(1, 200),
             "--board" => cfg.board = Some(value().into()),
@@ -40,9 +45,9 @@ fn main() {
             _ => fail(&format!("unknown option {a}")),
         }
     }
-    let (seed, hz, max) = (cfg.seed, cfg.hz, cfg.max_players);
+    let (seed, mode, hz, max) = (cfg.seed, cfg.mode, cfg.hz, cfg.max_players);
     let mut server = Server::bind(&bind, cfg).unwrap_or_else(|e| fail(&format!("cannot listen on {bind}: {e}")));
-    println!("Skyline server on udp {} (seed {seed}, {hz} Hz, up to {max} players). Ctrl+C stops it.", server.local_addr());
+    println!("Skyline server on udp {} (mode {}, seed {seed}, {hz} Hz, up to {max} players). Ctrl+C stops it.", server.local_addr(), mode.label());
     server.run(&AtomicBool::new(false));
 }
 

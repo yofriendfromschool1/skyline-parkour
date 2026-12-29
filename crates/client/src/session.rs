@@ -109,8 +109,10 @@ impl Session {
         self.races.clear();
         self.doors.clear();
         self.remote_address = None;
+        let mode = args.mode.unwrap_or(settings.gameplay.mode);
         let cfg = Config {
             seed: args.seed.unwrap_or(shared::DEFAULT_SEED),
+            mode,
             board: Some(crate::args::save_dir().join("leaderboard.tsv")),
             quiet: true,
             sky: crate::room::first(args, settings),
@@ -252,16 +254,17 @@ pub fn receive(
     let clock = net.world_clock();
     for ev in events {
         match ev {
-            NetEvent::Connected { seed, color, .. } => {
+            NetEvent::Connected { seed, mode, color, .. } => {
                 let again = s.problem.take().is_some();
                 s.color = color;
-                if seed != city.city.seed {
+                if seed != city.city.seed || mode != city.city.mode {
                     for e in &parts {
                         commands.entity(e).despawn();
                     }
-                    *city = CityRes::new(City::generate(seed));
+                    *city = CityRes::new(City::generate_mode(seed, mode));
                     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
                 }
+                player.sim.mode = mode;
                 if !again {
                     let sp = city.city.spawn(District::Starter);
                     player.teleport(sp.pos, sp.yaw);
@@ -269,7 +272,7 @@ pub fn receive(
                 }
                 next.set(Screen::Playing);
                 let label = s.label.clone();
-                s.say(format!("Connected: {label}"), NOTICE);
+                s.say(format!("Connected: {label} [{}]", mode.label()), NOTICE);
                 let b = &settings.binds;
                 s.say(
                     format!("{} to chat, {} for tools, Escape for the menu", b.short(Action::Chat), b.short(Action::DebugOverlay)),
@@ -567,4 +570,32 @@ pub fn leave(mut commands: Commands, mut session: ResMut<Session>) {
     }
     session.remote_address = None;
     session.close();
+}
+
+/// Live city rebuild when toggling Legacy <-> Reborn on the Main Menu or during `--soak`.
+pub fn sync_city_mode(
+    mut commands: Commands,
+    screen: Res<State<Screen>>,
+    args: Res<Args>,
+    settings: Res<Settings>,
+    mut city: ResMut<CityRes>,
+    mut player: ResMut<Player>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    city_mats: Res<CityMaterials>,
+    parts: Query<Entity, With<CityPart>>,
+) {
+    let allow = *screen.get() == Screen::Menu || args.soak.is_some();
+    if !allow || settings.gameplay.mode == city.city.mode {
+        return;
+    }
+    let want = settings.gameplay.mode;
+    let seed = city.city.seed;
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    *city = CityRes::new(City::generate_mode(seed, want));
+    spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
+    player.sim.mode = want;
+    let sp = city.city.spawn(District::Starter);
+    player.teleport(sp.pos, sp.yaw);
 }

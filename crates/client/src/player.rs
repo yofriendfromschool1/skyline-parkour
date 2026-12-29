@@ -350,7 +350,13 @@ pub fn simulate(
         input = MoveInput { yaw: p.yaw, pitch: p.pitch, ..default() };
     }
     let own = profile.data.loadout;
-    p.loadout = p.lent.map_or(own, |l| l.lent_to(&own));
+    p.sim.mode = city.city.mode;
+    let base = if city.city.mode == shared::GameMode::Reborn && own.left == shared::loadout::LeftGear::None && own.back == shared::loadout::BackGear::None {
+        shared::loadout::Loadout { left: shared::loadout::LeftGear::Grappler, back: shared::loadout::BackGear::Glider, ..own }
+    } else {
+        own
+    };
+    p.loadout = p.lent.map_or(base, |l| l.lent_to(&base));
     p.sim.loadout = p.loadout;
     p.sim.level = profile.data.gear_level();
     p.sim.axe_tap = settings.gameplay.tap_to_ice_axe;
@@ -384,8 +390,8 @@ pub fn simulate(
     let now = room.clock - fixed.overstep().as_secs_f64();
     *clock = if (*clock - now).abs() > 0.2 { now } else { *clock + shared::SIM_DT as f64 + (now - *clock).clamp(-0.02, 0.02) * 0.05 };
     match &streets {
-        Some(s) => p.sim.step_among(&input, world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock),
-        None => p.sim.step(&input, world, &city.city.features, &p.tune, shared::SIM_DT),
+        Some(s) if city.city.mode == shared::GameMode::Legacy => p.sim.step_among(&input, world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock),
+        _ => p.sim.step(&input, world, &city.city.features, &p.tune, shared::SIM_DT),
     }
     // On the roof of a car that turns, the view turns too.
     p.yaw = (p.yaw + std::mem::take(&mut p.sim.turned)).rem_euclid(TAU);

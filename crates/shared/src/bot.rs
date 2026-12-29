@@ -34,6 +34,8 @@ pub enum Leg {
     Hook(Vec3),
     /// Through a point in the air, under a wing.
     Glide,
+    /// Jump into a horizontal Swing Bar and launch across the gap.
+    SwingBar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -316,6 +318,16 @@ impl Bot {
             Leg::Zip => {
                 jump = p.grounded && dist < 2.6;
             }
+            Leg::SwingBar => {
+                if p.state == MoveState::SwingBar {
+                    // Wait until forward swing momentum builds, then launch cleanly across the canyon!
+                    jump = p.state_t > 0.16 && !self.held;
+                } else if p.grounded {
+                    jump = at_edge || dist < 3.0;
+                } else {
+                    jump = false;
+                }
+            }
             Leg::Hook(hold) if p.loadout.left == LeftGear::Grappler => {
                 let eye = p.anchor() + Vec3::Y * p.eye_height();
                 let line = hold - eye;
@@ -469,6 +481,7 @@ impl Bot {
         let level = d.y.abs() < 0.8;
         let reached = match wp.leg {
             Leg::Zip => p.state == MoveState::Zipline,
+            Leg::SwingBar => p.grounded && level && self.airborne && (near < 3.5 || passed),
             Leg::Pad => p.vel.y > 9.0,
             Leg::Glide => p.state == MoveState::Glide && (d.length() < 2.0 || flat(d).dot(flat(p.vel)) < 0.0),
             Leg::Run | Leg::Slide => (near < 0.9 || (passed && near < 2.5)) && d.y.abs() < 1.6,

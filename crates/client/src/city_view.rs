@@ -1232,8 +1232,9 @@ fn wall_wash(batches: &mut BTreeMap<Key, Batch>, s: &Solid) {
 
 pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMaterials, city: &City, cleared: bool) {
     let began = std::time::Instant::now();
+    let legacy = city.mode == shared::GameMode::Legacy;
     cells::spawn(commands, meshes, mats, city, cleared);
-    for (look, b) in shore::build(city.seed).into_iter().chain(holo::build(city)) {
+    for (look, b) in shore::build(city.seed, city.mode).into_iter().chain(holo::build(city)) {
         let mut e = commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
         cells::dress(&mut e, mats, look);
     }
@@ -1241,15 +1242,18 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
     for s in city.solids.iter().filter(|s| matches!(s.part, Part::City | Part::Hull(_))) {
         wall_wash(&mut batches, s);
     }
+    let zip_surf = if legacy { Surface::RunnerYellow } else { Surface::RunnerCyan };
     for z in &city.features.zips {
         // Two-tone cable: bright enough to read from far away.
         let d = z.b - z.a;
         let rot = Quat::from_rotation_arc(Vec3::Y, d.normalize());
-        let c = Solid::cylinder((z.a + z.b) * 0.5, 0.045, d.length() * 0.5, Surface::RunnerYellow, Role::Route).rotated(rot);
+        let c = Solid::cylinder((z.a + z.b) * 0.5, 0.045, d.length() * 0.5, zip_surf, Role::Route).rotated(rot);
         emit(&mut batches, &c, 0, Grade::Fine);
     }
-    street::road(&mut batches, city.seed);
-    street::pools(&mut batches);
+    if legacy {
+        street::road(&mut batches, city.seed);
+        street::pools(&mut batches);
+    }
     for ((cx, cz, layer, look), b) in batches {
         let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
         if look.special() {

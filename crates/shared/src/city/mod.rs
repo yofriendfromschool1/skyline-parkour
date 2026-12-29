@@ -9,6 +9,7 @@ mod interiors;
 mod r#gen;
 mod pieces;
 mod props;
+mod reborn;
 mod school;
 mod silhouette;
 mod spire;
@@ -18,6 +19,7 @@ pub use dressing::PLATES;
 pub use extras::ORB;
 pub use interiors::{Interior, Lamp, Rooms};
 
+use crate::GameMode;
 use crate::bot::Waypoint;
 use crate::lessons::Stage;
 use crate::missions::Mission;
@@ -56,6 +58,19 @@ impl District {
             Self::Spire => "The Spire",
             Self::Midtown => "Neon Midtown",
             Self::Construction => "Megatower Site",
+        }
+    }
+
+    pub fn name_for(self, mode: GameMode) -> &'static str {
+        match mode {
+            GameMode::Legacy => self.name(),
+            GameMode::Reborn => match self {
+                Self::Starter => "Zephyr Terrace",
+                Self::Downtown => "Anchor Glass Core",
+                Self::Industrial | Self::Construction => "Skyline Transit Hub",
+                Self::Spire => "The Apex Monolith",
+                Self::Midtown => "Prism Plaza",
+            },
         }
     }
 
@@ -253,9 +268,36 @@ pub struct Fan {
     pub radius: f32,
 }
 
+/// Sleek elevated futuristic mag-tram gliding silently along Glass City monorail tracks.
+#[derive(Clone, Copy, Debug)]
+pub struct MagTram {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub speed: f32,
+    pub phase: f32,
+}
+
+impl MagTram {
+    /// Smoothly gliding position along the elevated monorail track at world time `clock`.
+    pub fn pos_at(&self, clock: f64) -> Vec3 {
+        let len = self.a.distance(self.b).max(1.0);
+        let cycle = ((clock * self.speed as f64 / len as f64) + self.phase as f64).rem_euclid(2.0) as f32;
+        let t = if cycle <= 1.0 { cycle } else { 2.0 - cycle };
+        // Smooth ease-in/out near terminal stations while cruising steadily across the city.
+        let s = t * t * (3.0 - 2.0 * t);
+        self.a.lerp(self.b, s)
+    }
+
+    pub fn dir(&self) -> Vec3 {
+        (self.b - self.a).normalize_or(Vec3::NEG_Z)
+    }
+}
+
 pub struct City {
     pub seed: u64,
+    pub mode: GameMode,
     pub fans: Vec<Fan>,
+    pub trams: Vec<MagTram>,
     pub trees: Vec<Tree>,
     pub stashes: Vec<Stash>,
     pub solids: Vec<Solid>,
@@ -274,7 +316,18 @@ pub struct City {
 
 impl City {
     pub fn generate(seed: u64) -> Self {
-        r#gen::generate(seed)
+        Self::generate_mode(seed, GameMode::Legacy)
+    }
+
+    pub fn generate_mode(seed: u64, mode: GameMode) -> Self {
+        match mode {
+            GameMode::Legacy => r#gen::generate(seed),
+            GameMode::Reborn => reborn::generate(seed),
+        }
+    }
+
+    pub fn district_name(&self, d: District) -> &'static str {
+        d.name_for(self.mode)
     }
 
     pub fn world(&self) -> BoxWorld {

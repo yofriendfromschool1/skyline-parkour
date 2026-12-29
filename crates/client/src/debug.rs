@@ -204,7 +204,7 @@ pub fn overlay(
     let player = &mut *stage.player;
     let (city, session) = (&stage.city, &stage.session);
     let p = &player.sim;
-    let place = city.city.district_at(p.pos).map_or("Outskirts", District::name);
+    let place = city.city.district_at(p.pos).map_or("Outskirts", |d| city.city.district_name(d));
     let net = session.net.as_ref().map_or("offline".to_string(), |n| {
         let s = &n.stats;
         let secs = (n.clock_ms() as f32 / 1000.0).max(1.0);
@@ -219,11 +219,12 @@ pub fn overlay(
         )
     });
     let mut s = format!(
-        "{:.0} FPS   {:.2} ms   worst {:.1} ms   {:.0} entities\n{net}\n\n{place}   seed {}\n{:.1}  {:.1}  {:.1}\n{}   {:.1} m/s   up {:.1}\n\n",
+        "{:.0} FPS   {:.2} ms   worst {:.1} ms   {:.0} entities   [{}]\n{net}\n\n{place}   seed {}\n{:.1}  {:.1}  {:.1}\n{}   {:.1} m/s   up {:.1}\n\n",
         get(&FrameTimeDiagnosticsPlugin::FPS),
         get(&FrameTimeDiagnosticsPlugin::FRAME_TIME),
         *worst * 1000.0,
         get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT),
+        city.city.mode.label(),
         city.city.seed,
         p.pos.x,
         p.pos.y,
@@ -245,7 +246,7 @@ pub fn overlay(
             let dist = Vec2::new(b.center().x, b.center().y).distance(Vec2::new(sp.x, sp.z));
             let mark = if k == o.tower_pick { ">" } else { " " };
             let tag = if b.district == District::Starter && dist < 65.0 { " [SPAWN]" } else { "" };
-            s += &format!("{mark} #{:02} {:<20} {} fl   {:.0} m from spawn{tag}\n", k + 1, b.district.name(), h.floors.len(), dist);
+            s += &format!("{mark} #{:02} {:<20} {} fl   {:.0} m from spawn{tag}\n", k + 1, city.city.district_name(b.district), h.floors.len(), dist);
         }
         s += "\n[ ] / Up Down select   Enter lobby door   PgUp rooftop penthouse\n";
     } else {

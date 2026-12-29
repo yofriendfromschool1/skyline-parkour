@@ -17,6 +17,7 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --host                  Host on UDP 7777 and play
   --name <name>           Player name
   --seed <n>              City seed for solo/host
+  --mode <legacy|reborn>  Game mode: Legacy city or Reborn futuristic Glass City
   --time <dawn|day|sunset|night|hour>  Hour of the day, 0 to 24
   --cycle <minutes>       Let the day go by, this long
   --weather <clear|overcast|rain|storm|snow|dynamic>
@@ -73,6 +74,7 @@ pub struct Args {
     pub connect: String,
     pub name: Option<String>,
     pub seed: Option<u64>,
+    pub mode: Option<shared::GameMode>,
     /// Hour of the day.
     pub hour: Option<f32>,
     pub cycle: Option<f32>,
@@ -137,6 +139,10 @@ pub fn parse() -> Args {
             "--host" => a.launch = Launch::Host,
             "--name" => a.name = Some(value()),
             "--seed" => a.seed = Some(num(&flag, &value())),
+            "--mode" => {
+                let v = value();
+                a.mode = Some(shared::GameMode::parse(&v).unwrap_or_else(|| fail("--mode wants legacy or reborn")));
+            }
             "--time" => {
                 let v = value();
                 a.hour = Some(match v.as_str() {

@@ -217,7 +217,7 @@ fn rows(b: &Board, city: &City, profile: &Profile, trials: &Trials, session: &Se
                         _ => Icon::Hook,
                     },
                     name: c.name.into(),
-                    sub: c.district.name().into(),
+                    sub: city.district_name(c.district).into(),
                     level: Some(c.level),
                     medals: [false, true].into_iter().filter(|g| *g || c.kit == Kit::None).map(|g| p.medal(&trial_key(city.seed, c.name, g))).collect(),
                     right: if best > 0 { format_ms(best) } else { "-".into() },
@@ -228,7 +228,7 @@ fn rows(b: &Board, city: &City, profile: &Profile, trials: &Trials, session: &Se
         Tab::Missions => city
             .missions
             .iter()
-            .map(|m| Row { icon: kind_icon(m.kind), name: m.name.into(), sub: format!("{}, {}", m.kind.name(), m.district.name()), level: Some(m.level), medals: vec![p.medal(&mission_key(city.seed, m.name))], right: String::new(), head: None })
+            .map(|m| Row { icon: kind_icon(m.kind), name: m.name.into(), sub: format!("{}, {}", m.kind.name(), city.district_name(m.district)), level: Some(m.level), medals: vec![p.medal(&mission_key(city.seed, m.name))], right: String::new(), head: None })
             .collect(),
         Tab::Races => city
             .races
@@ -236,7 +236,7 @@ fn rows(b: &Board, city: &City, profile: &Profile, trials: &Trials, session: &Se
             .enumerate()
             .map(|(i, c)| {
                 let there = session.races.get(&(i as u8)).map_or(0, |r| r.racers.len());
-                Row { icon: Icon::Flag, name: c.name.into(), sub: c.district.name().into(), level: Some(c.level), medals: vec![p.medal(&race_key(city.seed, c.name))], right: if there > 0 { format!("{there} waiting") } else { String::new() }, head: None }
+                Row { icon: Icon::Flag, name: c.name.into(), sub: city.district_name(c.district).into(), level: Some(c.level), medals: vec![p.medal(&race_key(city.seed, c.name))], right: if there > 0 { format!("{there} waiting") } else { String::new() }, head: None }
             })
             .collect(),
         Tab::Lessons => city
@@ -494,7 +494,7 @@ impl Detail<'_> {
         let k = &self.c.courses[i];
         let kit = k.kit != Kit::None;
         let g = self.b.geared || kit;
-        self.head(p, if kit { Icon::Hook } else { Icon::Watch }, &k.district.name().to_uppercase(), k.name, k.blurb, Some(k.level));
+        self.head(p, if kit { Icon::Hook } else { Icon::Watch }, &self.c.district_name(k.district).to_uppercase(), k.name, k.blurb, Some(k.level));
         let long: f32 = k.gates.windows(2).map(|w| w[0].distance(w[1])).sum();
         self.fact(p, "Length", &format!("{long:.0} m, {} rings", k.gates.len() - 1), PALE);
         self.fact(p, "Needs", if kit { k.kit.name() } else { "Nothing at all" }, if kit { AMBER } else { PALE });
@@ -570,7 +570,7 @@ impl Detail<'_> {
     fn race(&self, p: &mut ChildSpawnerCommands) {
         let i = self.b.at().min(self.c.races.len() - 1);
         let k = &self.c.races[i];
-        self.head(p, Icon::Flag, &k.district.name().to_uppercase(), k.name, k.blurb, Some(k.level));
+        self.head(p, Icon::Flag, &self.c.district_name(k.district).to_uppercase(), k.name, k.blurb, Some(k.level));
         let long: f32 = k.gates.windows(2).map(|w| w[0].distance(w[1])).sum();
         self.fact(p, "Length", &format!("{long:.0} m, {} rings", k.gates.len() - 1), PALE);
         let state = self.session.races.get(&(i as u8)).cloned().unwrap_or_default();

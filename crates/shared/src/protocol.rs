@@ -3,13 +3,14 @@
 //! Player state is sent unreliably every tick; joins, chat and results ride
 //! along in the same packets through a small ack-based ordered channel.
 
+use crate::GameMode;
 use crate::climate::{Choice, Climate};
 use crate::movement::{DoorAct, MoveState};
 use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 13;
+pub const PROTOCOL: u16 = 14;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
@@ -197,7 +198,7 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ServerPacket {
-    Welcome { id: PlayerId, token: u32, seed: u64, hz: u8, color: u8, clock: u32 },
+    Welcome { id: PlayerId, token: u32, seed: u64, mode: GameMode, hz: u8, color: u8, clock: u32 },
     Reject(String),
     Snapshot {
         tick: u32,

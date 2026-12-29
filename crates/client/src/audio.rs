@@ -817,6 +817,24 @@ pub fn react(
                 }
                 // The shot itself makes the noise.
                 Trick::Grapple => {}
+                // Reborn moveset cues.
+                Trick::ShiftDash => {
+                    out(Sfx::Kick, 0.55, 1.25);
+                    out(Sfx::Dash, 0.78, 1.15);
+                }
+                Trick::SwingBar => out(Sfx::Grab, 0.80, 1.18),
+                Trick::SwingLaunch => {
+                    out(Sfx::Kick, 0.75, 1.15);
+                    out(Sfx::Boost, 0.85, 1.22);
+                }
+                Trick::BillboardRun => out(Sfx::Grab, 0.65, 1.32),
+                Trick::SlideVault => {
+                    out(Sfx::Sweep, 0.82, 1.12);
+                    out(Sfx::Dash, 0.55, 1.08);
+                }
+                Trick::RebornGrapple => out(Sfx::Zip, 0.72, 1.15),
+                Trick::Paraglide => out(Sfx::Wing, 0.75, 1.08),
+                Trick::FlowStride => out(Sfx::Sweep, 0.68, 1.18),
             },
         }
     }

@@ -21,6 +21,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LetterSpacing;
 use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode};
+use shared::GameMode;
 use shared::climate::{HOURS, Weather};
 use shared::movement::{DownshiftMode, VaultControl};
 use shared::protocol::MAX_NAME;
@@ -56,6 +57,7 @@ enum Act {
     Back,
     Quit,
     Resume,
+    SwitchMode,
     Leave,
     /// A page of the board, from the pause menu or from the main one.
     Tab(Tab),
@@ -66,6 +68,7 @@ enum Act {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Knob {
+    GameMode,
     Downshift,
     Boots,
     Downslam,
@@ -178,6 +181,11 @@ fn knob_value(k: Knob, s: &Settings, room: &Room) -> String {
     let onoff = |b: bool| if b { "On" } else { "Off" }.to_string();
     let [w, h] = s.graphics.resolution;
     match k {
+        Knob::GameMode => match s.gameplay.mode {
+            GameMode::Legacy => "LEGACY (Classic City)",
+            GameMode::Reborn => "REBORN (Glass City)",
+        }
+        .into(),
         Knob::Downshift => match s.gameplay.downshift_mode {
             DownshiftMode::Legacy => "Legacy (Straight Down)",
             DownshiftMode::New => "New (Forward Boost)",
@@ -258,6 +266,7 @@ fn of_the_sky(k: Knob) -> bool {
 fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
     let step = |v: &mut f32, by: f32| *v = ((*v / by).round() + d) * by;
     match k {
+        Knob::GameMode => s.gameplay.mode = cycle(&GameMode::ALL, s.gameplay.mode, d),
         Knob::Downshift => s.gameplay.downshift_mode = cycle(&DownshiftMode::ALL, s.gameplay.downshift_mode, d),
         Knob::Boots => s.gameplay.downshift_requires_boots = !s.gameplay.downshift_requires_boots,
         Knob::Downslam => s.gameplay.allow_downslam = !s.gameplay.allow_downslam,
@@ -319,7 +328,8 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
     match page {
         Page::Closed | Page::Loadout | Page::Board => vec![],
         Page::Main => vec![
-            r(Act::Solo, "Play solo", ""),
+            k(Knob::GameMode, "Game Mode"),
+            r(Act::Solo, "Play solo", s.gameplay.mode.label()),
             r(Act::Tab(Tab::Lessons), "Tutorials", "three stages"),
             r(Act::Host, "Host a game", "UDP 7777"),
             r(Act::Join, "Join a game", ""),
@@ -330,6 +340,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
         ],
         Page::Pause => vec![
             r(Act::Resume, "Resume", ""),
+            r(Act::SwitchMode, "Switch Mode", &format!("{} -> {}", s.gameplay.mode.label(), s.gameplay.mode.toggle().label())),
             r(Act::Tab(Tab::Trials), "Time trials", s.binds.short(Action::TrialBoard)),
             r(Act::Tab(Tab::Missions), "Missions", s.binds.short(Action::MissionBoard)),
             r(Act::Tab(Tab::Races), "Races", s.binds.short(Action::RaceBoard)),
@@ -419,6 +430,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
 fn emblem(act: Act) -> Option<Icon> {
     Some(match act {
         Act::Solo | Act::Resume => Icon::Play,
+        Act::SwitchMode | Act::Adjust(Knob::GameMode) => Icon::Globe,
         Act::Host => Icon::Globe,
         Act::Join => Icon::Link,
         Act::Name => Icon::Person,
@@ -508,8 +520,8 @@ pub fn build(
         return;
     }
     let (title, sub) = match menu.page {
-        Page::Main => ("SKYLINE", "Rooftop parkour, together"),
-        Page::Pause => ("PAUSED", "The city keeps moving"),
+        Page::Main => ("SKYLINE", settings.gameplay.mode.subtitle()),
+        Page::Pause => ("PAUSED", settings.gameplay.mode.subtitle()),
         Page::Settings => ("SETTINGS", "Saved to config/settings.toml"),
         Page::Gameplay => ("GAMEPLAY", "Changes apply straight away"),
         Page::Visuals => ("VISUALS", "Your own runner, as you see it"),
@@ -747,6 +759,11 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
     let problem = session.problem.clone().filter(|_| menu.page == Page::Main);
     let connecting = session.net.is_some() && menu.page == Page::Main;
     let about = match menu.rows.get(menu.selected).map(|r| r.act) {
+        Some(Act::Adjust(Knob::GameMode)) => Some(match settings.gameplay.mode {
+            GameMode::Legacy => "Classic 6-district realistic city, OG PARKOUR Legacy pacing, 5-slot gear, 15 trials, 15 missions & 6 races",
+            GameMode::Reborn => "Futuristic Mirror's Edge Catalyst-style Glass City, weighty Flow physics, Shift Dash, Swing Bars, Billboards & Mag-Trams",
+        }),
+        Some(Act::SwitchMode) => Some("Switch immediately between LEGACY (classic city) and REBORN (futuristic Glass City) in solo/host sessions"),
         Some(Act::Adjust(Knob::Downshift)) => Some(match settings.gameplay.downshift_mode {
             DownshiftMode::Legacy => "Straight down, speed untouched. Coil first for a downslam on the spot",
             DownshiftMode::New => "Down with a burst toward your keys or view. Faster still off cables",
@@ -1022,6 +1039,16 @@ pub fn input(
             _ => menu.open(home),
         },
         Act::Resume => menu.open(Page::Closed),
+        Act::SwitchMode => {
+            trials.cancel();
+            settings.gameplay.mode = settings.gameplay.mode.toggle();
+            save(&settings, &args);
+            let launch = if session.label.starts_with("Hosting") { Launch::Host } else { Launch::Solo };
+            let mut next_args = args.clone();
+            next_args.mode = Some(settings.gameplay.mode);
+            session.open(launch, &next_args, &settings);
+            menu.open(Page::Closed);
+        }
         Act::Leave => {
             trials.cancel();
             next.set(Screen::Menu);
@@ -1045,6 +1072,10 @@ pub fn input(
         Act::ResetBinds => {
             settings.binds = default();
             menu.note = Some("Every key is back to its default".into());
+            save(&settings, &args);
+        }
+        Act::Adjust(Knob::GameMode) => {
+            turn(Knob::GameMode, &mut settings, &room, 1.0);
             save(&settings, &args);
         }
         Act::Adjust(_) => {}

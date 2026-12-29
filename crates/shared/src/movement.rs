@@ -12,6 +12,7 @@ mod kit;
 mod harm;
 mod legs;
 mod lines;
+mod reborn;
 mod ropes;
 mod stride;
 mod vaults;
@@ -23,6 +24,7 @@ pub use harm::{RollGrade, RollTime};
 pub use kit::SPRING_RADIUS;
 pub use legs::{Can, RUSH, STATIONS};
 pub use lines::POLE;
+pub use reborn::SHIFT_DASH_CD;
 pub use ropes::{Rope, RopeKind};
 pub use vaults::{VAULT_POSE, VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
@@ -79,6 +81,8 @@ pub enum MoveState {
     Phase,
     /// Head first and down on purpose, for as long as Crouch is held.
     Dive,
+    /// Swinging forward on a horizontal Reborn Swing Bar.
+    SwingBar,
 }
 
 impl MoveState {
@@ -113,6 +117,7 @@ impl MoveState {
             Self::Skate => "DECK",
             Self::Phase => "PHASE",
             Self::Dive => "DIVE",
+            Self::SwingBar => "SWING BAR",
         }
     }
 
@@ -1040,6 +1045,12 @@ pub struct PlayerSim {
     dash_ready: bool,
     /// Which rules downshifts follow. A setting, not something that wears off.
     pub downshift_mode: DownshiftMode,
+    /// Active ruleset (`Legacy` vs `Reborn`).
+    pub mode: crate::GameMode,
+    bar: Option<reborn::SwingHold>,
+    pub reborn_dash_cd: f32,
+    pub reborn_flow: f32,
+    bar_cd: f32,
     /// Downshifts only with Shock Boots on.
     pub downshift_boots: bool,
     /// Whether a downshift out of a coil slams. A setting; without it, it is a plain one.
@@ -1363,6 +1374,11 @@ impl PlayerSim {
             mag_from: (0.0, Wall { normal: Vec3::X, offset: 0.0 }, 0.0),
             dash_ready: false,
             downshift_mode: DownshiftMode::default(),
+            mode: crate::GameMode::Legacy,
+            bar: None,
+            reborn_dash_cd: 0.0,
+            reborn_flow: 0.0,
+            bar_cd: 0.0,
             downshift_boots: false,
             allow_downslam: true,
             dive: None,
@@ -1469,10 +1485,11 @@ impl PlayerSim {
         let (springs, other_springs, counts) = (std::mem::take(&mut self.springs), std::mem::take(&mut self.other_springs), self.counts);
         let (lines, other_lines) = (std::mem::take(&mut self.lines), std::mem::take(&mut self.other_lines));
         let (level, axe_tap, auto_phase, uncapped, radio) = (self.level, self.axe_tap, self.auto_phase, self.uncapped, self.radio);
-        let (hold_to_wallrun, thrusters_key) = (self.hold_to_wallrun, self.thrusters_key);
+        let (hold_to_wallrun, thrusters_key, mode) = (self.hold_to_wallrun, self.thrusters_key, self.mode);
         *self = Self {
             hold_to_wallrun,
             thrusters_key,
+            mode,
             downshift_mode,
             downshift_boots,
             allow_downslam,
@@ -1538,6 +1555,7 @@ impl PlayerSim {
         self.grip = None;
         self.dive = None;
         self.rope = None;
+        self.bar = None;
     }
 
     /// Seconds since something last happened.
@@ -1570,7 +1588,8 @@ impl PlayerSim {
     }
 
     fn run_cap(&self, tune: &Tuning) -> f32 {
-        (tune.run_speed + tune.flow_speed * self.flow.tier as f32) * self.stim(tune) * self.vigor
+        let reborn = if self.is_reborn() { self.reborn_flow * 4.2 } else { 0.0 };
+        (tune.run_speed + reborn + tune.flow_speed * self.flow.tier as f32) * self.stim(tune) * self.vigor
     }
 
     /// Advance one fixed tick.
@@ -1613,7 +1632,10 @@ impl PlayerSim {
         if input.crouch && !self.crouch_was {
             self.mark(T::CrouchPress);
         }
-        self.step_charge(input.charge && !self.charge_was, tune, dt);
+        let charge_press = input.charge && !self.charge_was;
+        if !self.is_reborn() {
+            self.step_charge(charge_press, tune, dt);
+        }
         self.charge_was = input.charge;
         self.jump_was = input.jump;
         self.down_was = input.down;
@@ -1656,6 +1678,10 @@ impl PlayerSim {
         }
         self.wish = wish;
         self.strafe = strafe;
+        self.tick_reborn_flow(wish, dt);
+        if self.is_reborn() && charge_press {
+            self.try_reborn_dash(wish, tune);
+        }
 
         self.step_gear(input, world, features, tune, dt);
         self.step_thrust(dt);
@@ -1671,17 +1697,31 @@ impl PlayerSim {
 
         match self.state {
             _ if self.path.is_some() => self.step_path(input, world, tune, dt),
+            MoveState::SwingBar => self.step_swing_bar(input, world, tune, dt),
             MoveState::Zipline => self.step_zip(world, tune, dt),
             MoveState::Swing => self.step_yank(input, world, features, tune, dt),
             MoveState::WallClimb => self.step_climb(input, world, tune, dt),
-            MoveState::WallrunL | MoveState::WallrunR => self.step_wallrun(input, world, tune, dt),
+            MoveState::WallrunL | MoveState::WallrunR => {
+                self.step_wallrun(input, world, tune, dt);
+                self.reborn_wallrun_boost(world, features, dt);
+            }
             MoveState::MagHang | MoveState::WallSlide => self.step_grip(input, world, tune, dt),
-            MoveState::Glide => self.step_glide(input, wish, world, features, tune, dt),
+            MoveState::Glide => {
+                self.step_glide(input, wish, world, features, tune, dt);
+                self.reborn_glide_lift(dt);
+            }
             MoveState::Wingsuit => self.step_wingsuit(input, wish, world, features, tune, dt),
-            MoveState::Tether => self.step_tether(input, world, tune, dt),
+            MoveState::Tether => {
+                self.step_tether(input, world, tune, dt);
+                self.reborn_tether_yank(input, dt);
+            }
             MoveState::AxeHang => self.step_axe(input, world, tune, dt),
             MoveState::Skate if self.grounded => self.step_skate(input, world, tune, dt),
-            _ if self.grounded => self.step_ground(input, wish, world, tune, dt),
+            _ if self.grounded => {
+                if !self.try_reborn_slide_vault(world, tune) {
+                    self.step_ground(input, wish, world, tune, dt);
+                }
+            }
             _ => self.step_air(input, wish, world, features, tune, dt),
         }
 
@@ -2094,7 +2134,8 @@ impl PlayerSim {
                 v += downhill * 26.0 * dt;
                 speed = v.length();
                 let steep = downhill.length();
-                let friction = if steep > 0.08 && v.dot(downhill) > 0.0 { 0.5 } else { tune.slide_friction };
+                let base_friction = if steep > 0.08 && v.dot(downhill) > 0.0 { 0.5 } else { tune.slide_friction };
+                let friction = if self.is_reborn() { base_friction * 0.45 } else { base_friction };
                 let slowed = (speed - friction * dt).max(0.0);
                 v = v.normalize_or_zero() * slowed;
                 if wish.length() > 0.1 && slowed > 1.0 {
@@ -2406,7 +2447,7 @@ impl PlayerSim {
         } else {
             MoveState::Air
         });
-        if self.slip_through(world, tune) || self.try_zip(world, features, tune, ZIP_REACH) {
+        if self.slip_through(world, tune) || self.try_swing_bar(features) || self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
         // Down a wall: stay by it and come down gently.

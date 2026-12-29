@@ -260,13 +260,15 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, mut meshes: ResMut<As
         return;
     }
     signals.shown = None;
-    for (axis, set) in posts(&mut vec![]).into_iter().enumerate() {
-        for (k, lamp) in set.into_iter().enumerate() {
-            let c = LAMPS[k] * 0.10;
-            if signals.lamps[axis][k] == Handle::default() {
-                signals.lamps[axis][k] = mats.add(StandardMaterial { base_color: Color::linear_rgb(c.x, c.y, c.z), perceptual_roughness: 0.3, ..default() });
+    if city.city.mode == shared::GameMode::Legacy {
+        for (axis, set) in posts(&mut vec![]).into_iter().enumerate() {
+            for (k, lamp) in set.into_iter().enumerate() {
+                let c = LAMPS[k] * 0.10;
+                if signals.lamps[axis][k] == Handle::default() {
+                    signals.lamps[axis][k] = mats.add(StandardMaterial { base_color: Color::linear_rgb(c.x, c.y, c.z), perceptual_roughness: 0.3, ..default() });
+                }
+                commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(lamp.mesh())), MeshMaterial3d(signals.lamps[axis][k].clone()), NotShadowCaster));
             }
-            commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(lamp.mesh())), MeshMaterial3d(signals.lamps[axis][k].clone()), NotShadowCaster));
         }
     }
     let [leaf, bark] = leaves

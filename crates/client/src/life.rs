@@ -73,6 +73,12 @@ pub struct Fleet {
     wholes: Vec<[Handle<Mesh>; 3]>,
 }
 
+/// Sleek futuristic elevated Mag-Tram gliding silently along Reborn monorail viaducts.
+#[derive(Component)]
+pub struct TramView {
+    index: usize,
+}
+
 #[derive(Component)]
 pub struct Blades {
     speed: f32,
@@ -288,23 +294,79 @@ fn indicators(model: Model, side: f32) -> Mesh {
     b.mesh()
 }
 
-/// (Re)build traffic and fans when the city or the quality changes.
+/// Sleek 3-car aerodynamic stark-white + cerulean glass Mag-Tram mesh for Reborn mode.
+fn mag_tram_mesh() -> (Mesh, Mesh, Mesh) {
+    let mut hull = Builder::default();
+    let mut glass = Builder::default();
+    let mut stripe = Builder::default();
+    let white = [0.94, 0.96, 0.98];
+    let trim = [0.16, 0.19, 0.23];
+    let cyan = [0.15, 0.88, 1.0];
+    let glass_col = [0.08, 0.24, 0.34];
+    for car in [-1.0f32, 0.0, 1.0] {
+        let zc = car * 11.6;
+        // Aerodynamic body shell.
+        hull.block(Vec3::new(0.0, 1.55, zc), Vec3::new(1.55, 1.30, 5.15), white);
+        // Dark lower mag-lev skirt.
+        hull.block(Vec3::new(0.0, 0.32, zc), Vec3::new(1.38, 0.28, 4.90), trim);
+        // Sloped nose & tail cones on end cars.
+        if car != 0.0 {
+            hull.block(Vec3::new(0.0, 1.25, zc + car * 5.65), Vec3::new(1.35, 0.95, 0.70), white);
+        }
+        // Continuous panoramic cerulean window band.
+        glass.block(Vec3::new(0.0, 1.85, zc), Vec3::new(1.60, 0.56, 4.75), glass_col);
+        // Glowing cyan transit accent stripe along both flanks & nose.
+        stripe.block(Vec3::new(0.0, 0.92, zc), Vec3::new(1.62, 0.10, 5.10), cyan);
+    }
+    (hull.mesh(), glass.mesh(), stripe.mesh())
+}
+
+/// (Re)build traffic, mag-trams, and fans when the city or the quality changes.
 pub fn populate(
     mut commands: Commands,
     city: Res<CityRes>,
     quality: Res<Quality>,
-    old: Query<Entity, Or<(With<Car>, With<Body>, With<Glow>, With<Blades>)>>,
+    old: Query<Entity, Or<(With<Car>, With<Body>, With<Glow>, With<Blades>, With<TramView>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<(u64, bool)>>,
+    mut last: Local<Option<(u64, shared::GameMode, bool)>>,
 ) {
-    let want = (city.city.seed, quality.fans);
+    let want = (city.city.seed, city.city.mode, quality.fans);
     if *last == Some(want) {
         return;
     }
     *last = Some(want);
     for e in &old {
         commands.entity(e).despawn();
+    }
+    if city.city.mode == shared::GameMode::Reborn {
+        commands.remove_resource::<Streets>();
+        commands.remove_resource::<Fleet>();
+        commands.remove_resource::<TrafficGlow>();
+        let (hull_m, glass_m, stripe_m) = mag_tram_mesh();
+        let (hull_h, glass_h, stripe_h) = (meshes.add(hull_m), meshes.add(glass_m), meshes.add(stripe_m));
+        let shell_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.95, 0.97, 0.99), perceptual_roughness: 0.18, metallic: 0.15, clearcoat: 0.85, clearcoat_perceptual_roughness: 0.06, ..default() });
+        let win_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.06, 0.22, 0.34), perceptual_roughness: 0.04, metallic: 0.25, reflectance: 0.9, ..default() });
+        let glow_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.20, 0.92, 1.0), emissive: LinearRgba::rgb(0.15, 0.92, 1.0) * 6.5, ..default() });
+        for (index, tram) in city.city.trams.iter().enumerate() {
+            let d = tram.dir();
+            let rot = Quat::from_rotation_y(d.x.atan2(d.z));
+            commands
+                .spawn((
+                    CityPart,
+                    crate::rays::AlsoForRays,
+                    TramView { index },
+                    Mesh3d(hull_h.clone()),
+                    MeshMaterial3d(shell_mat.clone()),
+                    Transform::from_translation(tram.pos_at(0.0)).with_rotation(rot),
+                    NotShadowCaster,
+                ))
+                .with_children(|c| {
+                    c.spawn((Mesh3d(glass_h.clone()), MeshMaterial3d(win_mat.clone()), NotShadowCaster));
+                    c.spawn((Mesh3d(stripe_h.clone()), MeshMaterial3d(glow_mat.clone()), NotShadowCaster));
+                });
+        }
+        return;
     }
     let traffic = Traffic::new(city.city.seed);
     let body = mats.add(StandardMaterial { perceptual_roughness: 0.45, metallic: 0.3, ..default() });
@@ -409,17 +471,23 @@ fn place(p: &Pose) -> Transform {
     Transform::from_translation(p.pos).with_rotation(p.rot())
 }
 
-/// Put every car where it is at this moment, and lend bodies to those nearby.
+/// Put every car (or Reborn Mag-Tram) where it is at this moment, and lend bodies to those nearby.
 pub fn drive(
     (streets, fleet, glow): (Option<Res<Streets>>, Option<Res<Fleet>>, Option<Res<TrafficGlow>>),
-    (room, quality, skies, args): (Res<Room>, Res<Quality>, Res<Skies>, Res<Args>),
+    (city, room, quality, skies, args): (Res<CityRes>, Res<Room>, Res<Quality>, Res<Skies>, Res<Args>),
     cam: Query<&GlobalTransform, With<MainCamera>>,
-    mut cars: Query<(&mut Car, &mut Transform, &mut Visibility, &mut Mesh3d), (Without<Body>, Without<Glow>)>,
-    mut glows: Query<(&mut Transform, &mut Visibility), (With<Glow>, Without<Car>, Without<Body>)>,
-    mut bodies: Query<(&mut Body, &mut Transform, &mut Visibility), (Without<Car>, Without<Glow>)>,
-    mut parts: Query<(&mut Transform, &mut Visibility), (Without<Car>, Without<Body>, Without<Glow>)>,
+    mut trams: Query<(&TramView, &mut Transform), (Without<Car>, Without<Body>, Without<Glow>)>,
+    mut cars: Query<(&mut Car, &mut Transform, &mut Visibility, &mut Mesh3d), (Without<Body>, Without<Glow>, Without<TramView>)>,
+    mut glows: Query<(&mut Transform, &mut Visibility), (With<Glow>, Without<Car>, Without<Body>, Without<TramView>)>,
+    mut bodies: Query<(&mut Body, &mut Transform, &mut Visibility), (Without<Car>, Without<Glow>, Without<TramView>)>,
+    mut parts: Query<(&mut Transform, &mut Visibility), (Without<Car>, Without<Body>, Without<Glow>, Without<TramView>)>,
     mut lamps: Query<&mut MeshMaterial3d<StandardMaterial>>,
 ) {
+    for (tv, mut tf) in &mut trams {
+        if let Some(tram) = city.city.trams.get(tv.index) {
+            tf.translation = tram.pos_at(room.clock);
+        }
+    }
     let (Some(streets), Some(fleet), Some(glow)) = (streets, fleet, glow) else { return };
     let eye = cam.single().map_or(Vec3::ZERO, |t| t.translation());
     // High above the streets the small are not worth a look.

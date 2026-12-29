@@ -106,12 +106,13 @@ pub fn populate(
     old: Query<Entity, With<Bag>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<u64>>,
+    mut last: Local<Option<(u64, shared::GameMode)>>,
 ) {
-    if *last == Some(city.city.seed) {
+    let want = (city.city.seed, city.city.mode);
+    if *last == Some(want) {
         return;
     }
-    *last = Some(city.city.seed);
+    *last = Some(want);
     for e in &old {
         commands.entity(e).despawn();
     }

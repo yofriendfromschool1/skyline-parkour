@@ -143,6 +143,15 @@ tricks! {
     Upshift, "UPSHIFT", 30.0, Gear;
     /// Pulled at the last moment.
     StimReset, "STIM RESET", 30.0, Gear;
+    // --- Reborn (Mirror's Edge Catalyst / PARKOUR Reborn) moves ---
+    ShiftDash, "SHIFT DASH", 26.0, Dash;
+    SwingBar, "SWING BAR", 22.0, Link;
+    SwingLaunch, "BAR LAUNCH", 36.0, Dash;
+    BillboardRun, "BILLBOARD RUN", 32.0, Link;
+    SlideVault, "SLIDE VAULT", 30.0, Dash;
+    RebornGrapple, "MAG GRAPPLE", 30.0, Gear;
+    Paraglide, "PARAGLIDE", 18.0, Gear;
+    FlowStride, "FLOW STRIDE", 24.0, Link;
 }
 
 pub const MAX_TIER: u8 = 5;
