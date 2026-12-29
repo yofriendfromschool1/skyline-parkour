@@ -51,7 +51,7 @@ pub fn signs(hidden: Res<Hidden>, player: Res<crate::player::Player>, mut q: Que
     }
 }
 
-pub fn pill(settings: Res<Settings>, hidden: Res<Hidden>, diag: Res<DiagnosticsStore>, pace: Option<Res<Pace>>, time: Res<Time<Real>>, mut q: Query<(&mut Visibility, &Children), (With<Pill>, Without<HudRoot>)>, mut words: Query<&mut Text>, mut next: Local<f32>) {
+pub fn pill(settings: Res<Settings>, hidden: Res<Hidden>, diag: Res<DiagnosticsStore>, pace: Option<Res<Pace>>, fg: Option<Res<crate::frame_gen::FgStats>>, time: Res<Time<Real>>, mut q: Query<(&mut Visibility, &Children), (With<Pill>, Without<HudRoot>)>, mut words: Query<&mut Text>, mut next: Local<f32>) {
     let on = settings.visuals.show_fps && !hidden.0;
     let Ok((mut v, kids)) = q.single_mut() else { return };
     v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
@@ -64,7 +64,10 @@ pub fn pill(settings: Res<Settings>, hidden: Res<Hidden>, diag: Res<DiagnosticsS
     let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
     let Ok(mut t) = words.get_mut(kids[0]) else { return };
     let (delay, mouse) = pace.map_or((0.0, None), |p| (p.shown.on_screen, p.shown.mouse));
-    let line = said(ms, delay, mouse);
+    let line = match fg.filter(|f| f.active) {
+        Some(f) => said_fg(ms, f.base_fps, delay, mouse),
+        None => said(ms, delay, mouse),
+    };
     if t.0 != line {
         t.0 = line;
     }
@@ -81,6 +84,16 @@ fn said(frame: f64, delay: f32, mouse: Option<f32>) -> String {
     if delay > 0.0 { format!("{fps:.0} FPS  |  {delay:.1} ms") } else { format!("{fps:.0} FPS  |  {frame:.1} ms a frame") }
 }
 
+/// Honest displayed FPS vs base rendered FPS readout when 2x GPU Frame Generation is active.
+fn said_fg(frame: f64, base_fps: f32, delay: f32, mouse: Option<f32>) -> String {
+    let fps = if frame > 0.0 { 1000.0 / frame } else { 0.0 };
+    let base = if base_fps > 1.0 { base_fps } else { (fps * 0.5) as f32 };
+    if let Some(m) = mouse.filter(|_| delay > 0.0) {
+        return format!("{fps:.0} FPS ({base:.0} base · 2x FG)  |  mouse {m:.1} ms  |  keys {delay:.1} ms");
+    }
+    if delay > 0.0 { format!("{fps:.0} FPS ({base:.0} base · 2x FG)  |  {delay:.1} ms") } else { format!("{fps:.0} FPS ({base:.0} base · 2x FG)  |  {frame:.1} ms a frame") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +104,7 @@ mod tests {
         assert_eq!(said(5.952, 8.4, None), "168 FPS  |  8.4 ms");
         assert_eq!(said(5.952, 0.0, Some(1.0)), "168 FPS  |  6.0 ms a frame");
         assert_eq!(said(5.952, 8.4, Some(1.13)), "168 FPS  |  mouse 1.1 ms  |  keys 8.4 ms");
+        assert_eq!(said_fg(4.167, 120.0, 9.2, Some(1.2)), "240 FPS (120 base · 2x FG)  |  mouse 1.2 ms  |  keys 9.2 ms");
         let mut g = Game::playing();
         g.frames(30);
         assert!(!g.sees(" FPS  |  "), "off unless asked for");

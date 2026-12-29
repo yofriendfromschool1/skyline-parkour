@@ -35,8 +35,8 @@ impl Grade {
             let h = s.half;
             let (most, least) = (h.max_element(), h.min_element());
             let middle = h.element_sum() - most - least;
-            // In a mirror, or for light that bounces, even less will do.
-            let (tiny, thin) = if self == Self::Ray { (0.24, 0.065) } else { (0.10, 0.045) };
+            // Keep rooftop HVAC, billboards, railings, and street furniture crisp in RT reflections.
+            let (tiny, thin) = if self == Self::Ray { (0.21, 0.062) } else { (0.10, 0.045) };
             let glows = neon_color(style(s.surface, s.tint).0).is_some();
             !s.collides() && !glows && (most < tiny || (middle < thin && most < 2.5)) || most < 0.10
         }

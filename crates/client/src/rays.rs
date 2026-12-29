@@ -418,8 +418,11 @@ pub(crate) fn follow(
         }
         let Some(m) = mats.get(&mat.0) else { continue };
         // One's own runner is as solid in a window as anybody else's, however
-        // see-through it is made for one's own eyes.
-        if (m.alpha_mode != AlphaMode::Opaque && !always) || m.alpha_mode == AlphaMode::Add || m.unlit {
+        // see-through it is made for one's own eyes. Also include alpha-masked foliage
+        // (trees) and emissive unlit signs/lamps in reflections.
+        let opaque_or_masked = matches!(m.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_));
+        let emissive_sign = m.emissive.red + m.emissive.green + m.emissive.blue > 0.05;
+        if (!opaque_or_masked && !always) || m.alpha_mode == AlphaMode::Add || (m.unlit && !emissive_sign) {
             continue;
         }
         if !scene.meshes.contains_key(&mesh.id()) {
@@ -501,7 +504,9 @@ pub fn switch(
         u.ambient.w = full as u8 as f32;
         // Light from before a change of hour or mode is worth nothing.
         let fresh = last.replace((mode, skies.jumps as usize)) != Some((mode, skies.jumps as usize));
-        u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.66) } else { Vec4::new(1.0, 40.0, 0.0, 0.60) };
+        // Higher roughness reach so wet streets, puddles, glass, and brushed metal catch
+        // crisp full-asset reflections in both Ray Traced GI and Path Traced modes.
+        u.quality = if full { Vec4::new(2.0, 64.0, 0.0, 0.72) } else { Vec4::new(1.0, 40.0, 0.0, 0.68) };
         u.quality.z = fresh as u8 as f32;
         // One is enough for the network of ray reconstruction, which is made for few.
         u.more.x = if full && !scale.0.rays { 2.0 } else { 1.0 };
@@ -516,11 +521,9 @@ pub fn switch(
             // Where nothing is known, it is a room and not a street.
             u.ambient = (u.ambient.truncate() * 0.22 + Vec3::new(0.10, 0.092, 0.080)).extend(u.ambient.w);
         }
-        // Signs and trims are lamps too; and in a room, or right before one, those on its
-        // ceiling are most of the light there is.
-        if full || city.city.interiors.iter().any(|i| eye.distance(eye.clamp(i.min, i.max)) < 30.0) {
-            strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, !full, &moving, &mut u);
-        }
+        // Include neon signs, street lamps, ceiling panels, AND moving car lights in BOTH
+        // Ray Traced GI and Path Traced reflections so cars, lobbies, and signs shine vividly.
+        strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, false, &moving, &mut u);
         for (k, (at, l)) in flashes.iter().take(4).enumerate() {
             u.flash_at[k] = at.translation().extend(l.range);
             // Lumens into all directions.

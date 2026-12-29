@@ -87,7 +87,7 @@ impl Quality {
                 detail: 370.0,
                 ssao: true,
                 taa: true,
-                ssr: Some(28),
+                ssr: Some(44),
                 atmosphere: true,
                 shafts: None,
                 traffic: 280,
@@ -103,11 +103,9 @@ impl Quality {
                 cascades: 4,
                 shadow_range: 420.0,
                 detail: 460.0,
-                // More steps for any of these three cost a tenth of the frame rate and
-                // change the picture by less than two runs of it differ.
                 ssao: true,
                 taa: true,
-                ssr: Some(36),
+                ssr: Some(64),
                 atmosphere: true,
                 shafts: Some(6),
                 traffic: 420,
@@ -134,10 +132,11 @@ pub fn apply(
     sun: Query<Entity, With<Sun>>,
     (mut plain, mut facades): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<FacadeMaterial>>),
     (able, scale): (Res<Able>, Res<Scale>),
-    mut was: Local<Option<(bool, Want)>>,
+    mut was: Local<Option<(bool, Want, bool)>>,
 ) {
     let mode = lighting(&settings, &args, *able);
     let traced = mode != Lighting::Standard;
+    let fg = crate::frame_gen::wanted(&settings, &args);
     let mut q = Quality::of(wanted(&settings, &args));
     if traced {
         // Rays find reflections and the shade in corners by themselves.
@@ -145,7 +144,7 @@ pub fn apply(
         // And who is in the sun. Only the haze still asks the shadow maps, and it is soft.
         (q.shadow_map, q.cascades) = (q.shadow_map / 2, 2);
     }
-    if *quality == q && fresh.is_empty() && *was == Some((traced, scale.0)) {
+    if *quality == q && fresh.is_empty() && *was == Some((traced, scale.0, fg)) {
         return;
     }
     let deferred = q.ssr.is_some() || traced;
@@ -155,7 +154,7 @@ pub fn apply(
         plain.iter_mut().for_each(|_| ());
         facades.iter_mut().for_each(|_| ());
     }
-    *was = Some((traced, scale.0));
+    *was = Some((traced, scale.0, fg));
     // DLSS smooths edges by itself, from pictures shifted by parts of a pixel.
     let dlss = scale.0.kind == Upscaling::Dlss;
     *quality = q;
@@ -182,8 +181,8 @@ pub fn apply(
         c.remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings, TemporalJitter, MipBias)>();
         // Whoever needs these brings them along again.
         c.remove::<(DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
-        // Both screen-space passes need single-sample buffers.
-        c.insert(if dlss || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
+        // Both screen-space passes and Frame Generation prepasses need single-sample buffers.
+        c.insert(if dlss || fg || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if dlss {
             // As fine as the large picture needs its textures.
             c.insert((TemporalJitter::default(), MipBias(scale.0.share.log2()), DepthPrepass, MotionVectorPrepass));
@@ -199,20 +198,23 @@ pub fn apply(
         } else if q.preset == Preset::Low {
             c.insert(Smaa { preset: SmaaPreset::Low });
         }
+        if traced || fg {
+            c.insert((DepthPrepass, MotionVectorPrepass));
+        }
         if traced {
-            c.insert((DeferredPrepass, DepthPrepass, MotionVectorPrepass));
+            c.insert(DeferredPrepass);
         }
         if let Some(steps) = q.ssr {
             c.insert(ScreenSpaceReflections {
-                // From mirrors on.
+                // High-detail screen-space reflections across glass, wet streets, and glossy metal.
                 min_perceptual_roughness: 0.0..0.0,
-                max_perceptual_roughness: 0.30..0.45,
+                max_perceptual_roughness: 0.36..0.52,
                 linear_steps: steps,
-                linear_march_exponent: 1.5,
-                bisection_steps: 5,
+                linear_march_exponent: 1.35,
+                bisection_steps: if steps >= 60 { 8 } else { 6 },
                 use_secant: true,
-                thickness: 0.7,
-                edge_fadeout: 0.0..0.06,
+                thickness: if steps >= 60 { 0.45 } else { 0.55 },
+                edge_fadeout: 0.0..0.05,
             });
         }
         if q.ssao {
@@ -299,7 +301,7 @@ fn calmed(source: &str) -> Option<String> {
     let after = "    fade *= select(1.0, 0.0, abs(pbr_input.material.clearcoat_perceptual_roughness - 0.1) < 0.02);
     var ssr_specular = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     if fade > 0.0 {
-        let even = perceptual_roughness < 0.15;
+        let even = perceptual_roughness < 0.18;
         ssr_specular = evaluate_ssr(select(R_stochastic, reflect(-V, N), even), world_position, select(raymarch_jitter, 0.5, even));
     }";
     let shine = "    indirect_light += (view.exposure * environment_light.specular * specular_occlusion) * (1.0 - (1.0 - ssr_specular.a) * fade);";

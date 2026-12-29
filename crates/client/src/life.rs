@@ -378,7 +378,7 @@ pub fn populate(
         let (_, whole, lights, shape) = far.iter().find(|f| f.0 == c.model).expect("every model was built");
         let glow = commands.spawn((CityPart, Glow, part(lights, &far_glow), Transform::default(), Visibility::Hidden, NotShadowCaster, crate::rays::NotForRays)).id();
         let shade = commands.spawn((CityPart, Glow, part(shape, &body), Transform::default(), Visibility::Hidden, RenderLayers::layer(SHADES), crate::rays::NotForRays)).id();
-        commands.spawn((CityPart, Car { index: k, level: 2, glow, shade }, crate::rays::AsForRays(whole[1].clone()), part(&whole[2], &paints[paint[k]]), Transform::default(), NotShadowCaster));
+        commands.spawn((CityPart, crate::rays::AlsoForRays, Car { index: k, level: 2, glow, shade }, crate::rays::AsForRays(whole[1].clone()), part(&whole[2], &paints[paint[k]]), Transform::default(), NotShadowCaster));
     }
     commands.insert_resource(Fleet { paints, paint, models: traffic.cars.iter().map(|c| c.model).collect(), wholes: far.into_iter().map(|f| f.1).collect() });
     commands.insert_resource(Streets(traffic));
@@ -389,6 +389,7 @@ pub fn populate(
         for f in &city.city.fans {
             commands.spawn((
                 CityPart,
+                crate::rays::AlsoForRays,
                 Blades { speed: r.range(5.0, 11.0) / f.radius.sqrt(), at: Vec2::new(f.pos.x, f.pos.z) },
                 Mesh3d(blades.clone()),
                 MeshMaterial3d(body.clone()),

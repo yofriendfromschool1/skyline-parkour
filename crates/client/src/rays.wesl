@@ -370,9 +370,9 @@ fn neon_on(p: vec3<f32>, n: vec3<f32>, throws: u32, rng: ptr<function, u32>) -> 
     return light * (total / f32(throws) / chosen) * f32(count) / PI;
 }
 
-// Neon met by chance has been counted already. With one bounce only the lamps of rooms are.
+// Neon met by chance has been counted already whenever nearby emitters are sampled directly.
 fn unlit_by_chance(m: Met) -> vec3<f32> {
-    return select(m.emissive, vec3<f32>(0.0), select(m.panel && rays.more.y > 0.0, m.tube, traced_all_the_way()));
+    return select(m.emissive, vec3<f32>(0.0), m.tube && rays.more.y > 0.0);
 }
 
 // --- light remembered in the world --------------------------------------------------
@@ -517,7 +517,7 @@ fn shade(m: Met, d: vec3<f32>, width: f32, rng: ptr<function, u32>, history: tex
         let known = recall(m.position, m.normal, rng);
         c += matte_of(m) * select(rays.ambient.rgb * 0.5, known.rgb, known.w > 3.0);
     } else {
-        c += matte_of(m) * around(m.position, m.normal, history, guide);
+        c += matte_of(m) * (around(m.position, m.normal, history, guide) + neon_on(m.position, m.normal, 2u, rng) * 0.65);
     }
     let gloss = 1.0 - smoothstep(0.12, 0.40, m.roughness);
     if gloss > 0.0 {
@@ -865,11 +865,9 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // A little off the true mirror direction, the more so the rougher.
     let a = s.roughness * s.roughness;
-    // Rough ones are averages over many pictures anyway: every other pixel in turn is
-    // enough, and the next pass fills in between.
-    // One in four where it is but a breath on matt stone; of the four next to a pixel one
-    // is always among them.
-    if rays.more.z > 0.5 && a > 0.05 {
+    // Trace full-resolution rays on all glass, puddles, wet streets, and glossy metal
+    // (a <= 0.12, i.e. roughness <= 0.35); checkerboard only on rougher matte surfaces.
+    if rays.more.z > 0.5 && a > 0.12 {
         let faint = bright(paint_of(s).gloss) < 0.08;
         if select((id.x ^ id.y ^ frame()) & 1u, u32(((id.x + 2u * id.y + frame()) & 3u) == 0u), faint) == 0u {
             textureStore(out_a, pixel, vec4<f32>(0.0, 0.0, 0.0, -2.0));
@@ -877,7 +875,7 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     var n = s.normal;
-    if a > 0.006 {
+    if a > 0.008 {
         let r = evenly(pixel, 23u);
         let c = sqrt((1.0 - r.x) / (1.0 + (a * a - 1.0) * r.x));
         let t = sqrt(max(1.0 - c * c, 0.0));
@@ -893,9 +891,9 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(out_a, pixel, vec4<f32>(sky(d, true), 1000.0));
         return;
     }
-    // One pixel wide at the surface, and wider from there on.
+    // Sharper mip cone for crisp reflections of cars, signage, interiors, and runners.
     let pixel_angle = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
-    let width = (s.far + hit.t) * pixel_angle * 0.7 + hit.t * a * 0.6;
+    let width = (s.far + hit.t) * pixel_angle * 0.42 + hit.t * a * 0.45;
     let m = meet(hit, d, width);
     let c = shade(m, d, width, &rng, in_a, in_b);
     textureStore(out_a, pixel, vec4<f32>(tame(hazy(c, hit.t), 24.0), min(hit.t, 1000.0)));
@@ -1094,7 +1092,8 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let a = s.roughness * s.roughness;
-    let rough = smoothstep(0.004, 0.05, a);
+    // Keep smooth glass, puddles, and wet streets razor-sharp instead of smearing spatially.
+    let rough = smoothstep(0.015, 0.10, a);
     // A mirror image sits behind the surface, as far as the thing is in front.
     let image = s.position - s.eye * now.a * (1.0 - smoothstep(0.0, 0.25, a));
     let c = previous.unjittered_clip_from_world * vec4<f32>(image, 1.0);
@@ -1157,10 +1156,9 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     smoothed /= total;
-    // An even mean of all there were, up to a point; a fixed share would drag the first and
-    // noisiest along for a long time. A true mirror is as sharp as the city itself: hardly
-    // any averaging.
-    let keep = min(age / (age + 1.0), mix(0.30, 0.94, rough));
+    // Smooth glass & puddles keep crisp per-frame specular clarity; rougher surfaces average
+    // temporally to stay noise-free.
+    let keep = min(age / (age + 1.0), mix(0.18, 0.92, rough));
     textureStore(out_a, pixel, vec4<f32>(mix(smoothed, old, keep), min(age + 1.0, 16.0)));
 }
 

@@ -134,6 +134,13 @@ pub fn run(
         _ => {
             (g.preset, g.lighting, g.upscaling) = ROUND[k];
             g.frame_warp = k.is_multiple_of(2);
+            g.frame_gen = k.is_multiple_of(3);
+            settings.environment.weather = match k % 4 {
+                0 => shared::climate::Weather::Clear,
+                1 => shared::climate::Weather::Snow,
+                2 => shared::climate::Weather::Rain,
+                _ => shared::climate::Weather::Storm,
+            };
         }
     }
     s.step += 1;

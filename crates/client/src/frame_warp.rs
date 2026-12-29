@@ -444,13 +444,19 @@ fn on_window(c: &ExtractedCamera) -> bool {
     matches!(c.target, Some(NormalizedRenderTarget::Window(_)))
 }
 
-fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthStencilTexture, With<Overlooks>>, (kit, aim, cache, queue): (Option<Res<Kit>>, Res<Aim>, Res<PipelineCache>, Res<RenderQueue>), mut ctx: RenderContext) {
+fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthStencilTexture, With<Overlooks>>, (kit, fg_kit, aim, cache, queue): (Option<Res<Kit>>, Option<Res<crate::frame_gen::FgKit>>, Res<Aim>, Res<PipelineCache>, Res<RenderQueue>), mut ctx: RenderContext) {
     let (target, camera) = view.into_inner();
-    let (Some(kit), Ok(deep)) = (kit, eye.single()) else { return };
+    let Some(kit) = kit else { return };
     if !aim.on || !on_window(camera) {
         return;
     }
-    let many = deep.texture().sample_count() > 1;
+    let Some((many, deep)) = (if let Ok(deep) = eye.single() {
+        Some((deep.texture().sample_count() > 1, deep.texture().create_view(&TextureViewDescriptor { aspect: TextureAspect::DepthOnly, ..default() })))
+    } else {
+        fg_kit.as_ref().and_then(|k| k.cached_depth_view()).map(|v| (false, v))
+    }) else {
+        return;
+    };
     let ids = kit.pipes.lock().unwrap().get(&(target.main_texture_format(), many)).copied();
     let (Some([warp, remember]), Some((_, past)), Some(turn), Some(latch)) = (ids, &kit.past, kit.turn.binding(), cache.get_compute_pipeline(kit.latch)) else { return };
     let (Some(warp), Some(remember)) = (cache.get_render_pipeline(warp), cache.get_render_pipeline(remember)) else { return };
@@ -462,7 +468,6 @@ fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthS
     let device = ctx.render_device().clone();
     let timing = ctx.diagnostic_recorder();
     let timing = timing.as_deref();
-    let deep = deep.texture().create_view(&TextureViewDescriptor { aspect: TextureAspect::DepthOnly, ..default() });
     let first = cache.get_bind_group_layout(&kit.first);
     let step = target.post_process_write();
     let group = device.create_bind_group("frame warp", &first, &BindGroupEntries::sequential((turn.clone(), step.source)));
