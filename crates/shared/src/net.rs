@@ -43,6 +43,10 @@ pub enum NetEvent {
     Door { index: usize, act: DoorAct, ago: f32 },
     /// Hour and weather of the room.
     Climate(Climate),
+    /// Tag, Hide & Seek, or Ranked match broadcast.
+    Mode(crate::modes::ModeSnapshot),
+    /// Competitive rank tier badge update for a player.
+    Rank { id: PlayerId, tier: u8 },
 }
 
 /// Artificial bad weather, for tests and `--lag`.
@@ -174,6 +178,10 @@ impl NetClient {
 
     pub fn race(&mut self, ask: RaceAsk) {
         self.channel.push(ClientEvent::Race(ask));
+    }
+
+    pub fn mode(&mut self, ask: crate::modes::ModeAsk) {
+        self.channel.push(ClientEvent::Mode(ask));
     }
 
     pub fn finish(&mut self, course: u8, geared: bool, ms: u32) {
@@ -379,6 +387,8 @@ impl NetClient {
                 }
             }
             ServerEvent::Climate(c) => out.push(NetEvent::Climate(c)),
+            ServerEvent::Mode(m) => out.push(NetEvent::Mode(m)),
+            ServerEvent::Rank { id, tier } => out.push(NetEvent::Rank { id, tier }),
         }
     }
 

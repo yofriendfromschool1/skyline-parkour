@@ -93,6 +93,12 @@ struct Player {
     door_tokens: f32,
     springs: Vec<Vec3>,
     lines: Vec<(Vec3, Vec3)>,
+    rank_tier: u8,
+}
+
+enum ServerMode {
+    Tag(shared::modes::TagMatch),
+    HideSeek(shared::modes::HideSeekMatch),
 }
 
 pub struct Server {
@@ -105,6 +111,9 @@ pub struct Server {
     /// Without gear, and with.
     boards: Vec<[Vec<BoardEntry>; 2]>,
     races: Vec<Race>,
+    /// Active Tag / Hide & Seek / Ranked Tag match, if any.
+    mode_state: Option<ServerMode>,
+    mode_tick_acc: f32,
     /// Every door of the city, and those that are not shut: what was done, and when.
     ways: Vec<Door>,
     doors: HashMap<u16, (DoorAct, Instant)>,
@@ -127,6 +136,8 @@ impl Server {
             kits: city.courses.iter().map(|c| c.kit).collect(),
             boards: vec![Default::default(); city.courses.len()],
             races: city.races.iter().enumerate().map(|(k, c)| Race::new(k as u8, c.gates.clone())).collect(),
+            mode_state: None,
+            mode_tick_acc: 0.0,
             ways: city.features.doors.clone(),
             doors: HashMap::new(),
             next_id: 1,
@@ -270,6 +281,14 @@ impl Server {
         channel.push(ServerEvent::Climate(self.climate));
         for p in &self.players {
             channel.push(ServerEvent::Joined { id: p.id, name: p.name.clone(), color: p.color });
+            channel.push(ServerEvent::Rank { id: p.id, tier: p.rank_tier });
+        }
+        if let Some(ms) = &self.mode_state {
+            let snap = match ms {
+                ServerMode::Tag(t) => t.snapshot(0),
+                ServerMode::HideSeek(h) => h.snapshot(),
+            };
+            channel.push(ServerEvent::Mode(snap));
         }
         for (course, both) in self.boards.iter().enumerate() {
             for (k, top) in both.iter().enumerate().filter(|b| !b.1.is_empty()) {
@@ -305,6 +324,7 @@ impl Server {
             door_tokens: DOOR_BURST,
             springs: Vec::new(),
             lines: Vec::new(),
+            rank_tier: 0,
         });
         // Pads that are already out.
         let out: Vec<ServerEvent> = self.players.iter().filter(|p| !p.springs.is_empty()).map(|p| ServerEvent::Springs { owner: p.id, at: p.springs.clone() }).chain(self.players.iter().filter(|p| !p.lines.is_empty()).map(|p| ServerEvent::Lines { owner: p.id, at: p.lines.clone() })).collect();
@@ -481,6 +501,58 @@ impl Server {
                 let ev = ServerEvent::Climate(self.climate);
                 self.announce(ev);
             }
+            ClientEvent::Mode(ask) => {
+                use shared::modes::{HideSeekMatch, ModeAsk, ModeSnapshot, TagMatch, TagVariant};
+                let sender_id = self.players[i].id;
+                match ask {
+                    ModeAsk::SetRank(tier) => {
+                        let t = tier.min(6);
+                        self.players[i].rank_tier = t;
+                        self.announce(ServerEvent::Rank { id: sender_id, tier: t });
+                    }
+                    ModeAsk::Leave => {
+                        self.mode_state = None;
+                        self.announce(ServerEvent::Mode(ModeSnapshot::default()));
+                    }
+                    ModeAsk::StartTag(variant) => {
+                        let roster: Vec<_> = self
+                            .players
+                            .iter()
+                            .map(|p| (p.id, p.name.clone(), p.latest.map_or(Vec3::ZERO, |l| l.1.pos)))
+                            .collect();
+                        let t = TagMatch::new(variant, false, roster, sender_id);
+                        let snap = t.snapshot(0);
+                        self.mode_state = Some(ServerMode::Tag(t));
+                        self.mode_tick_acc = 0.0;
+                        self.announce(ServerEvent::Mode(snap));
+                    }
+                    ModeAsk::StartRankedTag => {
+                        let roster: Vec<_> = self
+                            .players
+                            .iter()
+                            .map(|p| (p.id, p.name.clone(), p.latest.map_or(Vec3::ZERO, |l| l.1.pos)))
+                            .collect();
+                        let t = TagMatch::new(TagVariant::Classic, true, roster, sender_id);
+                        let snap = t.snapshot(0);
+                        self.mode_state = Some(ServerMode::Tag(t));
+                        self.mode_tick_acc = 0.0;
+                        self.announce(ServerEvent::Mode(snap));
+                    }
+                    ModeAsk::StartHideSeek => {
+                        let center = self.players[i].latest.map_or(Vec3::ZERO, |l| l.1.pos);
+                        let roster: Vec<_> = self
+                            .players
+                            .iter()
+                            .map(|p| (p.id, p.name.clone(), p.latest.map_or(center, |l| l.1.pos)))
+                            .collect();
+                        let h = HideSeekMatch::new(center, roster, sender_id);
+                        let snap = h.snapshot();
+                        self.mode_state = Some(ServerMode::HideSeek(h));
+                        self.mode_tick_acc = 0.0;
+                        self.announce(ServerEvent::Mode(snap));
+                    }
+                }
+            }
             ClientEvent::Race(ask) => {
                 let id = self.players[i].id;
                 let changed = match ask {
@@ -550,6 +622,39 @@ impl Server {
         let news: Vec<RaceState> = self.races.iter_mut().filter_map(|r| r.tick(clock).then(|| r.state.clone())).collect();
         news.into_iter().for_each(|r| self.announce(ServerEvent::Race(r)));
         let refill = 1.0 / self.cfg.hz as f32;
+        if let Some(ms) = &mut self.mode_state {
+            let mut broadcast_now = false;
+            for p in &self.players {
+                if let Some((_, st)) = p.latest {
+                    match ms {
+                        ServerMode::Tag(t) => t.update_pos(p.id, st.pos),
+                        ServerMode::HideSeek(h) => h.update_pos(p.id, st.pos),
+                    }
+                }
+            }
+            match ms {
+                ServerMode::Tag(t) => {
+                    if t.step(refill).is_some() || t.finished {
+                        broadcast_now = true;
+                    }
+                }
+                ServerMode::HideSeek(h) => {
+                    let (pulsed, cap) = h.step(refill);
+                    if pulsed || cap.is_some() || h.phase == shared::modes::HideSeekPhase::Finished {
+                        broadcast_now = true;
+                    }
+                }
+            }
+            self.mode_tick_acc += refill;
+            if broadcast_now || self.mode_tick_acc >= 0.25 {
+                self.mode_tick_acc = 0.0;
+                let snap = match ms {
+                    ServerMode::Tag(t) => t.snapshot(0),
+                    ServerMode::HideSeek(h) => h.snapshot(),
+                };
+                self.announce(ServerEvent::Mode(snap));
+            }
+        }
         for p in &mut self.players {
             p.chat_tokens = (p.chat_tokens + refill).min(4.0);
             p.door_tokens = (p.door_tokens + refill * DOOR_RATE).min(DOOR_BURST);

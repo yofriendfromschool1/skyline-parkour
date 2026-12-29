@@ -75,6 +75,8 @@ pub struct Progress {
     pub reborn_loadout: crate::loadout::RebornLoadout,
     /// Five-slot saved positions persisted per `(GameMode, seed)`.
     pub saved_positions: BTreeMap<String, crate::saved_pos::SavedSlots>,
+    /// Persistent competitive Ranked ELO & win stats (Legacy & Reborn kept separate).
+    pub ranked: crate::modes::RankedProfile,
 }
 
 /// Key under which saved positions are persisted for a given mode and city seed.

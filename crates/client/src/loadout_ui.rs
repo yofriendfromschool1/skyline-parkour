@@ -890,6 +890,7 @@ pub fn input(
     menu: Res<Menu>,
     mut screen: ResMut<Screen>,
     mut profile: ResMut<Profile>,
+    active_mode: Option<Res<crate::modes_client::ActiveMode>>,
     picks: Query<(&Pick, &Hovered)>,
     mouse: Res<ButtonInput<MouseButton>>,
     sounds: Res<Sounds>,
@@ -971,8 +972,12 @@ pub fn input(
             true
         }
         Pick::Sandbox => {
-            p.sandbox = !p.sandbox;
-            true
+            if active_mode.as_ref().is_some_and(|a| a.is_ranked()) {
+                false
+            } else {
+                p.sandbox = !p.sandbox;
+                true
+            }
         }
         _ => false,
     };

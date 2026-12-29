@@ -702,7 +702,7 @@ impl Gen {
         let p1 = x.p(hi.edge + hi.out * 0.15, 0.0, lo.roof);
         let deck_lo = Vec3::new(p0.x.min(p1.x), lo.roof - 0.30, p0.z.min(p1.z)) - if x.axis == 0 { Vec3::new(0.0, 0.0, 1.05) } else { Vec3::new(1.05, 0.0, 0.0) };
         let deck_hi = Vec3::new(p0.x.max(p1.x), lo.roof, p0.z.max(p1.z)) + if x.axis == 0 { Vec3::new(0.0, 0.0, 1.05) } else { Vec3::new(1.05, 0.0, 0.0) };
-        self.solids.push(Solid::from_min_max(deck_lo, deck_hi, Surface::Grate, Role::Route));
+        self.solids.push(Solid::from_min_max(deck_lo, deck_hi, Surface::Metal, Role::Route));
         let normal = if x.axis == 0 { Vec3::new(hi.out, 0.0, 0.0) } else { Vec3::new(0.0, 0.0, hi.out) };
         let truss_base = x.p(hi.edge + hi.out * 0.05, 0.0, lo.roof);
         self.trusses.push(crate::world::Truss { base: truss_base, height: rise + 0.15, normal, half_width: 0.56, pipe: false });

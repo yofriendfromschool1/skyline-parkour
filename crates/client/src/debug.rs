@@ -296,7 +296,14 @@ pub fn automate(
     windows: Query<&Window>,
     mut shot: ResMut<ShotIndex>,
     mut laps: ResMut<crate::laps::Laps>,
-    (mut tools, mut menu, mut focus, mut tips): (ResMut<Overlay>, ResMut<Menu>, ResMut<Focus>, ResMut<Tips>),
+    (mut tools, mut menu, mut focus, mut tips, mut active_mode, mut feed): (
+        ResMut<Overlay>,
+        ResMut<Menu>,
+        ResMut<Focus>,
+        ResMut<Tips>,
+        Option<ResMut<crate::modes_client::ActiveMode>>,
+        Option<ResMut<crate::hud::Feed>>,
+    ),
     (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
     (mut pace, diag, curtain, warped, mut fg): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>, Option<Res<crate::frame_warp::Reports>>, Option<ResMut<crate::frame_gen::FgStats>>),
 ) {
@@ -350,6 +357,31 @@ pub fn automate(
         match args.ui.as_deref() {
             Some("tools") => tools.open = true,
             Some("pause") => menu.open(Page::Pause),
+            Some("modes") => menu.open(Page::Modes),
+            Some("tag") => {
+                if let Some(a) = active_mode.as_deref_mut() {
+                    a.pending = Some(crate::modes_client::PendingMode::Tag(shared::modes::TagVariant::Classic));
+                }
+                if let Some(f) = feed.as_deref_mut() {
+                    f.ping_save("SAVED SLOT 1  |  SLOTS 1-5", crate::ui::CYAN);
+                }
+            }
+            Some("hideseek") => {
+                if let Some(a) = active_mode.as_deref_mut() {
+                    a.pending = Some(crate::modes_client::PendingMode::HideSeek { player_seeker: false });
+                }
+            }
+            Some("glass") => {
+                if let Some(pane) = stage_.city.city.features.doors.iter().find(|d| d.kind == shared::world::DoorKind::Pane).copied() {
+                    let yaw = shared::movement::yaw_of(-pane.normal);
+                    let start = pane.pos + pane.normal * 3.2 + Vec3::Y * 0.08;
+                    stage_.player.teleport(start, yaw);
+                    stage_.player.pitch = 0.0;
+                    stage_.player.sim.pitch = 0.0;
+                    stage_.player.sim.vel = -pane.normal * 16.5;
+                    stage_.player.sim.grounded = true;
+                }
+            }
             Some(s @ ("courses" | "missions" | "races" | "lessons")) => {
                 board.turn_to(match s {
                     "courses" => Tab::Trials,

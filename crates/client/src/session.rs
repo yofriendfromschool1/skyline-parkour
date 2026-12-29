@@ -31,6 +31,7 @@ pub enum Screen {
 pub struct Remote {
     pub name: String,
     pub color: u8,
+    pub rank_tier: u8,
     pub track: Track,
     pub shown: Option<PlayerState>,
     root: Entity,
@@ -76,6 +77,8 @@ pub struct Session {
     pub boards: HashMap<(u8, bool), Vec<BoardEntry>>,
     /// Every race anybody has a place in.
     pub races: HashMap<u8, RaceState>,
+    /// Live multiplayer Tag / Hide & Seek / Ranked snapshot from server.
+    pub mode_snapshot: Option<shared::modes::ModeSnapshot>,
     /// What others have done to doors, and how long ago.
     pub doors: Vec<(usize, shared::movement::DoorAct, f32)>,
     /// Shown on the menu after a failed or lost connection.
@@ -319,6 +322,7 @@ pub fn receive(
                 let r = Remote {
                     name,
                     color,
+                    rank_tier: 0,
                     track: Track::default(),
                     shown: None,
                     root,
@@ -377,6 +381,14 @@ pub fn receive(
             }
             NetEvent::Race(r) => {
                 s.races.insert(r.race, r);
+            }
+            NetEvent::Mode(m) => {
+                s.mode_snapshot = if m.kind == shared::modes::SnapKind::None { None } else { Some(m) };
+            }
+            NetEvent::Rank { id, tier } => {
+                if let Some(r) = s.remotes.get_mut(&id) {
+                    r.rank_tier = tier;
+                }
             }
         }
     }

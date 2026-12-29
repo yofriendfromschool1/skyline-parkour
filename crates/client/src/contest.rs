@@ -249,10 +249,16 @@ pub fn saved_positions_input(
     chat: Res<ChatBox>,
     focus: Res<Focus>,
     menu: Res<Menu>,
-    mut feed: ResMut<crate::hud::Feed>,
+    (mut feed, active_mode): (ResMut<crate::hud::Feed>, Option<Res<crate::modes_client::ActiveMode>>),
     sounds: Option<Res<crate::audio::Sounds>>,
 ) {
     if !focus.game || chat.open || menu.page != Page::Closed {
+        return;
+    }
+    if active_mode.as_ref().is_some_and(|a| a.is_ranked()) {
+        if settings.binds.just_pressed(Action::SavePosition, &keys, &mouse) || settings.binds.just_pressed(Action::LoadPosition, &keys, &mouse) {
+            feed.ping_save("Saved Positions locked in Ranked", crate::ui::RED);
+        }
         return;
     }
     let mode = stage.city.city.mode;

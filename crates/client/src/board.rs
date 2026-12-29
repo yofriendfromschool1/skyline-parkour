@@ -342,11 +342,14 @@ pub fn build(
                             p.spawn((Node { width: px(LAST), justify_content: JustifyContent::FlexEnd, ..default() }, Pickable::IGNORE)).with_child((Text::new(match b.tab { Tab::Trials => "YOUR BEST", Tab::Races => "ON THE GRID", _ => "" }), micro(12.0, FAINT)));
                         });
                     }
+                    let compact = list.len() > 16;
+                    let dense = dense || compact;
+                    let row_h = if compact { 33.0 } else if dense { 36.0 } else { 51.0 };
                     for (i, r) in list.iter().enumerate() {
                         if let Some(h) = &r.head {
                             p.spawn((Text::new(h), micro(13.0, CYAN))).insert(Node { margin: UiRect::new(px(17), px(0), px(if i > 0 { 12 } else { 0 }), px(4)), ..default() });
                         }
-                        row(p, i, r, i == b.at(), dense, &icons);
+                        row(p, i, r, i == b.at(), dense, compact, row_h, &icons);
                     }
                 });
                 // What is chosen.
@@ -383,20 +386,20 @@ fn badge(p: &mut ChildSpawnerCommands, m: Option<Medal>, size: f32, icons: &Icon
     });
 }
 
-fn row(p: &mut ChildSpawnerCommands, i: usize, r: &Row, on: bool, dense: bool, icons: &Icons) {
+fn row(p: &mut ChildSpawnerCommands, i: usize, r: &Row, on: bool, dense: bool, compact: bool, row_h: f32, icons: &Icons) {
     let (rest, rim) = if on { (GLASS.with_alpha(0.13), ORANGE) } else { (CLEAR, ORANGE.with_alpha(0.0)) };
     p.spawn((
         Press::Row(i),
         Hovered(false),
         Rest(rest, rim),
-        Node { width: percent(100), height: px(if dense { 36 } else { 51 }), padding: UiRect::new(px(14), px(16), px(0), px(0)), column_gap: px(14), align_items: AlignItems::Center, border: UiRect::left(px(3)), border_radius: BorderRadius::right(px(SNUG)), ..default() },
+        Node { width: percent(100), height: px(row_h), padding: UiRect::new(px(14), px(16), px(0), px(0)), column_gap: px(14), align_items: AlignItems::Center, border: UiRect::left(px(3)), border_radius: BorderRadius::right(px(SNUG)), ..default() },
         Glide::at(rest, rim),
     ))
     .with_children(|p| {
         p.spawn(icons.at(r.icon, if dense { 19.0 } else { 25.0 }, if on { ORANGE } else { DIM }));
         p.spawn((Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, ..default() }, Pickable::IGNORE)).with_children(|p| {
-            p.spawn((Text::new(&r.name), ONE_LINE, text(if dense { 19.0 } else { 21.0 }, 600, if on { Color::WHITE } else { PALE }), Pickable::IGNORE));
-            if !r.sub.is_empty() {
+            p.spawn((Text::new(&r.name), ONE_LINE, text(if dense { 18.0 } else { 21.0 }, 600, if on { Color::WHITE } else { PALE }), Pickable::IGNORE));
+            if !r.sub.is_empty() && !compact {
                 p.spawn((Text::new(&r.sub), ONE_LINE, text(14.5, 500, FAINT), Pickable::IGNORE));
             }
         });

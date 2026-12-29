@@ -210,7 +210,7 @@ impl Gen {
             let to = Vec3::new(inner - 6.5, y, z);
             let leg_x = inner + 0.05;
             let tz = z - 1.3;
-            self.solids.push(Solid::from_min_max(Vec3::new(leg_x, roof - 0.30, z - 1.8), Vec3::new(from.x + 1.5, roof, z + 1.1), Surface::Grate, Role::Route));
+            self.solids.push(Solid::from_min_max(Vec3::new(leg_x, roof - 0.30, z - 1.8), Vec3::new(from.x + 1.5, roof, z + 1.1), Surface::Metal, Role::Route));
             self.trusses.push(crate::world::Truss {
                 base: Vec3::new(leg_x, roof, tz),
                 height: (y - roof + 0.15).max(3.0),

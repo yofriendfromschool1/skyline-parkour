@@ -1463,7 +1463,8 @@ pub fn labels(
         let Some(s) = r.shown else { continue };
         let at = s.pos + Vec3::Y * 2.25;
         let d = at.distance(eye);
-        let name = if r.outfit.level > 0 { format!("Lv {}  {}", r.outfit.level, r.name) } else { r.name.clone() };
+        let rank = shared::modes::RankTier::from_u8(r.rank_tier).short();
+        let name = if r.outfit.level > 0 { format!("[{rank}] Lv {}  {}", r.outfit.level, r.name) } else { format!("[{rank}] {}", r.name) };
         let far = if d > 25.0 { format!("{name}\n{d:.0} m") } else { name };
         wanted.push((at, far, Color::LinearRgba(rig::accent(r.color)).mix(&Color::WHITE, 0.62)));
     }

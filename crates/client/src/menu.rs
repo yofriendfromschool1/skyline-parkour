@@ -43,6 +43,8 @@ pub enum Page {
     Environment,
     LiveWeatherConsent,
     SavedPositions,
+    /// Tag, Hide & Seek, and Ranked competitive modes.
+    Modes,
     /// Trials, missions, races and lessons; see `board.rs`.
     Board,
     Loadout,
@@ -75,6 +77,13 @@ enum Act {
     LiveClockOnly,
     LiveDecline,
     LiveRefresh,
+    StartTagClassic,
+    StartTagInfection,
+    StartHideSeekHider,
+    StartHideSeekSeeker,
+    StartRankedTrial,
+    StartRankedTag,
+    LeaveActivityMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,6 +362,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
         Page::Main => vec![
             k(Knob::GameMode, "Game Mode"),
             r(Act::Solo, "Play solo", s.gameplay.mode.label()),
+            r(Act::Open(Page::Modes), "Play Modes", "Tag / H&S / Ranked"),
             r(Act::Tab(Tab::Lessons), "Tutorials", "three stages"),
             r(Act::Host, "Host a game", "UDP 7777"),
             r(Act::Join, "Join a game", ""),
@@ -364,6 +374,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
         Page::Pause => vec![
             r(Act::Resume, "Resume", ""),
             r(Act::SwitchMode, "Switch Mode", &format!("{} -> {}", s.gameplay.mode.label(), s.gameplay.mode.toggle().label())),
+            r(Act::Open(Page::Modes), "Play Modes", "Tag / H&S / Ranked"),
             r(Act::Tab(Tab::Trials), "Time trials", s.binds.short(Action::TrialBoard)),
             r(Act::Tab(Tab::Missions), "Missions", s.binds.short(Action::MissionBoard)),
             r(Act::Tab(Tab::Races), "Races", s.binds.short(Action::RaceBoard)),
@@ -461,6 +472,20 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
             r(Act::LiveClockOnly, "Use Local System Clock Only", "100% Offline"),
             r(Act::LiveDecline, "Decline / Keep Off", ""),
         ],
+        Page::Modes => {
+            let tier = profile.data.ranked.tier(city.city.mode);
+            let elo = profile.data.ranked.elo(city.city.mode);
+            vec![
+                r(Act::StartTagClassic, "Tag — Classic", "3:00  |  1.5s immunity"),
+                r(Act::StartTagInfection, "Tag — Infection", "3:00  |  convert runners"),
+                r(Act::StartHideSeekHider, "Hide & Seek — Hider", "30s hide  |  3:30 seek"),
+                r(Act::StartHideSeekSeeker, "Hide & Seek — Seeker", "30s veil  |  35s pulse"),
+                r(Act::StartRankedTrial, "Ranked — Solo Trial", &format!("{} ({elo} ELO)", tier.label())),
+                r(Act::StartRankedTag, "Ranked — Tag Match", "Fair-play locked"),
+                r(Act::LeaveActivityMode, "Return to Free Roam", ""),
+                back,
+            ]
+        }
         Page::SavedPositions => {
             let key = shared::progress::saved_key(city.city.mode, city.city.seed);
             let slots = profile.data.saved_positions.get(&key);
@@ -612,6 +637,7 @@ pub fn build(
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
         Page::LiveWeatherConsent => ("LIVE WEATHER SYNC", "Local clock offline + optional HTTPS Open-Meteo weather (zero requests if declined)"),
+        Page::Modes => ("PLAY MODES", "Tag, Hide & Seek, and Ranked (Solo AI bots + UDP Multiplayer)"),
         Page::SavedPositions => ("SAVED POSITIONS", "5 slots per mode & seed (stand grounded 0.5 s to save)"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         Page::Closed | Page::Loadout | Page::Board => ("", ""),
@@ -959,7 +985,7 @@ pub fn input(
     mut chat: ResMut<ChatBox>,
     (mut was_open, mut pointer): (Local<bool>, Local<(Option<Vec2>, u8)>),
     (windows, dlss): (Query<&Window, With<PrimaryWindow>>, Res<Support>),
-    (mut profile, city, mut player, mut feed, mut contest, mut jobs, mut racing, mut school, mut live): (
+    (mut profile, city, mut player, mut feed, mut contest, mut jobs, mut racing, mut school, mut live, mut active_mode): (
         ResMut<crate::profile::Profile>,
         Res<crate::city_view::CityRes>,
         ResMut<crate::player::Player>,
@@ -969,6 +995,7 @@ pub fn input(
         ResMut<crate::races::Racing>,
         ResMut<crate::school::School>,
         ResMut<crate::live_weather::LiveWeather>,
+        Option<ResMut<crate::modes_client::ActiveMode>>,
     ),
 ) {
     // A pointer at rest leaves the choice to the arrow keys. What it is over is known a
@@ -1213,6 +1240,13 @@ pub fn input(
             save(&settings, &args);
         }
         Act::SaveSlot(idx) => {
+            if active_mode.as_ref().is_some_and(|a| a.is_ranked()) {
+                let msg = "Saved Positions locked in Ranked";
+                menu.note = Some(msg.into());
+                feed.ping_save(msg, crate::ui::RED);
+                play(&mut commands, &sounds, Sfx::Miss, settings.audio.master, 1.0);
+                return;
+            }
             let key = shared::progress::saved_key(city.city.mode, city.city.seed);
             let snap = player.sim.clone();
             let slots = profile.data.saved_positions.entry(key).or_default();
@@ -1233,6 +1267,13 @@ pub fn input(
             }
         }
         Act::LoadSlot(idx) => {
+            if active_mode.as_ref().is_some_and(|a| a.is_ranked()) {
+                let msg = "Saved Positions locked in Ranked";
+                menu.note = Some(msg.into());
+                feed.ping_save(msg, crate::ui::RED);
+                play(&mut commands, &sounds, Sfx::Miss, settings.audio.master, 1.0);
+                return;
+            }
             let key = shared::progress::saved_key(city.city.mode, city.city.seed);
             let saved = profile.data.saved_positions.get_mut(&key).and_then(|st| {
                 st.active = idx % shared::saved_pos::SAVE_SLOTS;
@@ -1279,6 +1320,65 @@ pub fn input(
             let msg = format!("Cleared Slot {}", idx + 1);
             feed.ping_save(msg.clone(), crate::ui::DIM);
             menu.note = Some(msg);
+        }
+        Act::StartTagClassic => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::Tag(shared::modes::TagVariant::Classic));
+            }
+            menu.open(Page::Closed);
+        }
+        Act::StartTagInfection => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::Tag(shared::modes::TagVariant::Infection));
+            }
+            menu.open(Page::Closed);
+        }
+        Act::StartHideSeekHider => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::HideSeek { player_seeker: false });
+            }
+            menu.open(Page::Closed);
+        }
+        Act::StartHideSeekSeeker => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::HideSeek { player_seeker: true });
+            }
+            menu.open(Page::Closed);
+        }
+        Act::StartRankedTrial => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::RankedTrial(0));
+            }
+            profile.data.sandbox = false;
+            player.tune = shared::movement::Tuning::default();
+            let mut table = crate::contest::Table {
+                contest: &mut contest,
+                trials: &mut trials,
+                jobs: &mut jobs,
+                racing: &mut racing,
+                school: &mut school,
+                player: &mut player,
+                session: &mut session,
+                profile: &profile,
+                city: &city.city,
+                opened: None,
+            };
+            table.start(crate::contest::Now::Trial(0, false));
+            menu.open(Page::Closed);
+        }
+        Act::StartRankedTag => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::RankedTag);
+            }
+            profile.data.sandbox = false;
+            player.tune = shared::movement::Tuning::default();
+            menu.open(Page::Closed);
+        }
+        Act::LeaveActivityMode => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::Leave);
+            }
+            menu.open(Page::Closed);
         }
         Act::LiveApproveCity => {
             settings.environment.live_sync = true;

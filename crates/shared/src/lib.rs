@@ -9,6 +9,7 @@ pub mod interp;
 pub mod lessons;
 pub mod loadout;
 pub mod missions;
+pub mod modes;
 pub mod movement;
 pub mod net;
 pub mod pace;

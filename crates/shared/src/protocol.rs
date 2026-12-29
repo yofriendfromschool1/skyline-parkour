@@ -10,7 +10,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::VecDeque;
 
-pub const PROTOCOL: u16 = 14;
+pub const PROTOCOL: u16 = 15;
 /// Stay under common tunnel MTUs (Tailscale uses 1280).
 pub const MAX_PACKET: usize = 1180;
 pub const MAX_NAME: usize = 16;
@@ -106,6 +106,8 @@ pub enum ClientEvent {
     Door { index: u16, act: DoorAct },
     /// Another hour or another weather, for everybody.
     Climate(Choice),
+    /// Tag, Hide & Seek, or Ranked match control / rank badge update.
+    Mode(crate::modes::ModeAsk),
 }
 
 /// What somebody wants with a race.
@@ -173,6 +175,10 @@ pub enum ServerEvent {
     /// the order these come in is the same for all, and the last one counts.
     Door { by: PlayerId, index: u16, act: DoorAct, ago: u16 },
     Climate(Climate),
+    /// Live Tag, Hide & Seek, or Ranked match state broadcast.
+    Mode(crate::modes::ModeSnapshot),
+    /// Competitive rank tier badge update for a player.
+    Rank { id: PlayerId, tier: u8 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
