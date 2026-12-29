@@ -130,7 +130,7 @@ impl PlayerSim {
     /// `DownMovement` near a roof edge: over it and down the wall below, from a
     /// standstill or at a run.
     pub(super) fn try_dropdown(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        if self.ago(T::DownPress) > 0.15 || matches!(self.state, MoveState::Stagger) || self.pos.y < 1.5 {
+        if self.is_reborn() || self.ago(T::DownPress) > 0.15 || matches!(self.state, MoveState::Stagger) || self.pos.y < 1.5 {
             return false;
         }
         let Some((n, face, shift)) = self.find_drop(world, tune) else {
@@ -297,6 +297,9 @@ impl PlayerSim {
     /// Slam down, straight or forward as the mode has it. `off_cable` when it comes
     /// from a zipline.
     pub(super) fn try_dive(&mut self, world: &impl CollisionWorld, tune: &Tuning, off_cable: bool) -> bool {
+        if self.is_reborn() {
+            return false;
+        }
         let boots = self.loadout.leg == LegGear::Impact;
         let mode = self.downshift_mode;
         if self.grounded || self.dive.is_some() {

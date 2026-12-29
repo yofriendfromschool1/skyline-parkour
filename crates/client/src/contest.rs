@@ -56,20 +56,21 @@ pub const STAYS: f32 = 9.0;
 pub struct Contest {
     pub now: Now,
     pub paces: Paces,
-    seed: Option<u64>,
+    seed: Option<(u64, shared::GameMode)>,
     pub verdict: Option<Verdict>,
     /// How long there has been nothing under way since the last start line.
     idle: f32,
 }
 
 impl Contest {
-    /// Know the times to beat in this city.
+    /// Know the times to beat in this city (keyed by BOTH seed and GameMode).
     pub fn learn(&mut self, city: &City) {
-        if self.seed == Some(city.seed) {
+        let key = (city.seed, city.mode);
+        if self.seed == Some(key) {
             return;
         }
         let began = std::time::Instant::now();
-        *self = Self { paces: Paces::of(city, &city.world()), seed: Some(city.seed), ..default() };
+        *self = Self { paces: Paces::of(city, &city.world()), seed: Some(key), ..default() };
         info!("the runner has run everything once in {:.0} ms", began.elapsed().as_secs_f32() * 1000.0);
     }
 

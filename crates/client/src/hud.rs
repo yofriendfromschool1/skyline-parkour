@@ -164,7 +164,24 @@ pub enum Item {
 #[derive(Resource, Default)]
 pub struct Sensed(pub Senses);
 
-/// Lines of the telemetry panel.
+/// Lines of the telemetry panel (Legacy labels; Reborn mode swaps/hides rows cleanly).
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct TeleRow(Tele);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct TeleLabel(Tele);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct SlotRule(u8);
+
+const REBORN_TIPS: [&str; 6] = [
+    "WASD to run, mouse to look, {UpMovement} to jump, vault and climb",
+    ("Press {DownMovement} from a stand/jog or {Charge} anytime for a directional Shift Dash burst"),
+    "Jump alongside walls or billboards to wallrun; press {UpMovement} to chain wall-to-wall kicks",
+    "Grab crimson Swing Bars midair to build momentum and press {UpMovement} to launch across canyons",
+    "Press {UseLeftArmGear} to swing/grapple, {UseBackGear} for Aero-Wing, {UseRightLeg} for Mag-Grip, {UseLeftLeg} for Surge",
+    "Tap {DownMovement} right before landing to roll, or right before grabbing a Truss to cancel fall damage",
+];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tele {
     Speed,
@@ -359,13 +376,63 @@ pub const SLOTS: [Icon; 5] = [Icon::Glove, Icon::Hook, Icon::Wing, Icon::Boot, I
 #[derive(Component)]
 pub struct SlotIcon(u8);
 
-pub fn slot_icons(player: Res<Player>, mut q: Query<(&SlotIcon, &mut ImageNode)>) {
+pub fn slot_icons(player: Res<Player>, city: Res<CityRes>, mut q: Query<(&SlotIcon, &mut ImageNode)>) {
+    let reborn = city.city.mode == shared::GameMode::Reborn;
     let l = &player.loadout;
-    let worn = [true, l.left != LeftGear::None, l.back != BackGear::None, l.leg != LegGear::None, l.hip != HipGear::None];
+    let rl = &player.sim.reborn_loadout;
+    let worn = if reborn {
+        [rl.grappler, rl.aero_wing, rl.mag_grip, rl.surge, false]
+    } else {
+        [true, l.left != LeftGear::None, l.back != BackGear::None, l.leg != LegGear::None, l.hip != HipGear::None]
+    };
     for (s, mut i) in &mut q {
         let c = if worn[s.0 as usize % 5] { PALE } else { PALE.with_alpha(0.22) };
         if i.color != c {
             i.color = c;
+        }
+    }
+}
+
+/// Toggle Legacy vs Reborn HUD structure cleanly (4 Reborn gear slots, Reborn telemetry rows).
+pub fn mode_sync(
+    city: Res<CityRes>,
+    mut rows: Query<(&TeleRow, &mut Node), Without<SlotRule>>,
+    mut labels: Query<(&TeleLabel, &mut Text)>,
+    mut rules: Query<(&SlotRule, &mut Node), Without<TeleRow>>,
+) {
+    let reborn = city.city.mode == shared::GameMode::Reborn;
+    for (r, mut n) in &mut rules {
+        let want = if reborn && r.0 == 4 { Display::None } else { Display::Flex };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    for (row, mut n) in &mut rows {
+        let hidden = reborn && matches!(row.0, Tele::Arms | Tele::Power | Tele::Downshift);
+        let want = if hidden { Display::None } else { Display::Flex };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    for (lbl, mut t) in &mut labels {
+        let want = if reborn {
+            match lbl.0 {
+                Tele::Speed => "Vel (H / V)",
+                Tele::Boosts => "Flow",
+                Tele::LastBoost => "Shift Dash",
+                Tele::LastDash => "Mag-Grip",
+                Tele::LastRoll => "Surge",
+                Tele::State => "State",
+                Tele::Fall => "Fall risk",
+                Tele::Frame => "Frame time",
+                Tele::Delay => "Input to present",
+                Tele::Arms | Tele::Power | Tele::Downshift => "",
+            }
+        } else {
+            Tele::ROWS.iter().find(|r| r.0 == lbl.0).map_or("", |r| r.1)
+        };
+        if t.0 != want {
+            t.0 = want.into();
         }
     }
 }
@@ -461,8 +528,8 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
             p.spawn((Item::Telemetry, Node { position_type: PositionType::Absolute, right: px(48), bottom: px(272), width: px(344), ..node }, glass, Visibility::Hidden))
             .with_children(|p| {
                 for (row, label) in Tele::ROWS {
-                    p.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(16), ..default() }).with_children(|p| {
-                        p.spawn((Text::new(label), text(16.0, 500, FAINT)));
+                    p.spawn((TeleRow(row), Node { justify_content: JustifyContent::SpaceBetween, column_gap: px(16), ..default() })).with_children(|p| {
+                        p.spawn((TeleLabel(row), Text::new(label), text(16.0, 500, FAINT)));
                         if row == Tele::Arms {
                             p.spawn(Node { column_gap: px(8), ..default() }).with_children(|p| {
                                 for i in 0..2 {
@@ -516,7 +583,7 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                     p.spawn(Node { column_gap: px(4), ..default() }).with_children(|p| {
                         for i in 0..5 {
                             if i > 0 {
-                                p.spawn(rule(true));
+                                p.spawn((SlotRule(i), rule(true)));
                             }
                             p.spawn((Item::Slot(i), Node { min_width: px(100), padding: UiRect::axes(px(8), px(5)), flex_direction: FlexDirection::Column, row_gap: px(2), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(Color::NONE))).with_children(|p| {
                                 p.spawn(Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }).with_children(|p| {
@@ -617,8 +684,8 @@ pub fn update(
     city: Res<CityRes>,
     chat: Res<ChatBox>,
     mut feed: ResMut<Feed>,
-    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&mut BorderColor>, Option<&Children>), Without<ChildOfInput>>,
-    mut inner: Query<&mut Text, Without<Item>>,
+    mut items: Query<(&Item, Option<&mut Text>, Option<&mut Node>, Option<&mut BackgroundColor>, Option<&mut TextColor>, Option<&mut Visibility>, Option<&mut BorderColor>, Option<&Children>), (Without<ChildOfInput>, Without<TeleRow>, Without<TeleLabel>, Without<SlotRule>)>,
+    mut inner: Query<&mut Text, (Without<Item>, Without<TeleLabel>)>,
     time: Res<Time>,
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
@@ -676,6 +743,9 @@ pub fn update(
             MoveEvent::LinePole(_) => feed.note = Some((format!("POLE SET: go to the other end and press {}", settings.binds.short(Action::UseBackGear)), GREEN, 0.0)),
             MoveEvent::LineBack(_) => feed.note = Some(("CABLE TAKEN BACK".into(), CYAN, 0.0)),
             MoveEvent::Radio(n) => feed.note = Some((if *n > 0 { format!("NOW PLAYING: {}", crate::audio::STATION[*n as usize - 1]) } else { "RADIO OFF".into() }, CYAN, 0.0)),
+            MoveEvent::TrussCatch => feed.note = Some(("TRUSS CATCH".into(), GREEN, 0.0)),
+            MoveEvent::RebornMagGrip(on) => feed.note = Some((if *on { "MAG-GRIP ON" } else { "MAG-GRIP OFF" }.into(), CYAN, 0.0)),
+            MoveEvent::RebornSurge => feed.note = Some(("ADRENALINE SURGE".into(), GREEN, 0.0)),
             _ => {}
         }
     }
@@ -692,7 +762,8 @@ pub fn update(
     *shown = if (speed - *shown).abs() < 0.01 { speed } else { *shown + (speed - *shown) * (1.0 - (-14.0 * dt).exp()) };
     let fade = |age: f32, hold: f32| (1.0 - (age - hold) / 0.8).clamp(0.0, 1.0);
 
-    let slots = slot_shares(&player);
+    let reborn = city.city.mode == shared::GameMode::Reborn;
+    let slots = slot_shares(&player, reborn);
     if let Some(r) = &mut feed.refill {
         *r += dt;
     }
@@ -816,42 +887,84 @@ pub fn update(
             Item::Tele(_) | Item::TeleArm(_) if !telemetry => {}
             Item::TeleArm(i) => paint(color, if p.arm_used(*i as usize) { RED.with_alpha(0.55) } else { GREEN }),
             Item::Tele(row) => {
-                let (s, c) = match row {
-                    Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
-                    Tele::Boosts => (format!("{}/{}", p.wcb_charges, p.powers().boosts), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
-                    Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
-                    Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), if d.charged { GREEN } else { ORANGE })),
-                    Tele::LastRoll => p.last_roll.map_or(("-".into(), DIM), |r| (format!("{:.0} ms  {}  -{:.0}", r.lead * 1000.0, r.grade.label(), r.damage), roll_color(r.grade))),
-                    Tele::Power => {
-                        let k = p.powers();
-                        (format!("{:.0}% / {:.0}%", k.climb * 100.0, k.wallrun * 100.0), CYAN)
+                let (s, c) = if reborn {
+                    match row {
+                        Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
+                        Tele::Boosts => (format!("{:.0}%", p.reborn_flow() * 100.0), if p.reborn_flow() > 0.5 { CYAN } else { PALE }),
+                        Tele::LastBoost => {
+                            let r = p.shift_dash_ready();
+                            (if r >= 0.999 { "READY".into() } else { format!("{:.1} s", p.reborn_dash_cd) }, if r >= 0.999 { GREEN } else { AMBER })
+                        }
+                        Tele::LastDash => {
+                            let on = p.reborn_loadout.mag_grip && p.reborn_mag_grip_on;
+                            (if on { "ACTIVE".into() } else { "OFF".into() }, if on { CYAN } else { DIM })
+                        }
+                        Tele::LastRoll => {
+                            let r = p.reborn_surge_ready();
+                            (if r >= 0.999 { "READY".into() } else { format!("{:.1} s", p.reborn_surge_cd) }, if r >= 0.999 { GREEN } else { AMBER })
+                        }
+                        Tele::State => (format!("{}  {:.*} s", p.state.label(), if p.state_t < 3.0 { 2 } else { (p.state_t < 10.0) as usize }, p.state_t), PALE),
+                        Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
+                        Tele::Frame if (time.elapsed_secs() * 5.0) as u32 == ((time.elapsed_secs() - dt) * 5.0) as u32 => continue,
+                        Tele::Frame => {
+                            let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
+                            (format!("{ms:.1} ms  {:.0} FPS", 1000.0 / ms.max(0.1)), PALE)
+                        }
+                        Tele::Delay => {
+                            let r = pace.as_ref().map_or(default(), |p| p.shown);
+                            let held = if r.hold > 0.1 { format!("  held {:.1}", r.hold) } else { String::new() };
+                            let said = match r.mouse {
+                                Some(m) => format!("mouse {m:.1}  keys {:.1} ms", r.on_screen),
+                                None => format!("~{:.1} ms{held}", r.on_screen),
+                            };
+                            (if r.finished > 0.0 { said } else { "-".into() }, if r.on_screen < 16.0 { GREEN } else { AMBER })
+                        }
+                        Tele::Arms | Tele::Power | Tele::Downshift => continue,
                     }
-                    // Hundredths matter in the first moments; later nobody can read them.
-                    Tele::State => (format!("{}  {:.*} s", p.state.label(), if p.state_t < 3.0 { 2 } else { (p.state_t < 10.0) as usize }, p.state_t), PALE),
-                    Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
-                    Tele::Downshift => (format!("{}{}", p.downshift_mode.label().to_uppercase(), if p.downshift_boots { " + BOOTS" } else { "" }), PALE),
-                    // Five times a second: it is a little different in every picture.
-                    Tele::Frame if (time.elapsed_secs() * 5.0) as u32 == ((time.elapsed_secs() - dt) * 5.0) as u32 => continue,
-                    Tele::Frame => {
-                        let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
-                        (format!("{ms:.1} ms  {:.0} FPS", 1000.0 / ms.max(0.1)), PALE)
+                } else {
+                    match row {
+                        Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
+                        Tele::Boosts => (format!("{}/{}", p.wcb_charges, p.powers().boosts), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
+                        Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
+                        Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), if d.charged { GREEN } else { ORANGE })),
+                        Tele::LastRoll => p.last_roll.map_or(("-".into(), DIM), |r| (format!("{:.0} ms  {}  -{:.0}", r.lead * 1000.0, r.grade.label(), r.damage), roll_color(r.grade))),
+                        Tele::Power => {
+                            let k = p.powers();
+                            (format!("{:.0}% / {:.0}%", k.climb * 100.0, k.wallrun * 100.0), CYAN)
+                        }
+                        // Hundredths matter in the first moments; later nobody can read them.
+                        Tele::State => (format!("{}  {:.*} s", p.state.label(), if p.state_t < 3.0 { 2 } else { (p.state_t < 10.0) as usize }, p.state_t), PALE),
+                        Tele::Fall => risk.map_or(("-".into(), DIM), |(r, d)| (format!("{}  {d:.0} m", r.label()), risk_color(r))),
+                        Tele::Downshift => (format!("{}{}", p.downshift_mode.label().to_uppercase(), if p.downshift_boots { " + BOOTS" } else { "" }), PALE),
+                        // Five times a second: it is a little different in every picture.
+                        Tele::Frame if (time.elapsed_secs() * 5.0) as u32 == ((time.elapsed_secs() - dt) * 5.0) as u32 => continue,
+                        Tele::Frame => {
+                            let ms = diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
+                            (format!("{ms:.1} ms  {:.0} FPS", 1000.0 / ms.max(0.1)), PALE)
+                        }
+                        Tele::Delay => {
+                            // Measured until the card is done; the wait for the screen is an average.
+                            let r = pace.as_ref().map_or(default(), |p| p.shown);
+                            let held = if r.hold > 0.1 { format!("  held {:.1}", r.hold) } else { String::new() };
+                            let said = match r.mouse {
+                                Some(m) => format!("mouse {m:.1}  keys {:.1} ms", r.on_screen),
+                                None => format!("~{:.1} ms{held}", r.on_screen),
+                            };
+                            (if r.finished > 0.0 { said } else { "-".into() }, if r.on_screen < 16.0 { GREEN } else { AMBER })
+                        }
+                        Tele::Arms => continue,
                     }
-                    Tele::Delay => {
-                        // Measured until the card is done; the wait for the screen is an average.
-                        let r = pace.as_ref().map_or(default(), |p| p.shown);
-                        let held = if r.hold > 0.1 { format!("  held {:.1}", r.hold) } else { String::new() };
-                        let said = match r.mouse {
-                            Some(m) => format!("mouse {m:.1}  keys {:.1} ms", r.on_screen),
-                            None => format!("~{:.1} ms{held}", r.on_screen),
-                        };
-                        (if r.finished > 0.0 { said } else { "-".into() }, if r.on_screen < 16.0 { GREEN } else { AMBER })
-                    }
-                    Tele::Arms => continue,
                 };
                 set(text, s);
                 paint(color, c);
             }
             Item::Boost => {
+                if reborn {
+                    back(bg, 0.0);
+                    set(text, String::new());
+                    paint(color, Color::NONE);
+                    continue;
+                }
                 // Counting while the hands are on, then what it came to.
                 let live = p.boost_clock().filter(|_| p.state == MoveState::WallClimb && player.bot.is_none());
                 let roll = feed.roll.filter(|r| r.1 < 1.9 && feed.boost.is_none_or(|b| b.1 >= r.1));
@@ -954,6 +1067,20 @@ pub fn update(
                 }
             }
             Item::Vault => {
+                if reborn {
+                    let ready = p.shift_dash_ready() >= 0.999;
+                    let s = if ready {
+                        format!("FLOW {:3.0}%   |   SHIFT DASH READY", p.reborn_flow() * 100.0)
+                    } else {
+                        format!("FLOW {:3.0}%   |   DASH {:.1} s", p.reborn_flow() * 100.0, p.reborn_dash_cd)
+                    };
+                    if let Some(mut b) = bg {
+                        b.set_if_neq(BackgroundColor(Color::NONE));
+                    }
+                    set(text, s);
+                    paint(color, if ready { CYAN } else { PALE.with_alpha(0.78) });
+                    continue;
+                }
                 let key = settings.binds.short(Action::VaultSwap);
                 // Up pressed now would go over something: say so, and how.
                 let ready = p.vault_ahead(world, &player.tune) || p.lip_ahead(world, &player.tune);
@@ -973,9 +1100,16 @@ pub fn update(
             }
             Item::Hint => {
                 let s = match p.state {
-                    MoveState::Dead => "Too far without a crisp roll or a mat".to_string(),
+                    MoveState::Dead => "Too far without a timed roll or truss catch".to_string(),
                     MoveState::Stagger => with_keys("Tap {DownMovement} right before the ground to roll", &settings.binds),
-                    _ if trials.active.is_none() && contest.now == Now::Free => with_keys(tip, &settings.binds),
+                    _ if trials.active.is_none() && contest.now == Now::Free => {
+                        let shown_tip = if reborn {
+                            if tip.is_empty() { "" } else { REBORN_TIPS[(tips.age as usize) % REBORN_TIPS.len()] }
+                        } else {
+                            tip
+                        };
+                        with_keys(shown_tip, &settings.binds)
+                    }
                     _ => String::new(),
                 };
                 if let Some(mut b) = bg {
@@ -984,19 +1118,61 @@ pub fn update(
                 set(text, s);
             }
             Item::Slot(i) => {
+                if reborn && *i == 4 {
+                    if let Some(mut n) = node
+                        && n.display != Display::None
+                    {
+                        n.display = Display::None;
+                    }
+                    continue;
+                }
+                if let Some(mut n) = node {
+                    let want = Display::Flex;
+                    if n.display != want {
+                        n.display = want;
+                    }
+                }
                 if let Some(mut b) = bg {
-                    let live = match i {
-                        0 => p.rope.is_some_and(|r| r.kind == RopeKind::Anchor) && p.powers().anchor,
-                        1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing | MoveState::AxeHang | MoveState::Tether) || (p.state.is_wallrun() && p.powergrip && p.loadout.left == LeftGear::Clamp),
-                        2 => p.flying() || p.overdrive > 0.0 || p.deck.is_some() || p.deck_armed || p.auto_phase || p.uncapped || p.line_start.is_some(),
-                        3 => p.blink_target().is_some() || p.scoped || p.radio > 0,
-                        4 => p.can.is_some(),
-                        _ => false,
+                    let live = if reborn {
+                        match i {
+                            0 => p.state == MoveState::Tether,
+                            1 => p.state == MoveState::Glide,
+                            2 => p.reborn_loadout.mag_grip && p.reborn_mag_grip_on,
+                            3 => p.reborn_surge_t > 0.0,
+                            _ => false,
+                        }
+                    } else {
+                        match i {
+                            0 => p.rope.is_some_and(|r| r.kind == RopeKind::Anchor) && p.powers().anchor,
+                            1 => matches!(p.state, MoveState::MagHang | MoveState::WallSlide | MoveState::Swing | MoveState::AxeHang | MoveState::Tether) || (p.state.is_wallrun() && p.powergrip && p.loadout.left == LeftGear::Clamp),
+                            2 => p.flying() || p.overdrive > 0.0 || p.deck.is_some() || p.deck_armed || p.auto_phase || p.uncapped || p.line_start.is_some(),
+                            3 => p.blink_target().is_some() || p.scoped || p.radio > 0,
+                            4 => p.can.is_some(),
+                            _ => false,
+                        }
                     };
                     b.set_if_neq(BackgroundColor(if live { ORANGE.with_alpha(0.42) } else { Color::NONE }));
                 }
             }
             Item::SlotKey(i) | Item::SlotName(i) => {
+                if reborn {
+                    let rl = p.reborn_loadout;
+                    let (k, nm, on) = match i {
+                        0 => (settings.binds.short(Action::UseLeftArmGear), "Grappler", rl.grappler),
+                        1 => (settings.binds.short(Action::UseBackGear), "Aero-Wing", rl.aero_wing),
+                        2 => (settings.binds.short(Action::UseRightLeg), if p.reborn_mag_grip_on && rl.mag_grip { "Mag-Grip ON" } else { "Mag-Grip" }, rl.mag_grip),
+                        3 => (settings.binds.short(Action::UseLeftLeg), if p.reborn_surge_cd > 0.0 && rl.surge { "Surge CD" } else { "Surge" }, rl.surge),
+                        _ => ("", "", false),
+                    };
+                    if matches!(item, Item::SlotKey(_)) {
+                        set(text, k.to_uppercase());
+                        paint(color, if on { CYAN } else { FAINT });
+                    } else {
+                        set(text, nm.into());
+                        paint(color, if on { PALE } else { FAINT });
+                    }
+                    continue;
+                }
                 let l = &player.loadout;
                 let key = |a: Action| settings.binds.short(a);
                 // They only say something once one is gone.
@@ -1049,7 +1225,7 @@ pub fn update(
             }
             Item::SlotBar(i) => width(node, slots[*i as usize % 5].unwrap_or(1.0)),
             Item::SlotTrack(i) => show(vis, slots[*i as usize % 5].is_some_and(|k| k < 0.999)),
-            Item::GearKey => set(text, format!("{}  Gear & Gloves", settings.binds.short(Action::Loadout))),
+            Item::GearKey => set(text, format!("{}  {}", settings.binds.short(Action::Loadout), if reborn { "Reborn Kit" } else { "Gear & Gloves" })),
             Item::Level => {
                 let sandbox = if profile.data.sandbox { "   Sandbox" } else { "" };
                 set(text, format!("Level {}{sandbox}", profile.data.level()));
@@ -1170,7 +1346,17 @@ fn pips_of(have: usize, of: usize) -> String {
 }
 
 /// How far what is worn in each slot has come back, for whatever has a wait at all.
-fn slot_shares(player: &Player) -> [Option<f32>; 5] {
+fn slot_shares(player: &Player, reborn: bool) -> [Option<f32>; 5] {
+    if reborn {
+        let p = &player.sim;
+        return [
+            Some(1.0 - p.left_cooldown()),
+            p.flight_left(&player.tune).map(|f| f.0),
+            None,
+            Some(p.reborn_surge_ready()),
+            None,
+        ];
+    }
     let (p, l) = (&player.sim, &player.loadout);
     let left = match l.left {
         LeftGear::None => None,
@@ -1492,5 +1678,55 @@ mod tests {
         assert!((15.0..=17.5).contains(&font_px), "scaled down font: {font_px}");
         assert!((0.40..=0.58).contains(&text_alpha), "translucent text alpha: {text_alpha}");
         assert!((0.35..=0.55).contains(&bg_alpha), "translucent panel alpha: {bg_alpha}");
+    }
+
+    #[test]
+    fn reborn_hud_and_loadout_have_zero_legacy_bleed() {
+        let mut g = crate::harness::Game::playing();
+        {
+            let city = shared::city::City::generate_mode(shared::DEFAULT_SEED, shared::GameMode::Reborn);
+            g.app.insert_resource(CityRes::new(city));
+            g.app.world_mut().resource_mut::<crate::settings::Settings>().gameplay.mode = shared::GameMode::Reborn;
+            g.app.world_mut().resource_mut::<crate::settings::Settings>().gameplay.telemetry = true;
+            // Equip crazy Legacy items in profile to prove Reborn ignores them 100%.
+            g.app.world_mut().resource_mut::<Profile>().data.loadout = shared::loadout::Loadout {
+                glove: shared::loadout::Glove::Adaptive,
+                left: LeftGear::MagRail,
+                back: BackGear::Wingsuit,
+                leg: LegGear::Impact,
+                hip: HipGear::Can,
+                ..Default::default()
+            };
+        }
+        g.frames(4);
+        let forbidden = [
+            "Adaptive Glove",
+            "Mag Rail",
+            "Apex Wingsuit",
+            "Impact Boots",
+            "Energy Can",
+            "WC / WR power",
+            "Downshift",
+            "VAULT: SPEED",
+            "VAULT: MONKEY",
+            "WCB",
+            "Gear & Gloves",
+        ];
+        let hud_texts: Vec<String> = g.texts().into_iter().map(|t| t.1).collect();
+        assert!(hud_texts.iter().any(|t| t.contains("Grappler")), "expected Reborn Grappler on HUD: {hud_texts:?}");
+        assert!(hud_texts.iter().any(|t| t.contains("Reborn Kit")), "expected Reborn Kit on HUD: {hud_texts:?}");
+        assert!(hud_texts.iter().any(|t| t.contains("SHIFT DASH")), "expected Shift Dash on HUD: {hud_texts:?}");
+        for bad in forbidden {
+            assert!(!hud_texts.iter().any(|t| t.contains(bad)), "Legacy string leaked into Reborn HUD: '{bad}' in {hud_texts:?}");
+        }
+
+        // Open Reborn Kit (`Tab` Loadout screen) and verify zero Legacy strings there too!
+        g.app.world_mut().resource_mut::<Menu>().open(Page::Loadout);
+        g.frames(4);
+        let kit_texts: Vec<String> = g.texts().into_iter().map(|t| t.1).collect();
+        assert!(kit_texts.iter().any(|t| t.contains("REBORN KIT")), "expected REBORN KIT title: {kit_texts:?}");
+        for bad in forbidden {
+            assert!(!kit_texts.iter().any(|t| t.contains(bad)), "Legacy string leaked into Reborn Kit: '{bad}' in {kit_texts:?}");
+        }
     }
 }

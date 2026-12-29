@@ -25,7 +25,7 @@ pub use harm::{RollGrade, RollTime};
 pub use kit::SPRING_RADIUS;
 pub use legs::{Can, RUSH, STATIONS};
 pub use lines::POLE;
-pub use reborn::SHIFT_DASH_CD;
+pub use reborn::{REBORN_PERKS, REBORN_SURGE_CD, REBORN_SURGE_DUR, SHIFT_DASH_CD};
 pub use ropes::{Rope, RopeKind};
 pub use truss::TRUSS_CATCH_WINDOW;
 pub use vaults::{VAULT_POSE, VaultControl, VaultMode};
@@ -87,6 +87,8 @@ pub enum MoveState {
     SwingBar,
     /// Climbing an industrial steel lattice Truss or vertical pipe.
     Truss,
+    /// Hanging and shimmying along a roof edge or balcony in Reborn mode.
+    LedgeHang,
 }
 
 impl MoveState {
@@ -123,6 +125,7 @@ impl MoveState {
             Self::Dive => "DIVE",
             Self::SwingBar => "SWING BAR",
             Self::Truss => "TRUSS",
+            Self::LedgeHang => "LEDGE HANG",
         }
     }
 
@@ -213,6 +216,10 @@ pub enum MoveEvent {
     Door { index: usize, act: DoorAct },
     /// High/lethal fall caught cleanly on a Metal Truss with timed Shift.
     TrussCatch,
+    /// Reborn Mag-Grip / Rail Assist toggled on or off.
+    RebornMagGrip(bool),
+    /// Reborn Adrenaline Surge burst activated.
+    RebornSurge,
 }
 
 /// What can be done to a door.
@@ -1054,6 +1061,12 @@ pub struct PlayerSim {
     pub downshift_mode: DownshiftMode,
     /// Active ruleset (`Legacy` vs `Reborn`).
     pub mode: crate::GameMode,
+    /// Pure Reborn-only kit (completely isolated from Legacy `Loadout`).
+    pub reborn_loadout: crate::loadout::RebornLoadout,
+    pub reborn_mag_grip_on: bool,
+    pub reborn_surge_cd: f32,
+    pub reborn_surge_t: f32,
+    ledge_hang: Option<reborn::LedgeHold>,
     bar: Option<reborn::SwingHold>,
     pub reborn_dash_cd: f32,
     pub reborn_flow: f32,
@@ -1386,6 +1399,11 @@ impl PlayerSim {
             dash_ready: false,
             downshift_mode: DownshiftMode::default(),
             mode: crate::GameMode::Legacy,
+            reborn_loadout: crate::loadout::RebornLoadout::default(),
+            reborn_mag_grip_on: false,
+            reborn_surge_cd: 0.0,
+            reborn_surge_t: 0.0,
+            ledge_hang: None,
             bar: None,
             reborn_dash_cd: 0.0,
             reborn_flow: 0.0,
@@ -1464,7 +1482,7 @@ impl PlayerSim {
 
     /// What the gear being worn is worth right now, as the rules apply it.
     pub fn powers(&self) -> Perks {
-        self.loadout.perks(self.level)
+        if self.is_reborn() { REBORN_PERKS } else { self.loadout.perks(self.level) }
     }
 
     pub fn speed(&self) -> f32 {
@@ -1571,6 +1589,7 @@ impl PlayerSim {
         self.rope = None;
         self.bar = None;
         self.truss = None;
+        self.ledge_hang = None;
     }
 
     /// Seconds since something last happened.
@@ -1627,12 +1646,21 @@ impl PlayerSim {
             }
             self.keys = keys;
         }
-        // What is worn is what counts, always: on the street, in a trial, after a fall.
-        self.perks = self.loadout.perks(self.level);
-        self.flow.best = self.loadout.flow(self.level) as f32;
-        // Gloves changed on the way down take their extras with them.
-        self.wcb_charges = self.wcb_charges.min(self.perks.boosts);
-        self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs - 1));
+        // What is worn is what counts, always: in Reborn mode use fixed neutral baseline
+        // (zero Legacy glove tier scaling) and forced contextual Auto vaulting.
+        if self.is_reborn() {
+            self.perks = REBORN_PERKS;
+            self.vault_control = VaultControl::Auto;
+            self.flow.best = crate::loadout::FLOW as f32;
+            self.wcb_charges = 0;
+            self.spare_runs = [0; 2];
+        } else {
+            self.perks = self.loadout.perks(self.level);
+            self.flow.best = self.loadout.flow(self.level) as f32;
+            // Gloves changed on the way down take their extras with them.
+            self.wcb_charges = self.wcb_charges.min(self.perks.boosts);
+            self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs - 1));
+        }
         self.stow_kit();
         for t in [&mut self.slide_cd, &mut self.long_cd, &mut self.truss_cd] {
             *t = (*t - dt).max(0.0);
@@ -1641,7 +1669,8 @@ impl PlayerSim {
         if jump_press {
             self.mark(T::JumpPress);
         }
-        if input.down && !self.down_was {
+        let down_press = input.down && !self.down_was;
+        if down_press {
             self.mark(T::DownPress);
         }
         if input.crouch && !self.crouch_was {
@@ -1656,7 +1685,7 @@ impl PlayerSim {
         self.down_was = input.down;
         self.crouch_was = input.crouch;
         self.crouch_spent &= input.crouch;
-        if input.swap && !self.swap_was && self.vault_control == VaultControl::Toggle {
+        if !self.is_reborn() && input.swap && !self.swap_was && self.vault_control == VaultControl::Toggle {
             self.vault_mode = if self.vault_mode == VaultMode::Monkey { VaultMode::Speed } else { VaultMode::Monkey };
             self.events.push(MoveEvent::VaultMode(self.vault_mode));
         }
@@ -1694,7 +1723,7 @@ impl PlayerSim {
         self.wish = wish;
         self.strafe = strafe;
         self.tick_reborn_flow(wish, dt);
-        if self.is_reborn() && charge_press {
+        if self.is_reborn() && (charge_press || (down_press && self.grounded && self.speed() <= 5.2 && !matches!(self.state, MoveState::Dead | MoveState::LedgeHang))) {
             self.try_reborn_dash(wish, tune);
         }
 
@@ -1713,6 +1742,7 @@ impl PlayerSim {
         match self.state {
             _ if self.path.is_some() => self.step_path(input, world, tune, dt),
             MoveState::Truss => self.step_truss(input, world, tune, dt),
+            MoveState::LedgeHang => self.step_ledge_hang(input, world, tune, dt),
             MoveState::SwingBar => self.step_swing_bar(input, world, tune, dt),
             MoveState::Zipline => self.step_zip(world, tune, dt),
             MoveState::Swing => self.step_yank(input, world, features, tune, dt),
@@ -1765,7 +1795,7 @@ impl PlayerSim {
             && self.riding.is_none()
             && self.path.is_none()
             && self.ground_normal.y >= WALKABLE
-            && !matches!(self.state, MoveState::Dead | MoveState::Stagger | MoveState::Truss);
+            && !matches!(self.state, MoveState::Dead | MoveState::Stagger | MoveState::Truss | MoveState::LedgeHang);
         self.grounded_time = if solid_ground { self.grounded_time + dt } else { 0.0 };
     }
 
@@ -2470,7 +2500,7 @@ impl PlayerSim {
         } else {
             MoveState::Air
         });
-        if self.slip_through(world, tune) || self.try_truss(input, features, tune) || self.try_swing_bar(features) || self.try_zip(world, features, tune, ZIP_REACH) {
+        if self.slip_through(world, tune) || self.try_truss(input, features, tune) || self.try_reborn_ledge_hang(world) || self.try_swing_bar(features) || self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
         // Down a wall: stay by it and come down gently.
@@ -2982,7 +3012,8 @@ impl PlayerSim {
             }
         }
         let dir = z.dir() * ride.sign;
-        ride.speed = ride.speed.min(tune.zip_speed.max(ride.speed - 6.0 * dt));
+        let mag_zip = if self.is_reborn() && self.reborn_loadout.mag_grip && self.reborn_mag_grip_on { 1.30 } else { 1.0 };
+        ride.speed = ride.speed.min((tune.zip_speed * mag_zip).max(ride.speed - 6.0 * dt));
         // Brake into the end post so the landing stays on the roof.
         let left = |t: f32| if ride.sign > 0.0 { z.length() - t } else { t };
         ride.speed = ride.speed.min(11.0 + left(ride.t).max(0.0) * 0.8);

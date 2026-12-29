@@ -23,6 +23,12 @@ pub struct Rope {
     shift: Vec2,
 }
 
+impl Rope {
+    pub(super) fn anchor(anchor: Vec3, length: f32) -> Self {
+        Self { anchor, length, kind: RopeKind::Anchor, goal: length, normal: Vec3::Y, shift: Vec2::ZERO }
+    }
+}
+
 /// Where a rope is tied to the body, above the feet.
 const CHEST: Vec3 = Vec3::new(0.0, 1.2, 0.0);
 /// Feet below an axe that is being hung from.

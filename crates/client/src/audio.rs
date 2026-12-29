@@ -739,6 +739,11 @@ pub fn react(
                 out(Sfx::TrussCatch, 0.95, vary);
                 out(Sfx::Clean, 0.30, 1.15);
             }
+            MoveEvent::RebornMagGrip(on) => out(Sfx::Snap, 0.55, if *on { 1.15 } else { 0.85 }),
+            MoveEvent::RebornSurge => {
+                out(Sfx::Stim, 0.72, 1.08);
+                out(Sfx::Sweep, 0.50, 1.25);
+            }
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
             // The better the timing, the brighter the ring.
@@ -850,6 +855,8 @@ pub fn react(
                 Trick::FlowStride => out(Sfx::Sweep, 0.68, 1.18),
                 Trick::TrussClimb => out(Sfx::Grab, 0.62, vary),
                 Trick::TrussCatch => {}
+                Trick::LedgeHang => out(Sfx::Grab, 0.65, vary),
+                Trick::RebornMagGrip | Trick::RebornSurge => {}
             },
         }
     }

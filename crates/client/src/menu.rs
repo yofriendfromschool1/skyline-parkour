@@ -368,7 +368,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
             r(Act::Tab(Tab::Missions), "Missions", s.binds.short(Action::MissionBoard)),
             r(Act::Tab(Tab::Races), "Races", s.binds.short(Action::RaceBoard)),
             r(Act::Tab(Tab::Lessons), "Tutorials", ""),
-            r(Act::Open(Page::Loadout), "Gear & Gloves", s.binds.short(Action::Loadout)),
+            r(Act::Open(Page::Loadout), if s.gameplay.mode == GameMode::Reborn { "Reborn Kit" } else { "Gear & Gloves" }, s.binds.short(Action::Loadout)),
             r(Act::Open(Page::SavedPositions), "Saved Positions", &format!("{} / {}", s.binds.short(Action::SavePosition), s.binds.short(Action::LoadPosition))),
             r(Act::Open(Page::Keybinds), "Keybinds", ""),
             r(Act::Open(Page::Settings), "Settings", ""),
@@ -385,20 +385,24 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
             r(Act::Open(Page::Sound), "Sound", ""),
             back,
         ],
-        Page::Gameplay => vec![
-            k(Knob::Vault, "Vault control"),
-            k(Knob::Downshift, "Downshift mode"),
-            k(Knob::Boots, "Downshift needs boots"),
-            k(Knob::Downslam, "Allow downslam"),
-            k(Knob::HoldWallrun, "Hold to wallrun"),
-            k(Knob::Thrusters, "Thrusters input"),
-            k(Knob::IceAxe, "Tap to Ice Axe"),
-            k(Knob::Quickturn, "Quickturn"),
-            k(Knob::Timing, "Timing readouts (ms)"),
-            k(Knob::Telemetry, "Debug telemetry"),
-            k(Knob::Props, "Disable props"),
-            back,
-        ],
+        Page::Gameplay => {
+            let mut v = Vec::new();
+            if s.gameplay.mode == GameMode::Legacy {
+                v.push(k(Knob::Vault, "Vault control"));
+                v.push(k(Knob::Downshift, "Downshift mode"));
+                v.push(k(Knob::Boots, "Downshift needs boots"));
+                v.push(k(Knob::Downslam, "Allow downslam"));
+                v.push(k(Knob::HoldWallrun, "Hold to wallrun"));
+                v.push(k(Knob::Thrusters, "Thrusters input"));
+                v.push(k(Knob::IceAxe, "Tap to Ice Axe"));
+            }
+            v.push(k(Knob::Quickturn, "Quickturn"));
+            v.push(k(Knob::Timing, "Timing readouts (ms)"));
+            v.push(k(Knob::Telemetry, "Debug telemetry"));
+            v.push(k(Knob::Props, "Disable props"));
+            v.push(back);
+            v
+        }
         Page::Visuals => vec![
             k(Knob::ThirdPerson, "Camera"),
             k(Knob::OwnBody, "First-person body"),

@@ -114,6 +114,10 @@ impl PlayerSim {
     }
 
     pub(super) fn step_gear(&mut self, input: &MoveInput, world: &impl CollisionWorld, features: &Features, tune: &Tuning, dt: f32) {
+        if self.is_reborn() {
+            self.step_reborn_gear(input, world, features, tune, dt);
+            return;
+        }
         let left_press = input.left && !self.left_was;
         let right_press = input.right && !self.right_was;
         self.right_was = input.right;

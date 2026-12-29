@@ -300,11 +300,13 @@ pub fn look(
     taps.leg |= hit(Action::UseRightLeg);
     taps.hip |= hit(Action::UseLeftLeg);
     taps.interact |= hit(Action::Interact);
-    // Number keys swap the left arm without opening the loadout.
-    for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8].into_iter().zip(LeftGear::ALL) {
-        if keys.just_pressed(k) && profile.data.has(*g) && profile.data.loadout.left != *g {
-            profile.data.loadout.left = *g;
-            profile.touch();
+    // Number keys swap the left arm ONLY in Legacy mode (in Reborn Digit1..5 select Save Slots).
+    if settings.gameplay.mode == shared::GameMode::Legacy {
+        for (k, g) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8].into_iter().zip(LeftGear::ALL) {
+            if keys.just_pressed(k) && profile.data.has(*g) && profile.data.loadout.left != *g {
+                profile.data.loadout.left = *g;
+                profile.touch();
+            }
         }
     }
 }
@@ -351,13 +353,18 @@ pub fn simulate(
     }
     let own = profile.data.loadout;
     p.sim.mode = city.city.mode;
-    let base = if city.city.mode == shared::GameMode::Reborn && own.left == shared::loadout::LeftGear::None && own.back == shared::loadout::BackGear::None {
-        shared::loadout::Loadout { left: shared::loadout::LeftGear::Grappler, back: shared::loadout::BackGear::Glider, ..own }
+    p.sim.reborn_loadout = profile.data.reborn_loadout;
+    if city.city.mode == shared::GameMode::Reborn {
+        // Pure Reborn mode: neutral visual-only appearance struct, ZERO Legacy perks/gear!
+        let vis = profile.data.reborn_loadout.visual_only();
+        p.loadout = vis;
+        p.sim.loadout = vis;
+        p.sim.vault_control = VaultControl::Auto;
     } else {
-        own
-    };
-    p.loadout = p.lent.map_or(base, |l| l.lent_to(&base));
-    p.sim.loadout = p.loadout;
+        p.loadout = p.lent.map_or(own, |l| l.lent_to(&own));
+        p.sim.loadout = p.loadout;
+        p.sim.vault_control = settings.gameplay.vault_control;
+    }
     p.sim.level = profile.data.gear_level();
     p.sim.axe_tap = settings.gameplay.tap_to_ice_axe;
     p.sim.downshift_mode = settings.gameplay.downshift_mode;
@@ -366,7 +373,6 @@ pub fn simulate(
     if world.clutter_cleared() != settings.gameplay.disable_props {
         world.clear_clutter(settings.gameplay.disable_props);
     }
-    p.sim.vault_control = settings.gameplay.vault_control;
     p.sim.thrusters_key = own_key;
     // The runner lets go of Up when it likes.
     p.sim.hold_to_wallrun = settings.gameplay.hold_to_wallrun && p.bot.is_none();
@@ -537,9 +543,9 @@ pub fn camera(
     let amp = if running { (speed / 11.0).min(1.2) } else if wall { 0.8 } else { 0.0 } * bob_k;
     let bob = Vec2::new(c.bob.cos() * 0.022, (c.bob * 2.0).sin() * 0.030) * amp;
 
-    // Lean: away from walls, a little into strafes, never under the glider.
+    // Lean: away from walls, a little into strafes, never under the glider / Reborn Aero-Wing.
     let right = Vec3::new(p.yaw.cos(), 0.0, -p.yaw.sin());
-    let lean = view_lean(p.sim.state, p.sim.vel.dot(right));
+    let lean = if p.sim.is_reborn() && p.sim.state == MoveState::Glide { 0.0 } else { view_lean(p.sim.state, p.sim.vel.dot(right)) };
     // The view does not spin with the body off a wall, but it feels it.
     let spin = p.sim.spin();
     let whip = (spin.abs() / TAU * PI).sin() * spin.signum() * 0.20;

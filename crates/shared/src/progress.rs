@@ -71,6 +71,8 @@ pub struct Progress {
     /// Medals by what they are for, bronze 1 to master 4; see the `*_key` functions.
     pub medals: BTreeMap<String, u8>,
     pub loadout: Loadout,
+    /// Pure Reborn-only kit & runner style (completely isolated from Legacy gear).
+    pub reborn_loadout: crate::loadout::RebornLoadout,
     /// Five-slot saved positions persisted per `(GameMode, seed)`.
     pub saved_positions: BTreeMap<String, crate::saved_pos::SavedSlots>,
 }

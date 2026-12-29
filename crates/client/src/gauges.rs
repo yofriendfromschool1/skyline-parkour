@@ -105,6 +105,9 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             r
         }),
         Gauge::Flight => {
+            if player.sim.is_reborn() && !player.sim.reborn_loadout.aero_wing {
+                return None;
+            }
             let (k, secs) = p.flight_left(tune)?;
             let flash = feed.refill.map_or(0.0, |age| (1.0 - age / 0.7).clamp(0.0, 1.0));
             if k > 0.995 && !p.flying() && flash <= 0.0 {
@@ -112,7 +115,7 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             }
             let low = k < 0.18 && p.flying();
             let c = if k < 0.18 { RED } else if k < 0.40 { AMBER } else { CYAN }.mix(&Color::WHITE, flash);
-            let name = if player.loadout.back == BackGear::Glider { "GLIDE" } else { "WINGSUIT" };
+            let name = if player.sim.is_reborn() { "AERO-WING" } else if player.loadout.back == BackGear::Glider { "GLIDE" } else { "WINGSUIT" };
             Some(Reading {
                 share: k,
                 name: format!("{name}  [{}]", key(Action::UseBackGear)),
@@ -123,7 +126,7 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             })
         }
         Gauge::Stim => {
-            if player.loadout.back != BackGear::Overdrive {
+            if p.is_reborn() || player.loadout.back != BackGear::Overdrive {
                 return None;
             }
             let name = format!("STIM  [{}]", key(Action::UseBackGear));
@@ -149,6 +152,9 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             })
         }
         Gauge::Drop => {
+            if p.is_reborn() {
+                return None;
+            }
             let left = p.drop_left();
             let on = p.state == MoveState::Dropdown;
             (on || left < 0.995).then(|| {
@@ -159,6 +165,9 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             })
         }
         Gauge::Charge => {
+            if p.is_reborn() {
+                return None;
+            }
             let (left, back) = p.charge_bar(tune);
             let on = left > 0.0;
             let early = matches!(feed.denied, Some((Denied::Charge, age)) if age < 0.25);

@@ -152,6 +152,9 @@ tricks! {
     RebornGrapple, "MAG GRAPPLE", 30.0, Gear;
     Paraglide, "PARAGLIDE", 18.0, Gear;
     FlowStride, "FLOW STRIDE", 24.0, Link;
+    LedgeHang, "LEDGE HANG", 14.0, Basic;
+    RebornMagGrip, "MAG-GRIP", 16.0, Gear;
+    RebornSurge, "SURGE", 28.0, Gear;
     // --- Climbable Metal Trusses ---
     TrussClimb, "TRUSS", 12.0, Basic;
     TrussCatch, "TRUSS CATCH", 38.0, Link;

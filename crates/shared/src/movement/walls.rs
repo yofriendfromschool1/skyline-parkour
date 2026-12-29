@@ -301,6 +301,17 @@ impl PlayerSim {
     /// press that arrives too early waits for the hands to be on and the view to
     /// have turned.
     pub(super) fn climb_jump(&mut self, wall: Wall, tune: &Tuning) -> bool {
+        if self.is_reborn() {
+            // Pure Reborn wallclimb kick-off (no Legacy WCB timing or double-tap spam!).
+            let along = self.strafe - wall.normal * self.strafe.dot(wall.normal);
+            self.vel = wall.normal * 7.2 + along * 2.5 + Vec3::Y * 7.4;
+            self.left_wallrun_used = false;
+            self.right_wallrun_used = false;
+            self.reborn_flow = (self.reborn_flow + 0.14).min(1.0);
+            self.events.push(MoveEvent::Jump);
+            self.kicked_off();
+            return true;
+        }
         let held = self.ago(T::Grab);
         if held < tune.wcb_min {
             return false;

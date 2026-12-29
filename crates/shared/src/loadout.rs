@@ -306,6 +306,118 @@ impl Glove {
     }
 }
 
+/// Pure Reborn-only gear kit (ZERO Legacy items/gloves/scaling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RebornGear {
+    Grappler,
+    AeroWing,
+    MagGrip,
+    AdrenalineSurge,
+}
+
+impl RebornGear {
+    pub const ALL: [Self; 4] = [Self::Grappler, Self::AeroWing, Self::MagGrip, Self::AdrenalineSurge];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Grappler => "Grappler",
+            Self::AeroWing => "Aero-Wing",
+            Self::MagGrip => "Mag-Grip",
+            Self::AdrenalineSurge => "Surge",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Grappler => "Grappler",
+            Self::AeroWing => "Aero-Wing",
+            Self::MagGrip => "Mag-Grip Assist",
+            Self::AdrenalineSurge => "Adrenaline Surge",
+        }
+    }
+
+    pub fn key_hint(self) -> &'static str {
+        match self {
+            Self::Grappler => "E",
+            Self::AeroWing => "R",
+            Self::MagGrip => "V",
+            Self::AdrenalineSurge => "X",
+        }
+    }
+
+    pub fn slot_label(self) -> &'static str {
+        match self {
+            Self::Grappler => "CANYON SWING",
+            Self::AeroWing => "MOMENTUM GLIDE",
+            Self::MagGrip => "RAIL & WALL GRIP",
+            Self::AdrenalineSurge => "RECOVERY BURST",
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Grappler => "Physical pendulum-swing off overhead anchors & skybridges, or grapple pull-launch onto distant ledges.",
+            Self::AeroWing => "Sleek momentum-carrying gliding wing across skyscraper canyons. Zero camera roll and clean flare landings.",
+            Self::MagGrip => "Toggleable magnetic rail & wallrun assist: +30% zipline speed and +35% wallrun grip duration.",
+            Self::AdrenalineSurge => "Tactical recovery burst (14 s CD): restores +35 HP, refills Shift Dash, +50% Aero-Wing & +45% Flow.",
+        }
+    }
+}
+
+/// Persisted Reborn-only kit & runner style (completely isolated from Legacy `Loadout`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RebornLoadout {
+    pub grappler: bool,
+    pub aero_wing: bool,
+    pub mag_grip: bool,
+    pub surge: bool,
+    pub runner_skin: u8,
+    pub accent: u8,
+}
+
+impl Default for RebornLoadout {
+    fn default() -> Self {
+        Self { grappler: true, aero_wing: true, mag_grip: true, surge: true, runner_skin: 1, accent: 0 }
+    }
+}
+
+impl RebornLoadout {
+    pub fn has(self, g: RebornGear) -> bool {
+        match g {
+            RebornGear::Grappler => self.grappler,
+            RebornGear::AeroWing => self.aero_wing,
+            RebornGear::MagGrip => self.mag_grip,
+            RebornGear::AdrenalineSurge => self.surge,
+        }
+    }
+
+    pub fn toggle(&mut self, g: RebornGear) {
+        match g {
+            RebornGear::Grappler => self.grappler = !self.grappler,
+            RebornGear::AeroWing => self.aero_wing = !self.aero_wing,
+            RebornGear::MagGrip => self.mag_grip = !self.mag_grip,
+            RebornGear::AdrenalineSurge => self.surge = !self.surge,
+        }
+    }
+
+    /// Clean neutral visual-only Legacy struct used purely to drive the runner rig colors in Reborn.
+    pub fn visual_only(self) -> Loadout {
+        Loadout {
+            glove: Glove::Runner,
+            left: LeftGear::None,
+            back: if self.aero_wing { BackGear::Glider } else { BackGear::None },
+            leg: LegGear::None,
+            hip: HipGear::None,
+            glove_skin: self.runner_skin % SKINS.len() as u8,
+            left_skin: self.runner_skin % SKINS.len() as u8,
+            accent: self.accent % ACCENTS,
+            glowing: false,
+            cycle: 0,
+        }
+    }
+}
+
 /// The best flow there is, in percent on top of what a move is worth.
 pub const FLOW: u32 = 300;
 

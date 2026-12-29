@@ -619,6 +619,20 @@ pub fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
                 p.plant(side, Vec3::new(side * 0.18, 0.38 - s * 0.16, -0.22), Vec3::new(side * 0.2, 0.2, -1.0), Quat::from_rotation_x(0.45));
             }
         }
+        MoveState::LedgeHang => {
+            // Hanging cleanly from a roof ledge with subtle shimmy sway.
+            let sway = (phase * 1.1).sin() * 0.06;
+            p.set(Hips, -0.05, 0.0, sway);
+            p.bow(0.10, 0.0, 0.0);
+            p.look(0.40 + d.pitch * 0.35, 0.0, 0.0);
+            for side in [L, R] {
+                let at = Vec3::new(side * 0.26, 1.98, -0.16);
+                p.hang(side, at, Vec3::new(side * 0.65, -0.35, 0.40), Vec3::new(0.0, 1.0, 0.0), Vec3::new(side * 0.1, 0.0, 1.0));
+                p.grip(side, 1.0);
+            }
+            p.leg(L, 0.15, 0.04, -0.22, -0.10);
+            p.leg(R, 0.22, 0.04, -0.34, -0.12);
+        }
     }
     p.shrug();
     if d.spin != 0.0 && d.vault.is_none() {
@@ -677,7 +691,7 @@ mod tests {
 
     fn all_states() -> Vec<MoveState> {
         use MoveState::*;
-        vec![Idle, Run, Air, Coil, Dropdown, Crouch, Slide, Roll, Vault, Mantle, WallrunL, WallrunR, WallClimb, Zipline, Swing, MagHang, WallSlide, Glide, Stagger, Dead, Boost, Downshift, Wingsuit, Skydive, Tether, AxeHang, Skate, Phase, Dive, SwingBar, Truss]
+        vec![Idle, Run, Air, Coil, Dropdown, Crouch, Slide, Roll, Vault, Mantle, WallrunL, WallrunR, WallClimb, Zipline, Swing, MagHang, WallSlide, Glide, Stagger, Dead, Boost, Downshift, Wingsuit, Skydive, Tether, AxeHang, Skate, Phase, Dive, SwingBar, Truss, LedgeHang]
     }
 
     /// How far a joint is bent about its own axis, forward or back.

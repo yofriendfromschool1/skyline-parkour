@@ -14,7 +14,8 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LetterSpacing;
-use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, Need, SKINS};
+use shared::GameMode;
+use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, Need, RebornGear, SKINS};
 use shared::movement::{Tuning, boost_height};
 use shared::progress::level_of;
 
@@ -39,6 +40,10 @@ pub enum Pick {
     Only(Option<Slot>),
     /// Empty the search.
     Clear,
+    /// Pure Reborn-only kit & runner style picks (ZERO Legacy items).
+    Reborn(RebornGear),
+    RebornSkin(usize),
+    RebornAccent(u8),
 }
 
 /// Where something is worn.
@@ -232,6 +237,9 @@ fn describe(p: Pick) -> (String, String) {
         Pick::Glowing => ("Glowing glove".into(), "The whole glove gives off the accent colour.".into()),
         Pick::Cycle => ("Colour cycle".into(), "Runs the light through all colours, on the Twin Star Glove and everything above it.".into()),
         Pick::Sandbox => ("Sandbox".into(), "Opens every item to try. Your earned level and unlocks stay as they are.".into()),
+        Pick::Reborn(g) => (g.title().into(), g.text().into()),
+        Pick::RebornSkin(i) => (SKINS[i % SKINS.len()].name.into(), "Reborn runner appearance.".into()),
+        Pick::RebornAccent(_) => ("Visor & Trim Accent".into(), "Colors your Reborn runner trim and accents.".into()),
     }
 }
 
@@ -369,15 +377,27 @@ fn heading(r: &mut ChildSpawnerCommands, icons: &Icons, slot: Option<Slot>, titl
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, (settings, icons): (Res<Settings>, Res<Icons>), mut screen: ResMut<Screen>, old: Query<Entity, With<Root>>, notes: Query<Entity, With<Detail>>, (mut told, mut listed): (Local<[Option<Pick>; 2]>, Local<(Option<Slot>, String)>)) {
+pub fn build(
+    mut commands: Commands,
+    menu: Res<Menu>,
+    profile: Res<Profile>,
+    (settings, icons, city): (Res<Settings>, Res<Icons>, Res<crate::city_view::CityRes>),
+    mut screen: ResMut<Screen>,
+    old: Query<Entity, With<Root>>,
+    notes: Query<Entity, With<Detail>>,
+    (mut told, mut listed, mut last_mode): (Local<[Option<Pick>; 2]>, Local<(Option<Slot>, String)>, Local<Option<GameMode>>),
+) {
     let open = menu.page == Page::Loadout;
+    let mode = city.city.mode;
+    let mode_changed = *last_mode != Some(mode);
+    *last_mode = Some(mode);
     let over = screen.over.filter(|o| !matches!(o, Pick::Only(_) | Pick::Clear));
     let moved = std::mem::replace(&mut *told, [over, screen.refused]) != [over, screen.refused];
-    let other = listed.0 != screen.only || listed.1 != screen.query;
+    let other = listed.0 != screen.only || listed.1 != screen.query || mode_changed;
     let level = profile.data.gear_level();
     if screen.built == open && !(open && (profile.is_changed() || other)) {
         // Only the pointer moved: only what is written about it changes.
-        if open && moved && let Ok(root) = old.single() {
+        if open && mode == GameMode::Legacy && moved && let Ok(root) = old.single() {
             notes.iter().for_each(|e| commands.entity(e).despawn());
             commands.entity(root).with_children(|r| detail(r, &screen, &profile.data, level));
         }
@@ -389,6 +409,10 @@ pub fn build(mut commands: Commands, menu: Res<Menu>, profile: Res<Profile>, (se
         commands.entity(e).despawn();
     }
     if !open {
+        return;
+    }
+    if mode == GameMode::Reborn {
+        build_reborn(&mut commands, &profile.data, &icons);
         return;
     }
     let p = &profile.data;
@@ -662,6 +686,145 @@ fn wearing(l: &Loadout, s: Slot) -> Pick {
     }
 }
 
+fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: &Icons) {
+    let rl = p.reborn_loadout;
+    let crimson = Color::srgb(0.92, 0.14, 0.16);
+    commands
+        .spawn((
+            Root,
+            Leaf(Vec2::new(-26.0, 0.0)),
+            GlobalZIndex(10),
+            Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
+            Pickable::IGNORE,
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(32),
+                    top: px(32),
+                    bottom: px(32),
+                    width: percent(60),
+                    padding: UiRect::axes(px(34), px(28)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(22),
+                    border_radius: BorderRadius::all(px(ROUND + 4.0)),
+                    ..default()
+                },
+                MaterialNode(crate::glass::PAGE),
+            ))
+            .with_children(|pane| {
+                // Header
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|r| {
+                    r.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                        r.spawn((Node { width: px(38), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(crimson)));
+                        r.spawn((Text::new("GLASS CITY RUNNER"), micro(13.0, crimson.mix(&Color::WHITE, 0.18))));
+                    });
+                    r.spawn((Text::new("REBORN KIT"), ONE_LINE, text(48.0, 700, PALE), LetterSpacing::Px(2.0)));
+                    r.spawn((Text::new("Dedicated Reborn gear & runner style — toggle any module on or off"), text(17.0, 400, DIM)));
+                });
+
+                // 4 pure Reborn gear cards
+                pane.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(14), row_gap: px(14), ..default() }).with_children(|grid| {
+                    for g in RebornGear::ALL {
+                        let on = rl.has(g);
+                        let (back, edge) = if on { (crimson.with_alpha(0.18), crimson) } else { (GLASS, HAIR.with_alpha(0.12)) };
+                        grid.spawn((
+                            Pick::Reborn(g),
+                            Hovered(false),
+                            Worn(on),
+                            Node {
+                                width: percent(48.2),
+                                min_height: px(138),
+                                padding: UiRect::all(px(18)),
+                                flex_direction: FlexDirection::Column,
+                                justify_content: JustifyContent::SpaceBetween,
+                                border: UiRect::all(px(1.5)),
+                                border_radius: BorderRadius::all(px(SNUG + 2.0)),
+                                ..default()
+                            },
+                            Glide::at(back, edge),
+                        ))
+                        .with_children(|c| {
+                            c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
+                                top.spawn((Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|l| {
+                                    key_cap(l, g.key_hint(), 13.0, if on { CYAN } else { FAINT });
+                                    l.spawn((Node { flex_direction: FlexDirection::Column, ..default() }, Pickable::IGNORE)).with_children(|t| {
+                                        t.spawn((Text::new(g.title()), ONE_LINE, text(21.0, 700, if on { PALE } else { DIM }), Pickable::IGNORE));
+                                        t.spawn((Text::new(g.slot_label()), micro(11.0, if on { CYAN } else { FAINT })));
+                                    });
+                                });
+                                switch(top, on);
+                            });
+                            c.spawn((Text::new(g.text()), text(14.5, 400, if on { PALE.with_alpha(0.86) } else { DIM }), Pickable::IGNORE));
+                        });
+                    }
+                });
+
+                // Runner Skins (no Legacy item references!)
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), ..default() }).with_children(|s| {
+                    s.spawn((Text::new("RUNNER STYLE"), micro(13.0, CYAN)));
+                    s.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(10), row_gap: px(10), ..default() }).with_children(|row| {
+                        for (idx, skin) in SKINS.iter().enumerate() {
+                            let picked = rl.runner_skin as usize == idx;
+                            let sw = Color::linear_rgb(skin.base[0], skin.base[1], skin.base[2]);
+                            let (back, edge) = if picked { (CYAN.with_alpha(0.18), CYAN) } else { (GLASS, HAIR.with_alpha(0.12)) };
+                            row.spawn((
+                                Pick::RebornSkin(idx),
+                                Hovered(false),
+                                Worn(picked),
+                                Node {
+                                    padding: UiRect::axes(px(12), px(8)),
+                                    column_gap: px(8),
+                                    align_items: AlignItems::Center,
+                                    border: UiRect::all(px(1)),
+                                    border_radius: BorderRadius::all(px(SNUG)),
+                                    ..default()
+                                },
+                                Glide::at(back, edge),
+                            ))
+                            .with_children(|chip| {
+                                chip.spawn((Node { width: px(16), height: px(16), border_radius: BorderRadius::MAX, border: UiRect::all(px(1)), ..default() }, BackgroundColor(sw), BorderColor::all(Color::WHITE.with_alpha(0.35)), Pickable::IGNORE));
+                                chip.spawn((Text::new(skin.name), ONE_LINE, text(15.0, 600, if picked { Color::WHITE } else { DIM }), Pickable::IGNORE));
+                                if picked {
+                                    chip.spawn(icons.at(Icon::Tick, 13.0, CYAN));
+                                }
+                            });
+                        }
+                    });
+                });
+
+                // Accent Swatches
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), ..default() }).with_children(|a| {
+                    a.spawn((Text::new("VISOR & TRIM ACCENT"), micro(13.0, CYAN)));
+                    a.spawn(Node { column_gap: px(8), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|row| {
+                        for i in 0..ACCENTS {
+                            let picked = rl.accent == i;
+                            let hue = (i as f32 / ACCENTS as f32) * 360.0;
+                            let col = Color::hsl(hue, 0.90, 0.56);
+                            row.spawn((
+                                Pick::RebornAccent(i),
+                                Hovered(false),
+                                Node {
+                                    width: px(28),
+                                    height: px(28),
+                                    border_radius: BorderRadius::MAX,
+                                    border: UiRect::all(px(if picked { 2.5 } else { 1.0 })),
+                                    ..default()
+                                },
+                                BackgroundColor(col),
+                                BorderColor::all(if picked { Color::WHITE } else { HAIR.with_alpha(0.25) }),
+                            ));
+                        }
+                    });
+                });
+
+                pane.spawn(Node { flex_grow: 1.0, ..default() });
+                pane.spawn((Text::new("Press Tab or Esc to close"), text(15.0, 500, FAINT)));
+            });
+        });
+}
+
 /// Put the runner on show while this is open.
 pub fn stage(
     menu: Res<Menu>,
@@ -753,6 +916,18 @@ pub fn input(
     let p = &mut profile.data;
     let mut l = p.loadout;
     let ok = match pick {
+        Pick::Reborn(g) => {
+            p.reborn_loadout.toggle(g);
+            true
+        }
+        Pick::RebornSkin(i) => {
+            p.reborn_loadout.runner_skin = (i % SKINS.len()) as u8;
+            true
+        }
+        Pick::RebornAccent(i) => {
+            p.reborn_loadout.accent = i % ACCENTS;
+            true
+        }
         Pick::Glove(g) if p.has(g) => {
             l.glove = g;
             true
