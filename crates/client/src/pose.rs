@@ -633,6 +633,16 @@ pub fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             p.leg(L, 0.15, 0.04, -0.22, -0.10);
             p.leg(R, 0.22, 0.04, -0.34, -0.12);
         }
+        MoveState::Dropkick => {
+            // Athletic midair Dropkick: torso leaned back, right leg thrust forward.
+            p.set(Hips, -0.12, 0.0, 0.0);
+            p.bow(-0.62, 0.0, 0.0);
+            p.look(0.45, 0.0, 0.0);
+            p.arm(L, 0.35, -0.55, 0.45);
+            p.arm(R, 0.30, 0.55, 0.40);
+            p.leg(L, 0.55, 0.12, -1.05, -0.25);
+            p.leg(R, -1.15, -0.04, -0.08, 0.22);
+        }
     }
     p.shrug();
     if d.spin != 0.0 && d.vault.is_none() {

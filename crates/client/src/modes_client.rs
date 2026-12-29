@@ -440,6 +440,7 @@ fn tick_modes(
     // Step Solo Tag match & AI bots.
     if let Some(mut tag) = active.tag.take() {
         tag.update_pos(0, player.sim.pos);
+        tag.update_dropkick(0, player.sim.state == MoveState::Dropkick);
         let it_pos = tag.players.iter().find(|p| p.is_it).map_or(player.sim.pos, |p| p.pos);
         for bot in &mut active.bots {
             let bot_it = tag.is_it(bot.id);

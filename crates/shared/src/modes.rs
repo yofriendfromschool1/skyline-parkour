@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 pub const TAG_ROUND_SECS: f32 = 180.0;
 pub const TAG_RADIUS: f32 = 1.4;
+/// Extended lunge radius when tagging with a midair Reborn Dropkick!
+pub const DROPKICK_TAG_RADIUS: f32 = 2.8;
 pub const TAG_IMMUNITY: f32 = 1.5;
 pub const IT_PACE_BOOST: f32 = 1.06;
 
@@ -264,6 +266,8 @@ pub struct TagPlayer {
     pub immunity: f32,
     pub it_secs: f32,
     pub tags: u32,
+    #[serde(default)]
+    pub dropkick: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +293,7 @@ impl TagMatch {
                 immunity: 0.0,
                 it_secs: 0.0,
                 tags: 0,
+                dropkick: false,
             })
             .collect();
         Self {
@@ -309,6 +314,12 @@ impl TagMatch {
     pub fn update_pos(&mut self, id: u16, pos: Vec3) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == id) {
             p.pos = pos;
+        }
+    }
+
+    pub fn update_dropkick(&mut self, id: u16, dropkick: bool) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == id) {
+            p.dropkick = dropkick;
         }
     }
 
@@ -335,7 +346,8 @@ impl TagMatch {
                 if i == j || self.players[j].is_it || self.players[j].immunity > 0.0 {
                     continue;
                 }
-                if self.players[i].pos.distance(self.players[j].pos) <= TAG_RADIUS {
+                let reach = if self.players[i].dropkick { DROPKICK_TAG_RADIUS } else { TAG_RADIUS };
+                if self.players[i].pos.distance(self.players[j].pos) <= reach {
                     let from_id = self.players[i].id;
                     let to_id = self.players[j].id;
                     self.players[i].tags += 1;

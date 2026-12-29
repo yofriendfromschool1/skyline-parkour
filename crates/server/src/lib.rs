@@ -641,7 +641,10 @@ impl Server {
             for p in &self.players {
                 if let Some((_, st)) = p.latest {
                     match ms {
-                        ServerMode::Tag(t) => t.update_pos(p.id, st.pos),
+                        ServerMode::Tag(t) => {
+                            t.update_pos(p.id, st.pos);
+                            t.update_dropkick(p.id, st.state == shared::movement::MoveState::Dropkick);
+                        }
                         ServerMode::HideSeek(h) => h.update_pos(p.id, st.pos),
                         ServerMode::Lava(l) => l.update_pos(p.id, st.pos),
                     }

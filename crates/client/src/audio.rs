@@ -882,7 +882,51 @@ pub fn react(
                 }
                 Trick::RocketJump => out(Sfx::Slam, 0.85, 0.72),
                 Trick::Updraft => out(Sfx::Wing, 0.68, 1.18),
+                // V11b 1:1 PARKOUR Reborn Beta movement tech audio cues.
+                Trick::Afterboost => {
+                    out(Sfx::Clean, 0.88, 1.28);
+                    out(Sfx::Boost, 0.72, 1.18);
+                }
+                Trick::Powerslide => out(Sfx::Sweep, 0.78, 0.96),
+                Trick::PowerslideCancel | Trick::Sidestep => {
+                    out(Sfx::Kick, 0.65, 1.18);
+                    out(Sfx::Dash, 0.70, 1.16);
+                }
+                Trick::Wumpy | Trick::Gumpy | Trick::GodGumpy | Trick::Mumpy => {
+                    out(Sfx::Boost, 0.85, 1.22);
+                    out(Sfx::Clean, 0.55, 1.18);
+                }
+                Trick::Boing | Trick::MagBoing => out(Sfx::Kick, 0.72, 1.26),
+                Trick::Capy | Trick::Zigzag | Trick::Cornercut => out(Sfx::Dash, 0.68, 1.20),
+                Trick::CoilSlideEnd | Trick::CoilTrimp | Trick::MagTrimp => out(Sfx::Sweep, 0.70, 1.24),
+                Trick::WallrunDive => out(Sfx::Dash, 0.74, 1.05),
+                Trick::Dropkick => out(Sfx::Kick, 0.88, 0.88),
+                Trick::PoolDive => out(Sfx::Sweep, 0.85, 0.72),
+                Trick::WaveDash | Trick::Windmill | Trick::SwingKick | Trick::MagLaunch => {
+                    out(Sfx::Dash, 0.80, 1.24);
+                    out(Sfx::Boost, 0.68, 1.15);
+                }
+                Trick::SpringHookLaunch | Trick::SpringClutch => {
+                    out(Sfx::Pad, 0.72, 1.28);
+                    out(Sfx::Grab, 0.55, 1.15);
+                }
+                Trick::CableBoost => out(Sfx::Zip, 0.76, 1.26),
             },
+            MoveEvent::Afterboost { good, .. } => {
+                if *good {
+                    out(Sfx::Clean, 0.92, 1.32);
+                    out(Sfx::Dash, 0.70, 1.25);
+                } else {
+                    out(Sfx::Tick, 0.65, 0.72);
+                }
+            }
+            MoveEvent::PoolSplash(_) => out(Sfx::Sweep, 0.95, 0.64),
+            MoveEvent::DropkickHit(_) => out(Sfx::Smash, 0.86, 1.05),
+            MoveEvent::LeverPulled { .. } => {
+                out(Sfx::Latch, 0.90, 0.82);
+                out(Sfx::Clean, 0.50, 0.95);
+            }
+            MoveEvent::SpringHook => out(Sfx::Pad, 0.76, 1.22),
         }
     }
     for c in trials.cues.drain(..) {

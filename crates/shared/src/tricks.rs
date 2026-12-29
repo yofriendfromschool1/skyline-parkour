@@ -169,6 +169,33 @@ tricks! {
     RocketJump, "ROCKET JUMP", 38.0, Gear;
     /// Lifted upward inside a Legacy rooftop turbine updraft fan column.
     Updraft, "UPDRAFT", 20.0, Link;
+    // --- V11b 1:1 PARKOUR Reborn Beta movement tech ---
+    Afterboost, "AFTERBOOST", 34.0, Dash;
+    Powerslide, "POWERSLIDE", 24.0, Link;
+    PowerslideCancel, "POWERSLIDE CANCEL", 44.0, Dash;
+    Wumpy, "WUMPY", 48.0, Dash;
+    Gumpy, "GUMPY", 54.0, Gear;
+    GodGumpy, "GOD GUMPY", 72.0, Gear;
+    Mumpy, "MUMPY", 56.0, Gear;
+    Boing, "BOING", 32.0, Link;
+    Capy, "CAPY", 42.0, Dash;
+    Zigzag, "ZIGZAG", 50.0, Dash;
+    Cornercut, "CORNERCUT", 46.0, Dash;
+    Sidestep, "SIDESTEP", 28.0, Dash;
+    CoilSlideEnd, "COIL SLIDE END", 36.0, Link;
+    CoilTrimp, "COIL TRIMP", 44.0, Dash;
+    WallrunDive, "WALLRUN DIVE", 34.0, Dash;
+    Dropkick, "DROPKICK", 36.0, Dash;
+    PoolDive, "POOL SAVE", 26.0, Link;
+    WaveDash, "WAVE DASH", 52.0, Gear;
+    Windmill, "WINDMILL", 52.0, Gear;
+    SwingKick, "SWING KICK", 54.0, Gear;
+    MagLaunch, "MAG LAUNCH", 44.0, Gear;
+    MagBoing, "MAG BOING", 40.0, Gear;
+    MagTrimp, "MAG TRIMP", 48.0, Gear;
+    SpringHookLaunch, "SPRING LAUNCH", 42.0, Gear;
+    SpringClutch, "SPRING CLUTCH", 46.0, Gear;
+    CableBoost, "CABLE GLIDE", 30.0, Gear;
 }
 
 pub const MAX_TIER: u8 = 5;

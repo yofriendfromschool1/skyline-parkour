@@ -286,6 +286,8 @@ pub enum DoorKind {
     Swing,
     /// A sheet of glass. No handle: it breaks, or it stays.
     Pane,
+    /// Heavy armored Foundry blast door opened by an interactive red lever (`[F]`).
+    Blast,
 }
 
 /// Something in an opening that is in the way until it is opened or broken.
@@ -357,6 +359,25 @@ pub struct Truss {
     pub pipe: bool,
 }
 
+/// Rooftop swimming pool that safely catches any fall with splash VFX/SFX.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterPool {
+    /// Center of the water surface (`y` = water level).
+    pub center: Vec3,
+    pub half: Vec2,
+    pub depth: f32,
+}
+
+/// Interactive Foundry wall lever (`[F]`) linked to a `DoorKind::Blast` door index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lever {
+    pub pos: Vec3,
+    /// Outward horizontal normal facing the runner.
+    pub normal: Vec3,
+    /// Index into `Features::doors`.
+    pub door: usize,
+}
+
 /// Interactive objects, with a grid so lookups stay cheap at 120 Hz.
 #[derive(Clone, Debug, Default)]
 pub struct Features {
@@ -372,14 +393,20 @@ pub struct Features {
     pub billboards: Vec<Billboard>,
     /// Climbable metal Trusses & Reborn vertical climb pipes.
     pub trusses: Vec<Truss>,
-    /// Functional Legacy rooftop updraft fans (bigger fan = higher updraft lift).
+    /// Functional rooftop updraft fans & Foundry giant wind-tunnel fans.
     pub fans: Vec<crate::city::Fan>,
+    /// Safe rooftop swimming pools (Reborn City of Vera).
+    pub pools: Vec<WaterPool>,
+    /// Interactive red levers controlling blast doors (The Foundry).
+    pub levers: Vec<Lever>,
     pad_grid: HashMap<(i32, i32), Vec<u32>>,
     mat_grid: HashMap<(i32, i32), Vec<u32>>,
     zip_grid: HashMap<(i32, i32), Vec<u32>>,
     door_grid: HashMap<(i32, i32), Vec<u32>>,
     bar_grid: HashMap<(i32, i32), Vec<u32>>,
     truss_grid: HashMap<(i32, i32), Vec<u32>>,
+    pool_grid: HashMap<(i32, i32), Vec<u32>>,
+    lever_grid: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl Features {
@@ -457,6 +484,58 @@ impl Features {
             }
         }
         self
+    }
+
+    pub fn with_pools(mut self, pools: Vec<WaterPool>) -> Self {
+        self.pools = pools;
+        for (i, p) in self.pools.iter().enumerate() {
+            for x in cell(p.center.x - p.half.x - 1.0)..=cell(p.center.x + p.half.x + 1.0) {
+                for z in cell(p.center.z - p.half.y - 1.0)..=cell(p.center.z + p.half.y + 1.0) {
+                    self.pool_grid.entry((x, z)).or_default().push(i as u32);
+                }
+            }
+        }
+        self
+    }
+
+    pub fn with_levers(mut self, levers: Vec<Lever>) -> Self {
+        self.levers = levers;
+        for (i, l) in self.levers.iter().enumerate() {
+            for x in cell(l.pos.x - 3.5)..=cell(l.pos.x + 3.5) {
+                for z in cell(l.pos.z - 3.5)..=cell(l.pos.z + 3.5) {
+                    self.lever_grid.entry((x, z)).or_default().push(i as u32);
+                }
+            }
+        }
+        self
+    }
+
+    /// Rooftop swimming pool containing the runner's feet (cancels all fall damage).
+    pub fn pool_at(&self, feet: Vec3) -> Option<&WaterPool> {
+        self.pool_grid
+            .get(&(cell(feet.x), cell(feet.z)))?
+            .iter()
+            .map(|&i| &self.pools[i as usize])
+            .find(|p| {
+                let d = feet - p.center;
+                d.x.abs() <= p.half.x + 0.35
+                    && d.z.abs() <= p.half.y + 0.35
+                    && feet.y >= p.center.y - p.depth - 0.8
+                    && feet.y <= p.center.y + 0.65
+            })
+    }
+
+    /// Nearest interactive Foundry lever within `reach` metres of the runner's feet.
+    pub fn lever_near(&self, feet: Vec3, reach: f32) -> Option<(usize, &Lever)> {
+        let mut best: Option<(f32, usize, &Lever)> = None;
+        for &i in self.lever_grid.get(&(cell(feet.x), cell(feet.z)))? {
+            let l = &self.levers[i as usize];
+            let d = (feet + Vec3::Y * 0.9).distance(l.pos + Vec3::Y * 0.9);
+            if d <= reach && best.is_none_or(|b| d < b.0) {
+                best = Some((d, i as usize, l));
+            }
+        }
+        best.map(|(_, i, l)| (i, l))
     }
 
     /// Nearest climbable Metal Truss or vertical pipe overlapping the runner capsule within `reach`.

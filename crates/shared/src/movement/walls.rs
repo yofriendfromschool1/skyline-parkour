@@ -302,12 +302,13 @@ impl PlayerSim {
     /// have turned.
     pub(super) fn climb_jump(&mut self, wall: Wall, tune: &Tuning) -> bool {
         if self.is_reborn() {
-            // Pure Reborn wallclimb kick-off (no Legacy WCB timing or double-tap spam!).
+            // Reborn wallclimb kick-off (no Legacy WCB timing). Opens Wumpy upward-momentum window!
             let along = self.strafe - wall.normal * self.strafe.dot(wall.normal);
-            self.vel = wall.normal * 7.2 + along * 2.5 + Vec3::Y * 7.4;
+            self.vel = wall.normal * 7.2 + along * 2.5 + Vec3::Y * 8.8;
             self.left_wallrun_used = false;
             self.right_wallrun_used = false;
             self.reborn_flow = (self.reborn_flow + 0.14).min(1.0);
+            self.reborn_on_wall_boost();
             self.events.push(MoveEvent::Jump);
             self.kicked_off();
             return true;
@@ -595,6 +596,9 @@ impl PlayerSim {
             self.begin_run(side, wall, ahead, pace, gap.max(0.0), tune);
             self.run_double = double;
             self.trick(if double { Trick::DoubleWallrun } else { Trick::Wallrun });
+            if self.is_reborn() {
+                self.reborn_on_wallrun_start(wall.normal);
+            }
             return true;
         }
         false
@@ -758,6 +762,9 @@ impl PlayerSim {
             || (flat(self.vel).dot(along) < 3.5 && !(self.loadout.left == LeftGear::Clamp && self.powergrip && self.run_pace > 3.5))
             || self.wants_off(input)
         {
+            if self.is_reborn() {
+                self.reborn_on_wallrun_exit(wall.normal, false);
+            }
             self.wall = None;
             // Drop the inward press so leaving at a corner flies straight.
             let v = flat(self.vel);
@@ -810,6 +817,9 @@ impl PlayerSim {
         } else {
             self.vel = self.off(wall.normal, speed + 0.6, tune) + Vec3::Y * tune.kick_vy;
             self.trick(Trick::WallKick);
+        }
+        if self.is_reborn() {
+            self.reborn_on_wallrun_exit(wall.normal, true);
         }
         self.forget(T::Wallrun);
         self.mark(T::Kick);

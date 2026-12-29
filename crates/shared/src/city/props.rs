@@ -409,7 +409,7 @@ impl Gen {
                 push(self, q, 3.85, ext(1.1, 0.62, 1.2), Surface::Metal, Role::Prop);
                 let f = p - if turn { Vec2::new(0.0, 1.5) } else { Vec2::new(1.5, 0.0) };
                 self.solids.push(Solid::cylinder(Vec3::new(f.x, y + 3.50, f.y), 0.95, 0.26, Surface::Metal, Role::Prop));
-                self.fans.push(Fan { pos: Vec3::new(f.x, y + 3.80, f.y), radius: 0.86 });
+                self.fans.push(Fan { pos: Vec3::new(f.x, y + 3.80, f.y), radius: 0.86, updraft: false });
             }
             12 => {
                 // Skylight: a low glazed ridge, warm from inside after dark.
@@ -445,7 +445,7 @@ impl Gen {
                 }
                 self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 2.86, p.y), 1.1, 0.18, Surface::Metal, Role::Prop));
                 self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 3.03, p.y), 1.0, 0.02, Surface::RoofDark, Role::Decor));
-                self.fans.push(Fan { pos: Vec3::new(p.x, y + 3.08, p.y), radius: 0.98 });
+                self.fans.push(Fan { pos: Vec3::new(p.x, y + 3.08, p.y), radius: 0.98, updraft: false });
             }
             14 => {
                 // Billboard on a steel frame, lit from below.

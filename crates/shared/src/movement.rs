@@ -25,7 +25,7 @@ pub use harm::{RollGrade, RollTime};
 pub use kit::SPRING_RADIUS;
 pub use legs::{Can, GLASS_SHATTER_SPEED, RUSH, STATIONS};
 pub use lines::POLE;
-pub use reborn::{REBORN_PERKS, REBORN_SURGE_CD, REBORN_SURGE_DUR, SHIFT_DASH_CD};
+pub use reborn::{AfterboostGrade, AfterboostHud, AfterboostSource, AfterboostState, REBORN_PERKS, REBORN_SURGE_CD, REBORN_SURGE_DUR, SHIFT_DASH_CD};
 pub use ropes::{Rope, RopeKind};
 pub use truss::TRUSS_CATCH_WINDOW;
 pub use vaults::{VAULT_POSE, VaultControl, VaultMode};
@@ -89,6 +89,8 @@ pub enum MoveState {
     Truss,
     /// Hanging and shimmying along a roof edge or balcony in Reborn mode.
     LedgeHang,
+    /// Midair athletic Dropkick (smashes glass/doors & extends Reborn Tag lunge).
+    Dropkick,
 }
 
 impl MoveState {
@@ -126,12 +128,13 @@ impl MoveState {
             Self::SwingBar => "SWING BAR",
             Self::Truss => "TRUSS",
             Self::LedgeHang => "LEDGE HANG",
+            Self::Dropkick => "DROPKICK",
         }
     }
 
     /// In the air with nothing but momentum: free to start any technique.
     pub fn is_air(self) -> bool {
-        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown | Self::Skydive | Self::Dive)
+        matches!(self, Self::Air | Self::Coil | Self::Boost | Self::Downshift | Self::Dropdown | Self::Skydive | Self::Dive | Self::Dropkick)
     }
 
     pub fn is_wallrun(self) -> bool {
@@ -224,6 +227,16 @@ pub enum MoveEvent {
     RocketBlast(Vec3),
     /// Lifted upward inside a Legacy rooftop updraft fan column.
     Updraft,
+    /// Reborn Afterboost timing bar resolved (`good = true` awarded 1.15x speed).
+    Afterboost { good: bool, speed: f32 },
+    /// Safe landing inside a rooftop architectural swimming pool.
+    PoolSplash(Vec3),
+    /// Reborn Dropkick smashed glass/door or tagged a runner.
+    DropkickHit(Vec3),
+    /// Foundry interactive red lever pulled to open a blast door.
+    LeverPulled { lever: usize, door: usize },
+    /// Spring Hook launched or clutched.
+    SpringHook,
 }
 
 /// Active concussive rocket projectile fired by the Impulse RPG (`BackGear::RocketLauncher`).
@@ -260,6 +273,8 @@ pub struct MoveInput {
     pub crouch: bool,
     /// Primes a high or long jump, a wall jump or a downshift. Nothing else.
     pub charge: bool,
+    /// Right mouse button (Reborn Powerslide / Sidestep modifier, kept independent of Legacy binds).
+    pub rmb: bool,
     pub walk: bool,
     /// Switch between Monkey and Speed vaults.
     pub swap: bool,
@@ -1104,6 +1119,38 @@ pub struct PlayerSim {
     pub reborn_dash_cd: f32,
     pub reborn_flow: f32,
     bar_cd: f32,
+    // --- V11b Reborn Beta movement tech state ---
+    pub afterboost: reborn::AfterboostState,
+    pub powerslide: bool,
+    powerslide_t: f32,
+    powerslide_peak: f32,
+    powerslide_coyote: f32,
+    reborn_cse_t: f32,
+    coil_trimp_stack: u8,
+    coil_trimp_t: f32,
+    reborn_upward_boost_t: f32,
+    reborn_wumpy_chain: u8,
+    reborn_grapple_down_seen: bool,
+    reborn_grapple_up_seen: bool,
+    mumpy_window_t: f32,
+    boing_t: f32,
+    capy_active: bool,
+    zigzag_last_y: i8,
+    zigzag_flips: u8,
+    zigzag_t: f32,
+    last_wr_normal: Option<Vec3>,
+    last_wr_end_t: f32,
+    reborn_air_wallruns: u8,
+    reborn_air_grapples: u8,
+    reborn_coyote_grapple_ok: bool,
+    #[allow(dead_code)] // wired by SpringHook in M2
+    reborn_spring_hold: f32,
+    reborn_clutch_used: bool,
+    dropkick_t: f32,
+    dropkick_cd: f32,
+    wr_jump_t: f32,
+    wr_coiled: bool,
+    rmb_was: bool,
     truss: Option<truss::TrussHold>,
     truss_cd: f32,
     /// Continuous seconds spent standing on solid walkable ground (resets on jump/air/vehicle).
@@ -1459,6 +1506,36 @@ impl PlayerSim {
             reborn_dash_cd: 0.0,
             reborn_flow: 0.0,
             bar_cd: 0.0,
+            afterboost: reborn::AfterboostState::default(),
+            powerslide: false,
+            powerslide_t: 0.0,
+            powerslide_peak: 0.0,
+            powerslide_coyote: 0.0,
+            reborn_cse_t: 0.0,
+            coil_trimp_stack: 0,
+            coil_trimp_t: 0.0,
+            reborn_upward_boost_t: 0.0,
+            reborn_wumpy_chain: 0,
+            reborn_grapple_down_seen: false,
+            reborn_grapple_up_seen: false,
+            mumpy_window_t: 0.0,
+            boing_t: 0.0,
+            capy_active: false,
+            zigzag_last_y: 0,
+            zigzag_flips: 0,
+            zigzag_t: 0.0,
+            last_wr_normal: None,
+            last_wr_end_t: 100.0,
+            reborn_air_wallruns: 0,
+            reborn_air_grapples: 0,
+            reborn_coyote_grapple_ok: false,
+            reborn_spring_hold: 0.0,
+            reborn_clutch_used: false,
+            dropkick_t: 0.0,
+            dropkick_cd: 0.0,
+            wr_jump_t: 0.0,
+            wr_coiled: false,
+            rmb_was: false,
             truss: None,
             truss_cd: 0.0,
             grounded_time: 0.0,
@@ -1604,14 +1681,14 @@ impl PlayerSim {
         }
     }
 
-    /// Legacy functional rooftop updraft fans & spinning turbines: bigger fan = higher lift!
+    /// Functional rooftop updraft fans & Foundry giant wind-tunnel fans (`updraft == true`).
     /// Real mechanical updraft fans (NOT glowing sci-fi trampoline discs).
     fn step_fans(&mut self, features: &Features, dt: f32) {
-        if self.is_reborn() || self.state == MoveState::Dead || self.path.is_some() || features.fans.is_empty() {
+        if self.state == MoveState::Dead || self.path.is_some() || features.fans.is_empty() {
             return;
         }
         for fan in &features.fans {
-            if fan.radius < 1.1 {
+            if !fan.updraft || fan.radius < 1.1 {
                 continue;
             }
             let dx = self.pos.x - fan.pos.x;
@@ -1664,11 +1741,12 @@ impl PlayerSim {
         let (springs, other_springs, counts) = (std::mem::take(&mut self.springs), std::mem::take(&mut self.other_springs), self.counts);
         let (lines, other_lines) = (std::mem::take(&mut self.lines), std::mem::take(&mut self.other_lines));
         let (level, axe_tap, auto_phase, uncapped, radio) = (self.level, self.axe_tap, self.auto_phase, self.uncapped, self.radio);
-        let (hold_to_wallrun, thrusters_key, mode) = (self.hold_to_wallrun, self.thrusters_key, self.mode);
+        let (hold_to_wallrun, thrusters_key, mode, reborn_loadout) = (self.hold_to_wallrun, self.thrusters_key, self.mode, self.reborn_loadout);
         *self = Self {
             hold_to_wallrun,
             thrusters_key,
             mode,
+            reborn_loadout,
             downshift_mode,
             downshift_boots,
             allow_downslam,
@@ -1800,7 +1878,7 @@ impl PlayerSim {
             self.vault_control = VaultControl::Auto;
             self.flow.best = crate::loadout::FLOW as f32;
             self.wcb_charges = 0;
-            self.spare_runs = [0; 2];
+            self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs.saturating_sub(1)));
         } else {
             self.perks = self.loadout.perks(self.level);
             self.flow.best = self.loadout.flow(self.level) as f32;
@@ -1873,7 +1951,12 @@ impl PlayerSim {
         self.wish = wish;
         self.strafe = strafe;
         self.tick_reborn_flow(wish, dt);
-        if self.is_reborn() && (charge_press || (down_press && self.grounded && self.speed() <= 5.2 && !matches!(self.state, MoveState::Dead | MoveState::LedgeHang))) {
+        self.tick_reborn_tech(input, wish, jump_press, down_press, world, features, dt);
+        if self.is_reborn()
+            && !self.powerslide
+            && ((charge_press && !input.down && !(jump_press && input.wish.x.abs() > 0.5))
+                || (down_press && self.grounded && self.speed() <= 5.2 && !input.rmb && !input.charge && !matches!(self.state, MoveState::Dead | MoveState::LedgeHang)))
+        {
             self.try_reborn_dash(wish, tune);
         }
 
@@ -2212,6 +2295,9 @@ impl PlayerSim {
         self.vel = path.exit;
         self.path = None;
         self.set_stance(world, false);
+        if self.is_reborn() {
+            self.reborn_on_path_end(path.kind);
+        }
         match path.kind {
             PathKind::Drop => {
                 // From here it is a descent close to the wall.
@@ -2274,7 +2360,13 @@ impl PlayerSim {
                     }
                 }
             }
-            MoveState::Run | MoveState::Idle if input.down && speed > 5.2 && self.ago(T::DownPress) < 0.25 => self.start_slide(tune),
+            MoveState::Run | MoveState::Idle | MoveState::Air if input.down && speed > 5.2 && self.ago(T::DownPress) < 0.25 => {
+                if self.is_reborn() && (input.rmb || input.charge) && speed >= 6.5 {
+                    self.start_powerslide(tune);
+                } else {
+                    self.start_slide(tune);
+                }
+            }
             MoveState::Run | MoveState::Idle if input.crouch => self.enter(MoveState::Crouch),
             MoveState::Crouch if !input.crouch => {
                 if self.set_stance(world, false) {
@@ -2290,6 +2382,9 @@ impl PlayerSim {
         }
 
         // Jumping cancels nearly everything.
+        if self.is_reborn() && self.try_reborn_ground_tech(input, self.ago(T::JumpPress) < tune.buffer, world, tune) {
+            return;
+        }
         let can_jump = self.pending.is_none() && !(self.state == MoveState::Roll && self.state_t < 0.12);
         if self.ago(T::JumpPress) < tune.buffer && can_jump && self.try_jump(input, wish, world, tune) {
             return;
@@ -2351,7 +2446,16 @@ impl PlayerSim {
                 speed = v.length();
                 let steep = downhill.length();
                 let base_friction = if steep > 0.08 && v.dot(downhill) > 0.0 { 0.5 } else { tune.slide_friction };
-                let friction = if self.is_reborn() { base_friction * 0.45 } else { base_friction };
+                let friction = if self.is_reborn() {
+                    if self.powerslide && self.powerslide_t > 0.12 && steep <= 0.08 {
+                        // Powerslide rapidly decays if held on flat ground!
+                        14.5
+                    } else {
+                        base_friction * 0.45
+                    }
+                } else {
+                    base_friction
+                };
                 let slowed = (speed - friction * dt).max(0.0);
                 v = v.normalize_or_zero() * slowed;
                 if wish.length() > 0.1 && slowed > 1.0 {
@@ -2475,11 +2579,15 @@ impl PlayerSim {
                 self.grounded = true;
             }
             None => {
+                let was_powerslide = self.powerslide;
                 self.grounded = false;
                 self.ground_normal = Vec3::Y;
                 self.fall_peak = 0.0;
                 // Walking/running off a roof edge grants ~100 ms Edge Jump coyote frames!
                 self.edge_coyote_t = 0.10;
+                if self.is_reborn() && was_powerslide {
+                    self.reborn_powerslide_ledge_cancel();
+                }
                 if self.state != MoveState::Roll {
                     self.set_stance(world, false);
                 }
@@ -2667,6 +2775,9 @@ impl PlayerSim {
         if self.ago(T::JumpPress) < tune.buffer && self.late_wall_jump(world, tune) {
             return;
         }
+        if self.is_reborn() && self.try_reborn_air_tech(input, world, features, tune) {
+            return;
+        }
         if self.cap == LOW {
             self.set_stance(world, false);
         }
@@ -2679,25 +2790,34 @@ impl PlayerSim {
             if !input.down || self.diving || self.ago(T::Coil) > 0.9 {
                 self.uncoil(world);
             }
-        } else if !self.coil_spent && !self.diving && self.dive.is_none() && self.vel.y > 0.0 && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
-            // Coil Dash rule: coil ONLY while rising (`vel.y > 0.0`), NEVER while falling!
+        } else if !self.coil_spent && !self.diving && self.dive.is_none() && (self.vel.y > 0.0 || (self.is_reborn() && self.reborn_cse_t > 0.0)) && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
+            // Legacy Coil Dash rule: coil ONLY while rising (`vel.y > 0.0`).
+            // Reborn CSE (Coil Slide Ending): allows midair Coil even with downward velocity!
+            let is_cse = self.is_reborn() && self.reborn_cse_t > 0.0 && self.vel.y <= 0.0;
             self.coil();
+            if self.is_reborn() {
+                self.reborn_on_coil(is_cse);
+            }
         }
-        self.enter(if self.cap == COILED {
-            MoveState::Coil
-        } else if self.dive.is_some() {
-            MoveState::Downshift
-        } else if self.diving {
-            MoveState::Dive
-        } else if self.dropping(input, tune) {
-            MoveState::Dropdown
-        } else if self.ago(T::Wcb) < 0.4 && self.vel.y > 0.0 {
-            MoveState::Boost
-        } else if self.vel.y < -tune.skydive {
-            MoveState::Skydive
+        if self.is_reborn() && self.dropkick_t > 0.0 {
+            self.enter(MoveState::Dropkick);
         } else {
-            MoveState::Air
-        });
+            self.enter(if self.cap == COILED {
+                MoveState::Coil
+            } else if self.dive.is_some() {
+                MoveState::Downshift
+            } else if self.diving {
+                MoveState::Dive
+            } else if self.dropping(input, tune) {
+                MoveState::Dropdown
+            } else if self.ago(T::Wcb) < 0.4 && self.vel.y > 0.0 {
+                MoveState::Boost
+            } else if self.vel.y < -tune.skydive {
+                MoveState::Skydive
+            } else {
+                MoveState::Air
+            });
+        }
         if self.slip_through(world, tune) || self.try_truss(input, features, tune) || self.try_reborn_ledge_hang(world) || self.try_swing_bar(features) || self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
@@ -3029,6 +3149,10 @@ impl PlayerSim {
         }
         if features.pad_at(self.pos).is_some() {
             // The pad will throw us before anything else matters.
+            return;
+        }
+        if features.pool_at(self.pos).is_some() {
+            self.reborn_pool_splash();
             return;
         }
         if features.mat_at(self.pos).is_some() {

@@ -176,7 +176,7 @@ impl PlayerSim {
         let facing = look_flat(self.yaw);
         features
             .doors_by(self.pos)
-            .filter(|(_, d)| d.kind != DoorKind::Pane)
+            .filter(|(_, d)| !matches!(d.kind, DoorKind::Pane | DoorKind::Blast))
             .filter_map(|(i, d)| {
                 let off = d.off(self.pos)?;
                 let to = flat(d.pos - self.pos);
@@ -195,6 +195,15 @@ impl PlayerSim {
     }
 
     pub(super) fn use_door(&mut self, world: &impl CollisionWorld, features: &Features) {
+        if let Some((lever_idx, lever)) = features.lever_near(self.pos, 2.8) {
+            let door_idx = lever.door;
+            if door_idx < features.doors.len() && !world.door_open(door_idx) {
+                world.set_door(door_idx, true);
+                self.events.push(MoveEvent::LeverPulled { lever: lever_idx, door: door_idx });
+                self.events.push(MoveEvent::Door { index: door_idx, act: DoorAct::Open });
+                return;
+            }
+        }
         let Some((index, open)) = self.door_at_hand(world, features) else { return };
         world.set_door(index, !open);
         if open && world.overlaps(self.cap, self.pos) {
@@ -223,10 +232,12 @@ impl PlayerSim {
         }
         let fwd_dir = if h_speed > 0.25 { v / h_speed } else { look_flat(self.yaw) };
         let lookahead = self.cap.radius + incoming * dt + 0.55;
-        let near: Vec<(usize, Door)> = features.doors_by(self.pos).map(|(i, d)| (i, *d)).filter(|(i, _)| !world.door_open(*i)).collect();
+        // Also allow Dropkick / Smash on closed non-blast doors.
+        let near: Vec<(usize, Door)> = features.doors_by(self.pos).map(|(i, d)| (i, *d)).filter(|(i, d)| !world.door_open(*i) && d.kind != DoorKind::Blast).collect();
         for (index, d) in near {
             let is_pane = d.kind == DoorKind::Pane;
-            let need = if is_pane { GLASS_SHATTER_SPEED } else { RUSH };
+            let dropkicking = self.is_reborn() && self.state == MoveState::Dropkick;
+            let need = if is_pane && !dropkicking { GLASS_SHATTER_SPEED } else if dropkicking { 0.0 } else { RUSH };
             if incoming < need {
                 continue;
             }
@@ -272,6 +283,9 @@ impl PlayerSim {
                 self.vel.z *= 0.95;
             }
             self.events.push(MoveEvent::Door { index, act });
+            if dropkicking && act == DoorAct::Smash {
+                self.events.push(MoveEvent::DropkickHit(d.pos + Vec3::Y));
+            }
             if act == DoorAct::Smash {
                 self.trick(Trick::DoorSmash);
             }

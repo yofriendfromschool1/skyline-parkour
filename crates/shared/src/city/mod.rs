@@ -265,11 +265,12 @@ pub struct Spawn {
     pub district: District,
 }
 
-/// A spinning fan on a rooftop unit. Decoration only.
+/// A spinning fan on a rooftop unit. When `updraft` is true, creates a vertical lift column.
 #[derive(Clone, Copy, Debug)]
 pub struct Fan {
     pub pos: Vec3,
     pub radius: f32,
+    pub updraft: bool,
 }
 
 /// Sleek elevated futuristic mag-tram gliding silently along Glass City monorail tracks.

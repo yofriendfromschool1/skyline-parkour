@@ -79,7 +79,7 @@ impl Gen {
         out.push(Solid::cylinder(fan + Vec3::Y * 1.06, 0.62, 0.075, Surface::Metal, Role::Decor));
         out.push(Solid::cylinder(fan + Vec3::Y * 1.10, 0.56, 0.05, Surface::RoofDark, Role::Decor));
         self.solids.extend(out);
-        self.fans.push(super::Fan { pos: fan + Vec3::Y * 1.165, radius: 0.54 });
+        self.fans.push(super::Fan { pos: fan + Vec3::Y * 1.165, radius: 0.54, updraft: false });
     }
 
     /// Industrial rooftop updraft turbine fan (real mechanical shroud + spinning steel blades,
@@ -91,7 +91,7 @@ impl Gen {
         self.solids.push(Solid::cylinder(at + Vec3::Y * 0.90, radius * 0.98, 0.02, Surface::Grate, Role::Decor));
         // Subtle industrial safety yellow rim collar (mechanical, matte).
         self.solids.push(Solid::cylinder(at + Vec3::Y * 0.85, rim + 0.04, 0.05, Surface::RunnerYellow, Role::Decor).tinted(0.75));
-        self.fans.push(super::Fan { pos: at + Vec3::Y * 0.92, radius });
+        self.fans.push(super::Fan { pos: at + Vec3::Y * 0.92, radius, updraft: true });
     }
 
     /// A corrugated tank on a steel truss, with a cone for a lid and a ladder.

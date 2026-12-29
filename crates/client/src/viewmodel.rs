@@ -481,6 +481,7 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
             (v(0.20, 0.04 + 0.22 * rung, -0.36), 24.0)
         }
         MoveState::LedgeHang => (v(0.24, 0.22, -0.34), 24.0),
+        MoveState::Dropkick => (v(0.46, -0.36, -0.32), 20.0),
         MoveState::Stagger | MoveState::Dead => (v(0.28, -0.42, -0.46), 12.0),
     }
 }

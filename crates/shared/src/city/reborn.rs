@@ -214,7 +214,7 @@ impl GlassGen {
                         Solid::cylinder(mast + Vec3::Y * 4.2, 0.24, 4.2, Surface::White, Role::Prop)
                             .tinted(0.98),
                     );
-                    self.fans.push(Fan { pos: mast + Vec3::Y * 8.6, radius: r.range(2.4, 3.4) });
+                    self.fans.push(Fan { pos: mast + Vec3::Y * 8.6, radius: r.range(2.4, 3.4), updraft: false });
                 }
             }
             _ => {}

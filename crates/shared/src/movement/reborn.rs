@@ -52,6 +52,73 @@ pub const REBORN_PERKS: Perks = Perks {
     vault_hook: false,
 };
 
+/// Result grade of a Reborn Afterboost timing attempt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AfterboostGrade {
+    #[default]
+    None,
+    Good,
+    Miss,
+}
+
+/// Source action that opened the top-center Afterboost timing bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AfterboostSource {
+    #[default]
+    Vault,
+    Boing,
+    PowerslideCancel,
+    LedgeLaunch,
+    SwingKick,
+    SwingBar,
+    Sidestep,
+    Wumpy,
+}
+
+impl AfterboostSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vault => "VAULT",
+            Self::Boing => "BOING",
+            Self::PowerslideCancel => "POWERSLIDE",
+            Self::LedgeLaunch => "LEDGE",
+            Self::SwingKick => "SWING KICK",
+            Self::SwingBar => "SWING BAR",
+            Self::Sidestep => "SIDESTEP",
+            Self::Wumpy => "WUMPY",
+        }
+    }
+}
+
+/// Live state of the Reborn `1.15x` Afterboost timing window.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AfterboostState {
+    pub active: bool,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub sweet_start: f32,
+    pub sweet_end: f32,
+    pub grade: AfterboostGrade,
+    pub result_t: f32,
+    pub source: AfterboostSource,
+}
+
+/// Snapshot passed to the top-center HUD Afterboost timing bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AfterboostHud {
+    pub progress: f32,
+    pub sweet_start_norm: f32,
+    pub sweet_end_norm: f32,
+    pub grade: AfterboostGrade,
+    pub active: bool,
+    pub source_label: &'static str,
+}
+
+/// Authentic Reborn `1.15x` Afterboost speed multiplier.
+pub const AFTERBOOST_MULT: f32 = 1.15;
+/// Maximum horizontal speed reachable via Reborn Afterboost stacking.
+pub const AFTERBOOST_CAP: f32 = 42.0;
+
 impl PlayerSim {
     pub fn is_reborn(&self) -> bool {
         self.mode == GameMode::Reborn
@@ -83,6 +150,7 @@ impl PlayerSim {
         dt: f32,
     ) {
         let left_press = input.left && !self.left_was;
+        let right_press = input.right && !self.right_was;
         let back_press = input.back && !self.back_was;
         let leg_press = input.leg && !self.leg_was;
         let hip_press = input.hip && !self.hip_was;
@@ -91,6 +159,19 @@ impl PlayerSim {
         self.back_was = input.back;
         self.leg_was = input.leg;
         self.hip_was = input.hip;
+
+        // LMB -> Midair Dropkick (smashes glass/doors & extends Reborn Tag lunge radius).
+        if right_press && !self.grounded && self.dropkick_cd <= 0.0 && self.path.is_none() && self.state != MoveState::Dead {
+            let fwd = look_flat(self.yaw);
+            let spd = (self.speed() + 4.5).clamp(13.5, 28.0);
+            self.vel = fwd * spd + Vec3::Y * self.vel.y.max(2.2);
+            self.dropkick_t = 0.34;
+            self.dropkick_cd = 0.85;
+            self.reborn_flow = (self.reborn_flow + 0.18).min(1.0);
+            self.enter(MoveState::Dropkick);
+            self.events.push(MoveEvent::DropkickHit(self.pos + fwd * 0.9 + Vec3::Y * 0.9));
+            self.trick(Trick::Dropkick);
+        }
 
         self.left_cd = (self.left_cd - dt).max(0.0);
         self.back_cd = (self.back_cd - dt).max(0.0);
@@ -184,6 +265,7 @@ impl PlayerSim {
 
         if let Some(spot) = anchor {
             let len = (spot - self.pos).length().clamp(4.0, 32.0);
+            self.reborn_on_grapple_aim(aim);
             self.let_loose();
             self.fall_over();
             self.rope = Some(Rope::anchor(spot, len));
@@ -200,6 +282,7 @@ impl PlayerSim {
         if let Some(hit) = world.cast_ray(eye, aim, 28.0)
             && hit.dist >= 3.0
         {
+            self.reborn_on_grapple_aim(aim);
             self.let_loose();
             self.fall_over();
             let to = (hit.point - self.pos).normalize_or(aim);
@@ -289,6 +372,7 @@ impl PlayerSim {
             self.forget(T::JumpPress);
             self.enter(MoveState::Run);
             self.trick(Trick::FlowStride);
+            self.open_afterboost(AfterboostSource::LedgeLaunch);
             return;
         }
         // Shimmy smoothly left/right along the ledge edge!
@@ -430,6 +514,7 @@ impl PlayerSim {
             self.enter(MoveState::Air);
             self.events.push(MoveEvent::Jump);
             self.trick(Trick::SwingLaunch);
+            self.open_afterboost(AfterboostSource::SwingBar);
         }
     }
 
@@ -451,6 +536,17 @@ impl PlayerSim {
                 if self.state_t < dt * 2.5 {
                     self.reborn_flow = (self.reborn_flow + 0.22).min(1.0);
                     self.trick(Trick::BillboardRun);
+                }
+            }
+            // Capy upward momentum conversion + Zigzag (rapid W-S alternation trades horizontal for vertical height).
+            if self.capy_active {
+                self.vel.y = self.vel.y.clamp(4.5, 12.5);
+                if self.zigzag_flips >= 2 {
+                    let horiz = flat(self.vel);
+                    let scaled = horiz * (1.0 - 0.85 * dt).max(0.75);
+                    self.vel.x = scaled.x;
+                    self.vel.z = scaled.z;
+                    self.vel.y = (self.vel.y + 5.2 * dt).min(12.5);
                 }
             }
             // Wallrun Climb-Up: if a roof ledge sits within reach above the wall, smoothly
@@ -490,8 +586,19 @@ impl PlayerSim {
                 .filter(|l| l.top - self.pos.y > 0.35)
                 .is_some_and(|l| self.vault(world, l, tune));
         if ok {
+            let was_ps = self.powerslide;
+            let ps_peak = self.powerslide_peak;
+            self.powerslide = false;
+            self.powerslide_t = 0.0;
             if let Some(p) = &mut self.path {
-                p.exit = dir * (keep + 1.8);
+                if was_ps {
+                    // Powerslide Vault Redirect: keep full 1.5x burst redirected along view!
+                    let redir = look_flat(self.yaw);
+                    p.exit = redir * ps_peak.max(keep + 2.0);
+                    self.trick(Trick::PowerslideCancel);
+                } else {
+                    p.exit = dir * (keep + 1.8);
+                }
             }
             self.reborn_flow = (self.reborn_flow + 0.20).min(1.0);
             self.trick(Trick::SlideVault);
@@ -530,5 +637,449 @@ impl PlayerSim {
             self.reborn_flow = (self.reborn_flow + 0.20).min(1.0);
             self.trick(Trick::RebornGrapple);
         }
+    }
+
+    // --- V11b 1:1 PARKOUR Reborn Movement Tech Suite -------------------------------------------
+
+    /// Open the top-center Afterboost sweet-spot timing bar (`1.15x` speed boost).
+    pub fn open_afterboost(&mut self, source: AfterboostSource) {
+        self.afterboost = AfterboostState {
+            active: true,
+            elapsed: 0.0,
+            duration: 0.54,
+            sweet_start: 0.16,
+            sweet_end: 0.36,
+            grade: AfterboostGrade::None,
+            result_t: 0.0,
+            source,
+        };
+    }
+
+    /// Snapshot for rendering the top-center Afterboost timing bar in `hud.rs`.
+    pub fn afterboost_hud(&self) -> Option<AfterboostHud> {
+        if !self.is_reborn() {
+            return None;
+        }
+        let ab = &self.afterboost;
+        if !ab.active && ab.result_t <= 0.0 {
+            return None;
+        }
+        let dur = ab.duration.max(0.01);
+        Some(AfterboostHud {
+            progress: (ab.elapsed / dur).clamp(0.0, 1.0),
+            sweet_start_norm: (ab.sweet_start / dur).clamp(0.0, 1.0),
+            sweet_end_norm: (ab.sweet_end / dur).clamp(0.0, 1.0),
+            grade: ab.grade,
+            active: ab.active,
+            source_label: ab.source.label(),
+        })
+    }
+
+    /// Attempt to trigger Afterboost inside the active window.
+    /// Returns `true` if the press was consumed by the Afterboost bar (Good OR Miss).
+    pub(super) fn try_afterboost(&mut self) -> bool {
+        if !self.afterboost.active || self.afterboost.elapsed < 0.04 {
+            return false;
+        }
+        let ab = &mut self.afterboost;
+        let good = ab.elapsed >= ab.sweet_start && ab.elapsed <= ab.sweet_end;
+        ab.active = false;
+        if good {
+            ab.grade = AfterboostGrade::Good;
+            ab.result_t = 0.50;
+            let horiz = flat(self.vel);
+            let spd = horiz.length().max(11.5);
+            let next_spd = (spd * AFTERBOOST_MULT).min(AFTERBOOST_CAP);
+            let dir = horiz.try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+            self.vel = dir * next_spd + Vec3::Y * self.vel.y;
+            self.reborn_flow = (self.reborn_flow + 0.22).min(1.0);
+            self.events.push(MoveEvent::Afterboost { good: true, speed: next_spd });
+            self.trick(Trick::Afterboost);
+        } else {
+            ab.grade = AfterboostGrade::Miss;
+            ab.result_t = 0.40;
+            self.events.push(MoveEvent::Afterboost { good: false, speed: self.speed() });
+        }
+        self.forget(T::JumpPress);
+        true
+    }
+
+    /// Start a Reborn Powerslide (`RMB + Shift` -> `1.5x` speed burst with steep flat-ground decay).
+    pub(super) fn start_powerslide(&mut self, tune: &Tuning) {
+        let base_spd = self.speed().max(tune.run_speed);
+        let peak = (base_spd * 1.50).clamp(15.5, 29.0);
+        let dir = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+        self.vel = dir * peak + Vec3::Y * self.vel.y;
+        self.powerslide = true;
+        self.powerslide_t = 0.0;
+        self.powerslide_peak = peak;
+        self.slide_cd = 0.65;
+        self.cap = LOW;
+        self.reborn_flow = (self.reborn_flow + 0.24).min(1.0);
+        self.enter(MoveState::Slide);
+        self.trick(Trick::Powerslide);
+    }
+
+    /// Sliding off a ledge during Powerslide locks full peak speed & opens the Afterboost window!
+    pub(super) fn reborn_powerslide_ledge_cancel(&mut self) {
+        let dir = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+        let keep = self.powerslide_peak.max(self.speed());
+        self.vel = dir * keep + Vec3::Y * self.vel.y.max(0.0);
+        self.powerslide = false;
+        self.powerslide_t = 0.0;
+        self.powerslide_coyote = 0.22;
+        self.reborn_cse_t = 0.45;
+        self.open_afterboost(AfterboostSource::PowerslideCancel);
+        self.trick(Trick::PowerslideCancel);
+    }
+
+    /// Called once per tick in Reborn to advance tech timers, Zigzag alternation, Dropkick & pools.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tick_reborn_tech(
+        &mut self,
+        input: &MoveInput,
+        _wish: Vec3,
+        _jump_press: bool,
+        _down_press: bool,
+        _world: &impl CollisionWorld,
+        features: &Features,
+        dt: f32,
+    ) {
+        if !self.is_reborn() {
+            return;
+        }
+        self.rmb_was = input.rmb;
+
+        // Advance Afterboost timing window.
+        if self.afterboost.active {
+            self.afterboost.elapsed += dt;
+            if self.afterboost.elapsed >= self.afterboost.duration {
+                self.afterboost.active = false;
+                self.afterboost.grade = AfterboostGrade::Miss;
+                self.afterboost.result_t = 0.25;
+            }
+        } else if self.afterboost.result_t > 0.0 {
+            self.afterboost.result_t = (self.afterboost.result_t - dt).max(0.0);
+        }
+
+        // Advance tech timers.
+        self.powerslide_coyote = (self.powerslide_coyote - dt).max(0.0);
+        self.reborn_cse_t = (self.reborn_cse_t - dt).max(0.0);
+        self.coil_trimp_t = (self.coil_trimp_t - dt).max(0.0);
+        if self.coil_trimp_t <= 0.0 && self.grounded {
+            self.coil_trimp_stack = 0;
+        }
+        self.reborn_upward_boost_t = (self.reborn_upward_boost_t - dt).max(0.0);
+        self.mumpy_window_t = (self.mumpy_window_t - dt).max(0.0);
+        self.boing_t = (self.boing_t - dt).max(0.0);
+        self.last_wr_end_t = (self.last_wr_end_t + dt).min(100.0);
+        self.wr_jump_t = (self.wr_jump_t - dt).max(0.0);
+        self.dropkick_cd = (self.dropkick_cd - dt).max(0.0);
+        if self.dropkick_t > 0.0 {
+            self.dropkick_t = (self.dropkick_t - dt).max(0.0);
+            if self.dropkick_t <= 0.0 && self.state == MoveState::Dropkick {
+                self.enter(MoveState::Air);
+            }
+        }
+        self.zigzag_t = (self.zigzag_t - dt).max(0.0);
+        if self.zigzag_t <= 0.0 {
+            self.zigzag_flips = 0;
+        }
+
+        // Track Powerslide duration & CSE exit window.
+        if self.powerslide {
+            if self.state == MoveState::Slide && self.grounded {
+                self.powerslide_t += dt;
+            } else if self.grounded {
+                self.powerslide = false;
+                self.powerslide_t = 0.0;
+                self.reborn_cse_t = 0.45;
+            }
+        }
+
+        // Track W-S alternation during Capy wallrun for Zigzag!
+        if self.capy_active && self.state.is_wallrun() {
+            let sign = if input.wish.y > 0.3 { 1i8 } else if input.wish.y < -0.3 { -1i8 } else { 0i8 };
+            if sign != 0 && sign != self.zigzag_last_y {
+                if self.zigzag_last_y != 0 {
+                    self.zigzag_flips = self.zigzag_flips.saturating_add(1);
+                    self.zigzag_t = 0.45;
+                    if self.zigzag_flips == 2 {
+                        self.trick(Trick::Zigzag);
+                    }
+                }
+                self.zigzag_last_y = sign;
+            }
+        }
+
+        // Reset per-airtime chains on solid ground.
+        if self.grounded {
+            self.spare_runs = [self.perks.runs.saturating_sub(1); 2];
+            self.reborn_wumpy_chain = 0;
+            self.reborn_grapple_down_seen = false;
+            self.reborn_grapple_up_seen = false;
+            self.reborn_air_wallruns = 0;
+            self.reborn_air_grapples = 0;
+            self.reborn_coyote_grapple_ok = true;
+            self.reborn_clutch_used = false;
+            self.capy_active = false;
+            self.zigzag_last_y = 0;
+            self.wr_jump_t = 0.0;
+            self.wr_coiled = false;
+            self.dropkick_t = 0.0;
+            if self.last_wr_end_t > 0.5 {
+                self.last_wr_normal = None;
+            }
+        }
+
+        // Midair water-pool detection (catches deep dives directly into rooftop swimming pools).
+        if !self.grounded && self.vel.y < -3.0 && features.pool_at(self.pos).is_some() {
+            self.reborn_pool_splash();
+        }
+    }
+
+    /// Ground-only Reborn tech: Sidestep (`RMB + A/D + Jump`) and Powerslide cancel jump.
+    pub(super) fn try_reborn_ground_tech(
+        &mut self,
+        input: &MoveInput,
+        jump_press: bool,
+        world: &impl CollisionWorld,
+        _tune: &Tuning,
+    ) -> bool {
+        if !jump_press {
+            return false;
+        }
+        // Afterboost check right after landing from a vault/ledge launch!
+        if self.afterboost.active && self.afterboost.elapsed >= 0.08 && self.try_afterboost() {
+            return true;
+        }
+        // Sidestep: timed RMB + A/D + Jump lateral speed burst!
+        if (input.rmb || input.charge) && input.wish.x.abs() > 0.5 && self.state != MoveState::Dead {
+            let f = look_flat(self.yaw);
+            let right = Vec3::new(-f.z, 0.0, f.x);
+            let dir = right * input.wish.x.signum();
+            let spd = (self.speed() + 4.8).clamp(14.5, 18.5);
+            self.powerslide = false;
+            self.set_stance(world, false);
+            self.vel = dir * spd + Vec3::Y * 4.6;
+            self.leave_ground();
+            self.reborn_flow = (self.reborn_flow + 0.20).min(1.0);
+            self.open_afterboost(AfterboostSource::Sidestep);
+            self.trick(Trick::Sidestep);
+            return true;
+        }
+        // Jumping out of a ground Powerslide cancels it into air momentum with Afterboost!
+        if self.powerslide && self.set_stance(world, false) {
+            let dir = look_flat(self.yaw);
+            let spd = self.powerslide_peak.max(self.speed());
+            self.powerslide = false;
+            self.powerslide_t = 0.0;
+            self.reborn_cse_t = 0.45;
+            self.vel = dir * spd + Vec3::Y * 7.8;
+            self.leave_ground();
+            self.open_afterboost(AfterboostSource::PowerslideCancel);
+            self.trick(Trick::PowerslideCancel);
+            return true;
+        }
+        false
+    }
+
+    /// Air-only Reborn tech: Dropkick, Wallrun Dive, Wumpy/Gumpy/Mumpy, Boing, and Afterboost.
+    pub(super) fn try_reborn_air_tech(
+        &mut self,
+        input: &MoveInput,
+        world: &impl CollisionWorld,
+        features: &Features,
+        tune: &Tuning,
+    ) -> bool {
+        let jump_press = self.ago(T::JumpPress) < tune.buffer;
+        let crouch_press = self.ago(T::CrouchPress) < tune.buffer;
+
+        // 1. Diving out of a Wallrun (`Wallrun -> Jump -> [optional Coil] -> Dive`)!
+        if crouch_press && self.wr_jump_t > 0.0 && !self.diving {
+            let fwd = look_flat(self.yaw);
+            let bonus = if self.wr_coiled { 4.6 } else { 3.2 };
+            let spd = (self.speed() + bonus).min(AFTERBOOST_CAP);
+            self.vel = fwd * spd + Vec3::Y * self.vel.y.max(-2.5);
+            self.wr_jump_t = 0.0;
+            self.diving = true;
+            self.dived_from = Some((self.pos.y, self.vel.y));
+            self.mark(T::Dived);
+            self.enter(MoveState::Dive);
+            self.events.push(MoveEvent::Dive);
+            self.trick(Trick::WallrunDive);
+            return true;
+        }
+
+        // 3. Wumpy / Gumpy / God Gumpy / Mumpy (upward-velocity Long Jump momentum stacking)!
+        //    If the runner just Boinged and is right beside a side wall, let `try_wallrun` catch
+        //    the wall for **Capy** instead of consuming Space into Wumpy!
+        let facing = look_flat(self.yaw);
+        let right = Vec3::new(-facing.z, 0.0, facing.x);
+        let beside_wall_for_capy = self.boing_t > 0.0
+            && (self.wall_ahead(world, right, 0.75).is_some() || self.wall_ahead(world, -right, 0.75).is_some());
+        if jump_press && self.vel.y > 0.8 && input.wish.y > 0.2 && !beside_wall_for_capy {
+            if self.mumpy_window_t > 0.0 {
+                let fwd = look_flat(self.yaw);
+                let spd = (self.speed() + 6.2).clamp(17.5, AFTERBOOST_CAP);
+                self.vel = fwd * spd + Vec3::Y * (self.vel.y + 4.4).min(16.5);
+                self.mumpy_window_t = 0.0;
+                self.forget(T::JumpPress);
+                self.open_afterboost(AfterboostSource::Wumpy);
+                self.trick(Trick::Mumpy);
+                return true;
+            }
+            if self.reborn_wumpy_chain >= 1 && self.reborn_grapple_up_seen {
+                let is_god = self.reborn_grapple_down_seen;
+                let fwd = look_flat(self.yaw);
+                let add_h = if is_god { 6.8 } else { 5.0 };
+                let add_v = if is_god { 4.6 } else { 3.6 };
+                let spd = (self.speed() + add_h).clamp(if is_god { 19.0 } else { 17.0 }, AFTERBOOST_CAP);
+                self.vel = fwd * spd + Vec3::Y * (self.vel.y + add_v).min(if is_god { 17.5 } else { 16.0 });
+                self.reborn_grapple_up_seen = false;
+                if is_god {
+                    self.reborn_grapple_down_seen = false;
+                    self.trick(Trick::GodGumpy);
+                } else {
+                    self.trick(Trick::Gumpy);
+                }
+                self.forget(T::JumpPress);
+                self.open_afterboost(AfterboostSource::Wumpy);
+                return true;
+            }
+            if self.reborn_upward_boost_t > 0.0 {
+                let fwd = look_flat(self.yaw);
+                let spd = (self.speed() + 5.5).clamp(16.5, AFTERBOOST_CAP);
+                self.vel = fwd * spd + Vec3::Y * (self.vel.y + 4.0).min(15.5);
+                self.reborn_upward_boost_t = 0.0;
+                self.reborn_wumpy_chain = self.reborn_wumpy_chain.saturating_add(1);
+                self.forget(T::JumpPress);
+                self.open_afterboost(AfterboostSource::Wumpy);
+                self.trick(Trick::Wumpy);
+                return true;
+            }
+        }
+
+        // 4. Afterboost timing bar (`Space` inside sweet spot awards instant `1.15x` boost)!
+        if jump_press && !beside_wall_for_capy && self.afterboost.active && self.afterboost.elapsed >= 0.06 && self.try_afterboost() {
+            return true;
+        }
+
+        // 5. Boing (Wallbounce): tap Space near a wall while facing/approaching it.
+        if jump_press && self.ago(T::Jump) > 0.06 && self.boing_t <= 0.0 && self.state != MoveState::WallClimb && !self.state.is_wallrun() {
+            let facing = look_flat(self.yaw);
+            if let Some(hit) = self.wall_ahead(world, facing, 0.75) {
+                let n = flat(hit.normal).normalize_or(-facing);
+                if n.dot(facing) < -0.25 {
+                    let spd = self.speed().max(11.5);
+                    self.vel = n * 6.5 + facing * (spd * 0.65) + Vec3::Y * 8.4;
+                    self.boing_t = 0.55;
+                    self.reborn_upward_boost_t = 0.45;
+                    self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);
+                    self.fall_peak = 0.0;
+                    self.forget(T::JumpPress);
+                    self.mark(T::Kick);
+                    self.reborn_flow = (self.reborn_flow + 0.16).min(1.0);
+                    self.open_afterboost(AfterboostSource::Boing);
+                    self.trick(Trick::Boing);
+                    let _ = features;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn reborn_on_wall_boost(&mut self) {
+        self.reborn_upward_boost_t = 0.45;
+        self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);
+    }
+
+    pub(super) fn reborn_on_grapple_aim(&mut self, aim: Vec3) {
+        if aim.y < -0.25 {
+            self.reborn_grapple_down_seen = true;
+        } else if aim.y > 0.20 || self.vel.y > 0.8 {
+            self.reborn_grapple_up_seen = true;
+            self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);
+        }
+    }
+
+    pub(super) fn reborn_on_wallrun_start(&mut self, normal: Vec3) {
+        self.reborn_air_wallruns = self.reborn_air_wallruns.saturating_add(1);
+        // Capy: Boing -> Wallrun converts horizontal speed into strong upward velocity!
+        if self.boing_t > 0.0 {
+            self.boing_t = 0.0;
+            self.capy_active = true;
+            self.zigzag_last_y = 0;
+            self.zigzag_flips = 0;
+            let spd = self.speed();
+            self.vel.y = self.vel.y.clamp(4.5 + spd * 0.28, 11.5);
+            self.trick(Trick::Capy);
+        }
+        // Cornercut: two rapid wallruns around a 90° building corner!
+        if let Some(prev_n) = self.last_wr_normal
+            && self.last_wr_end_t <= 0.50
+            && prev_n.dot(normal).abs() < 0.35
+        {
+            let along = flat(self.vel).normalize_or(look_flat(self.yaw));
+            self.vel = along * (self.speed() + 3.0).min(AFTERBOOST_CAP) + Vec3::Y * self.vel.y.max(0.5);
+            self.trick(Trick::Cornercut);
+        }
+    }
+
+    pub(super) fn reborn_on_wallrun_exit(&mut self, normal: Vec3, jumped: bool) {
+        self.last_wr_normal = Some(normal);
+        self.last_wr_end_t = 0.0;
+        self.capy_active = false;
+        if jumped {
+            self.wr_jump_t = 0.65;
+            self.wr_coiled = false;
+        }
+    }
+
+    pub(super) fn reborn_on_coil(&mut self, is_cse: bool) {
+        if self.wr_jump_t > 0.0 {
+            self.wr_coiled = true;
+        }
+        if is_cse {
+            // Coil Slide Ending: allows midair Coil even while falling!
+            let fwd = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+            self.vel = fwd * (self.speed() + 1.8).min(AFTERBOOST_CAP) + Vec3::Y * self.vel.y.max(3.6);
+            self.reborn_cse_t = 0.0;
+            self.trick(Trick::CoilSlideEnd);
+        }
+        // Rhythmic flat-ground Coil Trimp stacking!
+        if self.coil_trimp_t > 0.0 || is_cse {
+            self.coil_trimp_stack = self.coil_trimp_stack.saturating_add(1).min(5);
+            let fwd = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+            let bonus = 0.9 * self.coil_trimp_stack as f32;
+            self.vel = fwd * (self.speed() + bonus).min(AFTERBOOST_CAP) + Vec3::Y * self.vel.y;
+            self.trick(Trick::CoilTrimp);
+        }
+        self.coil_trimp_t = 0.70;
+    }
+
+    pub(super) fn reborn_on_path_end(&mut self, kind: PathKind) {
+        if matches!(kind, PathKind::Vault(_) | PathKind::Pull) {
+            self.open_afterboost(AfterboostSource::Vault);
+        }
+    }
+
+    /// Safe landing inside a rooftop architectural swimming pool — cancels all fall damage!
+    pub(super) fn reborn_pool_splash(&mut self) {
+        let spot = self.pos;
+        self.fall_peak = 0.0;
+        self.pending = None;
+        self.hook_debt = false;
+        self.dive = None;
+        self.diving = false;
+        self.vel.x *= 0.78;
+        self.vel.z *= 0.78;
+        self.vel.y = 0.0;
+        self.grounded = true;
+        self.ground_normal = Vec3::Y;
+        self.enter(MoveState::Run);
+        self.events.push(MoveEvent::PoolSplash(spot));
+        self.trick(Trick::PoolDive);
     }
 }

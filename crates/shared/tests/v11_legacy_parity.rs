@@ -234,8 +234,8 @@ fn cyber_arm_caps_wcb_near_slj_and_rpg_is_banned_from_trials() {
 
 #[test]
 fn legacy_updraft_fans_lift_higher_for_bigger_fans_and_billboards_exist() {
-    let small = Fan { pos: Vec3::ZERO, radius: 1.4 };
-    let large = Fan { pos: Vec3::ZERO, radius: 2.6 };
+    let small = Fan { pos: Vec3::ZERO, radius: 1.4, updraft: true };
+    let large = Fan { pos: Vec3::ZERO, radius: 2.6, updraft: true };
     let lift_height = |fan: Fan| {
         let f = Features::default().with_fans(vec![fan]);
         let mut l = Lab::with(&[runway(60.0)], f, Vec3::new(0.0, 0.05, 0.0));

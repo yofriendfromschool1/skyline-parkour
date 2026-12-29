@@ -185,6 +185,7 @@ struct Taps {
     down: bool,
     crouch: bool,
     charge: bool,
+    rmb: bool,
     swap: bool,
     left: bool,
     right: bool,
@@ -297,6 +298,7 @@ pub fn look(
     taps.down |= hit(Action::DownMovement);
     taps.crouch |= hit(Action::Crouch);
     taps.charge |= hit(Action::Charge);
+    taps.rmb |= mouse.just_pressed(MouseButton::Right);
     taps.swap |= hit(Action::VaultSwap);
     taps.left |= hit(Action::UseLeftArmGear);
     taps.back |= hit(Action::UseBackGear);
@@ -340,6 +342,7 @@ pub fn simulate(
         down: held(Action::DownMovement) || taps.down,
         crouch: held(Action::Crouch) || taps.crouch,
         charge: held(Action::Charge) || taps.charge,
+        rmb: (city.city.mode == shared::GameMode::Reborn && focus.game && mouse.pressed(MouseButton::Right)) || taps.rmb,
         swap: held(Action::VaultSwap) || taps.swap,
         walk: held(Action::Walk),
         left: held(Action::UseLeftArmGear) || taps.left,

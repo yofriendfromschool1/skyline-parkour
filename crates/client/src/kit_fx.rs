@@ -163,6 +163,10 @@ fn own(player: &Player) -> Vec<Show> {
             MoveEvent::Uncapped(_) => (Kind::Burst, at, Vec3::Y, [1.0, 0.45, 0.10]),
             MoveEvent::RocketBlast(p) => (Kind::Burst, *p, Vec3::Y, [1.0, 0.48, 0.10]),
             MoveEvent::Updraft => (Kind::Pulse, player.sim.pos + Vec3::Y * 0.4, Vec3::Y, AIR),
+            MoveEvent::Afterboost { good: true, .. } => (Kind::Sweep, player.sim.pos + Vec3::Y * 1.2, player.sim.vel.normalize_or(Vec3::NEG_Z), [0.18, 0.94, 1.0]),
+            MoveEvent::PoolSplash(p) => (Kind::Spring, *p, Vec3::Y, [0.16, 0.80, 1.0]),
+            MoveEvent::DropkickHit(p) => (Kind::Burst, *p, player.sim.vel.normalize_or(Vec3::Y), [1.0, 0.24, 0.28]),
+            MoveEvent::SpringHook => (Kind::Spring, player.sim.pos, Vec3::Y, [0.35, 1.0, 0.72]),
             _ => continue,
         };
         out.push(Show { kind, at, dir, color });

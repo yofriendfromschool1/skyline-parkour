@@ -168,7 +168,7 @@ impl Gen {
         self.solids.push(Solid::block(at(0.0, 0.12 + tall * 1.2, 0.0), half(0.26, 0.20, 0.22), Surface::Duct, Role::Decor));
         let fan = at(-0.92, 0.13 + tall * 2.0, 0.0);
         self.solids.push(Solid::cylinder(fan, 0.44, 0.05, Surface::Metal, Role::Decor));
-        self.fans.push(Fan { pos: fan + Vec3::Y * 0.07, radius: 0.38 });
+        self.fans.push(Fan { pos: fan + Vec3::Y * 0.07, radius: 0.38, updraft: false });
     }
 
     /// Trees in planters along the kerbs, half way between the lamps, with a bench or a

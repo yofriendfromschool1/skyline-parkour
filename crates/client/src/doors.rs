@@ -226,6 +226,16 @@ fn dress(p: &mut ChildSpawnerCommands, a: &DoorAssets, d: &Door, width: f32) {
                 put(&a.cube, &a.metal, [w - 0.135, 1.05, z * 2.5], [0.13, 0.020, 0.018]);
             }
         }
+        DoorKind::Blast => {
+            // Heavy armored industrial Foundry blast gate (opened by linked red lever).
+            put(&a.cube, &a.dark, [m, h * 0.5, 0.0], [w, h, 0.18]);
+            for y in [0.28, h * 0.5, h - 0.28] {
+                put(&a.cube, &a.metal, [m, y, 0.0], [w * 0.96, 0.14, 0.22]);
+            }
+            for x in [0.22, 0.5, 0.78] {
+                put(&a.cube, &a.red, [w * x, h * 0.22, 0.0], [w * 0.14, 0.16, 0.23]);
+            }
+        }
         DoorKind::Pane => {
             put(&a.cube, &a.glass, [m, h * 0.5, 0.0], [w, h, 0.012]);
             for (x, y, s) in [(m, 0.02, [w, 0.04, 0.050]), (m, h - 0.02, [w, 0.04, 0.050]), (0.02, h * 0.5, [0.04, h, 0.050]), (w - 0.02, h * 0.5, [0.04, h, 0.050])] {
