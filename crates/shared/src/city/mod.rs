@@ -28,10 +28,12 @@ use crate::world::{BoxWorld, Door, Features, Role, Solid, Tag};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-/// Blocks per side, and their spacing: a 1.8 km square.
+/// Blocks per side, and their spacing: a 1.8 km square (Legacy).
 pub const BLOCKS: i32 = 18;
 pub const PITCH: f32 = 100.0;
 pub const HALF_EXTENT: f32 = BLOCKS as f32 * PITCH * 0.5;
+/// Playable core half-extent for Reborn endless Glass City (~2.2 km × 2.2 km).
+pub const REBORN_HALF_EXTENT: f32 = 1100.0;
 /// Middle of a block to its kerb. Between two of them run four lanes.
 pub const KERB: f32 = 43.7;
 /// Height of the water in the harbour.
@@ -65,11 +67,12 @@ impl District {
         match mode {
             GameMode::Legacy => self.name(),
             GameMode::Reborn => match self {
-                Self::Starter => "Zephyr Terrace",
-                Self::Downtown => "Anchor Glass Core",
-                Self::Industrial | Self::Construction => "Skyline Transit Hub",
-                Self::Spire => "The Apex Monolith",
-                Self::Midtown => "Prism Plaza",
+                Self::Starter => "Skyline Heights",
+                Self::Downtown => "Glass Spire Core",
+                Self::Midtown => "Billboard Canyon",
+                Self::Industrial => "Omni Transit Hub",
+                Self::Construction => "Helios Research",
+                Self::Spire => "Helios Apex Spire",
             },
         }
     }
@@ -278,18 +281,61 @@ pub struct MagTram {
 }
 
 impl MagTram {
-    /// Smoothly gliding position along the elevated monorail track at world time `clock`.
-    pub fn pos_at(&self, clock: f64) -> Vec3 {
-        let len = self.a.distance(self.b).max(1.0);
+    /// Full deterministic tram state at world time `clock`: `(center_pos, travel_dir, velocity)`.
+    pub fn state_at(&self, clock: f64) -> (Vec3, Vec3, Vec3) {
+        let span = self.b - self.a;
+        let len = span.length().max(1.0);
         let cycle = ((clock * self.speed as f64 / len as f64) + self.phase as f64).rem_euclid(2.0) as f32;
-        let t = if cycle <= 1.0 { cycle } else { 2.0 - cycle };
+        let dcycle_dt = self.speed / len;
+        let (t, dt_dt) = if cycle <= 1.0 { (cycle, dcycle_dt) } else { (2.0 - cycle, -dcycle_dt) };
         // Smooth ease-in/out near terminal stations while cruising steadily across the city.
         let s = t * t * (3.0 - 2.0 * t);
-        self.a.lerp(self.b, s)
+        let ds_dt = 6.0 * t * (1.0 - t) * dt_dt;
+        let pos = self.a + span * s;
+        let vel = span * ds_dt;
+        let travel_dir = if vel.length_squared() > 1e-4 { vel.normalize() } else { self.dir() };
+        (pos, travel_dir, vel)
+    }
+
+    /// Smoothly gliding position along the elevated monorail track at world time `clock`.
+    pub fn pos_at(&self, clock: f64) -> Vec3 {
+        self.state_at(clock).0
     }
 
     pub fn dir(&self) -> Vec3 {
         (self.b - self.a).normalize_or(Vec3::NEG_Z)
+    }
+
+    /// Three solid articulated monorail cars with flat walkable roof exactly at `pos.y + 2.90`.
+    pub fn solids_at(&self, clock: f64) -> [Solid; 3] {
+        let pos = self.pos_at(clock);
+        let dir = self.dir();
+        let rot = glam::Quat::from_rotation_y(dir.x.atan2(dir.z));
+        [-1.0f32, 0.0, 1.0].map(|car| {
+            Solid::block(
+                pos + dir * (car * 11.6) + Vec3::Y * 1.52,
+                Vec3::new(1.55, 1.38, 5.25),
+                crate::world::Surface::White,
+                Role::Route,
+            )
+            .rotated(rot)
+        })
+    }
+
+    /// Lethal front/side collision test for a runner against the moving 3-car train.
+    /// Landing cleanly on top (`up >= 2.62`) is strictly safe for roof-riding.
+    pub fn hit_at(&self, clock: f64, feet: Vec3, radius: f32, height: f32) -> Option<Vec3> {
+        let (pos, _, vel) = self.state_at(clock);
+        if vel.length() <= 3.5 {
+            return None;
+        }
+        let dir = self.dir();
+        let right = Vec3::new(dir.z, 0.0, -dir.x);
+        let d = feet - pos;
+        let along = d.dot(dir);
+        let side = d.dot(right);
+        let up = feet.y - pos.y;
+        (along.abs() < 17.5 + radius && side.abs() < 1.60 + radius && up + height > 0.25 && up < 2.62).then_some(vel)
     }
 }
 
@@ -346,6 +392,24 @@ impl City {
     }
 
     pub fn district_at(&self, p: Vec3) -> Option<District> {
+        if self.mode == GameMode::Reborn {
+            if p.x.abs() > REBORN_HALF_EXTENT + 40.0 || p.z.abs() > REBORN_HALF_EXTENT + 40.0 {
+                return None;
+            }
+            return Some(if p.x.abs() < 140.0 && p.z.abs() < 140.0 {
+                District::Spire
+            } else if p.z > 220.0 && p.x.abs() < 420.0 {
+                District::Starter
+            } else if p.x > 260.0 && p.z < 180.0 && p.z > -360.0 {
+                District::Midtown
+            } else if p.z < -360.0 {
+                District::Construction
+            } else if p.x < -140.0 {
+                District::Industrial
+            } else {
+                District::Downtown
+            });
+        }
         let b = (Vec2::new(p.x, p.z) / PITCH + BLOCKS as f32 * 0.5).floor();
         let ok = |v: f32| (0.0..BLOCKS as f32).contains(&v);
         (ok(b.x) && ok(b.y)).then(|| District::of_block(b.x as i32, b.y as i32))

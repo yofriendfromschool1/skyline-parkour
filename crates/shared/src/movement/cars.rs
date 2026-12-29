@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::traffic::{Pose, Traffic, turn_between};
-use crate::world::BoxWorld;
+use crate::world::{BoxWorld, Solid};
 
 /// The city, and the few cars near enough to matter.
 struct Among<'a, W> {
@@ -97,6 +97,94 @@ impl PlayerSim {
                 let v = traffic.pose(k, clock).vel();
                 (self.vel.x, self.vel.z) = (self.vel.x + v.x, self.vel.z + v.z);
                 let _ = before;
+            }
+            _ => {}
+        }
+    }
+
+    /// [`PlayerSim::step`] with Reborn articulated Monorail trains at world time `clock`.
+    /// Front/side hits by a moving train are lethal; landing cleanly on top rides its roof.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_trams(
+        &mut self,
+        input: &MoveInput,
+        world: &impl CollisionWorld,
+        features: &Features,
+        tune: &Tuning,
+        dt: f32,
+        trams: &[crate::city::MagTram],
+        clock: f64,
+    ) {
+        if self.pos.y < crate::city::WATER - 0.5 && self.state != MoveState::Dead {
+            self.events.push(MoveEvent::Splash);
+            self.die();
+            return;
+        }
+        let active = self.state != MoveState::Dead && !matches!(self.path, Some(Path { kind: PathKind::Phase, .. }));
+        let near: Vec<usize> = if active {
+            trams
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.pos_at(clock).distance(self.pos) < 36.0)
+                .map(|(i, _)| i)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if near.is_empty() {
+            self.riding = None;
+            self.step(input, world, features, tune, dt);
+            return;
+        }
+        if let Some(k) = self.riding {
+            if let Some(tram) = trams.get(k) {
+                let delta = tram.pos_at(clock) - tram.pos_at(clock - dt as f64);
+                if delta.length() < 3.5 {
+                    self.pos += delta;
+                } else {
+                    self.riding = None;
+                }
+            } else {
+                self.riding = None;
+            }
+        }
+        for &k in &near {
+            if self.riding != Some(k)
+                && let Some(v) = trams[k].hit_at(clock, self.pos, self.cap.radius, self.cap.height)
+            {
+                self.run_over(v);
+                return;
+            }
+        }
+        let tram_solids: Vec<Solid> = near.iter().flat_map(|&k| trams[k].solids_at(clock)).collect();
+        let cars = BoxWorld::new(&tram_solids);
+        let among = Among { city: world, cars };
+        let was = self.riding;
+        self.step(input, &among, features, tune, dt);
+        let under = (self.grounded && self.path.is_none())
+            .then(|| {
+                near.iter().copied().find(|&k| {
+                    BoxWorld::new(&trams[k].solids_at(clock))
+                        .cast_ray(self.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.55)
+                        .is_some()
+                })
+            })
+            .flatten();
+        self.riding = under;
+        if self.riding.is_some() {
+            self.grounded_time = 0.0;
+        }
+        match (was, under) {
+            (None, Some(_)) => {
+                // Smooth rooftop mag-landing: lock footing cleanly onto the moving train roof
+                // without blasting the runner backward off the rear car at -45 m/s.
+                (self.vel.x, self.vel.z) = (self.vel.x * 0.25, self.vel.z * 0.25);
+            }
+            (Some(k), None) => {
+                if let Some(tram) = trams.get(k) {
+                    let v = tram.state_at(clock).2;
+                    (self.vel.x, self.vel.z) = (self.vel.x + v.x, self.vel.z + v.z);
+                }
             }
             _ => {}
         }

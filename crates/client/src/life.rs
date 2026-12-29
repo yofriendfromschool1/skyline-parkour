@@ -79,6 +79,33 @@ pub struct TramView {
     index: usize,
 }
 
+/// Autonomous futuristic delivery drone cruising between rooftops in Reborn mode.
+#[derive(Component)]
+pub struct SkyDrone {
+    center: Vec3,
+    radius: f32,
+    speed: f32,
+    phase: f32,
+    bob: f32,
+}
+
+/// High-altitude distant sky-lane aerial traffic shuttle in Reborn mode.
+#[derive(Component)]
+pub struct SkyTraffic {
+    origin: Vec3,
+    dir: Vec3,
+    span: f32,
+    speed: f32,
+    phase: f32,
+}
+
+/// Subtle animated rooftop holographic spire accent in Reborn mode.
+#[derive(Component)]
+pub struct SkyHolo {
+    base_y: f32,
+    phase: f32,
+}
+
 #[derive(Component)]
 pub struct Blades {
     speed: f32,
@@ -295,6 +322,7 @@ fn indicators(model: Model, side: f32) -> Mesh {
 }
 
 /// Sleek 3-car aerodynamic stark-white + cerulean glass Mag-Tram mesh for Reborn mode.
+/// Main car hull spans `y = 0.14..2.90` (exact match with `MagTram::solids_at` roof height `pos.y + 2.90`).
 fn mag_tram_mesh() -> (Mesh, Mesh, Mesh) {
     let mut hull = Builder::default();
     let mut glass = Builder::default();
@@ -305,28 +333,67 @@ fn mag_tram_mesh() -> (Mesh, Mesh, Mesh) {
     let glass_col = [0.08, 0.24, 0.34];
     for car in [-1.0f32, 0.0, 1.0] {
         let zc = car * 11.6;
-        // Aerodynamic body shell.
-        hull.block(Vec3::new(0.0, 1.55, zc), Vec3::new(1.55, 1.30, 5.15), white);
+        // Aerodynamic body shell (`1.52 + 1.38 = 2.90 m` flat walkable roof).
+        hull.block(Vec3::new(0.0, 1.52, zc), Vec3::new(1.55, 1.38, 5.25), white);
         // Dark lower mag-lev skirt.
-        hull.block(Vec3::new(0.0, 0.32, zc), Vec3::new(1.38, 0.28, 4.90), trim);
+        hull.block(Vec3::new(0.0, 0.30, zc), Vec3::new(1.38, 0.26, 4.95), trim);
         // Sloped nose & tail cones on end cars.
         if car != 0.0 {
-            hull.block(Vec3::new(0.0, 1.25, zc + car * 5.65), Vec3::new(1.35, 0.95, 0.70), white);
+            hull.block(Vec3::new(0.0, 1.15, zc + car * 5.65), Vec3::new(1.35, 0.85, 0.65), white);
         }
         // Continuous panoramic cerulean window band.
-        glass.block(Vec3::new(0.0, 1.85, zc), Vec3::new(1.60, 0.56, 4.75), glass_col);
-        // Glowing cyan transit accent stripe along both flanks & nose.
-        stripe.block(Vec3::new(0.0, 0.92, zc), Vec3::new(1.62, 0.10, 5.10), cyan);
+        glass.block(Vec3::new(0.0, 1.88, zc), Vec3::new(1.60, 0.56, 4.82), glass_col);
+        // Subtle cyan transit accent stripe along both flanks & nose.
+        stripe.block(Vec3::new(0.0, 0.90, zc), Vec3::new(1.62, 0.09, 5.15), cyan);
     }
     (hull.mesh(), glass.mesh(), stripe.mesh())
 }
 
-/// (Re)build traffic, mag-trams, and fans when the city or the quality changes.
+fn drone_mesh() -> Mesh {
+    let mut b = Builder::default();
+    b.block(Vec3::ZERO, Vec3::new(0.55, 0.18, 0.72), [0.95, 0.97, 1.0]);
+    for sx in [-0.72f32, 0.72] {
+        for sz in [-0.55f32, 0.55] {
+            b.block(Vec3::new(sx, 0.05, sz), Vec3::new(0.28, 0.05, 0.28), [0.18, 0.22, 0.26]);
+        }
+    }
+    b.block(Vec3::new(0.0, 0.0, 0.74), Vec3::new(0.28, 0.06, 0.06), [0.22, 0.92, 1.0]);
+    b.mesh()
+}
+
+fn shuttle_mesh() -> Mesh {
+    let mut b = Builder::default();
+    b.block(Vec3::ZERO, Vec3::new(0.55, 0.28, 4.8), [0.96, 0.98, 1.0]);
+    b.mesh()
+}
+
+fn turbine_rotor_mesh() -> Mesh {
+    let mut b = Builder::default();
+    b.block(Vec3::ZERO, Vec3::splat(0.26), [0.96, 0.98, 1.0]);
+    for i in 0..3 {
+        let a = i as f32 / 3.0 * TAU;
+        let (s, c) = a.sin_cos();
+        b.block(Vec3::new(c * 1.45, 0.0, s * 1.45), Vec3::new(1.35 * c.abs() + 0.12, 0.06, 1.35 * s.abs() + 0.12), [0.98, 0.99, 1.0]);
+    }
+    b.mesh()
+}
+
+fn holo_ring_mesh() -> Mesh {
+    let mut b = Builder::default();
+    for i in 0..4 {
+        let a = i as f32 / 4.0 * TAU;
+        let p = Vec3::new(a.cos() * 2.2, 0.0, a.sin() * 2.2);
+        b.block(p, if i % 2 == 0 { Vec3::new(0.12, 0.12, 2.2) } else { Vec3::new(2.2, 0.12, 0.12) }, [0.35, 0.90, 1.0]);
+    }
+    b.mesh()
+}
+
+/// (Re)build traffic, mag-trams, drones, sky-traffic, wind turbines, holos, and fans when the city or quality changes.
 pub fn populate(
     mut commands: Commands,
     city: Res<CityRes>,
     quality: Res<Quality>,
-    old: Query<Entity, Or<(With<Car>, With<Body>, With<Glow>, With<Blades>, With<TramView>)>>,
+    old: Query<Entity, Or<(With<Car>, With<Body>, With<Glow>, With<Blades>, With<TramView>, With<SkyDrone>, With<SkyTraffic>, With<SkyHolo>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut last: Local<Option<(u64, shared::GameMode, bool)>>,
@@ -348,8 +415,10 @@ pub fn populate(
         let shell_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.95, 0.97, 0.99), perceptual_roughness: 0.18, metallic: 0.15, clearcoat: 0.85, clearcoat_perceptual_roughness: 0.06, ..default() });
         let win_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.06, 0.22, 0.34), perceptual_roughness: 0.04, metallic: 0.25, reflectance: 0.9, ..default() });
         let glow_mat = mats.add(StandardMaterial { base_color: Color::srgb(0.20, 0.92, 1.0), emissive: LinearRgba::rgb(0.15, 0.92, 1.0) * 6.5, ..default() });
+        let crimson_glow = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.28, 0.24), emissive: LinearRgba::rgb(1.0, 0.22, 0.18) * 5.0, ..default() });
+        let warm_glow = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.82, 0.45), emissive: LinearRgba::rgb(1.0, 0.78, 0.40) * 4.5, ..default() });
         for (index, tram) in city.city.trams.iter().enumerate() {
-            let d = tram.dir();
+            let (p, d, _) = tram.state_at(0.0);
             let rot = Quat::from_rotation_y(d.x.atan2(d.z));
             commands
                 .spawn((
@@ -358,13 +427,89 @@ pub fn populate(
                     TramView { index },
                     Mesh3d(hull_h.clone()),
                     MeshMaterial3d(shell_mat.clone()),
-                    Transform::from_translation(tram.pos_at(0.0)).with_rotation(rot),
+                    Transform::from_translation(p).with_rotation(rot),
                     NotShadowCaster,
                 ))
                 .with_children(|c| {
                     c.spawn((Mesh3d(glass_h.clone()), MeshMaterial3d(win_mat.clone()), NotShadowCaster));
                     c.spawn((Mesh3d(stripe_h.clone()), MeshMaterial3d(glow_mat.clone()), NotShadowCaster));
                 });
+        }
+        // ~36 autonomous flying delivery drones weaving between rooftops.
+        let mut r = Rng::new(city.city.seed ^ 0xD20E_F194);
+        let drone_h = meshes.add(drone_mesh());
+        for i in 0..36 {
+            let center = Vec3::new(r.range(-680.0, 680.0), r.range(38.0, 138.0), r.range(-680.0, 680.0));
+            commands.spawn((
+                CityPart,
+                SkyDrone {
+                    center,
+                    radius: r.range(28.0, 95.0),
+                    speed: r.range(0.18, 0.42) * if i % 2 == 0 { 1.0 } else { -1.0 },
+                    phase: r.range(0.0, TAU),
+                    bob: r.range(1.5, 4.5),
+                },
+                Mesh3d(drone_h.clone()),
+                MeshMaterial3d(if i % 3 == 0 { crimson_glow.clone() } else { shell_mat.clone() }),
+                Transform::from_translation(center),
+                NotShadowCaster,
+            ));
+        }
+        // ~80 distant high-altitude sky-lane air-traffic light trails.
+        let shuttle_h = meshes.add(shuttle_mesh());
+        for i in 0..80 {
+            let along_x = i % 2 == 0;
+            let y = r.range(120.0, 360.0);
+            let lane = r.range(-2100.0, 2100.0);
+            let dir = if along_x {
+                if i % 4 == 0 { Vec3::X } else { Vec3::NEG_X }
+            } else if i % 4 == 1 {
+                Vec3::Z
+            } else {
+                Vec3::NEG_Z
+            };
+            let origin = if along_x { Vec3::new(0.0, y, lane) } else { Vec3::new(lane, y, 0.0) };
+            let mat = match i % 3 {
+                0 => warm_glow.clone(),
+                1 => glow_mat.clone(),
+                _ => crimson_glow.clone(),
+            };
+            commands.spawn((
+                CityPart,
+                SkyTraffic { origin, dir, span: 5200.0, speed: r.range(55.0, 130.0), phase: r.f() },
+                Mesh3d(shuttle_h.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_translation(origin).with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.z))),
+                NotShadowCaster,
+            ));
+        }
+        // Spinning rooftop architectural wind turbines on Helios Research towers.
+        if quality.fans {
+            let rotor_h = meshes.add(turbine_rotor_mesh());
+            for fan in &city.city.fans {
+                commands.spawn((
+                    CityPart,
+                    Blades { speed: 1.8 + (fan.pos.x * 0.013).sin().abs() * 1.4, at: Vec2::new(fan.pos.x, fan.pos.z) },
+                    Mesh3d(rotor_h.clone()),
+                    MeshMaterial3d(shell_mat.clone()),
+                    Transform::from_translation(fan.pos).with_scale(Vec3::splat((fan.radius / 2.6).clamp(0.7, 1.8))),
+                    NotShadowCaster,
+                ));
+            }
+        }
+        // ~24 subtle animated rooftop holographic sculptures across Skyline Heights & Glass Spire Core.
+        let holo_h = meshes.add(holo_ring_mesh());
+        for (idx, b) in city.city.buildings.iter().enumerate().filter(|(_, b)| b.roof > 26.0 && b.roof < 140.0).step_by(7).take(24) {
+            let c = b.center();
+            let y = b.roof + 4.8;
+            commands.spawn((
+                CityPart,
+                SkyHolo { base_y: y, phase: idx as f32 * 0.7 },
+                Mesh3d(holo_h.clone()),
+                MeshMaterial3d(if idx % 2 == 0 { glow_mat.clone() } else { warm_glow.clone() }),
+                Transform::from_translation(Vec3::new(c.x, y, c.y)),
+                NotShadowCaster,
+            ));
         }
         return;
     }
@@ -471,22 +616,44 @@ fn place(p: &Pose) -> Transform {
     Transform::from_translation(p.pos).with_rotation(p.rot())
 }
 
-/// Put every car (or Reborn Mag-Tram) where it is at this moment, and lend bodies to those nearby.
+/// Put every car (or Reborn Mag-Tram / drone / sky-lane shuttle / holo) where it is at this moment.
+#[allow(clippy::type_complexity)]
 pub fn drive(
     (streets, fleet, glow): (Option<Res<Streets>>, Option<Res<Fleet>>, Option<Res<TrafficGlow>>),
     (city, room, quality, skies, args): (Res<CityRes>, Res<Room>, Res<Quality>, Res<Skies>, Res<Args>),
     cam: Query<&GlobalTransform, With<MainCamera>>,
-    mut trams: Query<(&TramView, &mut Transform), (Without<Car>, Without<Body>, Without<Glow>)>,
-    mut cars: Query<(&mut Car, &mut Transform, &mut Visibility, &mut Mesh3d), (Without<Body>, Without<Glow>, Without<TramView>)>,
-    mut glows: Query<(&mut Transform, &mut Visibility), (With<Glow>, Without<Car>, Without<Body>, Without<TramView>)>,
-    mut bodies: Query<(&mut Body, &mut Transform, &mut Visibility), (Without<Car>, Without<Glow>, Without<TramView>)>,
-    mut parts: Query<(&mut Transform, &mut Visibility), (Without<Car>, Without<Body>, Without<Glow>, Without<TramView>)>,
+    mut trams: Query<(&TramView, &mut Transform), (Without<Car>, Without<Body>, Without<Glow>, Without<SkyDrone>, Without<SkyTraffic>, Without<SkyHolo>)>,
+    mut drones: Query<(&SkyDrone, &mut Transform), (Without<Car>, Without<Body>, Without<Glow>, Without<TramView>, Without<SkyTraffic>, Without<SkyHolo>)>,
+    mut shuttles: Query<(&SkyTraffic, &mut Transform), (Without<Car>, Without<Body>, Without<Glow>, Without<TramView>, Without<SkyDrone>, Without<SkyHolo>)>,
+    mut holos: Query<(&SkyHolo, &mut Transform), (Without<Car>, Without<Body>, Without<Glow>, Without<TramView>, Without<SkyDrone>, Without<SkyTraffic>)>,
+    mut cars: Query<(&mut Car, &mut Transform, &mut Visibility, &mut Mesh3d), (Without<Body>, Without<Glow>, Without<TramView>, Without<SkyDrone>, Without<SkyTraffic>, Without<SkyHolo>)>,
+    mut glows: Query<(&mut Transform, &mut Visibility), (With<Glow>, Without<Car>, Without<Body>, Without<TramView>, Without<SkyDrone>, Without<SkyTraffic>, Without<SkyHolo>)>,
+    mut bodies: Query<(&mut Body, &mut Transform, &mut Visibility), (Without<Car>, Without<Glow>, Without<TramView>, Without<SkyDrone>, Without<SkyTraffic>, Without<SkyHolo>)>,
+    mut parts: Query<(&mut Transform, &mut Visibility), (Without<Car>, Without<Body>, Without<Glow>, Without<TramView>, Without<SkyDrone>, Without<SkyTraffic>, Without<SkyHolo>)>,
     mut lamps: Query<&mut MeshMaterial3d<StandardMaterial>>,
 ) {
+    let clk = room.clock as f32;
     for (tv, mut tf) in &mut trams {
         if let Some(tram) = city.city.trams.get(tv.index) {
-            tf.translation = tram.pos_at(room.clock);
+            let (p, d, _) = tram.state_at(room.clock);
+            tf.translation = p;
+            tf.rotation = Quat::from_rotation_y(d.x.atan2(d.z));
         }
+    }
+    for (dr, mut tf) in &mut drones {
+        let a = clk * dr.speed + dr.phase;
+        let next = dr.center + Vec3::new(a.cos() * dr.radius, (a * 1.7).sin() * dr.bob, a.sin() * dr.radius);
+        let fwd = Vec3::new(-a.sin() * dr.speed, 0.0, a.cos() * dr.speed);
+        tf.translation = next;
+        tf.rotation = Quat::from_rotation_y(fwd.x.atan2(fwd.z));
+    }
+    for (st, mut tf) in &mut shuttles {
+        let t = ((room.clock * st.speed as f64 / st.span as f64) + st.phase as f64).rem_euclid(1.0) as f32;
+        tf.translation = st.origin + st.dir * ((t - 0.5) * st.span);
+    }
+    for (h, mut tf) in &mut holos {
+        tf.translation.y = h.base_y + (clk * 1.1 + h.phase).sin() * 0.65;
+        tf.rotation = Quat::from_rotation_y(clk * 0.35 + h.phase);
     }
     let (Some(streets), Some(fleet), Some(glow)) = (streets, fleet, glow) else { return };
     let eye = cam.single().map_or(Vec3::ZERO, |t| t.translation());

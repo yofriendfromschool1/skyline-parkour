@@ -40,15 +40,16 @@ fn glass_city_generation_is_deterministic_futuristic_and_distinct_from_legacy() 
     assert!(reborn_a.features.billboards.len() >= 3, "expected Wallrun Billboards, got {}", reborn_a.features.billboards.len());
     assert!(reborn_a.features.doors.len() >= 12, "expected glass atrium sliding/smashable doors, got {}", reborn_a.features.doors.len());
     assert!(reborn_a.trees.len() >= 20, "expected rooftop sky-garden trees, got {}", reborn_a.trees.len());
-    assert_eq!(reborn_a.courses.len(), 6, "expected 6 dedicated Reborn Time Trials");
+    assert_eq!(reborn_a.courses.len(), 8, "expected 8 dedicated Reborn Time Trials");
     assert!(reborn_a.links.len() >= 15, "expected verified Glass City crossings, got {}", reborn_a.links.len());
 
-    // District names reflect futuristic Glass City districts.
-    assert_eq!(reborn_a.district_name(District::Starter), "Zephyr Terrace");
-    assert_eq!(reborn_a.district_name(District::Downtown), "Anchor Glass Core");
-    assert_eq!(reborn_a.district_name(District::Midtown), "Prism Plaza");
-    assert_eq!(reborn_a.district_name(District::Industrial), "Skyline Transit Hub");
-    assert_eq!(reborn_a.district_name(District::Spire), "The Apex Monolith");
+    // District names reflect redesigned V9 futuristic Reborn districts.
+    assert_eq!(reborn_a.district_name(District::Starter), "Skyline Heights");
+    assert_eq!(reborn_a.district_name(District::Downtown), "Glass Spire Core");
+    assert_eq!(reborn_a.district_name(District::Midtown), "Billboard Canyon");
+    assert_eq!(reborn_a.district_name(District::Industrial), "Omni Transit Hub");
+    assert_eq!(reborn_a.district_name(District::Construction), "Helios Research");
+    assert_eq!(reborn_a.district_name(District::Spire), "Helios Apex Spire");
     assert_eq!(legacy.district_name(District::Starter), "Starter Plaza");
 
     // Mag-trams glide smoothly over time without teleporting or NaN.
@@ -253,8 +254,8 @@ fn reborn_bot_completes_every_glass_city_crossing_and_all_six_reborn_trials() {
     }
     assert!(link_failures.is_empty(), "Failed Glass City crossings ({}/{}):\n{}", link_failures.len(), city.links.len(), link_failures.join("\n"));
 
-    // 2. Verify ALL 6 Reborn Time Trials end-to-end (passing every gate cleanly!).
-    assert_eq!(city.courses.len(), 6);
+    // 2. Verify ALL 8 Reborn Time Trials end-to-end (passing every gate cleanly!).
+    assert_eq!(city.courses.len(), 8);
     for course in &city.courses {
         let start = course.path[0].pos + Vec3::Y * 0.08;
         let mut sim = reborn_sim(start, course.start_yaw);

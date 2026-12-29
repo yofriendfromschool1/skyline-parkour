@@ -2,10 +2,12 @@
 //! Complete REBORN mode isolation — zero Legacy bleed + authentic Reborn/Catalyst moveset & gear kit.
 
 use glam::{Vec2, Vec3};
+use shared::bot::Bot;
+use shared::city::{City, MagTram};
 use shared::loadout::{BackGear, Glove, LeftGear, Loadout, RebornGear, RebornLoadout};
-use shared::movement::{MoveEvent, MoveInput, MoveState, PlayerSim, REBORN_SURGE_CD, SHIFT_DASH_CD, Trick, Tuning};
+use shared::movement::{MoveEvent, MoveInput, MoveState, PlayerSim, REBORN_SURGE_CD, SHIFT_DASH_CD, Trick, Tuning, yaw_of};
 use shared::world::{Billboard, BoxWorld, Features, Role, Solid, Surface, SwingBar};
-use shared::{GameMode, SIM_DT};
+use shared::{DEFAULT_SEED, GameMode, SIM_DT};
 
 fn reborn_sim(pos: Vec3, yaw: f32) -> PlayerSim {
     let mut s = PlayerSim::new(pos, yaw);
@@ -165,4 +167,118 @@ fn reborn_ledge_hang_shimmy_climb_up_and_swing_bar_grappler() {
     bar_sim.step(&MoveInput { jump: true, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
     assert_eq!(bar_sim.state, MoveState::Air);
     assert!(bar_sim.speed() > 14.0, "Swing Bar launch should carry fast forward momentum, got {}", bar_sim.speed());
+}
+
+#[test]
+fn reborn_monorail_front_and_side_collision_is_lethal() {
+    let tram = MagTram {
+        a: Vec3::new(-400.0, 34.0, 0.0),
+        b: Vec3::new(400.0, 34.0, 0.0),
+        speed: 34.0,
+        phase: 0.5,
+    };
+    let guideway = BoxWorld::new(&[Solid::from_min_max(
+        Vec3::new(-420.0, 32.5, -2.5),
+        Vec3::new(420.0, 34.0, 2.5),
+        Surface::White,
+        Role::Route,
+    )]);
+    let features = Features::default();
+    let tune = Tuning::default();
+    let (pos, dir, _) = tram.state_at(0.0);
+    // Stand right ahead of the moving train nose on the track.
+    let mut sim = reborn_sim(pos + dir * 18.2, 0.0);
+    let mut hit_event = false;
+    for k in 0..30 {
+        sim.step_with_trams(
+            &MoveInput::default(),
+            &guideway,
+            &features,
+            &tune,
+            SIM_DT,
+            &[tram],
+            k as f64 * SIM_DT as f64,
+        );
+        if sim.events.iter().any(|e| matches!(e, MoveEvent::Struck { .. })) {
+            hit_event = true;
+            break;
+        }
+    }
+    assert_eq!(sim.state, MoveState::Dead, "moving Monorail front hit must kill runner");
+    assert!(hit_event, "Monorail impact must emit MoveEvent::Struck");
+}
+
+#[test]
+fn reborn_monorail_roof_riding_carries_player_resets_grounded_time_and_transfers_jump_momentum() {
+    let tram = MagTram {
+        a: Vec3::new(-400.0, 34.0, 0.0),
+        b: Vec3::new(400.0, 34.0, 0.0),
+        speed: 30.0,
+        phase: 0.5,
+    };
+    let empty = BoxWorld::new(&[]);
+    let features = Features::default();
+    let tune = Tuning::default();
+    let (start_pos, _, tram_vel) = tram.state_at(0.0);
+    assert!(tram_vel.length() > 15.0, "expected moving train at phase 0.5, got {tram_vel:?}");
+
+    // Land gently on top of the flat roof (`pos.y + 2.90`).
+    let mut sim = reborn_sim(start_pos + Vec3::Y * 3.05, 0.0);
+    let mut clk = 0.0f64;
+    for _ in 0..45 {
+        clk += SIM_DT as f64;
+        sim.step_with_trams(&MoveInput::default(), &empty, &features, &tune, SIM_DT, &[tram], clk);
+    }
+    assert_ne!(sim.state, MoveState::Dead, "riding a moving Monorail roof must be safe");
+    assert_eq!(sim.riding(), Some(0), "runner should be riding tram 0 (pos={:?}, tram={:?})", sim.pos, tram.pos_at(clk));
+    assert_eq!(sim.grounded_time, 0.0, "moving Monorail roof must keep grounded_time at 0.0");
+    assert!(
+        sim.pos.x - start_pos.x > 10.0,
+        "Monorail roof must carry player smoothly along track ({} -> {})",
+        start_pos.x,
+        sim.pos.x
+    );
+
+    // Jump off the moving roof and verify train velocity transfers cleanly!
+    sim.step_with_trams(
+        &MoveInput { jump: true, ..Default::default() },
+        &empty,
+        &features,
+        &tune,
+        SIM_DT,
+        &[tram],
+        clk + SIM_DT as f64,
+    );
+    assert!(sim.vel.x > 10.0, "jumping off moving Monorail must transfer velocity: {:?}", sim.vel);
+}
+
+#[test]
+fn reborn_endless_city_has_trusses_trams_300m_apex_and_eight_bot_verified_trials() {
+    let city = City::generate_mode(DEFAULT_SEED, GameMode::Reborn);
+    assert!(city.features.trusses.len() >= 25, "expected >= 25 trusses/pipes, got {}", city.features.trusses.len());
+    assert!(city.trams.len() >= 8, "expected >= 8 monorail trains, got {}", city.trams.len());
+    let apex_max = city.buildings.iter().map(|b| b.roof).fold(0.0f32, f32::max);
+    assert!(apex_max >= 300.0, "expected Helios Apex Spire >= 300 m, got {apex_max}");
+    assert!(city.courses.len() >= 8, "expected >= 8 Reborn Time Trials, got {}", city.courses.len());
+
+    let world = city.world();
+    let tune = Tuning::default();
+    let mut fails = Vec::new();
+    for course in &city.courses {
+        let start = course.path[0].pos + Vec3::Y * 0.08;
+        let yaw = yaw_of(course.path[1].pos - course.path[0].pos);
+        let mut sim = reborn_sim(start, yaw);
+        let mut bot = Bot::new(course.path.clone(), start);
+        for _ in 0..6000 {
+            if bot.done() {
+                break;
+            }
+            let inp = bot.think(&sim, &world, SIM_DT);
+            sim.step(&inp, &world, &city.features, &tune, SIM_DT);
+        }
+        if !bot.done() {
+            fails.push(format!("{} stuck at wp {}/{} pos={:?}", course.name, bot.next, course.path.len(), sim.pos));
+        }
+    }
+    assert!(fails.is_empty(), "Reborn trials failed bot check:\n{}", fails.join("\n"));
 }

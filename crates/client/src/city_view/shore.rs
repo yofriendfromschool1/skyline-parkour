@@ -4,7 +4,7 @@
 //! plain meshes, and none of it is known to the rules.
 
 use super::*;
-use shared::city::{HALF_EXTENT, QUAY, WATER};
+use shared::city::{HALF_EXTENT, QUAY, REBORN_HALF_EXTENT, WATER};
 
 /// Tileless noise over the ground, 0 to 1.
 fn rough(p: Vec2, seed: u64) -> f32 {
@@ -87,42 +87,167 @@ pub fn build(seed: u64, mode: shared::GameMode) -> BTreeMap<Look, Batch> {
     all
 }
 
-/// Futuristic coastal ocean skyline for Reborn Glass City: gleaming white monolith
-/// islands and distant cerulean glass spires rising cleanly out of the azure sea.
+/// Endless 360° futuristic coastal megalopolis for Reborn mode:
+/// - West side ONLY opens onto a gleaming azure coastal bay with a sleek cable-stayed
+///   sky-viaduct bridge leading to a distant western coastal peninsula skyline.
+/// - North, East, and South extend seamlessly as a continuous white-and-slate urban deck
+///   out to ~8.5 km, filled with 3 concentric rings of sculpted white-concrete, cobalt
+///   curtain-glass, and warm Helios-amber arcology megatowers fading into sunlit coastal mist.
 fn build_reborn(seed: u64) -> BTreeMap<Look, Batch> {
     let mut all: BTreeMap<Look, Batch> = BTreeMap::new();
     let mut things = Vec::new();
-    let mut r = Rng::new(seed ^ 0x61A5_5C17);
-    // Clean white coastal seawall promenade framing Glass City's waterfront.
+    let mut r = Rng::new(seed ^ 0x61A5_5C17_9E37_79B9);
+    let edge = REBORN_HALF_EXTENT + 20.0; // 1120 m playable edge
+    let outer = 8500.0f32;
+
+    // Continuous urban base slabs wrapping North, East, and South seamlessly out to 8.5 km
+    // (leaving West x < -edge open to the azure coastal bay).
+    let slab_y = -1.6;
+    let slab_h = 1.2; // top at y = -0.40
+    // East mainland spanning full Z (-outer..+outer, x: edge..outer)
+    things.push(
+        Solid::block(Vec3::new((edge + outer) * 0.5, slab_y, 0.0), Vec3::new((outer - edge) * 0.5 + 10.0, slab_h, outer), Surface::Concrete, Role::Decor)
+            .tinted(0.86),
+    );
+    // North & South mainland strips bordering playable core (x: -edge..edge)
     for side in [-1.0f32, 1.0] {
-        things.push(Solid::block(Vec3::new(0.0, -1.5, side * (HALF_EXTENT + 20.0)), Vec3::new(HALF_EXTENT + 26.0, 2.5, 10.0), Surface::White, Role::Decor).tinted(0.96));
-        things.push(Solid::block(Vec3::new(side * (HALF_EXTENT + 20.0), -1.5, 0.0), Vec3::new(10.0, 2.5, HALF_EXTENT + 26.0), Surface::White, Role::Decor).tinted(0.96));
+        things.push(
+            Solid::block(
+                Vec3::new(0.0, slab_y, side * (edge + outer) * 0.5),
+                Vec3::new(edge + 10.0, slab_h, (outer - edge) * 0.5 + 10.0),
+                Surface::Concrete,
+                Role::Decor,
+            )
+            .tinted(0.86),
+        );
     }
-    // Distant futuristic coastal clusters rising from white island terraces across the azure sea.
-    for cluster in [
-        Vec2::new(-1850.0, -900.0),
-        Vec2::new(1950.0, -1100.0),
-        Vec2::new(1750.0, 1250.0),
-        Vec2::new(-1650.0, 1450.0),
-        Vec2::new(200.0, -2100.0),
-        Vec2::new(-150.0, 2250.0),
-    ] {
-        // White futuristic sea terrace platform.
-        things.push(Solid::block(Vec3::new(cluster.x, 2.0, cluster.y), Vec3::new(340.0, 6.0, 280.0), Surface::White, Role::Decor).tinted(0.94));
-        for _ in 0..22 {
-            let off = Vec2::new(r.range(-290.0, 290.0), r.range(-230.0, 230.0));
-            let p = cluster + off;
-            let tall = r.range(48.0, 290.0) * (1.0 - (off.length() / 390.0).clamp(0.0, 0.72));
-            let hw = r.range(16.0, 40.0);
-            let hd = r.range(16.0, 40.0);
-            let surf = if r.chance(0.55) { Surface::White } else { Surface::FacadeGlass };
-            let tint = if surf == Surface::White { 0.96 } else { 0.22 + r.f() * 0.20 };
-            things.push(Solid::block(Vec3::new(p.x, tall * 0.5, p.y), Vec3::new(hw, tall * 0.5, hd), surf, Role::Decor).tinted(tint));
-            if tall > 150.0 {
-                things.push(Solid::block(Vec3::new(p.x, tall + 2.5, p.y), Vec3::new(hw * 0.6, 2.5, hd * 0.6), Surface::NeonCyan, Role::Decor));
+
+    // Crisp stark-white waterfront promenade seawall along the single western bay edge.
+    things.push(Solid::block(Vec3::new(-edge - 6.0, -1.2, 0.0), Vec3::new(9.0, 2.2, outer), Surface::White, Role::Decor).tinted(0.98));
+    // North/South coastal continuation seawall spurs along the bay curve.
+    for side in [-1.0f32, 1.0] {
+        things.push(Solid::block(Vec3::new(-edge - 240.0, -1.2, side * 3800.0), Vec3::new(260.0, 2.0, 2600.0), Surface::White, Role::Decor).tinted(0.92));
+    }
+
+    // Distant western coastal peninsula across the bay (x = -2900..-4900).
+    let pen_x = -3850.0f32;
+    things.push(Solid::block(Vec3::new(pen_x, -1.0, 0.0), Vec3::new(980.0, 2.8, 3400.0), Surface::Concrete, Role::Decor).tinted(0.88));
+    things.push(Solid::block(Vec3::new(pen_x + 975.0, -0.5, 0.0), Vec3::new(14.0, 2.6, 3400.0), Surface::White, Role::Decor).tinted(0.97));
+
+    // Futuristic cable-stayed sky-viaduct bridge spanning the western bay!
+    let (bx0, bx1, by, bz) = (-edge, pen_x + 970.0, 28.0, 120.0);
+    let bmid = (bx0 + bx1) * 0.5;
+    let blen = (bx0 - bx1).abs();
+    things.push(Solid::block(Vec3::new(bmid, by, bz), Vec3::new(blen * 0.5 + 10.0, 1.3, 9.5), Surface::White, Role::Decor).tinted(0.98));
+    for p_frac in [0.28f32, 0.72] {
+        let px = bx1 + blen * p_frac;
+        let pylon_top = by + 135.0;
+        for sz in [-10.0f32, 10.0] {
+            things.push(Solid::block(Vec3::new(px, pylon_top * 0.5 - 2.0, bz + sz), Vec3::new(3.8, pylon_top * 0.5 + 2.0, 2.6), Surface::White, Role::Decor).tinted(0.98));
+        }
+        things.push(Solid::block(Vec3::new(px, by + 95.0, bz), Vec3::new(2.8, 2.8, 12.0), Surface::White, Role::Decor).tinted(0.98));
+        things.push(Solid::block(Vec3::new(px, pylon_top + 3.0, bz), Vec3::splat(1.8), Surface::NeonAmber, Role::Decor));
+        // Diagonal cable stays on both sides.
+        for sz in [-9.6f32, 9.6] {
+            for k in 1..=6 {
+                let reach = k as f32 * 52.0;
+                for dir_x in [-1.0f32, 1.0] {
+                    let top = Vec3::new(px, pylon_top - k as f32 * 10.0, bz + sz);
+                    let bot = Vec3::new(px + dir_x * reach, by + 1.4, bz + sz);
+                    let along = bot - top;
+                    things.push(
+                        Solid::cylinder((top + bot) * 0.5, 0.55, along.length() * 0.5, Surface::Metal, Role::Decor)
+                            .rotated(Quat::from_rotation_arc(Vec3::Y, along.normalize())),
+                    );
+                }
             }
         }
     }
+
+    // Distant elevated transit viaduct beams radiating North, East, and South across the megalopolis.
+    for z in [-720.0f32, 640.0] {
+        things.push(Solid::block(Vec3::new(3800.0, 32.0, z), Vec3::new(2680.0, 1.1, 4.5), Surface::White, Role::Decor).tinted(0.95));
+    }
+    for x in [-420.0f32, 480.0] {
+        for side in [-1.0f32, 1.0] {
+            things.push(Solid::block(Vec3::new(x, 36.0, side * 3800.0), Vec3::new(4.5, 1.1, 2680.0), Surface::White, Role::Decor).tinted(0.95));
+        }
+    }
+
+    // Helper for sculpted futuristic distant arcology towers (white concrete, cobalt glass, rare warm amber crown).
+    let mut push_spire = |p: Vec2, hw: f32, hd: f32, tall: f32, r: &mut Rng| {
+        let style_pick = r.f();
+        let (surf, tint) = if style_pick < 0.48 {
+            (Surface::White, 0.92 + r.f() * 0.06)
+        } else if style_pick < 0.88 {
+            (Surface::FacadeGlass, 0.14 + r.f() * 0.24)
+        } else {
+            (Surface::FacadePanel, 0.65 + r.f() * 0.25)
+        };
+        // Main mass.
+        things.push(Solid::block(Vec3::new(p.x, tall * 0.5 - 1.0, p.y), Vec3::new(hw, tall * 0.5 + 1.0, hd), surf, Role::Decor).tinted(tint));
+        // Stepped setback crown for silhouette variety (zero neon-outline spam).
+        if tall > 120.0 {
+            let ch = tall * r.range(0.18, 0.34);
+            let crown_surf = if surf == Surface::White { Surface::FacadeGlass } else { Surface::White };
+            let crown_tint = if crown_surf == Surface::White { 0.97 } else { 0.20 };
+            things.push(Solid::block(Vec3::new(p.x, tall + ch * 0.5, p.y), Vec3::new(hw * 0.62, ch * 0.5, hd * 0.62), crown_surf, Role::Decor).tinted(crown_tint));
+            if tall > 210.0 && r.chance(0.42) {
+                things.push(Solid::block(Vec3::new(p.x, tall + ch + 1.8, p.y), Vec3::new(hw * 0.38, 1.8, hd * 0.38), Surface::NeonAmber, Role::Decor));
+            }
+        }
+    };
+
+    // Three concentric 360° rings spanning out to ~7.5 km on N/E/S (skipping only the open western bay).
+    // Ring 1: Near dense skyline (1.25–2.5 km) — dramatic terraced skyscrapers framing playable core.
+    for _ in 0..170 {
+        let ang = r.range(0.0, TAU);
+        let dist = r.range(1280.0, 2550.0);
+        let p = Vec2::new(ang.cos() * dist, ang.sin() * dist);
+        if p.x < -edge - 30.0 && p.y.abs() < 2600.0 {
+            continue;
+        }
+        let hw = r.range(24.0, 56.0);
+        let hd = r.range(24.0, 56.0);
+        let tall = r.range(58.0, 255.0);
+        push_spire(p, hw, hd, tall, &mut r);
+    }
+    // Ring 2: Mid-distance megalopolis clusters (2.5–4.8 km) — colossal arcology silhouettes.
+    for _ in 0..220 {
+        let ang = r.range(0.0, TAU);
+        let dist = r.range(2550.0, 4850.0);
+        let p = Vec2::new(ang.cos() * dist, ang.sin() * dist);
+        if p.x < -edge - 30.0 && p.x > -2920.0 && p.y.abs() < 3200.0 {
+            continue;
+        }
+        let hw = r.range(36.0, 82.0);
+        let hd = r.range(36.0, 82.0);
+        let tall = r.range(72.0, 340.0);
+        push_spire(p, hw, hd, tall, &mut r);
+    }
+    // Ring 3: Far horizon atmospheric towers (4.8–7.6 km) fading seamlessly into bright sunlit mist.
+    for _ in 0..150 {
+        let ang = r.range(0.0, TAU);
+        let dist = r.range(4850.0, 7600.0);
+        let p = Vec2::new(ang.cos() * dist, ang.sin() * dist);
+        if p.x < -4800.0 && p.y.abs() < 3400.0 {
+            continue;
+        }
+        let hw = r.range(55.0, 120.0);
+        let hd = r.range(55.0, 120.0);
+        let tall = r.range(90.0, 380.0);
+        push_spire(p, hw, hd, tall, &mut r);
+    }
+    // Western peninsula skyline across the bay!
+    for _ in 0..85 {
+        let p = Vec2::new(r.range(-4700.0, -2960.0), r.range(-3150.0, 3150.0));
+        let front = 1.0 - ((-2960.0 - p.x) / 1740.0).clamp(0.0, 1.0);
+        let hw = r.range(28.0, 62.0);
+        let hd = r.range(28.0, 62.0);
+        let tall = r.range(55.0, 290.0) * (0.55 + 0.45 * front);
+        push_spire(p, hw, hd, tall, &mut r);
+    }
+
     let mut by = BTreeMap::new();
     for (k, s) in things.iter().enumerate() {
         emit(&mut by, s, k, Grade::Plain);
@@ -448,5 +573,22 @@ mod tests {
         let count: usize = all.values().map(|b| b.idx.len() / 3).sum();
         println!("{} pieces, {count} triangles beyond the city", all.len());
         assert!(all.len() < 24 && count < 260_000);
+    }
+
+    #[test]
+    fn reborn_horizon_is_endless_360_and_cheap_to_draw() {
+        let all = build(2026, shared::GameMode::Reborn);
+        let count: usize = all.values().map(|b| b.idx.len() / 3).sum();
+        let (mut min_x, mut max_x, mut min_z, mut max_z) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for b in all.values() {
+            for p in &b.pos {
+                min_x = min_x.min(p[0]);
+                max_x = max_x.max(p[0]);
+                min_z = min_z.min(p[2]);
+                max_z = max_z.max(p[2]);
+            }
+        }
+        assert!(count < 200_000, "reborn distant skyline too heavy: {count} tris");
+        assert!(max_x > 4000.0 && max_z > 4000.0 && min_z < -4000.0 && min_x < -3000.0, "reborn horizon bounds too small: x=({min_x},{max_x}), z=({min_z},{max_z})");
     }
 }

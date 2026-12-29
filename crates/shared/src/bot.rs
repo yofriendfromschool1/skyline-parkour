@@ -36,6 +36,8 @@ pub enum Leg {
     Glide,
     /// Jump into a horizontal Swing Bar and launch across the gap.
     SwingBar,
+    /// Climb a vertical steel lattice Truss or yellow pipe to the roof.
+    Truss,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -328,6 +330,18 @@ impl Bot {
                     jump = false;
                 }
             }
+            Leg::Truss => {
+                if p.state == MoveState::Truss {
+                    if let Some(n) = p.wall_normal() {
+                        self.yaw = yaw_of(-n);
+                    }
+                    input.wish.y = 1.0;
+                    jump = false;
+                } else {
+                    input.wish.y = 1.0;
+                    jump = wp.pos.y > p.pos.y + 1.5 && dist < 1.5 && !self.held;
+                }
+            }
             Leg::Hook(hold) if p.loadout.left == LeftGear::Grappler => {
                 let eye = p.anchor() + Vec3::Y * p.eye_height();
                 let line = hold - eye;
@@ -481,6 +495,7 @@ impl Bot {
         let level = d.y.abs() < 0.8;
         let reached = match wp.leg {
             Leg::Zip => p.state == MoveState::Zipline,
+            Leg::Truss => p.grounded && level && near < 4.0,
             Leg::SwingBar => p.grounded && level && self.airborne && (near < 3.5 || passed),
             Leg::Pad => p.vel.y > 9.0,
             Leg::Glide => p.state == MoveState::Glide && (d.length() < 2.0 || flat(d).dot(flat(p.vel)) < 0.0),

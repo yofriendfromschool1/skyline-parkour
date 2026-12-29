@@ -224,7 +224,7 @@ pub fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
         Projection::Perspective(PerspectiveProjection {
             fov: settings.view.fov.to_radians() * 0.7,
             near: 0.04,
-            far: 4000.0,
+            far: 10_000.0,
             ..default()
         }),
         Hdr,
@@ -395,9 +395,12 @@ pub fn simulate(
     // away from what the server says.
     let now = room.clock - fixed.overstep().as_secs_f64();
     *clock = if (*clock - now).abs() > 0.2 { now } else { *clock + shared::SIM_DT as f64 + (now - *clock).clamp(-0.02, 0.02) * 0.05 };
-    match &streets {
-        Some(s) if city.city.mode == shared::GameMode::Legacy => p.sim.step_among(&input, world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock),
-        _ => p.sim.step(&input, world, &city.city.features, &p.tune, shared::SIM_DT),
+    if city.city.mode == shared::GameMode::Reborn {
+        p.sim.step_with_trams(&input, world, &city.city.features, &p.tune, shared::SIM_DT, &city.city.trams, *clock);
+    } else if let Some(s) = &streets {
+        p.sim.step_among(&input, world, &city.city.features, &p.tune, shared::SIM_DT, &s.0, *clock);
+    } else {
+        p.sim.step(&input, world, &city.city.features, &p.tune, shared::SIM_DT);
     }
     // On the roof of a car that turns, the view turns too.
     p.yaw = (p.yaw + std::mem::take(&mut p.sim.turned)).rem_euclid(TAU);
