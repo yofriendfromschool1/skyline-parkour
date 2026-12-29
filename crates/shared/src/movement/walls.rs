@@ -271,7 +271,7 @@ impl PlayerSim {
         if self.ago(T::JumpPress) < tune.buffer && self.climb_jump(wall, tune) {
             return;
         }
-        let time = tune.climb_time;
+        let time = tune.climb_time * if self.is_reborn() { self.reborn_climb_scale() } else { 1.0 };
         let facing = look_flat(self.yaw);
         let toward = -wall.normal;
         if self.state_t > 0.04
@@ -302,9 +302,10 @@ impl PlayerSim {
     /// have turned.
     pub(super) fn climb_jump(&mut self, wall: Wall, tune: &Tuning) -> bool {
         if self.is_reborn() {
-            // Reborn wallclimb kick-off (no Legacy WCB timing). Opens Wumpy upward-momentum window!
+            // Reborn wallclimb kick-off (no Legacy WCB timing). Climber Glove boosts +26%!
             let along = self.strafe - wall.normal * self.strafe.dot(wall.normal);
-            self.vel = wall.normal * 7.2 + along * 2.5 + Vec3::Y * 8.8;
+            let boost = self.reborn_wallboost_scale();
+            self.vel = wall.normal * (7.2 * boost.sqrt()) + along * 2.5 + Vec3::Y * (8.8 * boost);
             self.left_wallrun_used = false;
             self.right_wallrun_used = false;
             self.reborn_flow = (self.reborn_flow + 0.14).min(1.0);
@@ -524,7 +525,7 @@ impl PlayerSim {
             let other = (self.ago(T::LastRun) < 0.9 || mag_chain) && self.run_side != side;
             // An arm with another run in it does not even need that: leaning back to
             // the wall is enough, or one more press.
-            let same = self.perks.runs > 1
+            let same = (self.perks.runs > 1 || self.is_reborn())
                 && self.ago(T::LastRun) < 0.9
                 && self.run_side == side
                 && self.ago(T::Kick) > 0.18
@@ -703,7 +704,7 @@ impl PlayerSim {
             return;
         }
         // Speed carries in and lasts at first, then bleeds away faster and faster.
-        let time = tune.wallrun_time * self.perks.wallrun;
+        let time = tune.wallrun_time * if self.is_reborn() { self.reborn_wallrun_scale() } else { self.perks.wallrun };
         let speed = if speed < self.run_entry && self.state_t < 0.3 {
             (speed + 8.0 * dt).min(self.run_entry)
         } else {

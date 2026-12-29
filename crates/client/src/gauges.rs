@@ -107,7 +107,7 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             r
         }),
         Gauge::Flight => {
-            if player.sim.is_reborn() && !player.sim.reborn_loadout.aero_wing {
+            if player.sim.is_reborn() && player.sim.reborn_loadout.cable != shared::loadout::RebornCable::CableGlider {
                 return None;
             }
             let (k, secs) = p.flight_left(tune)?;

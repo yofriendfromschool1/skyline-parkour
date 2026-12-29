@@ -121,6 +121,48 @@ impl Progress {
         self.sandbox || self.level() >= item.level()
     }
 
+    pub fn has_reborn_glove(&self, g: crate::loadout::RebornGlove) -> bool {
+        self.sandbox || self.level() >= g.level()
+    }
+
+    pub fn has_reborn_primary(&self, p: crate::loadout::RebornPrimary) -> bool {
+        self.sandbox || self.level() >= p.level()
+    }
+
+    pub fn has_reborn_tier(&self, tier: u8) -> bool {
+        self.sandbox || self.level() >= crate::loadout::RebornPrimary::tier_level(tier)
+    }
+
+    pub fn has_reborn_cable(&self, c: crate::loadout::RebornCable) -> bool {
+        self.sandbox || self.level() >= c.level()
+    }
+
+    pub fn has_reborn_utility(&self, u: crate::loadout::RebornGear) -> bool {
+        self.sandbox || self.level() >= u.level()
+    }
+
+    pub fn repair_reborn(&mut self) {
+        let lvl = self.level();
+        let rl = &mut self.reborn_loadout;
+        if !self.sandbox {
+            if lvl < rl.glove.level() {
+                rl.glove = crate::loadout::RebornGlove::Drifter;
+            }
+            if lvl < rl.primary.level() {
+                rl.primary = crate::loadout::RebornPrimary::SwingGrappler;
+            }
+            let max_tier = [1u8, 2, 3].into_iter().rev().find(|t| lvl >= crate::loadout::RebornPrimary::tier_level(*t)).unwrap_or(1);
+            rl.yank_tier = rl.yank_tier.clamp(1, max_tier);
+            rl.swing_tier = rl.swing_tier.clamp(1, max_tier);
+            if lvl < rl.cable.level() {
+                rl.cable = crate::loadout::RebornCable::ZiplineHook;
+            }
+            if lvl < crate::loadout::RebornGear::AdrenalineSurge.level() {
+                rl.surge = false;
+            }
+        }
+    }
+
     /// The level gear that grows with the player goes by. The sandbox tries out the
     /// best of everything.
     pub fn gear_level(&self) -> u32 {

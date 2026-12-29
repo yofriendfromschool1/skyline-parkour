@@ -1,7 +1,8 @@
 //! V11b Milestone 1 tests: 1:1 *PARKOUR Reborn* Beta movement tech & physics.
 
 use glam::{Vec2, Vec3};
-use shared::loadout::RebornLoadout;
+use shared::loadout::{RebornCable, RebornGlove, RebornLoadout, RebornPrimary};
+use shared::progress::Progress;
 use shared::modes::{DROPKICK_TAG_RADIUS, TAG_RADIUS, TagMatch, TagVariant};
 use shared::movement::{
     AfterboostGrade, AfterboostSource, DoorAct, MoveEvent, MoveInput, MoveState, PlayerSim, Trick,
@@ -158,8 +159,10 @@ fn wumpy_gumpy_god_gumpy_and_boing_capy_zigzag() {
     assert!(s.events.contains(&MoveEvent::Trick(Trick::Wumpy)), "Space with forward wish while rising after Boing must trigger Wumpy");
     assert!(s.vel.y > vy_before + 3.0 && s.speed() >= 16.0, "Wumpy must add upward + horizontal velocity: vy={:.2} spd={:.2}", s.vel.y, s.speed());
 
-    // 2. Gumpy & God Gumpy via grappler chain (down -> up -> Gumpy)!
+    // 2. Gumpy & God Gumpy via Tier III grappler chain (down -> up -> Gumpy)!
     let mut g = reborn_sim(Vec3::new(0.0, 4.0, 0.0), 0.0);
+    g.reborn_loadout.yank_tier = 3;
+    g.reborn_loadout.swing_tier = 3;
     g.grounded = false;
     g.vel = Vec3::new(0.0, 4.0, -12.0);
     // Simulate Boing/Wumpy setup then downward grapple -> upward grapple!
@@ -359,4 +362,153 @@ fn dropkick_smashes_glass_extends_tag_radius_pool_saves_fall_and_lever_opens_bla
     lv.step(&MoveInput { interact: true, yaw: 0.0, ..Default::default() }, &w, &feat, &tune, SIM_DT);
     assert!(w.door_open(1), "pulling red lever [F] must open linked Blast door");
     assert!(lv.events.contains(&MoveEvent::LeverPulled { lever: 0, door: 1 }));
+}
+
+#[test]
+fn reborn_beta_gear_kit_gloves_yank_swing_launch_rail_spring_hook_cable_glider_and_unlocks() {
+    let tune = Tuning::default();
+    let world = BoxWorld::new(&[
+        Solid::from_min_max(Vec3::new(-80.0, -2.0, -80.0), Vec3::new(80.0, 0.0, 80.0), Surface::White, Role::Ground),
+        Solid::from_min_max(Vec3::new(2.0, 0.0, -30.0), Vec3::new(20.0, 30.0, 30.0), Surface::White, Role::Building),
+        Solid::from_min_max(Vec3::new(-10.0, 0.0, -10.0), Vec3::new(-2.0, 12.0, 0.0), Surface::White, Role::Building),
+    ]);
+    let features = Features::new(
+        vec![],
+        vec![],
+        vec![shared::world::Zipline { a: Vec3::new(-20.0, 10.0, 10.0), b: Vec3::new(-20.0, 22.0, -20.0) }],
+    )
+    .with_anchors(vec![Vec3::new(0.0, 22.0, -14.0)]);
+
+    // 1. Drifter Glove grants 3 wallruns/airtime vs Climber Glove grants stronger wallboost!
+    let mut drifter = reborn_sim(Vec3::new(-10.0, 0.02, 0.0), 0.0);
+    drifter.reborn_loadout.glove = RebornGlove::Drifter;
+    for _ in 0..3 {
+        drifter.step(&MoveInput::default(), &world, &features, &tune, SIM_DT);
+    }
+    let mut climber = reborn_sim(Vec3::new(-10.0, 0.02, 0.0), 0.0);
+    climber.reborn_loadout.glove = RebornGlove::Climber;
+    for _ in 0..3 {
+        climber.step(&MoveInput::default(), &world, &features, &tune, SIM_DT);
+    }
+    // Advance past coyote time (0.12 s) before testing midair Boing!
+    drifter.pos = Vec3::new(-10.0, 5.0, 0.0);
+    drifter.grounded = false;
+    climber.pos = Vec3::new(-10.0, 5.0, 0.0);
+    climber.grounded = false;
+    for _ in 0..14 {
+        drifter.step(&MoveInput::default(), &world, &features, &tune, SIM_DT);
+        climber.step(&MoveInput::default(), &world, &features, &tune, SIM_DT);
+    }
+    // Compare Boing vertical velocity between Climber (+26%) and Drifter (1.0x).
+    drifter.pos = Vec3::new(1.2, 5.0, 0.0);
+    drifter.grounded = false;
+    drifter.vel = Vec3::new(10.0, 0.5, 0.0);
+    drifter.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: -std::f32::consts::FRAC_PI_2, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    climber.pos = Vec3::new(1.2, 5.0, 0.0);
+    climber.grounded = false;
+    climber.vel = Vec3::new(10.0, 0.5, 0.0);
+    climber.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: -std::f32::consts::FRAC_PI_2, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(drifter.events.contains(&MoveEvent::Trick(Trick::Boing)));
+    assert!(climber.events.contains(&MoveEvent::Trick(Trick::Boing)));
+    assert!(climber.vel.y > drifter.vel.y + 1.5, "Climber wallboost ({:.2}) must beat Drifter ({:.2})", climber.vel.y, drifter.vel.y);
+
+    // 2. Yank Grappler Tier III has 3 air charges + Wave Dash downward yank!
+    let mut yank = reborn_sim(Vec3::new(0.0, 6.0, 0.0), 0.0);
+    yank.reborn_loadout.primary = RebornPrimary::YankGrappler;
+    yank.reborn_loadout.yank_tier = 3;
+    assert_eq!(yank.reborn_air_charges_left(), (3, 3));
+    yank.grounded = false;
+    yank.vel = Vec3::new(0.0, 0.0, -10.0);
+    yank.step(&MoveInput { left: true, pitch: -0.5, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(yank.events.contains(&MoveEvent::Trick(Trick::WaveDash)), "downward Yank near ground must fire WaveDash");
+    assert_eq!(yank.reborn_air_charges_left().0, 2);
+
+    // 3. Swing Grappler Tier III: Swing Kick holding E while wall-kicking!
+    let mut swing = reborn_sim(Vec3::new(1.3, 6.0, 2.0), 0.0);
+    swing.reborn_loadout.primary = RebornPrimary::SwingGrappler;
+    swing.reborn_loadout.swing_tier = 3;
+    swing.grounded = false;
+    swing.vel = Vec3::new(0.0, 0.5, -14.0);
+    swing.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(swing.state.is_wallrun());
+    swing.step(&MoveInput { wish: Vec2::Y, left: true, jump: false, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    swing.step(&MoveInput { wish: Vec2::Y, left: true, jump: true, yaw: 0.25, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(swing.events.contains(&MoveEvent::Trick(Trick::SwingKick)), "holding E while wall-kicking with Swing Grappler must fire SwingKick");
+    assert!(swing.speed() >= 18.0);
+
+    // 4. Launch Rail: E during wallrun rockets to 100% speed & resets wallrun; E at wall fires Mag Boing -> Mumpy!
+    let mut mag = reborn_sim(Vec3::new(1.3, 6.0, 2.0), 0.0);
+    mag.reborn_loadout.primary = RebornPrimary::LaunchRail;
+    mag.grounded = false;
+    mag.vel = Vec3::new(0.0, 0.5, -12.0);
+    mag.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    for _ in 0..30 {
+        mag.step(&MoveInput { wish: Vec2::Y, jump: false, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    }
+    assert!(mag.state.is_wallrun() && mag.state_t > 0.2);
+    mag.step(&MoveInput { wish: Vec2::Y, left: true, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(mag.events.contains(&MoveEvent::Trick(Trick::MagLaunch)));
+    assert!(mag.speed() >= 20.0 && mag.state_t < 0.05, "Launch Rail must rocket speed ({:.2}) and reset wallrun (t={:.3})", mag.speed(), mag.state_t);
+
+    // Mag Boing -> Mumpy!
+    let mut mumpy = reborn_sim(Vec3::new(0.8, 6.0, 0.0), -std::f32::consts::FRAC_PI_2);
+    mumpy.reborn_loadout.primary = RebornPrimary::LaunchRail;
+    mumpy.grounded = false;
+    mumpy.vel = Vec3::new(8.0, 0.5, 0.0);
+    mumpy.step(&MoveInput { wish: Vec2::Y, left: true, yaw: -std::f32::consts::FRAC_PI_2, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(mumpy.events.contains(&MoveEvent::Trick(Trick::MagBoing)));
+    mumpy.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: -std::f32::consts::FRAC_PI_2, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(mumpy.events.contains(&MoveEvent::Trick(Trick::Mumpy)), "Space after MagBoing while rising must fire Mumpy");
+
+    // 5. Spring Hook: midair fall-catch clutch cancels deadly fall + ledge-hold launch!
+    let mut sh = reborn_sim(Vec3::new(-30.0, 20.0, 0.0), 0.0);
+    sh.reborn_loadout.primary = RebornPrimary::SpringHook;
+    sh.grounded = false;
+    sh.vel = Vec3::new(0.0, -40.0, 0.0);
+    sh.step(&MoveInput { left: true, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    assert!(sh.events.contains(&MoveEvent::Trick(Trick::SpringClutch)));
+    assert!(sh.vel.y > 0.0, "Spring Hook clutch must arrest downward velocity");
+
+    // Ledge-hold launch:
+    sh.pos = Vec3::new(-6.0, 10.2, 0.50);
+    sh.vel = Vec3::new(0.0, -1.0, 0.0);
+    for _ in 0..8 {
+        sh.step(&MoveInput { yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+        if sh.state == MoveState::LedgeHang {
+            break;
+        }
+    }
+    assert_eq!(sh.state, MoveState::LedgeHang);
+    for _ in 0..24 {
+        sh.step(&MoveInput { jump: true, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+        if sh.events.contains(&MoveEvent::Trick(Trick::SpringHookLaunch)) {
+            break;
+        }
+    }
+    assert!(sh.events.contains(&MoveEvent::Trick(Trick::SpringHookLaunch)));
+    assert!(sh.vel.y >= 12.0);
+
+    // 6. Cable Glider drives uphill zipline smoothly & glides midair; Zipline Hook is downhill-only!
+    let mut cg = reborn_sim(Vec3::new(-20.0, 9.0, 8.5), 0.0);
+    cg.reborn_loadout.cable = RebornCable::CableGlider;
+    cg.grounded = false;
+    cg.vel = Vec3::new(0.0, 0.0, -10.0);
+    for _ in 0..40 {
+        cg.step(&MoveInput { wish: Vec2::Y, yaw: 0.0, ..Default::default() }, &world, &features, &tune, SIM_DT);
+    }
+    assert_eq!(cg.state, MoveState::Zipline);
+    assert!(cg.events.contains(&MoveEvent::Trick(Trick::CableBoost)), "Cable Glider must motor uphill along zipline");
+    assert!(cg.vel.y > 1.0, "Cable Glider must climb uphill, got vy={:.2}", cg.vel.y);
+
+    // 7. Sandbox & level unlock gating.
+    let mut prog = Progress::default();
+    assert!(prog.has_reborn_glove(RebornGlove::Drifter));
+    assert!(!prog.has_reborn_glove(RebornGlove::Climber));
+    assert!(!prog.has_reborn_primary(RebornPrimary::LaunchRail));
+    assert!(!prog.has_reborn_tier(3));
+    prog.sandbox = true;
+    assert!(prog.has_reborn_glove(RebornGlove::Climber));
+    assert!(prog.has_reborn_primary(RebornPrimary::LaunchRail));
+    assert!(prog.has_reborn_tier(3));
+    assert!(prog.has_reborn_cable(RebornCable::CableGlider));
 }

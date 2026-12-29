@@ -139,8 +139,11 @@ impl PlayerSim {
         (1.0 - self.reborn_surge_cd / REBORN_SURGE_CD).clamp(0.0, 1.0)
     }
 
-    /// Pure Reborn 4-item kit handler (`E` Grappler, `R` Aero-Wing, `V` Mag-Grip, `X` Surge).
-    /// Replaces ALL Legacy 5-slot gear hooks when `GameMode::Reborn` is active.
+    /// Pure Reborn Beta kit handler:
+    /// - Gloves: Drifter (3 wallruns + 1.38x duration) | Climber (1.26x wallboost + 1.45x climb)
+    /// - Primary (`E`): Yank Grappler (I-III) | Swing Grappler (I-III) | Launch Rail | Spring Hook
+    /// - Cable (`R`): Zipline Hook | Cable Glider (uphill/downhill motor + midair canyon glide)
+    /// - Utility (`V` / `X`): Binoculars (zoom optic) | Adrenaline Surge
     pub(super) fn step_reborn_gear(
         &mut self,
         input: &MoveInput,
@@ -179,7 +182,7 @@ impl PlayerSim {
         self.reborn_surge_t = (self.reborn_surge_t - dt).max(0.0);
         self.overdrive = 0.0;
 
-        // Aero-Wing energy refills smoothly on solid ground.
+        // Cable Glider energy refills smoothly on solid ground.
         let fill = self.glide_refill.min(2.2 * dt);
         self.glide_refill -= fill;
         self.glide_fuel = (self.glide_fuel + fill).min(1.0);
@@ -187,13 +190,43 @@ impl PlayerSim {
             self.glide_fuel = (self.glide_fuel + 0.35 * dt).min(1.0);
         }
 
-        // E -> Reborn Grappler (weighty pendulum swing off overhead anchors OR pull-launch to ledges).
-        if left_press && self.reborn_loadout.grappler {
-            self.use_reborn_grappler(world, features, tune);
+        // Swing Kick: holding E (grappler) while wallrunning/wall-kicking redirects velocity + huge speed burst!
+        // Evaluate before `use_reborn_primary` so pressing E on a wallrun doesn't rip the runner onto an anchor.
+        let swing_kick_ready = self.reborn_loadout.primary == crate::loadout::RebornPrimary::SwingGrappler
+            && input.left
+            && self.state.is_wallrun();
+        if swing_kick_ready && self.ago(T::JumpPress) < tune.buffer {
+            let redir = look_flat(self.yaw);
+            let spd = (self.speed() + 7.5).clamp(18.5, AFTERBOOST_CAP);
+            self.vel = redir * spd + Vec3::Y * 7.8;
+            self.wall = None;
+            self.run_wall = None;
+            self.reborn_flow = (self.reborn_flow + 0.30).min(1.0);
+            self.forget(T::JumpPress);
+            self.leave_ground();
+            self.open_afterboost(AfterboostSource::SwingKick);
+            self.trick(Trick::SwingKick);
+        } else if left_press && !(swing_kick_ready && self.pitch <= 0.28) {
+            // E -> Primary Mobility Gear (Yank I-III, Swing I-III, Launch Rail, Spring Hook).
+            self.use_reborn_primary(input, world, features, tune);
         }
 
-        // R -> Reborn Aero-Wing (momentum glider, 12 s fuel, flare landing, zero camera roll).
-        if back_press && self.reborn_loadout.aero_wing {
+        // Windmill whip while swinging with Swing Grappler & turning/pumping!
+        if self.reborn_loadout.primary == crate::loadout::RebornPrimary::SwingGrappler
+            && self.state == MoveState::Tether
+            && input.wish.length() > 0.2
+            && self.speed() >= 14.5
+        {
+            let tangent = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+            self.vel += tangent * (10.5 * dt);
+            if self.state_t > 0.35 && self.state_t < 0.35 + dt * 1.5 {
+                self.reborn_flow = (self.reborn_flow + 0.25).min(1.0);
+                self.trick(Trick::Windmill);
+            }
+        }
+
+        // R -> Cable Glider midair canyon glider (requires CableGlider equipped).
+        if back_press && self.reborn_loadout.cable == crate::loadout::RebornCable::CableGlider {
             if self.state == MoveState::Glide {
                 self.enter(MoveState::Air);
             } else if !self.grounded && self.glide_fuel > 0.08 && self.path.is_none() && self.state != MoveState::Dead {
@@ -208,20 +241,19 @@ impl PlayerSim {
             }
         }
 
-        // V -> Reborn Mag-Grip / Rail Assist toggle (+30% zipline speed & +35% wallrun grip).
-        if leg_press && self.reborn_loadout.mag_grip {
-            self.reborn_mag_grip_on = !self.reborn_mag_grip_on;
-            self.events.push(MoveEvent::RebornMagGrip(self.reborn_mag_grip_on));
-            if self.reborn_mag_grip_on {
-                self.trick(Trick::RebornMagGrip);
-            }
+        // V -> Binoculars (crisp futuristic HUD zoom optic with rangefinder).
+        if leg_press && self.reborn_loadout.binoculars {
+            self.scoped = !self.scoped;
+            self.events.push(MoveEvent::Scope(self.scoped));
         }
 
-        // X -> Reborn Adrenaline Surge (+35 HP, refill Shift Dash, +50% Aero-Wing, +0.45 Flow).
+        // X -> Reborn Adrenaline Surge (+35 HP, refill Shift Dash & air charges, +50% glide, +45% Flow).
         if hip_press && self.reborn_loadout.surge && self.reborn_surge_cd <= 0.0 && self.state != MoveState::Dead {
             self.reborn_surge_cd = REBORN_SURGE_CD;
             self.reborn_surge_t = REBORN_SURGE_DUR;
             self.reborn_dash_cd = 0.0;
+            self.reborn_air_grapples = 0;
+            self.reborn_clutch_used = false;
             self.health = (self.health + 35.0).min(100.0);
             self.vigor = 1.0;
             self.glide_fuel = (self.glide_fuel + 0.50).min(1.0);
@@ -229,6 +261,189 @@ impl PlayerSim {
             self.events.push(MoveEvent::RebornSurge);
             self.trick(Trick::RebornSurge);
         }
+    }
+
+    pub(super) fn reborn_wallrun_limit(&self) -> u8 {
+        match self.reborn_loadout.glove {
+            crate::loadout::RebornGlove::Drifter => 3,
+            crate::loadout::RebornGlove::Climber => 2,
+        }
+    }
+
+    pub(super) fn reborn_wallrun_scale(&self) -> f32 {
+        match self.reborn_loadout.glove {
+            crate::loadout::RebornGlove::Drifter => 1.38,
+            crate::loadout::RebornGlove::Climber => 1.05,
+        }
+    }
+
+    pub(super) fn reborn_wallboost_scale(&self) -> f32 {
+        match self.reborn_loadout.glove {
+            crate::loadout::RebornGlove::Drifter => 1.0,
+            crate::loadout::RebornGlove::Climber => 1.26,
+        }
+    }
+
+    pub(super) fn reborn_climb_scale(&self) -> f32 {
+        match self.reborn_loadout.glove {
+            crate::loadout::RebornGlove::Drifter => 1.0,
+            crate::loadout::RebornGlove::Climber => 1.45,
+        }
+    }
+
+    /// Remaining air charges for the equipped Reborn primary mobility gear.
+    pub fn reborn_air_charges_left(&self) -> (u8, u8) {
+        let max = self.reborn_loadout.max_air_charges();
+        let left = match self.reborn_loadout.primary {
+            crate::loadout::RebornPrimary::SpringHook => u8::from(!self.reborn_clutch_used),
+            _ => max.saturating_sub(self.reborn_air_grapples),
+        };
+        (left, max)
+    }
+
+    fn use_reborn_primary(
+        &mut self,
+        input: &MoveInput,
+        world: &impl CollisionWorld,
+        features: &Features,
+        tune: &Tuning,
+    ) {
+        match self.reborn_loadout.primary {
+            crate::loadout::RebornPrimary::YankGrappler => self.use_reborn_yank(input, world, features),
+            crate::loadout::RebornPrimary::SwingGrappler => self.use_reborn_grappler(world, features, tune),
+            crate::loadout::RebornPrimary::LaunchRail => self.use_reborn_launch_rail(world),
+            crate::loadout::RebornPrimary::SpringHook => self.use_reborn_spring_clutch(),
+        }
+    }
+
+    fn use_reborn_yank(&mut self, _input: &MoveInput, world: &impl CollisionWorld, features: &Features) {
+        if self.left_cd > 0.0 || self.path.is_some() || self.state == MoveState::Dead {
+            return;
+        }
+        let max_charges = self.reborn_loadout.yank_tier.clamp(1, 3);
+        // Coyote-jump triple-grapple allows spending an air charge even on coyote ground exit!
+        let can_charge = self.grounded || self.reborn_air_grapples < max_charges || (max_charges >= 3 && self.reborn_coyote_grapple_ok);
+        if !can_charge {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        let eye = self.anchor() + Vec3::Y * self.eye_height();
+        let aim = look_dir(self.yaw, self.pitch);
+        let anchor_hit = features
+            .anchors
+            .iter()
+            .copied()
+            .filter(|a| {
+                let to = *a - eye;
+                let d = to.length();
+                d > 2.5 && d <= 34.0 && to.normalize_or_zero().dot(aim) > 0.35
+            })
+            .min_by(|a, b| {
+                let da = (*a - eye).normalize_or_zero().dot(aim);
+                let db = (*b - eye).normalize_or_zero().dot(aim);
+                db.total_cmp(&da)
+            });
+        let target = anchor_hit.or_else(|| world.cast_ray(eye, aim, 32.0).filter(|h| h.dist >= 2.5).map(|h| h.point));
+        let Some(point) = target else {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        };
+        if !self.grounded {
+            if self.reborn_air_grapples >= max_charges {
+                self.reborn_coyote_grapple_ok = false;
+            } else {
+                self.reborn_air_grapples = self.reborn_air_grapples.saturating_add(1);
+            }
+        }
+        self.reborn_on_grapple_aim(aim);
+        self.let_loose();
+        self.fall_over();
+        let to = (point - self.pos).normalize_or(aim);
+        let pull_spd = (self.speed() + 8.5 + max_charges as f32 * 1.4).clamp(16.5, 29.0);
+        // Downward yank near floor triggers **Wave Dash** burst!
+        if aim.y < -0.25 && self.pos.y - point.y < 8.0 {
+            let fwd = look_flat(self.yaw);
+            self.vel = fwd * (pull_spd + 4.0).min(AFTERBOOST_CAP) + Vec3::Y * 4.2;
+            self.trick(Trick::WaveDash);
+        } else {
+            self.vel = to * pull_spd + Vec3::Y * 5.6;
+            self.trick(Trick::RebornGrapple);
+        }
+        self.grounded = false;
+        self.grounded_time = 0.0;
+        self.left_cd = 0.22;
+        self.left_cd_from = 0.22;
+        self.reborn_flow = (self.reborn_flow + 0.20).min(1.0);
+        self.events.push(MoveEvent::HookFired(point));
+        self.enter(MoveState::Air);
+    }
+
+    fn use_reborn_launch_rail(&mut self, world: &impl CollisionWorld) {
+        if self.left_cd > 0.0 || self.path.is_some() || self.state == MoveState::Dead {
+            return;
+        }
+        // 1. Clicking E while wallrunning rockets straight to 100% speed AND resets the wallrun!
+        if self.state.is_wallrun() {
+            let fwd = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+            let top = (self.speed().max(20.5) + 3.5).clamp(20.5, 26.5);
+            self.vel = fwd * top + Vec3::Y * 1.4;
+            self.state_t = 0.0;
+            self.run_held = 0.0;
+            self.run_entry = top;
+            self.left_wallrun_used = false;
+            self.right_wallrun_used = false;
+            self.reborn_flow = 1.0;
+            self.left_cd = 0.55;
+            self.left_cd_from = 0.55;
+            self.events.push(MoveEvent::Spark(self.pos + Vec3::Y));
+            self.trick(Trick::MagLaunch);
+            return;
+        }
+        // 2. Tapping E directly at a wall grants an instant extra wallboost (**Mag Boing / Mumpy / Mag Trimp**)!
+        let facing = look_flat(self.yaw);
+        if let Some(hit) = self.wall_ahead(world, facing, 2.2) {
+            let n = flat(hit.normal).normalize_or(-facing);
+            let boost = self.reborn_wallboost_scale();
+            let spd = (self.speed() + 4.5).clamp(14.5, 26.0);
+            self.vel = n * 6.5 + facing * (spd * 0.65) + Vec3::Y * (10.2 * boost);
+            self.mumpy_window_t = 0.55;
+            self.reborn_upward_boost_t = 0.55;
+            self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);
+            self.fall_peak = 0.0;
+            self.left_cd = 0.55;
+            self.left_cd_from = 0.55;
+            self.reborn_flow = (self.reborn_flow + 0.24).min(1.0);
+            self.events.push(MoveEvent::Spark(hit.point));
+            self.open_afterboost(AfterboostSource::Boing);
+            if self.reborn_cse_t > 0.0 {
+                self.trick(Trick::MagTrimp);
+            } else {
+                self.trick(Trick::MagBoing);
+            }
+            self.enter(MoveState::Air);
+        } else {
+            self.events.push(MoveEvent::GearDenied);
+        }
+    }
+
+    fn use_reborn_spring_clutch(&mut self) {
+        if self.grounded || self.reborn_clutch_used || self.path.is_some() || self.state == MoveState::Dead {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        // Midair fall-catch clutch utility: arrests deadly falls cleanly & pops upward!
+        self.reborn_clutch_used = true;
+        self.fall_peak = 0.0;
+        self.pending = None;
+        self.hook_debt = false;
+        self.dive = None;
+        self.diving = false;
+        let horiz = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+        self.vel = horiz * self.speed().max(11.0) + Vec3::Y * 6.5;
+        self.reborn_flow = (self.reborn_flow + 0.18).min(1.0);
+        self.events.push(MoveEvent::SpringHook);
+        self.trick(Trick::SpringClutch);
+        self.enter(MoveState::Air);
     }
 
     fn use_reborn_grappler(&mut self, world: &impl CollisionWorld, features: &Features, tune: &Tuning) {
@@ -263,14 +478,22 @@ impl PlayerSim {
                 db.total_cmp(&da)
             });
 
+        let max_charges = self.reborn_loadout.swing_tier.clamp(1, 3);
+        if !self.grounded && self.reborn_air_grapples >= max_charges && self.state != MoveState::Tether {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
         if let Some(spot) = anchor {
+            if !self.grounded {
+                self.reborn_air_grapples = self.reborn_air_grapples.saturating_add(1);
+            }
             let len = (spot - self.pos).length().clamp(4.0, 32.0);
             self.reborn_on_grapple_aim(aim);
             self.let_loose();
             self.fall_over();
             self.rope = Some(Rope::anchor(spot, len));
-            self.left_cd = 0.6;
-            self.left_cd_from = 0.6;
+            self.left_cd = 0.35;
+            self.left_cd_from = 0.35;
             self.reborn_flow = (self.reborn_flow + 0.22).min(1.0);
             self.events.push(MoveEvent::Roped(spot));
             self.enter(MoveState::Tether);
@@ -282,6 +505,9 @@ impl PlayerSim {
         if let Some(hit) = world.cast_ray(eye, aim, 28.0)
             && hit.dist >= 3.0
         {
+            if !self.grounded {
+                self.reborn_air_grapples = self.reborn_air_grapples.saturating_add(1);
+            }
             self.reborn_on_grapple_aim(aim);
             self.let_loose();
             self.fall_over();
@@ -290,8 +516,8 @@ impl PlayerSim {
             self.vel = to * pull_spd + Vec3::Y * 5.2;
             self.grounded = false;
             self.grounded_time = 0.0;
-            self.left_cd = 1.4;
-            self.left_cd_from = 1.4;
+            self.left_cd = 0.85;
+            self.left_cd_from = 0.85;
             self.reborn_flow = (self.reborn_flow + 0.18).min(1.0);
             self.events.push(MoveEvent::HookFired(hit.point));
             self.enter(MoveState::Air);
@@ -353,6 +579,29 @@ impl PlayerSim {
             self.enter(MoveState::Air);
             return;
         }
+        // Spring Hook: holding Space while ledge-hanging charges a spring-loaded upward launch!
+        if self.reborn_loadout.primary == crate::loadout::RebornPrimary::SpringHook && input.jump {
+            self.reborn_spring_hold += dt;
+            if self.reborn_spring_hold >= 0.14 {
+                self.reborn_spring_hold = 0.0;
+                let fwd = -h.normal;
+                self.pos = Vec3::new(h.edge_point.x, h.top + 0.15, h.edge_point.z) - h.normal * 0.55;
+                self.vel = fwd * (9.5 + self.reborn_flow * 3.0) + Vec3::Y * 13.8;
+                self.ledge_hang = None;
+                self.wall = None;
+                self.grounded = false;
+                self.grounded_time = 0.0;
+                self.forget(T::JumpPress);
+                self.enter(MoveState::Air);
+                self.events.push(MoveEvent::SpringHook);
+                self.trick(Trick::SpringHookLaunch);
+                self.open_afterboost(AfterboostSource::LedgeLaunch);
+                return;
+            }
+            self.vel = Vec3::ZERO;
+            return;
+        }
+        self.reborn_spring_hold = 0.0;
         let climb_up = (self.ago(T::JumpPress) < tune.buffer || input.wish.y > 0.4) && self.state_t > 0.08;
         if climb_up {
             let over = Vec3::new(h.edge_point.x, h.top + 0.06, h.edge_point.z) - h.normal * 0.85;
@@ -525,11 +774,11 @@ impl PlayerSim {
             return;
         }
         if let Some(w) = self.run_wall {
-            // Mag-Grip extends wallrun grip duration and holds a flatter parabolic arc.
-            let mag = self.reborn_loadout.mag_grip && self.reborn_mag_grip_on;
-            let arc_time = if mag { 0.78 } else { 0.55 };
-            let arc_lift = if self.state_t < arc_time { if mag { 13.0 } else { 11.5 } } else if mag { 6.5 } else { 4.2 };
-            self.vel.y = (self.vel.y + arc_lift * dt).min(if mag { 5.2 } else { 4.8 });
+            // Drifter Glove extends wallrun grip duration and holds a flatter parabolic arc.
+            let drifter = self.reborn_loadout.glove == crate::loadout::RebornGlove::Drifter;
+            let arc_time = if drifter { 0.78 } else { 0.55 };
+            let arc_lift = if self.state_t < arc_time { if drifter { 13.0 } else { 11.5 } } else if drifter { 6.5 } else { 4.2 };
+            self.vel.y = (self.vel.y + arc_lift * dt).min(if drifter { 5.2 } else { 4.8 });
             // Extra grip & flow on dedicated Wallrun Billboards!
             if features.billboard_near(self.pos + Vec3::Y * 0.9, w.normal) {
                 self.vel.y = self.vel.y.max(0.8);
@@ -814,7 +1063,7 @@ impl PlayerSim {
 
         // Reset per-airtime chains on solid ground.
         if self.grounded {
-            self.spare_runs = [self.perks.runs.saturating_sub(1); 2];
+            self.spare_runs = [self.reborn_wallrun_limit().saturating_sub(1); 2];
             self.reborn_wumpy_chain = 0;
             self.reborn_grapple_down_seen = false;
             self.reborn_grapple_up_seen = false;
@@ -972,7 +1221,8 @@ impl PlayerSim {
                 let n = flat(hit.normal).normalize_or(-facing);
                 if n.dot(facing) < -0.25 {
                     let spd = self.speed().max(11.5);
-                    self.vel = n * 6.5 + facing * (spd * 0.65) + Vec3::Y * 8.4;
+                    let boost = self.reborn_wallboost_scale();
+                    self.vel = n * 6.5 + facing * (spd * 0.65) + Vec3::Y * (8.4 * boost);
                     self.boing_t = 0.55;
                     self.reborn_upward_boost_t = 0.45;
                     self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);

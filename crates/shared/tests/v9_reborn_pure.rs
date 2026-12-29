@@ -76,14 +76,14 @@ fn reborn_shift_dash_mag_grip_aero_wing_and_adrenaline_surge() {
     assert!(sim.speed() >= 13.5, "Shift Dash burst speed too low: {}", sim.speed());
     assert!(sim.reborn_dash_cd >= SHIFT_DASH_CD - 0.05);
 
-    // V toggles Mag-Grip ON/OFF.
-    assert!(!sim.reborn_mag_grip_on);
+    // V toggles Binoculars (zoom optic scope) ON/OFF.
+    assert!(!sim.scoped);
     sim.step(&MoveInput { leg: true, ..Default::default() }, &ground, &features, &tune, SIM_DT);
-    assert!(sim.reborn_mag_grip_on);
-    assert!(sim.events.contains(&MoveEvent::RebornMagGrip(true)));
+    assert!(sim.scoped);
+    assert!(sim.events.contains(&MoveEvent::Scope(true)));
     sim.step(&MoveInput::default(), &ground, &features, &tune, SIM_DT);
     sim.step(&MoveInput { leg: true, ..Default::default() }, &ground, &features, &tune, SIM_DT);
-    assert!(!sim.reborn_mag_grip_on);
+    assert!(!sim.scoped);
 
     // R deploys Aero-Wing midair with low steady sink rate.
     sim.teleport(Vec3::new(0.0, 40.0, 0.0), 0.0);
@@ -104,9 +104,9 @@ fn reborn_shift_dash_mag_grip_aero_wing_and_adrenaline_surge() {
     assert!(sim.reborn_flow >= 0.60);
     assert!(sim.reborn_surge_cd >= REBORN_SURGE_CD - 0.1);
 
-    // Toggling off a gear piece disables it cleanly.
-    sim.reborn_loadout.toggle(RebornGear::MagGrip);
-    assert!(!sim.reborn_loadout.has(RebornGear::MagGrip));
+    // Toggling off a utility piece disables it cleanly.
+    sim.reborn_loadout.toggle(RebornGear::Binoculars);
+    assert!(!sim.reborn_loadout.has(RebornGear::Binoculars));
 }
 
 #[test]

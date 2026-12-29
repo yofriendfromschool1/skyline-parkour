@@ -15,7 +15,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LetterSpacing;
 use shared::GameMode;
-use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, Need, RebornGear, SKINS};
+use shared::loadout::{ACCENTS, BackGear, CYCLES, FLOW, Glove, HipGear, Item, LeftGear, LegGear, Loadout, Need, RebornCable, RebornGear, RebornGlove, RebornPrimary, SKINS};
 use shared::movement::{Tuning, boost_height};
 use shared::progress::level_of;
 
@@ -40,7 +40,11 @@ pub enum Pick {
     Only(Option<Slot>),
     /// Empty the search.
     Clear,
-    /// Pure Reborn-only kit & runner style picks (ZERO Legacy items).
+    /// Pure Reborn Beta kit & runner style picks (ZERO Legacy items).
+    RebornGlove(RebornGlove),
+    RebornPrimary(RebornPrimary),
+    RebornTier(RebornPrimary, u8),
+    RebornCable(RebornCable),
     Reborn(RebornGear),
     RebornSkin(usize),
     RebornAccent(u8),
@@ -238,6 +242,10 @@ fn describe(p: Pick) -> (String, String) {
         Pick::Glowing => ("Glowing glove".into(), "The whole glove gives off the accent colour.".into()),
         Pick::Cycle => ("Colour cycle".into(), "Runs the light through all colours, on the Twin Star Glove and everything above it.".into()),
         Pick::Sandbox => ("Sandbox".into(), "Opens every item to try. Your earned level and unlocks stay as they are.".into()),
+        Pick::RebornGlove(g) => (g.name().into(), g.text().into()),
+        Pick::RebornPrimary(pr) => (pr.name().into(), pr.text().into()),
+        Pick::RebornTier(pr, t) => (format!("{} Tier {t}", pr.name()), format!("Unlocks at level {}.", RebornPrimary::tier_level(t))),
+        Pick::RebornCable(c) => (c.name().into(), c.text().into()),
         Pick::Reborn(g) => (g.title().into(), g.text().into()),
         Pick::RebornSkin(i) => (SKINS[i % SKINS.len()].name.into(), "Reborn runner appearance.".into()),
         Pick::RebornAccent(_) => ("Visor & Trim Accent".into(), "Colors your Reborn runner trim and accents.".into()),
@@ -692,6 +700,7 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
     let crimson = crate::ui::REBORN_CRIMSON;
     let rcyan = crate::ui::REBORN_CYAN;
     let rad = crate::ui::REBORN_ROUND;
+    let lvl = p.level();
     commands
         .spawn((
             Root,
@@ -704,70 +713,232 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(32),
-                    top: px(32),
-                    bottom: px(32),
-                    width: percent(60),
-                    padding: UiRect::axes(px(34), px(28)),
+                    left: px(28),
+                    top: px(22),
+                    bottom: px(22),
+                    width: percent(62),
+                    padding: UiRect::axes(px(28), px(22)),
                     flex_direction: FlexDirection::Column,
-                    row_gap: px(22),
+                    row_gap: px(12),
                     border_radius: BorderRadius::all(px(rad)),
+                    overflow: Overflow::scroll_y(),
                     ..default()
                 },
                 MaterialNode(crate::glass::PAGE),
             ))
             .with_children(|pane| {
-                // Header
-                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|r| {
-                    r.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                        r.spawn((Node { width: px(42), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(crimson)));
-                        r.spawn((Text::new("REBORN  //  GLASS CITY RUNNER"), micro(13.0, rcyan)));
+                // Header + Sandbox Unlock Toggle
+                pane.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|hdr| {
+                    hdr.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }).with_children(|r| {
+                        r.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                            r.spawn((Node { width: px(38), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(crimson)));
+                            r.spawn((Text::new(format!("CITY OF VERA  //  LEVEL {lvl}")), micro(12.0, rcyan)));
+                        });
+                        r.spawn((Text::new("REBORN KIT"), ONE_LINE, text(40.0, 700, PALE), LetterSpacing::Px(2.4)));
                     });
-                    r.spawn((Text::new("REBORN KIT"), ONE_LINE, text(48.0, 700, PALE), LetterSpacing::Px(2.8)));
-                    r.spawn((Text::new("Dedicated Reborn gear & runner style — toggle any module on or off"), text(17.0, 400, DIM)));
+                    let sb = p.sandbox;
+                    hdr.spawn((
+                        Pick::Sandbox,
+                        Hovered(false),
+                        Node {
+                            padding: UiRect::axes(px(14), px(8)),
+                            column_gap: px(10),
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(1.5)),
+                            border_radius: BorderRadius::all(px(rad)),
+                            ..default()
+                        },
+                        Glide::at(if sb { rcyan.with_alpha(0.20) } else { GLASS }, if sb { rcyan } else { crate::ui::REBORN_HAIR }),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new(if sb { "SANDBOX: ON" } else { "SANDBOX: OFF" }), micro(11.5, if sb { rcyan } else { DIM })));
+                        switch(b, sb);
+                    });
                 });
 
-                // 4 pure Reborn gear cards
-                pane.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(14), row_gap: px(14), ..default() }).with_children(|grid| {
-                    for g in RebornGear::ALL {
-                        let on = rl.has(g);
-                        let (back, edge) = if on { (crimson.with_alpha(0.18), crimson) } else { (GLASS, crate::ui::REBORN_HAIR.with_alpha(0.20)) };
-                        grid.spawn((
-                            Pick::Reborn(g),
-                            Hovered(false),
-                            Worn(on),
-                            Node {
-                                width: percent(48.2),
-                                min_height: px(138),
-                                padding: UiRect::all(px(18)),
-                                flex_direction: FlexDirection::Column,
-                                justify_content: JustifyContent::SpaceBetween,
-                                border: UiRect::all(px(1.5)),
-                                border_radius: BorderRadius::all(px(rad)),
-                                ..default()
-                            },
-                            Glide::at(back, edge),
-                        ))
-                        .with_children(|c| {
-                            c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
-                                top.spawn((Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|l| {
-                                    key_cap(l, g.key_hint(), 13.0, if on { CYAN } else { FAINT });
-                                    l.spawn((Node { flex_direction: FlexDirection::Column, ..default() }, Pickable::IGNORE)).with_children(|t| {
-                                        t.spawn((Text::new(g.title()), ONE_LINE, text(21.0, 700, if on { PALE } else { DIM }), Pickable::IGNORE));
-                                        t.spawn((Text::new(g.slot_label()), micro(11.0, if on { CYAN } else { FAINT })));
-                                    });
+                // 1. Glove Slot (Drifter vs Climber)
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|sec| {
+                    sec.spawn((Text::new("GLOVES"), micro(12.0, rcyan)));
+                    sec.spawn(Node { width: percent(100), column_gap: px(10), ..default() }).with_children(|row| {
+                        for g in RebornGlove::ALL {
+                            let on = rl.glove == g;
+                            let unlocked = p.has_reborn_glove(g);
+                            let (back, edge) = if on { (crimson.with_alpha(0.20), crimson) } else { (GLASS, crate::ui::REBORN_HAIR.with_alpha(0.22)) };
+                            row.spawn((
+                                Pick::RebornGlove(g),
+                                Hovered(false),
+                                Worn(on),
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_basis: px(0),
+                                    padding: UiRect::all(px(12)),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: px(4),
+                                    border: UiRect::all(px(1.5)),
+                                    border_radius: BorderRadius::all(px(rad)),
+                                    ..default()
+                                },
+                                Glide::at(back, edge),
+                            ))
+                            .with_children(|c| {
+                                c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
+                                    top.spawn((Text::new(g.name()), ONE_LINE, text(17.5, 700, if on { PALE } else if unlocked { DIM } else { FAINT }), Pickable::IGNORE));
+                                    if on {
+                                        top.spawn(icons.at(Icon::Tick, 13.0, crimson));
+                                    } else if !unlocked {
+                                        top.spawn((Text::new(format!("LV {}", g.level())), micro(10.5, FAINT)));
+                                    }
                                 });
-                                switch(top, on);
+                                c.spawn((Text::new(g.text()), text(12.5, 400, if on { PALE.with_alpha(0.86) } else { DIM }), Pickable::IGNORE));
                             });
-                            c.spawn((Text::new(g.text()), text(14.5, 400, if on { PALE.with_alpha(0.86) } else { DIM }), Pickable::IGNORE));
-                        });
-                    }
+                        }
+                    });
+                });
+
+                // 2. Primary Mobility Gear (Left Arm / E) + Tier I/II/III pills
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|sec| {
+                    sec.spawn((Text::new("PRIMARY MOBILITY  [E]"), micro(12.0, rcyan)));
+                    sec.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(10), row_gap: px(10), ..default() }).with_children(|grid| {
+                        for pr in RebornPrimary::ALL {
+                            let on = rl.primary == pr;
+                            let unlocked = p.has_reborn_primary(pr);
+                            let (back, edge) = if on { (crimson.with_alpha(0.20), crimson) } else { (GLASS, crate::ui::REBORN_HAIR.with_alpha(0.22)) };
+                            let cur_tier = match pr {
+                                RebornPrimary::YankGrappler => rl.yank_tier,
+                                RebornPrimary::SwingGrappler => rl.swing_tier,
+                                _ => 1,
+                            };
+                            grid.spawn((
+                                Pick::RebornPrimary(pr),
+                                Hovered(false),
+                                Worn(on),
+                                Node {
+                                    width: percent(48.6),
+                                    min_height: px(96),
+                                    padding: UiRect::all(px(12)),
+                                    flex_direction: FlexDirection::Column,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    row_gap: px(5),
+                                    border: UiRect::all(px(1.5)),
+                                    border_radius: BorderRadius::all(px(rad)),
+                                    ..default()
+                                },
+                                Glide::at(back, edge),
+                            ))
+                            .with_children(|c| {
+                                c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
+                                    top.spawn((Text::new(pr.name()), ONE_LINE, text(17.5, 700, if on { PALE } else if unlocked { DIM } else { FAINT }), Pickable::IGNORE));
+                                    if pr.has_tiers() {
+                                        top.spawn(Node { column_gap: px(4), ..default() }).with_children(|tiers| {
+                                            for t in 1..=3u8 {
+                                                let t_on = cur_tier == t;
+                                                let t_ok = p.has_reborn_tier(t);
+                                                let lbl = match t { 1 => "I", 2 => "II", _ => "III" };
+                                                tiers.spawn((
+                                                    Pick::RebornTier(pr, t),
+                                                    Hovered(false),
+                                                    Node {
+                                                        padding: UiRect::axes(px(7), px(2)),
+                                                        border: UiRect::all(px(1)),
+                                                        border_radius: BorderRadius::all(px(3)),
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(if t_on { rcyan.with_alpha(0.28) } else { Color::NONE }),
+                                                    BorderColor::all(if t_on { rcyan } else if t_ok { crate::ui::REBORN_HAIR } else { HAIR.with_alpha(0.18) }),
+                                                ))
+                                                .with_child((Text::new(lbl), micro(10.5, if t_on { PALE } else if t_ok { DIM } else { FAINT })));
+                                            }
+                                        });
+                                    } else if !unlocked {
+                                        top.spawn((Text::new(format!("LV {}", pr.level())), micro(10.5, FAINT)));
+                                    }
+                                });
+                                c.spawn((Text::new(pr.text()), text(12.0, 400, if on { PALE.with_alpha(0.84) } else { DIM }), Pickable::IGNORE));
+                            });
+                        }
+                    });
+                });
+
+                // 3. Cable & Traversal Slot (R)
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|sec| {
+                    sec.spawn((Text::new("CABLE & TRAVERSAL  [R]"), micro(12.0, rcyan)));
+                    sec.spawn(Node { width: percent(100), column_gap: px(10), ..default() }).with_children(|row| {
+                        for cb in RebornCable::ALL {
+                            let on = rl.cable == cb;
+                            let unlocked = p.has_reborn_cable(cb);
+                            let (back, edge) = if on { (rcyan.with_alpha(0.18), rcyan) } else { (GLASS, crate::ui::REBORN_HAIR.with_alpha(0.22)) };
+                            row.spawn((
+                                Pick::RebornCable(cb),
+                                Hovered(false),
+                                Worn(on),
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_basis: px(0),
+                                    padding: UiRect::all(px(12)),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: px(4),
+                                    border: UiRect::all(px(1.5)),
+                                    border_radius: BorderRadius::all(px(rad)),
+                                    ..default()
+                                },
+                                Glide::at(back, edge),
+                            ))
+                            .with_children(|c| {
+                                c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
+                                    top.spawn((Text::new(cb.name()), ONE_LINE, text(17.0, 700, if on { PALE } else if unlocked { DIM } else { FAINT }), Pickable::IGNORE));
+                                    if on {
+                                        top.spawn(icons.at(Icon::Tick, 13.0, rcyan));
+                                    } else if !unlocked {
+                                        top.spawn((Text::new(format!("LV {}", cb.level())), micro(10.5, FAINT)));
+                                    }
+                                });
+                                c.spawn((Text::new(cb.text()), text(12.0, 400, if on { PALE.with_alpha(0.84) } else { DIM }), Pickable::IGNORE));
+                            });
+                        }
+                    });
+                });
+
+                // 4. Utility Slot (V Binoculars / X Adrenaline Surge)
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|sec| {
+                    sec.spawn((Text::new("UTILITY  [V / X]"), micro(12.0, rcyan)));
+                    sec.spawn(Node { width: percent(100), column_gap: px(10), ..default() }).with_children(|grid| {
+                        for g in RebornGear::ALL {
+                            let on = rl.has(g);
+                            let (back, edge) = if on { (crimson.with_alpha(0.16), crimson) } else { (GLASS, crate::ui::REBORN_HAIR.with_alpha(0.20)) };
+                            grid.spawn((
+                                Pick::Reborn(g),
+                                Hovered(false),
+                                Worn(on),
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_basis: px(0),
+                                    padding: UiRect::all(px(11)),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: px(4),
+                                    border: UiRect::all(px(1.5)),
+                                    border_radius: BorderRadius::all(px(rad)),
+                                    ..default()
+                                },
+                                Glide::at(back, edge),
+                            ))
+                            .with_children(|c| {
+                                c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
+                                    top.spawn((Node { column_gap: px(8), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|l| {
+                                        key_cap(l, g.key_hint(), 11.5, if on { rcyan } else { FAINT });
+                                        l.spawn((Text::new(g.title()), ONE_LINE, text(16.0, 700, if on { PALE } else { DIM }), Pickable::IGNORE));
+                                    });
+                                    switch(top, on);
+                                });
+                                c.spawn((Text::new(g.text()), text(11.5, 400, if on { PALE.with_alpha(0.84) } else { DIM }), Pickable::IGNORE));
+                            });
+                        }
+                    });
                 });
 
                 // Runner Skins (no Legacy item references!)
-                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), ..default() }).with_children(|s| {
-                    s.spawn((Text::new("RUNNER STYLE"), micro(13.0, CYAN)));
-                    s.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(10), row_gap: px(10), ..default() }).with_children(|row| {
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|s| {
+                    s.spawn((Text::new("RUNNER STYLE"), micro(12.0, CYAN)));
+                    s.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), ..default() }).with_children(|row| {
                         for (idx, skin) in SKINS.iter().enumerate() {
                             let picked = rl.runner_skin as usize == idx;
                             let sw = Color::linear_rgb(skin.base[0], skin.base[1], skin.base[2]);
@@ -777,8 +948,8 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                                 Hovered(false),
                                 Worn(picked),
                                 Node {
-                                    padding: UiRect::axes(px(12), px(8)),
-                                    column_gap: px(8),
+                                    padding: UiRect::axes(px(10), px(6)),
+                                    column_gap: px(7),
                                     align_items: AlignItems::Center,
                                     border: UiRect::all(px(1)),
                                     border_radius: BorderRadius::all(px(SNUG)),
@@ -787,10 +958,10 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                                 Glide::at(back, edge),
                             ))
                             .with_children(|chip| {
-                                chip.spawn((Node { width: px(16), height: px(16), border_radius: BorderRadius::MAX, border: UiRect::all(px(1)), ..default() }, BackgroundColor(sw), BorderColor::all(Color::WHITE.with_alpha(0.35)), Pickable::IGNORE));
-                                chip.spawn((Text::new(skin.name), ONE_LINE, text(15.0, 600, if picked { Color::WHITE } else { DIM }), Pickable::IGNORE));
+                                chip.spawn((Node { width: px(14), height: px(14), border_radius: BorderRadius::MAX, border: UiRect::all(px(1)), ..default() }, BackgroundColor(sw), BorderColor::all(Color::WHITE.with_alpha(0.35)), Pickable::IGNORE));
+                                chip.spawn((Text::new(skin.name), ONE_LINE, text(13.0, 600, if picked { Color::WHITE } else { DIM }), Pickable::IGNORE));
                                 if picked {
-                                    chip.spawn(icons.at(Icon::Tick, 13.0, CYAN));
+                                    chip.spawn(icons.at(Icon::Tick, 11.0, CYAN));
                                 }
                             });
                         }
@@ -798,9 +969,9 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                 });
 
                 // Accent Swatches
-                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(10), ..default() }).with_children(|a| {
-                    a.spawn((Text::new("VISOR & TRIM ACCENT"), micro(13.0, CYAN)));
-                    a.spawn(Node { column_gap: px(8), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|row| {
+                pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|a| {
+                    a.spawn((Text::new("VISOR & TRIM ACCENT"), micro(12.0, CYAN)));
+                    a.spawn(Node { column_gap: px(7), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|row| {
                         for i in 0..ACCENTS {
                             let picked = rl.accent == i;
                             let hue = (i as f32 / ACCENTS as f32) * 360.0;
@@ -809,8 +980,8 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                                 Pick::RebornAccent(i),
                                 Hovered(false),
                                 Node {
-                                    width: px(28),
-                                    height: px(28),
+                                    width: px(24),
+                                    height: px(24),
                                     border_radius: BorderRadius::MAX,
                                     border: UiRect::all(px(if picked { 2.5 } else { 1.0 })),
                                     ..default()
@@ -822,8 +993,7 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                     });
                 });
 
-                pane.spawn(Node { flex_grow: 1.0, ..default() });
-                pane.spawn((Text::new("Press Tab or Esc to close"), text(15.0, 500, FAINT)));
+                pane.spawn((Text::new("Press Tab or Esc to close"), text(13.5, 500, FAINT)));
             });
         });
 }
@@ -920,7 +1090,24 @@ pub fn input(
     let p = &mut profile.data;
     let mut l = p.loadout;
     let ok = match pick {
-        Pick::Reborn(g) => {
+        Pick::RebornGlove(g) if p.has_reborn_glove(g) => {
+            p.reborn_loadout.glove = g;
+            true
+        }
+        Pick::RebornPrimary(pr) if p.has_reborn_primary(pr) => {
+            p.reborn_loadout.primary = pr;
+            true
+        }
+        Pick::RebornTier(pr, t) if p.has_reborn_primary(pr) && p.has_reborn_tier(t) => {
+            p.reborn_loadout.primary = pr;
+            p.reborn_loadout.set_tier(pr, t);
+            true
+        }
+        Pick::RebornCable(cb) if p.has_reborn_cable(cb) => {
+            p.reborn_loadout.cable = cb;
+            true
+        }
+        Pick::Reborn(g) if p.has_reborn_utility(g) => {
             p.reborn_loadout.toggle(g);
             true
         }
@@ -977,6 +1164,7 @@ pub fn input(
                 false
             } else {
                 p.sandbox = !p.sandbox;
+                p.repair_reborn();
                 true
             }
         }

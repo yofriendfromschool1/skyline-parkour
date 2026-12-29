@@ -1143,7 +1143,6 @@ pub struct PlayerSim {
     reborn_air_wallruns: u8,
     reborn_air_grapples: u8,
     reborn_coyote_grapple_ok: bool,
-    #[allow(dead_code)] // wired by SpringHook in M2
     reborn_spring_hold: f32,
     reborn_clutch_used: bool,
     dropkick_t: f32,
@@ -1874,11 +1873,14 @@ impl PlayerSim {
         // What is worn is what counts, always: in Reborn mode use fixed neutral baseline
         // (zero Legacy glove tier scaling) and forced contextual Auto vaulting.
         if self.is_reborn() {
+            // Fixed neutral baseline — ZERO Legacy glove scaling! Reborn's own Drifter/Climber
+            // gloves are applied strictly inside `reborn.rs` / `walls.rs`.
             self.perks = REBORN_PERKS;
             self.vault_control = VaultControl::Auto;
             self.flow.best = crate::loadout::FLOW as f32;
             self.wcb_charges = 0;
-            self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs.saturating_sub(1)));
+            let limit = self.reborn_wallrun_limit().saturating_sub(1);
+            self.spare_runs = self.spare_runs.map(|s| s.min(limit));
         } else {
             self.perks = self.loadout.perks(self.level);
             self.flow.best = self.loadout.flow(self.level) as f32;
@@ -3295,8 +3297,9 @@ impl PlayerSim {
         let Some((line, placed, t)) = self.line_near(features, reach) else {
             return false;
         };
-        // Either way, wherever the player looks.
-        let rail = self.loadout.left == LeftGear::MagRail;
+        // Uphill takes a run at it, a Legacy Mag Rail, or Reborn Cable Glider.
+        let rail = self.loadout.left == LeftGear::MagRail
+            || (self.is_reborn() && self.reborn_loadout.cable == crate::loadout::RebornCable::CableGlider);
         let along = look_dir(self.yaw, self.pitch).dot(line.dir());
         let mut sign = if along < if placed { 0.0 } else { -0.1 } { -1.0 } else { 1.0 };
         // Uphill takes a run at it, or a rail. Without either it goes down at once.
@@ -3343,11 +3346,20 @@ impl PlayerSim {
             return;
         };
         let z = ride.line;
-        let powered = self.loadout.left == LeftGear::MagRail;
+        let powered = self.loadout.left == LeftGear::MagRail
+            || (self.is_reborn() && self.reborn_loadout.cable == crate::loadout::RebornCable::CableGlider);
         if powered {
-            // Magnets pull along the cable like a train on its rail, uphill or down.
-            let off = tune.zip_rail - ride.speed;
-            ride.speed += off.clamp(-6.0 * dt, 24.0 * dt);
+            // Magnets / Cable Glider motor drive uphill or downhill smoothly!
+            let goal_spd = if self.is_reborn() {
+                if z.dir().y * ride.sign > LEVEL { 25.5 } else { 29.0 }
+            } else {
+                tune.zip_rail
+            };
+            let off = goal_spd - ride.speed;
+            ride.speed += off.clamp(-6.0 * dt, 28.0 * dt);
+            if self.is_reborn() && self.state_t < dt * 2.0 {
+                self.trick(Trick::CableBoost);
+            }
         } else if z.dir().y * ride.sign > LEVEL {
             // Uphill there is only the run-up. Used up, it goes back down.
             ride.speed -= (z.dir().y * ride.sign * 12.0 + 0.3) * dt;
@@ -3362,8 +3374,12 @@ impl PlayerSim {
             }
         }
         let dir = z.dir() * ride.sign;
-        let mag_zip = if self.is_reborn() && self.reborn_loadout.mag_grip && self.reborn_mag_grip_on { 1.30 } else { 1.0 };
-        ride.speed = ride.speed.min((tune.zip_speed * mag_zip).max(ride.speed - 6.0 * dt));
+        let max_zip = if self.is_reborn() && self.reborn_loadout.cable == crate::loadout::RebornCable::CableGlider {
+            29.0
+        } else {
+            tune.zip_speed
+        };
+        ride.speed = ride.speed.min(max_zip.max(ride.speed - 6.0 * dt));
         // Brake into the end post so the landing stays on the roof.
         let left = |t: f32| if ride.sign > 0.0 { z.length() - t } else { t };
         ride.speed = ride.speed.min(11.0 + left(ride.t).max(0.0) * 0.8);

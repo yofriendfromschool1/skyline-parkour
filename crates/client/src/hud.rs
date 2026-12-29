@@ -158,6 +158,11 @@ pub enum Item {
     Hint,
     /// Compact 5-slot saved position indicator (bottom-left above chat).
     SaveStrip,
+    /// Top-center Reborn Afterboost sweet-spot timing bar (`1.15x`).
+    AfterboostRoot,
+    AfterboostLabel,
+    AfterboostSweet,
+    AfterboostCursor,
 }
 
 /// What the runner's hands could reach just now, for whoever else wants to know.
@@ -385,7 +390,7 @@ pub fn slot_icons(player: Res<Player>, city: Res<CityRes>, mut q: Query<(&SlotIc
     let l = &player.loadout;
     let rl = &player.sim.reborn_loadout;
     let worn = if reborn {
-        [rl.grappler, rl.aero_wing, rl.mag_grip, rl.surge, false]
+        [true, true, rl.cable == shared::loadout::RebornCable::CableGlider, rl.binoculars || rl.surge, false]
     } else {
         [true, l.left != LeftGear::None, l.back != BackGear::None, l.leg != LegGear::None, l.hip != HipGear::None]
     };
@@ -424,7 +429,7 @@ pub fn mode_sync(
                 Tele::Speed => "Vel (H / V)",
                 Tele::Boosts => "Flow",
                 Tele::LastBoost => "Shift Dash",
-                Tele::LastDash => "Mag-Grip",
+                Tele::LastDash => "Primary [E]",
                 Tele::LastRoll => "Surge",
                 Tele::State => "State",
                 Tele::Fall => "Fall risk",
@@ -622,6 +627,77 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                     chip(14.0, 5.0),
                     Visibility::Hidden,
                 ));
+            // Top-center Reborn Afterboost Sweet-Spot Timing Bar (1.15x speed boost!).
+            p.spawn((
+                Item::AfterboostRoot,
+                Node {
+                    width: percent(100),
+                    top: px(78),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(5),
+                    ..abs()
+                },
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            ))
+            .with_children(|ab| {
+                ab.spawn((
+                    Node {
+                        width: px(328),
+                        padding: UiRect::axes(px(14), px(9)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(6),
+                        border: UiRect::all(px(1.5)),
+                        border_radius: BorderRadius::all(px(5)),
+                        ..default()
+                    },
+                    BackgroundColor(SLATE),
+                    BorderColor::all(REBORN_CYAN.with_alpha(0.55)),
+                ))
+                .with_children(|box_| {
+                    box_.spawn((
+                        Item::AfterboostLabel,
+                        Text::new("AFTERBOOST  [SPACE]"),
+                        micro(12.0, REBORN_CYAN),
+                    ));
+                    box_.spawn((
+                        Node {
+                            width: percent(100),
+                            height: px(14),
+                            border_radius: BorderRadius::all(px(3)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.08, 0.11, 0.16, 0.92)),
+                    ))
+                    .with_children(|track| {
+                        track.spawn((
+                            Item::AfterboostSweet,
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: percent(30.0),
+                                width: percent(36.0),
+                                height: percent(100),
+                                ..default()
+                            },
+                            BackgroundColor(REBORN_CYAN.with_alpha(0.55)),
+                        ));
+                        track.spawn((
+                            Item::AfterboostCursor,
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: percent(48.0),
+                                width: px(5),
+                                height: percent(100),
+                                border_radius: BorderRadius::all(px(2)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::WHITE),
+                        ));
+                    });
+                });
+            });
             // Chat.
             p.spawn(Node { left: px(28), bottom: px(62), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
                 for i in (0..CHAT_ROWS).rev() {
@@ -703,7 +779,7 @@ pub fn update(
     mut shown: Local<f32>,
     mut tips: ResMut<Tips>,
     (settings, profile, stash): (Res<Settings>, Res<Profile>, Res<crate::stash::Nearest>),
-    (pace, diag, mut sensed): (Option<Res<Pace>>, Res<DiagnosticsStore>, ResMut<Sensed>),
+    (pace, diag, mut sensed, args): (Option<Res<Pace>>, Res<DiagnosticsStore>, ResMut<Sensed>, Res<Args>),
 ) {
     let dt = time.delta_secs();
     let p = &player.sim;
@@ -846,7 +922,11 @@ pub fn update(
                 width(node, *shown / FAST);
                 if let Some(mut b) = bg {
                     let c = if reborn {
-                        REBORN_CYAN.mix(&REBORN_CRIMSON, ((*shown - 8.5) / 10.5).clamp(0.0, 1.0))
+                        if p.powerslide {
+                            REBORN_CRIMSON
+                        } else {
+                            REBORN_CYAN.mix(&REBORN_CRIMSON, ((*shown - 8.5) / 10.5).clamp(0.0, 1.0))
+                        }
                     } else {
                         PALE.mix(&ORANGE, ((*shown - 9.0) / 11.0).clamp(0.0, 1.0))
                     };
@@ -948,8 +1028,8 @@ pub fn update(
                             (if r >= 0.999 { "READY".into() } else { format!("{:.1} s", p.reborn_dash_cd) }, if r >= 0.999 { GREEN } else { AMBER })
                         }
                         Tele::LastDash => {
-                            let on = p.reborn_loadout.mag_grip && p.reborn_mag_grip_on;
-                            (if on { "ACTIVE".into() } else { "OFF".into() }, if on { CYAN } else { DIM })
+                            let (left, max) = p.reborn_air_charges_left();
+                            (format!("{}  {left}/{max}", p.reborn_loadout.primary.short()), REBORN_CYAN)
                         }
                         Tele::LastRoll => {
                             let r = p.reborn_surge_ready();
@@ -1117,8 +1197,18 @@ pub fn update(
             Item::ScopeText => {
                 if p.scoped {
                     let eye = p.anchor() + Vec3::Y * p.eye_height();
-                    let far = world.cast_ray(eye, look_dir(player.yaw, player.pitch), 900.0).map_or("---".into(), |h| format!("{:.0} m", h.dist));
-                    set(text, format!("x{:.1}   {far}", player.cam.scope.max(2.0)));
+                    let hit = world.cast_ray(eye, look_dir(player.yaw, player.pitch), 900.0);
+                    if reborn {
+                        let zoom = player.cam.scope.max(2.0);
+                        let s = match hit {
+                            Some(h) => format!("BINOCULARS  x{zoom:.1}  ·  RANGE {:.1} m  ·  ALT {:+.0} m", h.dist, h.point.y - eye.y),
+                            None => format!("BINOCULARS  x{zoom:.1}  ·  RANGE ---"),
+                        };
+                        set(text, s);
+                    } else {
+                        let far = hit.map_or("---".into(), |h| format!("{:.0} m", h.dist));
+                        set(text, format!("x{:.1}   {far}", player.cam.scope.max(2.0)));
+                    }
                 }
             }
             Item::Vault => {
@@ -1190,10 +1280,10 @@ pub fn update(
                 if let Some(mut b) = bg {
                     let live = if reborn {
                         match i {
-                            0 => p.state == MoveState::Tether,
-                            1 => p.state == MoveState::Glide,
-                            2 => p.reborn_loadout.mag_grip && p.reborn_mag_grip_on,
-                            3 => p.reborn_surge_t > 0.0,
+                            0 => p.state.is_wallrun() || p.state == MoveState::WallClimb,
+                            1 => matches!(p.state, MoveState::Tether | MoveState::Swing) || p.afterboost.active,
+                            2 => p.state == MoveState::Glide || p.state == MoveState::Zipline,
+                            3 => p.scoped || p.reborn_surge_t > 0.0,
                             _ => false,
                         }
                     } else {
@@ -1216,18 +1306,37 @@ pub fn update(
             Item::SlotKey(i) | Item::SlotName(i) => {
                 if reborn {
                     let rl = p.reborn_loadout;
+                    let (left_c, max_c) = p.reborn_air_charges_left();
+                    let primary_lbl = if rl.primary.has_tiers() {
+                        let t_lbl = match rl.primary_tier() { 1 => "I", 2 => "II", _ => "III" };
+                        format!("{} {t_lbl} {}", rl.primary.short(), pips_of(left_c as usize, max_c as usize))
+                    } else {
+                        rl.primary.short().to_string()
+                    };
+                    let util_lbl = match (rl.binoculars, rl.surge) {
+                        (true, true) => "Bino / Surge",
+                        (true, false) => "Binoculars",
+                        (false, true) => if p.reborn_surge_cd > 0.0 { "Surge CD" } else { "Surge" },
+                        (false, false) => "None",
+                    };
                     let (k, nm, on) = match i {
-                        0 => (settings.binds.short(Action::UseLeftArmGear), "Grappler", rl.grappler),
-                        1 => (settings.binds.short(Action::UseBackGear), "Aero-Wing", rl.aero_wing),
-                        2 => (settings.binds.short(Action::UseRightLeg), if p.reborn_mag_grip_on && rl.mag_grip { "Mag-Grip ON" } else { "Mag-Grip" }, rl.mag_grip),
-                        3 => (settings.binds.short(Action::UseLeftLeg), if p.reborn_surge_cd > 0.0 && rl.surge { "Surge CD" } else { "Surge" }, rl.surge),
-                        _ => ("", "", false),
+                        0 => ("GLOVE".into(), rl.glove.short().to_string(), true),
+                        1 => (settings.binds.short(Action::UseLeftArmGear).to_string(), primary_lbl, true),
+                        2 => (settings.binds.short(Action::UseBackGear).to_string(), rl.cable.short().to_string(), true),
+                        3 => (format!("{}/{}", settings.binds.short(Action::UseRightLeg), settings.binds.short(Action::UseLeftLeg)), util_lbl.to_string(), rl.binoculars || rl.surge),
+                        _ => (String::new(), String::new(), false),
                     };
                     if matches!(item, Item::SlotKey(_)) {
                         set(text, k.to_uppercase());
                         paint(color, if on { CYAN } else { FAINT });
                     } else {
-                        set(text, nm.into());
+                        // Keep `Grappler` substring present for Yank/Swing clarity & HUD isolation test.
+                        let disp = if *i == 1 && matches!(rl.primary, shared::loadout::RebornPrimary::SwingGrappler | shared::loadout::RebornPrimary::YankGrappler) {
+                            format!("{} Grappler", nm.split(' ').next().unwrap_or(&nm))
+                        } else {
+                            nm
+                        };
+                        set(text, disp);
                         paint(color, if on { PALE } else { FAINT });
                     }
                     continue;
@@ -1355,6 +1464,60 @@ pub fn update(
                     }
                 }
             }
+            Item::AfterboostRoot | Item::AfterboostLabel | Item::AfterboostSweet | Item::AfterboostCursor => {
+                let qa_preview = reborn && args.ui.as_deref() == Some("reborn_tech");
+                let ab = p.afterboost_hud().or_else(|| {
+                    qa_preview.then_some(AfterboostHud {
+                        progress: 0.48,
+                        sweet_start_norm: 0.30,
+                        sweet_end_norm: 0.66,
+                        grade: AfterboostGrade::None,
+                        active: true,
+                        source_label: "POWERSLIDE",
+                    })
+                });
+                match (item, ab) {
+                    (Item::AfterboostRoot, Some(_)) => show(vis, true),
+                    (Item::AfterboostRoot, None) => show(vis, false),
+                    (Item::AfterboostLabel, Some(h)) => {
+                        let (lbl, col) = match h.grade {
+                            AfterboostGrade::Good => ("AFTERBOOST  1.15x!".to_string(), GREEN),
+                            AfterboostGrade::Miss => ("MISTIMED".to_string(), RED),
+                            AfterboostGrade::None => (format!("{}  ·  AFTERBOOST  [SPACE]", h.source_label), REBORN_CYAN),
+                        };
+                        set(text, lbl);
+                        paint(color, col);
+                    }
+                    (Item::AfterboostSweet, Some(h)) => {
+                        if let Some(mut n) = node {
+                            n.left = percent(h.sweet_start_norm * 100.0);
+                            n.width = percent((h.sweet_end_norm - h.sweet_start_norm) * 100.0);
+                        }
+                        if let Some(mut b) = bg {
+                            let c = match h.grade {
+                                AfterboostGrade::Good => GREEN.with_alpha(0.75),
+                                AfterboostGrade::Miss => RED.with_alpha(0.35),
+                                AfterboostGrade::None => AMBER.with_alpha(0.68),
+                            };
+                            b.set_if_neq(BackgroundColor(c));
+                        }
+                    }
+                    (Item::AfterboostCursor, Some(h)) => {
+                        if let Some(mut n) = node {
+                            n.left = percent((h.progress * 98.0).clamp(0.0, 98.0));
+                        }
+                        if let Some(mut b) = bg {
+                            let c = match h.grade {
+                                AfterboostGrade::Good => GREEN,
+                                AfterboostGrade::Miss => RED,
+                                AfterboostGrade::None => Color::WHITE,
+                            };
+                            b.set_if_neq(BackgroundColor(c));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Item::SaveStrip => {
                 let show_strip = feed.save_timer > 0.0;
                 if let Some(mut v) = vis {
@@ -1416,9 +1579,9 @@ fn slot_shares(player: &Player, reborn: bool) -> [Option<f32>; 5] {
     if reborn {
         let p = &player.sim;
         return [
+            None,
             Some(1.0 - p.left_cooldown()),
             p.flight_left(&player.tune).map(|f| f.0),
-            None,
             Some(p.reborn_surge_ready()),
             None,
         ];

@@ -307,71 +307,212 @@ impl Glove {
     }
 }
 
-/// Pure Reborn-only gear kit (ZERO Legacy items/gloves/scaling).
+/// Reborn Beta Glove slot: two distinct freerunning vs tower-climbing playstyles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RebornGlove {
+    #[default]
+    Drifter,
+    Climber,
+}
+
+impl RebornGlove {
+    pub const ALL: [Self; 2] = [Self::Drifter, Self::Climber];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Drifter => "Drifter Glove",
+            Self::Climber => "Climber Glove",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::Drifter => "DRIFTER",
+            Self::Climber => "CLIMBER",
+        }
+    }
+
+    pub fn level(self) -> u32 {
+        match self {
+            Self::Drifter => 1,
+            Self::Climber => 3,
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Drifter => "Extended wallrun duration (+38%) and 3 wallruns per airtime for high-speed freerunning & Cornercuts.",
+            Self::Climber => "Stronger wallboost (+26%) and longer wallclimb duration (+45%) built for scaling massive Vera challenge towers.",
+        }
+    }
+}
+
+/// Reborn Beta Primary Mobility Gear slot (Left Arm / `E`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RebornPrimary {
+    YankGrappler,
+    #[default]
+    SwingGrappler,
+    LaunchRail,
+    SpringHook,
+}
+
+impl RebornPrimary {
+    pub const ALL: [Self; 4] = [Self::YankGrappler, Self::SwingGrappler, Self::LaunchRail, Self::SpringHook];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::YankGrappler => "Yank Grappler",
+            Self::SwingGrappler => "Swing Grappler",
+            Self::LaunchRail => "Launch Rail",
+            Self::SpringHook => "Spring Hook",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::YankGrappler => "YANK",
+            Self::SwingGrappler => "SWING",
+            Self::LaunchRail => "LAUNCH RAIL",
+            Self::SpringHook => "SPRING HOOK",
+        }
+    }
+
+    pub fn level(self) -> u32 {
+        match self {
+            Self::YankGrappler => 1,
+            Self::SwingGrappler => 1,
+            Self::LaunchRail => 8,
+            Self::SpringHook => 5,
+        }
+    }
+
+    pub fn tier_level(tier: u8) -> u32 {
+        match tier.clamp(1, 3) {
+            1 => 1,
+            2 => 6,
+            _ => 12,
+        }
+    }
+
+    pub fn has_tiers(self) -> bool {
+        matches!(self, Self::YankGrappler | Self::SwingGrappler)
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::YankGrappler => "Fast straight-line yank pull. Tier III grants 3 air charges + coyote triple-grapple for Gumpy, God Gumpy & Wave Dash.",
+            Self::SwingGrappler => "True physical pendulum swing. Tier III grants 3 charges with Swing Gumpy, Windmill whip & Swing Kick wall redirects.",
+            Self::LaunchRail => "Click E while wallrunning to rocket to 100% speed and reset the wallrun; tap E at a wall for Mag Boing / Mumpy / Mag Trimp.",
+            Self::SpringHook => "Hold Space while ledge-climbing for a spring-loaded upward launch, plus midair fall-catch clutch on E.",
+        }
+    }
+}
+
+/// Reborn Beta Cable & Traversal slot (`R`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RebornCable {
+    ZiplineHook,
+    #[default]
+    CableGlider,
+}
+
+impl RebornCable {
+    pub const ALL: [Self; 2] = [Self::ZiplineHook, Self::CableGlider];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ZiplineHook => "Zipline Hook",
+            Self::CableGlider => "Cable Glider",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::ZiplineHook => "ZIP HOOK",
+            Self::CableGlider => "CABLE GLIDER",
+        }
+    }
+
+    pub fn level(self) -> u32 {
+        match self {
+            Self::ZiplineHook => 1,
+            Self::CableGlider => 4,
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::ZiplineHook => "Base traversal hook for riding City of Vera ziplines downhill.",
+            Self::CableGlider => "Motorized uphill & downhill cable runner plus sleek canyon glider across wide skyscraper gaps [R].",
+        }
+    }
+}
+
+/// Utility toggles in Reborn Beta Kit (`V` Binoculars, `X` Adrenaline Surge).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RebornGear {
-    Grappler,
-    AeroWing,
-    MagGrip,
+    Binoculars,
     AdrenalineSurge,
 }
 
 impl RebornGear {
-    pub const ALL: [Self; 4] = [Self::Grappler, Self::AeroWing, Self::MagGrip, Self::AdrenalineSurge];
+    pub const ALL: [Self; 2] = [Self::Binoculars, Self::AdrenalineSurge];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Grappler => "Grappler",
-            Self::AeroWing => "Aero-Wing",
-            Self::MagGrip => "Mag-Grip",
+            Self::Binoculars => "Binoculars",
             Self::AdrenalineSurge => "Surge",
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Grappler => "Grappler",
-            Self::AeroWing => "Aero-Wing",
-            Self::MagGrip => "Mag-Grip Assist",
+            Self::Binoculars => "Binoculars",
             Self::AdrenalineSurge => "Adrenaline Surge",
         }
     }
 
     pub fn key_hint(self) -> &'static str {
         match self {
-            Self::Grappler => "E",
-            Self::AeroWing => "R",
-            Self::MagGrip => "V",
+            Self::Binoculars => "V",
             Self::AdrenalineSurge => "X",
         }
     }
 
     pub fn slot_label(self) -> &'static str {
         match self {
-            Self::Grappler => "CANYON SWING",
-            Self::AeroWing => "MOMENTUM GLIDE",
-            Self::MagGrip => "RAIL & WALL GRIP",
-            Self::AdrenalineSurge => "RECOVERY BURST",
+            Self::Binoculars => "ZOOM OPTIC & RANGE",
+            Self::AdrenalineSurge => "FLOW RECOVERY",
+        }
+    }
+
+    pub fn level(self) -> u32 {
+        match self {
+            Self::Binoculars => 1,
+            Self::AdrenalineSurge => 2,
         }
     }
 
     pub fn text(self) -> &'static str {
         match self {
-            Self::Grappler => "Physical pendulum-swing off overhead anchors & skybridges, or grapple pull-launch onto distant ledges.",
-            Self::AeroWing => "Sleek momentum-carrying gliding wing across skyscraper canyons. Zero camera roll and clean flare landings.",
-            Self::MagGrip => "Toggleable magnetic rail & wallrun assist: +30% zipline speed and +35% wallrun grip duration.",
-            Self::AdrenalineSurge => "Tactical recovery burst (14 s CD): restores +35 HP, refills Shift Dash, +50% Aero-Wing & +45% Flow.",
+            Self::Binoculars => "Crisp futuristic HUD zoom optic (2x-14x scroll wheel) with live laser rangefinder & elevation readout.",
+            Self::AdrenalineSurge => "Tactical recovery burst (14 s CD): +35 HP, resets Shift Dash, refills air charges, +50% glide & +45% Flow.",
         }
     }
 }
 
-/// Persisted Reborn-only kit & runner style (completely isolated from Legacy `Loadout`).
+/// Persisted Reborn Beta Gear Kit & runner style (completely isolated from Legacy `Loadout`).
+/// Flat TOML-safe fields with `#[serde(default)]` (zero `Option` arrays).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RebornLoadout {
-    pub grappler: bool,
-    pub aero_wing: bool,
-    pub mag_grip: bool,
+    pub glove: RebornGlove,
+    pub primary: RebornPrimary,
+    pub yank_tier: u8,
+    pub swing_tier: u8,
+    pub cable: RebornCable,
+    pub binoculars: bool,
     pub surge: bool,
     pub runner_skin: u8,
     pub accent: u8,
@@ -379,25 +520,57 @@ pub struct RebornLoadout {
 
 impl Default for RebornLoadout {
     fn default() -> Self {
-        Self { grappler: true, aero_wing: true, mag_grip: true, surge: true, runner_skin: 1, accent: 0 }
+        Self {
+            glove: RebornGlove::Drifter,
+            primary: RebornPrimary::SwingGrappler,
+            yank_tier: 1,
+            swing_tier: 1,
+            cable: RebornCable::CableGlider,
+            binoculars: true,
+            surge: true,
+            runner_skin: 1,
+            accent: 0,
+        }
     }
 }
 
 impl RebornLoadout {
+    pub fn primary_tier(self) -> u8 {
+        match self.primary {
+            RebornPrimary::YankGrappler => self.yank_tier.clamp(1, 3),
+            RebornPrimary::SwingGrappler => self.swing_tier.clamp(1, 3),
+            _ => 1,
+        }
+    }
+
+    pub fn set_tier(&mut self, p: RebornPrimary, tier: u8) {
+        let t = tier.clamp(1, 3);
+        match p {
+            RebornPrimary::YankGrappler => self.yank_tier = t,
+            RebornPrimary::SwingGrappler => self.swing_tier = t,
+            _ => {}
+        }
+    }
+
+    pub fn max_air_charges(self) -> u8 {
+        match self.primary {
+            RebornPrimary::YankGrappler => self.yank_tier.clamp(1, 3),
+            RebornPrimary::SwingGrappler => self.swing_tier.clamp(1, 3),
+            RebornPrimary::LaunchRail => 2,
+            RebornPrimary::SpringHook => 1,
+        }
+    }
+
     pub fn has(self, g: RebornGear) -> bool {
         match g {
-            RebornGear::Grappler => self.grappler,
-            RebornGear::AeroWing => self.aero_wing,
-            RebornGear::MagGrip => self.mag_grip,
+            RebornGear::Binoculars => self.binoculars,
             RebornGear::AdrenalineSurge => self.surge,
         }
     }
 
     pub fn toggle(&mut self, g: RebornGear) {
         match g {
-            RebornGear::Grappler => self.grappler = !self.grappler,
-            RebornGear::AeroWing => self.aero_wing = !self.aero_wing,
-            RebornGear::MagGrip => self.mag_grip = !self.mag_grip,
+            RebornGear::Binoculars => self.binoculars = !self.binoculars,
             RebornGear::AdrenalineSurge => self.surge = !self.surge,
         }
     }
@@ -407,7 +580,7 @@ impl RebornLoadout {
         Loadout {
             glove: Glove::Runner,
             left: LeftGear::None,
-            back: if self.aero_wing { BackGear::Glider } else { BackGear::None },
+            back: if self.cable == RebornCable::CableGlider { BackGear::Glider } else { BackGear::None },
             leg: LegGear::None,
             hip: HipGear::None,
             glove_skin: self.runner_skin % SKINS.len() as u8,

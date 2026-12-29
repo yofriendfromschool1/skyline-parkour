@@ -478,6 +478,28 @@ impl PlayerSim {
 
     /// Keep only what belongs to the gear being worn.
     pub(super) fn stow_kit(&mut self) {
+        if self.is_reborn() {
+            let rl = self.reborn_loadout;
+            let held = match self.state {
+                MoveState::Glide => rl.cable == crate::loadout::RebornCable::CableGlider,
+                MoveState::Tether => rl.primary == crate::loadout::RebornPrimary::SwingGrappler,
+                _ => true,
+            };
+            if !held {
+                (self.hook, self.rope, self.grip) = (None, None, None);
+                self.enter(if self.grounded { MoveState::Run } else { MoveState::Air });
+            }
+            self.springs.clear();
+            self.lines.clear();
+            self.line_start = None;
+            self.auto_phase = false;
+            (self.deck, self.deck_armed) = (None, false);
+            self.uncapped = false;
+            self.scoped &= rl.binoculars;
+            self.radio = 0;
+            (self.can, self.hip_hold) = (None, None);
+            return;
+        }
         let l = self.loadout;
         // Whatever was holding the body up goes with the gear it belonged to.
         let held = match self.state {
