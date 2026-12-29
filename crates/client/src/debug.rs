@@ -471,6 +471,49 @@ pub fn automate(
                 });
                 menu.open(Page::Board);
             }
+            Some("reborn_tech") => {
+                stage_.profile.data.sandbox = true;
+                let kit = shared::loadout::RebornLoadout {
+                    glove: shared::loadout::RebornGlove::Drifter,
+                    primary: shared::loadout::RebornPrimary::SwingGrappler,
+                    yank_tier: 3,
+                    swing_tier: 3,
+                    cable: shared::loadout::RebornCable::CableGlider,
+                    binoculars: true,
+                    surge: true,
+                    ..Default::default()
+                };
+                stage_.profile.data.reborn_loadout = kit;
+                stage_.player.sim.reborn_loadout = kit;
+                let spot = Vec3::new(-24.0, 22.08, 340.0);
+                stage_.player.teleport(spot, -1.22);
+                stage_.player.pitch = 0.08;
+                stage_.player.sim.pitch = 0.08;
+            }
+            Some("reborn_kit") => {
+                stage_.profile.data.sandbox = true;
+                let kit = shared::loadout::RebornLoadout {
+                    glove: shared::loadout::RebornGlove::Drifter,
+                    primary: shared::loadout::RebornPrimary::SwingGrappler,
+                    yank_tier: 3,
+                    swing_tier: 3,
+                    cable: shared::loadout::RebornCable::CableGlider,
+                    binoculars: true,
+                    surge: true,
+                    ..Default::default()
+                };
+                stage_.profile.data.reborn_loadout = kit;
+                stage_.player.sim.reborn_loadout = kit;
+                menu.open(Page::Loadout);
+            }
+            Some("foundry") => {
+                let spot = Vec3::new(-126.0, 0.54, -427.0);
+                let target = Vec3::new(-145.5, 5.5, -458.0);
+                let yaw = shared::movement::yaw_of(target - spot);
+                stage_.player.teleport(spot, yaw);
+                stage_.player.pitch = 0.10;
+                stage_.player.sim.pitch = 0.10;
+            }
             Some("settings") => menu.open(Page::Settings),
             Some("gameplay") => menu.open(Page::Gameplay),
             Some("visuals") => menu.open(Page::Visuals),
@@ -482,6 +525,20 @@ pub fn automate(
             Some("saved") => menu.open(Page::SavedPositions),
             _ => {}
         }
+    }
+    if *stage >= 1 && args.ui.as_deref() == Some("reborn_tech") {
+        let spot = Vec3::new(-24.0, 22.08, 340.0);
+        let fwd = shared::movement::look_flat(-1.22);
+        stage_.player.sim.pos = spot;
+        stage_.player.sim.vel = fwd * 22.5;
+        stage_.player.sim.reborn_flow = 0.86;
+        stage_.player.sim.powerslide = true;
+        stage_.player.sim.grounded = true;
+        stage_.player.sim.state = shared::movement::MoveState::Slide;
+        stage_.player.yaw = -1.22;
+        stage_.player.pitch = 0.08;
+        stage_.player.sim.yaw = -1.22;
+        stage_.player.sim.pitch = 0.08;
     }
     if *stage >= 1 && args.ui.as_deref() == Some("lava") && stage_.city.city.is_lava_map && *unseen == 0 {
         *unseen = 1;

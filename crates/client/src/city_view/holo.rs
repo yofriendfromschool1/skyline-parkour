@@ -22,11 +22,16 @@ fn panels(city: &City) -> Vec<Panel> {
     let mut all: Vec<Panel> = vec![];
     if city.mode == shared::GameMode::Reborn {
         // Dense vibrant City of Vera holographic billboards across canyon facades.
+        let foundry_c = Vec2::new(-145.0, -455.0);
         for b in &city.buildings {
             if b.roof < 20.0 || b.district == District::Spire || all.len() >= 240 {
                 continue;
             }
             let (c, half) = ((b.min + b.max) * 0.5, (b.max - b.min) * 0.5);
+            // Keep The Foundry's warm amber interior hall free of exterior hologram bleed.
+            if c.distance(foundry_c) < 62.0 {
+                continue;
+            }
             if half.min_element() < 6.5 || !r.chance(0.48) {
                 continue;
             }

@@ -397,7 +397,7 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Pane => (Look::Pane, Vec3::ONE),
         Surface::Plate => (Look::Plate, Vec3::ONE),
         Surface::Shop => (Look::Shop, Vec3::ONE),
-        Surface::Water => (Look::Water, if tint > 0.5 { Vec3::new(0.10, 0.56, 0.72) } else { Vec3::new(0.018, 0.045, 0.052) }),
+        Surface::Water => (Look::Water, if tint > 0.5 { Vec3::new(0.08, 0.72, 0.90) } else { Vec3::new(0.018, 0.045, 0.052) }),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         // Not the paint of walls outside: that has rain and chips in it.
         Surface::Cloth => (Look::Plaster, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),

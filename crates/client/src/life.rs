@@ -532,6 +532,25 @@ pub fn populate(
                 }
             }
         }
+        // Warm amber industrial fill lights inside The Foundry's Reactor Core hall (tagged CityPart for 0-leak soak).
+        for (pos, intensity, range, color) in [
+            (Vec3::new(-145.0, 14.0, -442.0), 420_000.0, 58.0, Color::srgb(1.0, 0.62, 0.26)),
+            (Vec3::new(-162.5, 9.5, -455.0), 260_000.0, 42.0, Color::srgb(1.0, 0.56, 0.20)),
+            (Vec3::new(-127.5, 9.5, -455.0), 260_000.0, 42.0, Color::srgb(1.0, 0.56, 0.20)),
+        ] {
+            commands.spawn((
+                CityPart,
+                PointLight {
+                    intensity,
+                    range,
+                    radius: 1.5,
+                    color,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(pos),
+            ));
+        }
         // ~24 subtle animated rooftop holographic sculptures across Skyline Heights & Glass Spire Core.
         let holo_h = meshes.add(holo_ring_mesh());
         for (idx, b) in city.city.buildings.iter().enumerate().filter(|(_, b)| b.roof > 26.0 && b.roof < 140.0).step_by(7).take(24) {

@@ -317,7 +317,7 @@ impl GlassGen {
         // Bright turquoise reflective water surface (`tint = 0.85` -> rendered in raster + RT/PT!).
         self.box_tinted(
             Vec3::new(lo.x, roof_y + 0.02, lo.y),
-            Vec3::new(hi.x, roof_y + 0.34, hi.y),
+            Vec3::new(hi.x, roof_y + 0.36, hi.y),
             Surface::Water,
             Role::Decor,
             0.85,
@@ -392,17 +392,17 @@ impl GlassGen {
         // Always include a subtle stepped mechanical penthouse or skylight terrace.
         let pick = r.below(6);
         match pick {
-            0 if self.pools.len() < 34 => {
-                self.rooftop_pool(center, Vec2::new(4.6, 3.2).min(half * 0.42), roof);
+            0 if self.pools.len() < 46 => {
+                self.rooftop_pool(center, Vec2::new(5.8, 4.0).min(half * 0.46), roof);
             }
-            1 if self.fans.len() < 48 => {
-                self.updraft_fan(center + Vec2::new(r.range(-3.0, 3.0), r.range(-3.0, 3.0)), roof, 1.85);
+            1 if self.fans.len() < 56 => {
+                self.updraft_fan(center + Vec2::new(r.range(-3.0, 3.0), r.range(-3.0, 3.0)), roof, 2.0);
             }
             2 => {
-                self.sky_garden(center + Vec2::new(r.range(-2.5, 2.5), r.range(-2.5, 2.5)), Vec2::new(4.2, 3.0), roof, true);
+                self.sky_garden(center + Vec2::new(r.range(-2.5, 2.5), r.range(-2.5, 2.5)), Vec2::new(4.8, 3.4), roof, true);
             }
             3 => {
-                // Bright skylight + crimson jump block.
+                // Bright skylight + turquoise corner pool + crimson jump block.
                 self.box_mm(
                     Vec3::new(center.x - 4.5, roof, center.y - 3.0),
                     Vec3::new(center.x + 4.5, roof + 0.55, center.y + 3.0),
@@ -684,7 +684,7 @@ impl GlassGen {
             ..Solid::from_min_max(Vec3::new(center.x - sky_half.x, roof - 0.16, center.y - sky_half.y), Vec3::new(center.x + sky_half.x, roof, center.y + sky_half.y), Surface::Pane, Role::Building)
         });
 
-        let p_w = 1.6;
+        let p_w = 2.6;
         for sx in [-1.0f32, 1.0] {
             for sz in [-1.0f32, 1.0] {
                 let cx = if sx < 0.0 { lo.x + p_w * 0.5 } else { hi.x - p_w * 0.5 };
@@ -694,6 +694,19 @@ impl GlassGen {
                     ..Solid::from_min_max(Vec3::new(cx - p_w * 0.5, base_y, cz - p_w * 0.5), Vec3::new(cx + p_w * 0.5, roof, cz + p_w * 0.5), Surface::White, Role::Building).tinted(0.98)
                 });
             }
+        }
+        // Horizontal white mid-level fascia band framing the glass atrium pavilion.
+        let ft = 0.35;
+        for (x0, x1, z0, z1) in [
+            (lo.x - 0.10, hi.x + 0.10, lo.y - 0.10, lo.y + ft),
+            (lo.x - 0.10, hi.x + 0.10, hi.y - ft, hi.y + 0.10),
+            (lo.x - 0.10, lo.x + ft, lo.y + ft, hi.y - ft),
+            (hi.x - ft, hi.x + 0.10, lo.y + ft, hi.y - ft),
+        ] {
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(x0, mid_y - 0.35, z0), Vec3::new(x1, mid_y + 0.35, z1), Surface::White, Role::Decor).tinted(0.98)
+            });
         }
 
         let door_hw = 1.45;
@@ -831,38 +844,59 @@ impl GlassGen {
         let mut lamps = Vec::new();
         let mut entries = Vec::new();
 
-        // Heavy dark steel industrial floor & ceiling slabs.
+        // Industrial matte steel-concrete floor, walls & ceiling (clean warm amber bounce, zero dark-metal RT speckle!).
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x, 0.14, lo.y), Vec3::new(hi.x, base_y, hi.y), Surface::Metal, Role::Building).tinted(0.18)
+            ..Solid::from_min_max(Vec3::new(lo.x, 0.14, lo.y), Vec3::new(hi.x, base_y, hi.y), Surface::Concrete, Role::Building).tinted(0.55)
         });
+        // Ceiling slab split to leave two wide daylight skylight bays over the West & East 4.2 m wind-tunnel fans!
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x, hall_roof - 0.8, lo.y), Vec3::new(hi.x, hall_roof, hi.y), Surface::Metal, Role::Building).tinted(0.24)
+            ..Solid::from_min_max(Vec3::new(lo.x + 6.5, hall_roof - 0.8, lo.y), Vec3::new(hi.x - 6.5, hall_roof, hi.y), Surface::Concrete, Role::Building).tinted(0.50)
         });
+        for (x0, x1) in [(lo.x, lo.x + 2.0), (hi.x - 2.0, hi.x)] {
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(x0, hall_roof - 0.8, lo.y), Vec3::new(x1, hall_roof, hi.y), Surface::Concrete, Role::Building).tinted(0.50)
+            });
+        }
+        for (x0, x1) in [(lo.x + 2.0, lo.x + 6.5), (hi.x - 6.5, hi.x - 2.0)] {
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(x0, hall_roof - 0.25, lo.y + 4.0), Vec3::new(x1, hall_roof, hi.y - 4.0), Surface::Pane, Role::Building)
+            });
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(x0, hall_roof - 0.8, lo.y), Vec3::new(x1, hall_roof, lo.y + 4.0), Surface::Concrete, Role::Building).tinted(0.50)
+            });
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(x0, hall_roof - 0.8, hi.y - 4.0), Vec3::new(x1, hall_roof, hi.y), Surface::Concrete, Role::Building).tinted(0.50)
+            });
+        }
 
-        // West & East thick steel exterior walls.
+        // West & East thick architectural industrial concrete/steel walls.
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x, base_y, lo.y), Vec3::new(lo.x + 1.4, hall_roof - 0.8, hi.y), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(lo.x, base_y, lo.y), Vec3::new(lo.x + 1.4, hall_roof - 0.8, hi.y), Surface::Concrete, Role::Building).tinted(0.58)
         });
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(hi.x - 1.4, base_y, lo.y), Vec3::new(hi.x, hall_roof - 0.8, hi.y), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(hi.x - 1.4, base_y, lo.y), Vec3::new(hi.x, hall_roof - 0.8, hi.y), Surface::Concrete, Role::Building).tinted(0.58)
         });
 
         // South wall with huge open 16 m × 10 m entrance portal (`x = center.x ± 8.0`).
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x, base_y, hi.y - 1.4), Vec3::new(center.x - 8.0, hall_roof - 0.8, hi.y), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(lo.x, base_y, hi.y - 1.4), Vec3::new(center.x - 8.0, hall_roof - 0.8, hi.y), Surface::Concrete, Role::Building).tinted(0.58)
         });
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(center.x + 8.0, base_y, hi.y - 1.4), Vec3::new(hi.x, hall_roof - 0.8, hi.y), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(center.x + 8.0, base_y, hi.y - 1.4), Vec3::new(hi.x, hall_roof - 0.8, hi.y), Surface::Concrete, Role::Building).tinted(0.58)
         });
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(center.x - 8.0, base_y + 10.0, hi.y - 1.4), Vec3::new(center.x + 8.0, hall_roof - 0.8, hi.y), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(center.x - 8.0, base_y + 10.0, hi.y - 1.4), Vec3::new(center.x + 8.0, hall_roof - 0.8, hi.y), Surface::Concrete, Role::Building).tinted(0.58)
         });
         // Warm amber portal lintel marking Foundry entry from across the city.
         self.box_mm(
@@ -877,7 +911,7 @@ impl GlassGen {
             Vec3::new(center.x + 8.0, base_y * 0.65 + 0.08, hi.y + 1.4),
             Surface::Metal,
             Role::Route,
-            0.30,
+            0.48,
         );
 
         // North wall housing 2 stacked armored `DoorKind::Blast` gates (`x = center.x ± 2.6`).
@@ -886,20 +920,20 @@ impl GlassGen {
         let north_z = lo.y + 0.8;
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x, base_y, lo.y), Vec3::new(center.x - door_hw, hall_roof - 0.8, lo.y + 1.4), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(lo.x, base_y, lo.y), Vec3::new(center.x - door_hw, hall_roof - 0.8, lo.y + 1.4), Surface::Concrete, Role::Building).tinted(0.58)
         });
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(center.x + door_hw, base_y, lo.y), Vec3::new(hi.x, hall_roof - 0.8, lo.y + 1.4), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(center.x + door_hw, base_y, lo.y), Vec3::new(hi.x, hall_roof - 0.8, lo.y + 1.4), Surface::Concrete, Role::Building).tinted(0.58)
         });
         // Center piers between Blast Door 0 (`y=0.48..4.08`) and Blast Door 1 (`y=12.0..15.6`).
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(center.x - door_hw, base_y + door_h, lo.y), Vec3::new(center.x + door_hw, 12.0, lo.y + 1.4), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(center.x - door_hw, base_y + door_h, lo.y), Vec3::new(center.x + door_hw, 12.0, lo.y + 1.4), Surface::Concrete, Role::Building).tinted(0.58)
         });
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(center.x - door_hw, 12.0 + door_h, lo.y), Vec3::new(center.x + door_hw, hall_roof - 0.8, lo.y + 1.4), Surface::Metal, Role::Building).tinted(0.22)
+            ..Solid::from_min_max(Vec3::new(center.x - door_hw, 12.0 + door_h, lo.y), Vec3::new(center.x + door_hw, hall_roof - 0.8, lo.y + 1.4), Surface::Concrete, Role::Building).tinted(0.58)
         });
 
         let door0 = self.doors.len();
@@ -939,24 +973,24 @@ impl GlassGen {
         // Soaring glowing amber **Reactor Core** chamber at the heart of the hall!
         self.solids.push(Solid {
             part: Part::Inside(k),
-            ..Solid::cylinder(Vec3::new(center.x, hall_roof * 0.5, center.y), 3.2, hall_roof * 0.48, Surface::NeonAmber, Role::Building)
+            ..Solid::cylinder(Vec3::new(center.x, hall_roof * 0.5, center.y), 2.35, hall_roof * 0.48, Surface::NeonAmber, Role::Building)
         });
-        for ry in [6.0f32, 14.0, 22.0, 30.0] {
+        for ry in [5.5f32, 12.0, 18.5, 25.0, 31.0] {
             self.solids.push(Solid {
                 part: Part::Inside(k),
-                ..Solid::cylinder(Vec3::new(center.x, ry, center.y), 4.25, 0.55, Surface::Metal, Role::Decor).tinted(0.16)
+                ..Solid::cylinder(Vec3::new(center.x, ry, center.y), 3.65, 0.55, Surface::Concrete, Role::Decor).tinted(0.45)
             });
         }
         // Reactor containment pillars framing the chamber.
-        for (px, pz) in [(-5.4f32, -5.4f32), (5.4, -5.4), (-5.4, 5.4), (5.4, 5.4)] {
+        for (px, pz) in [(-4.8f32, -4.8f32), (4.8, -4.8), (-4.8, 4.8), (4.8, 4.8)] {
             self.solids.push(Solid {
                 part: Part::Inside(k),
                 ..Solid::from_min_max(
                     Vec3::new(center.x + px - 0.55, base_y, center.y + pz - 0.55),
                     Vec3::new(center.x + px + 0.55, hall_roof - 0.8, center.y + pz + 0.55),
-                    Surface::Metal,
+                    Surface::Concrete,
                     Role::Building,
-                ).tinted(0.18)
+                ).tinted(0.48)
             });
         }
 
@@ -964,7 +998,7 @@ impl GlassGen {
         for fx in [center.x - 17.5, center.x + 17.5] {
             self.solids.push(Solid {
                 part: Part::Inside(k),
-                ..Solid::cylinder(Vec3::new(fx, base_y + 0.35, center.y), 4.65, 0.35, Surface::Metal, Role::Prop).tinted(0.20)
+                ..Solid::cylinder(Vec3::new(fx, base_y + 0.35, center.y), 4.65, 0.35, Surface::Concrete, Role::Prop).tinted(0.50)
             });
             self.solids.push(Solid {
                 part: Part::Inside(k),
@@ -978,16 +1012,16 @@ impl GlassGen {
             // North catwalk spanning across Blast Door 1.
             self.solids.push(Solid {
                 part: Part::Inside(k),
-                ..Solid::from_min_max(Vec3::new(lo.x + 1.4, cy - 0.35, lo.y + 1.4), Vec3::new(hi.x - 1.4, cy, lo.y + 10.5), Surface::Metal, Role::Building).tinted(0.28)
+                ..Solid::from_min_max(Vec3::new(lo.x + 1.4, cy - 0.35, lo.y + 1.4), Vec3::new(hi.x - 1.4, cy, lo.y + 10.5), Surface::Concrete, Role::Building).tinted(0.56)
             });
             // West & East catwalk overlooks flanking the Reactor Core.
             self.solids.push(Solid {
                 part: Part::Inside(k),
-                ..Solid::from_min_max(Vec3::new(lo.x + 1.4, cy - 0.35, lo.y + 10.5), Vec3::new(lo.x + 9.0, cy, hi.y - 1.4), Surface::Metal, Role::Building).tinted(0.28)
+                ..Solid::from_min_max(Vec3::new(lo.x + 1.4, cy - 0.35, lo.y + 10.5), Vec3::new(lo.x + 9.0, cy, hi.y - 1.4), Surface::Concrete, Role::Building).tinted(0.56)
             });
             self.solids.push(Solid {
                 part: Part::Inside(k),
-                ..Solid::from_min_max(Vec3::new(hi.x - 9.0, cy - 0.35, lo.y + 10.5), Vec3::new(hi.x - 1.4, cy, hi.y - 1.4), Surface::Metal, Role::Building).tinted(0.28)
+                ..Solid::from_min_max(Vec3::new(hi.x - 9.0, cy - 0.35, lo.y + 10.5), Vec3::new(hi.x - 1.4, cy, hi.y - 1.4), Surface::Concrete, Role::Building).tinted(0.56)
             });
             // Warm amber catwalk fascia strips for unmistakable industrial silhouette.
             self.solids.push(Solid {
@@ -1026,7 +1060,16 @@ impl GlassGen {
             door: door1,
         });
 
-        // Rich warm amber-orange industrial ceiling lamps & wall sconces (`cool = 0.12`).
+        // Elevated glass atrium skylight strip on Foundry ceiling for crisp architectural bounce light.
+        self.solids.push(Solid {
+            part: Part::Inside(k),
+            ..Solid::from_min_max(Vec3::new(center.x - 24.0, hall_roof - 0.9, center.y - 16.0), Vec3::new(center.x + 24.0, hall_roof - 0.72, center.y - 11.0), Surface::Lamp, Role::Decor).tinted(0.18)
+        });
+        self.solids.push(Solid {
+            part: Part::Inside(k),
+            ..Solid::from_min_max(Vec3::new(center.x - 24.0, hall_roof - 0.9, center.y + 11.0), Vec3::new(center.x + 24.0, hall_roof - 0.72, center.y + 16.0), Surface::Lamp, Role::Decor).tinted(0.18)
+        });
+        // Warm amber industrial ceiling lamps & wall sconces (`cool = 0.12`).
         for (gx, gz) in [(-18.0f32, -18.0f32), (18.0, -18.0), (-18.0, 18.0), (18.0, 18.0), (0.0, 22.0), (0.0, -22.0)] {
             let lx = center.x + gx;
             let lz = center.y + gz;
@@ -1730,7 +1773,7 @@ impl GlassGen {
                 if crown < 1.0 {
                     self.dress_rooftop(pos, half, roof, &mut r);
                 }
-                if self.billboards.len() < 40 && r.chance(0.28) {
+                if self.billboards.len() < 64 && r.chance(0.45) {
                     let (out, offset) = match r.below(4) {
                         0 => (Vec3::Z, Vec3::new(0.0, (roof * 0.52).clamp(12.0, 32.0), half.y + 0.3)),
                         1 => (Vec3::NEG_Z, Vec3::new(0.0, (roof * 0.52).clamp(12.0, 32.0), -half.y - 0.3)),

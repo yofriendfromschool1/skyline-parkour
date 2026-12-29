@@ -203,3 +203,74 @@ fn udp_two_clients_sync_floor_is_lava_elimination_and_summit_win() {
     stop.store(true, Ordering::Relaxed);
     let _ = handle.join();
 }
+
+#[test]
+fn udp_two_clients_reborn_tag_dropkick_extends_reach() {
+    let (addr, stop, handle) = start_server(GameMode::Reborn);
+    let mut a = NetClient::connect(addr, "DropAlice").expect("connect A");
+    let mut b = NetClient::connect(addr, "DropBob").expect("connect B");
+    wait_connected(&mut a);
+    wait_connected(&mut b);
+
+    let pos_a = Vec3::new(0.0, 0.5, 0.0);
+    let pos_b = Vec3::new(2.2, 0.5, 0.0); // > TAG_RADIUS (1.55 m), < DROPKICK_TAG_RADIUS (2.8 m)
+    a.mode(ModeAsk::StartTag(TagVariant::Classic));
+
+    // Discover who starts as `It`.
+    let mut initial_it: Option<u16> = None;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && initial_it.is_none() {
+        a.send(Some(PlayerState { pos: pos_a, state: shared::movement::MoveState::Run, ..Default::default() }));
+        b.send(Some(PlayerState { pos: pos_b, state: shared::movement::MoveState::Run, ..Default::default() }));
+        for ev in a.poll().into_iter().chain(b.poll()) {
+            if let NetEvent::Mode(m) = ev
+                && m.kind == SnapKind::TagClassic
+                && !m.it_ids.is_empty()
+            {
+                initial_it = Some(m.it_ids[0]);
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    let it_id = initial_it.expect("server must pick initial It player");
+    let other_id = if it_id == a.id { b.id } else { a.id };
+
+    // Wait ~0.4 s in MoveState::Run at 2.2 m apart: normal tag must NOT transfer!
+    let hold_until = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < hold_until {
+        a.send(Some(PlayerState { pos: pos_a, state: shared::movement::MoveState::Run, ..Default::default() }));
+        b.send(Some(PlayerState { pos: pos_b, state: shared::movement::MoveState::Run, ..Default::default() }));
+        for ev in a.poll().into_iter().chain(b.poll()) {
+            if let NetEvent::Mode(m) = ev
+                && m.kind == SnapKind::TagClassic
+                && m.it_ids.contains(&other_id)
+            {
+                panic!("normal Run at 2.2 m must NOT transfer Tag!");
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+
+    // Now the `It` player performs a midair Dropkick at 2.2 m separation -> tag MUST transfer!
+    let mut transferred = false;
+    let dk_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < dk_deadline && !transferred {
+        let sa = if it_id == a.id { shared::movement::MoveState::Dropkick } else { shared::movement::MoveState::Run };
+        let sb = if it_id == b.id { shared::movement::MoveState::Dropkick } else { shared::movement::MoveState::Run };
+        a.send(Some(PlayerState { pos: pos_a, state: sa, ..Default::default() }));
+        b.send(Some(PlayerState { pos: pos_b, state: sb, ..Default::default() }));
+        for ev in a.poll().into_iter().chain(b.poll()) {
+            if let NetEvent::Mode(m) = ev
+                && m.kind == SnapKind::TagClassic
+                && m.it_ids.contains(&other_id)
+            {
+                transferred = true;
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(transferred, "Dropkick at 2.2 m must extend Tag reach and transfer It over UDP");
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+}

@@ -194,7 +194,7 @@ pub fn hang(mut commands: Commands, city: Res<CityRes>, a: Res<DoorAssets>, mut 
                 // Status lamp (flips red -> green when pulled).
                 p.spawn((LeverLamp(l.door), Mesh3d(a.cube.clone()), MeshMaterial3d(a.lamp_red.clone()), Transform::from_xyz(0.0, 1.54, 0.06).with_scale(Vec3::new(0.28, 0.12, 0.16))));
                 // Pivoting crimson handle bar.
-                p.spawn((LeverHandle { door: l.door, rest_rot }, Transform::from_xyz(0.0, 1.10, 0.16).with_rotation(rest_rot))).with_children(|h| {
+                p.spawn((LeverHandle { door: l.door, rest_rot }, Transform::from_xyz(0.0, 1.10, 0.16).with_rotation(rest_rot), Visibility::default())).with_children(|h| {
                     h.spawn((Mesh3d(a.rod.clone()), MeshMaterial3d(a.metal.clone()), Transform::from_xyz(0.0, 0.28, 0.0).with_scale(Vec3::new(0.055, 0.56, 0.055))));
                     h.spawn((Mesh3d(a.rod.clone()), MeshMaterial3d(a.red.clone()), Transform::from_xyz(0.0, 0.56, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.11, 0.34, 0.11))));
                 });
