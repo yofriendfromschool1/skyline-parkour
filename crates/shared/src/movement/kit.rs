@@ -174,10 +174,11 @@ impl PlayerSim {
 
     pub(super) fn toggle_wingsuit(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         if self.state == MoveState::Wingsuit {
+            self.wait_back(tune.wing_redeploy_cd);
             self.enter(MoveState::Air);
             return;
         }
-        if self.grounded || !self.state.is_air() || self.path.is_some() || self.glide_fuel < 0.08 {
+        if self.grounded || !self.state.is_air() || self.path.is_some() || self.back_cd > 0.0 {
             self.events.push(MoveEvent::GearDenied);
             return;
         }
@@ -185,6 +186,25 @@ impl PlayerSim {
             self.uncoil(world);
         }
         self.shed_dive(tune);
+        // Deploying while falling fast burns an opening burst of flight stamina scaled
+        // with downward speed, plus a minimum deploy cost on every opening.
+        let fall = (-self.vel.y).max(0.0);
+        let fast_cost = if fall > tune.wing_fast_fall {
+            ((fall - tune.wing_fast_fall) / (tune.terminal - tune.wing_fast_fall).max(1.0))
+                .clamp(0.0, 1.5)
+                .powf(1.25)
+                * 0.36
+        } else {
+            0.0
+        };
+        let open_cost = tune.wing_open_cost + fast_cost;
+        if self.glide_fuel < tune.wing_open_cost + 0.02 || self.glide_fuel < open_cost * 0.45 {
+            self.glide_fuel = (self.glide_fuel - tune.wing_open_cost * 0.5).max(0.0);
+            self.wait_back(tune.wing_redeploy_cd * 0.5);
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        self.glide_fuel = (self.glide_fuel - open_cost).max(0.0);
         // Straight out of a dash the suit catches it and throws it on.
         let dashed = self.ago(T::Kick) < 1.0 && self.speed() > 17.0;
         if dashed {
@@ -193,6 +213,9 @@ impl PlayerSim {
         }
         self.trick(if dashed { Trick::WingDash } else { Trick::Wingsuit });
         self.fall_over();
+        // Keep the live downward speed as the current fall peak: opening right above
+        // concrete never erases downward velocity.
+        self.fall_peak = (-self.vel.y).max(0.0);
         self.enter(MoveState::Wingsuit);
     }
 
@@ -214,18 +237,25 @@ impl PlayerSim {
         }
         if self.glide_fuel <= 0.0 || self.ago(T::JumpPress) < tune.buffer {
             self.glide_fuel = self.glide_fuel.max(0.0);
+            self.wait_back(tune.wing_redeploy_cd);
             self.enter(MoveState::Air);
             return;
         }
         if self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
-        // Turn toward the view, tighter when slow.
+        // Turn toward the view, tighter when slow. Wing fabric takes ~0.28 s to inflate
+        // and build full flare authority, so popping right above concrete in a steep
+        // dive cannot zero out downward speed in a frame.
         let heading = self.vel.normalize_or(look_flat(self.yaw));
         let want = (look_dir(self.yaw, self.pitch) + self.strafe * 0.35).normalize();
         let angle = heading.angle_between(want);
         let air = (speed / tune.wing_stall).min(1.0).powi(2);
-        let turn = (tune.wing_turn * dt * air * (22.0 / speed.max(12.0)).clamp(0.6, 1.3)).min(angle);
+        let inflate = (self.state_t / 0.28).clamp(0.0, 1.0);
+        let pull_up = want.y > heading.y && heading.y < -0.35;
+        let auth = if pull_up { 0.14 + 0.86 * inflate * inflate } else { 0.45 + 0.55 * inflate };
+        let load = (22.0 / speed.max(12.0)).clamp(0.48, 1.3);
+        let turn = (tune.wing_turn * dt * air * load * auth).min(angle);
         let mut dir = if angle > 1e-4 { heading.slerp(want, turn / angle).normalize_or(heading) } else { heading };
         // Too slow to fly: the nose drops, whatever the pilot would like.
         if speed < tune.wing_stall {
@@ -257,6 +287,7 @@ impl PlayerSim {
                 self.start_roll(flat(self.vel), world);
             }
         } else if hit.is_some() && self.vel.length() < v * 0.5 {
+            self.wait_back(tune.wing_redeploy_cd);
             self.enter(MoveState::Air);
         }
     }

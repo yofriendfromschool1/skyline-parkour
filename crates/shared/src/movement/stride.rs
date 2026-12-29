@@ -4,11 +4,21 @@
 use super::*;
 
 impl PlayerSim {
-    /// Pace off the edge of a roof from a run at `speed`: a good part more, up to where
-    /// legs can make it, and never less than it was.
+    /// Pace off the edge of a roof from a run at `speed`: cleanly multiplies
+    /// horizontal speed up to the Legacy knee (`edge_cap`), then compresses smoothly
+    /// with diminishing returns — and completely uncapped with the Uncapper.
     pub(super) fn off_edge(&self, speed: f32, tune: &Tuning) -> f32 {
         let more = speed * tune.edge_jump;
-        if self.uncapped { more } else { more.min(tune.edge_cap.max(speed)) }
+        if self.uncapped {
+            return more;
+        }
+        if more <= tune.edge_cap {
+            more
+        } else {
+            let base = speed.max(tune.edge_cap);
+            let extra = (more - base).max(0.0);
+            base + extra / (1.0 + extra / 12.0)
+        }
     }
 
     /// Whether a roof ends within reach of the next step: a storey deep, not a kerb.

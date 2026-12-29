@@ -445,7 +445,7 @@ impl PlayerSim {
             let speed = self.speed().max(self.carry);
             // From a dropdown it stays flat, or the wall would end above it.
             let vy = if self.ago(T::Dropdown) < 1.5 { tune.slj_vy * 0.55 } else { tune.slj_vy };
-            self.vel = dir * (speed + self.gain(speed, 1.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
+            self.vel = dir * (speed + self.gain(speed, 2.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
         }
         self.carry = 0.0;
         self.spend_charge(tune);
@@ -548,7 +548,7 @@ impl PlayerSim {
             if !self.unfold(world) {
                 continue;
             }
-            let pace = if double { speed.max(self.run_entry * 0.95) } else { speed };
+            let pace = if double { speed.max(self.run_entry) } else { speed };
             self.begin_run(side, wall, ahead, pace, gap.max(0.0), tune);
             self.run_double = double;
             self.trick(if double { Trick::DoubleWallrun } else { Trick::Wallrun });
@@ -608,7 +608,7 @@ impl PlayerSim {
         if self.arm_used(other) || self.state_t < tune.wallrun_hold {
             return false;
         }
-        self.begin_run(other, wall, -along, speed.max(self.run_entry * 0.95), 0.0, tune);
+        self.begin_run(other, wall, -along, speed.max(self.run_entry), 0.0, tune);
         self.run_fall = 0.0;
         self.run_double = true;
         self.trick(Trick::DoubleWallrun);
@@ -795,7 +795,8 @@ impl PlayerSim {
         if dropped {
             gain += (self.run_fall * tune.drop_convert).min(3.0);
         }
-        let to = self.kicked(tune, speed, gain * dash_fade(tune, held));
+        let fade = if self.run_double && held <= 0.25 { dash_fade(tune, held).max(0.85) } else { dash_fade(tune, held) };
+        let to = self.kicked(tune, speed, gain * fade);
         self.vel = self.off(normal, to, tune) + Vec3::Y * tune.dash_vy;
         self.last_dash = Some(Dash { ms: held * 1000.0, from: speed, to, charged });
         self.forget(T::CoilJump);

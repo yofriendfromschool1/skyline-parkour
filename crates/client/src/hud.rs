@@ -111,6 +111,8 @@ pub enum Item {
     FlowBar,
     /// Everything about flow, which is only there while there is some.
     FlowRow,
+    /// Move feed container (shown only while Debug Telemetry `=` is active).
+    MoveFeed,
     /// One slot of the move feed, counted from the newest.
     Feed(u8),
     Arrow(u8),
@@ -405,12 +407,17 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                     p.spawn((Item::Lock, Node { width: px(34), height: px(34), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(8)), ..abs() }, BorderColor::all(Color::NONE)));
                     p.spawn((Item::Cue, Node { border: UiRect::all(px(3)), border_radius: BorderRadius::MAX, ..abs() }, BorderColor::all(Color::NONE)));
                 });
-            // Move feed.
-            p.spawn(Node { width: percent(100), bottom: px(178), justify_content: JustifyContent::Center, align_items: AlignItems::Center, column_gap: px(6), ..abs() }).with_children(|p| {
+            // Move feed: compact translucent strip in the bottom-left, debug telemetry only.
+            p.spawn((
+                Item::MoveFeed,
+                Node { left: px(28), bottom: px(22), justify_content: JustifyContent::FlexStart, align_items: AlignItems::Center, column_gap: px(4), ..abs() },
+                Visibility::Hidden,
+            ))
+            .with_children(|p| {
                 for i in (0..FEED).rev() {
-                    p.spawn((Item::Feed(i), Text::default(), ONE_LINE, text(24.0, 600, PALE), chip(11.0, 3.0)));
+                    p.spawn((Item::Feed(i), Text::default(), ONE_LINE, text(16.0, 600, PALE), chip(7.0, 2.0)));
                     if i > 0 {
-                        p.spawn((Item::Arrow(i), Text::default(), ONE_LINE, text(24.0, 600, DIM), chip(2.0, 3.0)));
+                        p.spawn((Item::Arrow(i), Text::default(), ONE_LINE, text(16.0, 600, DIM), chip(1.5, 2.0)));
                     }
                 }
             });
@@ -518,7 +525,7 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                 p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(18.0, 600, ORANGE), chip(12.0, 5.0)));
             });
             // Chat.
-            p.spawn(Node { left: px(48), bottom: px(48), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
+            p.spawn(Node { left: px(28), bottom: px(62), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
                 for i in (0..CHAT_ROWS).rev() {
                     p.spawn((Item::Chat(i), Text::default(), ONE_LINE, text(18.0, 500, PALE), chip(11.0, 3.0)));
                 }
@@ -742,27 +749,31 @@ pub fn update(
                     n.display = want;
                 }
             }
+            Item::MoveFeed => show(vis, telemetry),
+            Item::Feed(_) | Item::Arrow(_) if !telemetry => {}
             Item::Feed(i) => {
                 let n = feed.moves.len();
                 let f = n.checked_sub(1 + *i as usize).map(|k| feed.moves[k]);
                 set(text, f.map_or(String::new(), |f| f.0.label().to_string()));
+                let a = if f.is_some() { feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8)) } else { 0.0 };
                 if let Some(mut b) = bg {
-                    let a = if f.is_some() { feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8)) } else { 0.0 };
-                    b.set_if_neq(BackgroundColor(SLATE.with_alpha(SLATE.alpha() * a)));
+                    // Sleek low-opacity translucent chip (~0.45 panel opacity).
+                    b.set_if_neq(BackgroundColor(SLATE.with_alpha(SLATE.alpha() * 0.54 * a)));
                 }
                 if let Some((t, age)) = f {
-                    // New moves flash white, then settle into their grade's colour.
+                    // New moves flash white, then settle into their grade's colour (~0.52 opacity).
                     let base = grade_color(t.grade());
-                    let a = feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8));
-                    paint(color, base.mix(&Color::WHITE, (1.0 - age * 4.0).max(0.0)).with_alpha(a));
+                    paint(color, base.mix(&Color::WHITE, (1.0 - age * 4.0).max(0.0)).with_alpha(a * 0.52));
                 }
             }
             Item::Arrow(i) => {
                 let on = feed.moves.len() > *i as usize;
                 set(text, if on { "\u{203A}".to_string() } else { String::new() });
                 let a = feed.moves.last().map_or(0.0, |l| fade(l.1, 1.8));
-                paint(color, DIM.with_alpha(a * 0.8));
-                back(bg, if on { a } else { 0.0 });
+                paint(color, DIM.with_alpha(a * 0.48));
+                if let Some(mut b) = bg {
+                    b.set_if_neq(BackgroundColor(SLATE.with_alpha(if on { SLATE.alpha() * 0.54 * a } else { 0.0 })));
+                }
             }
             Item::Cue => {
                 // Dash window: ring closes in as it runs out. Boost: shrinks from full.
@@ -1383,5 +1394,44 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 12, "{seen}");
+    }
+
+    #[test]
+    fn move_feed_is_debug_only_small_bottom_left_and_translucent() {
+        let mut g = crate::harness::Game::playing();
+        g.frames(5);
+        {
+            let w = g.app.world_mut();
+            w.resource_mut::<Feed>().moves = vec![(Trick::EdgeJump, 0.2), (Trick::WallrunDash, 0.1)];
+        }
+        g.frames(2);
+        // Normal gameplay (telemetry OFF): MoveFeed container is hidden.
+        let hidden = {
+            let w = g.app.world_mut();
+            let mut q = w.query::<(&Item, &Visibility)>();
+            q.iter(w).find(|(i, _)| **i == Item::MoveFeed).map(|(_, v)| *v).unwrap()
+        };
+        assert_eq!(hidden, Visibility::Hidden, "Move Feed must be hidden when telemetry is OFF");
+
+        // Debug Telemetry ON (`=`): visible in bottom-left, scaled down (~16px), translucent (~0.45-0.55).
+        g.app.world_mut().resource_mut::<crate::settings::Settings>().gameplay.telemetry = true;
+        g.frames(2);
+        let w = g.app.world_mut();
+        let (vis, left, bottom) = {
+            let mut q = w.query::<(&Item, &Visibility, &Node)>();
+            q.iter(w).find(|(i, _, _)| **i == Item::MoveFeed).map(|(_, v, n)| (*v, n.left, n.bottom)).unwrap()
+        };
+        assert_eq!(vis, Visibility::Inherited, "Move Feed must show when telemetry is ON");
+        assert_eq!((left, bottom), (px(28), px(22)), "Move Feed must sit in bottom-left corner");
+        let (font_px, text_alpha, bg_alpha) = {
+            let mut q = w.query::<(&Item, &TextFont, &TextColor, &BackgroundColor)>();
+            q.iter(w)
+                .find(|(i, _, _, _)| **i == Item::Feed(0))
+                .map(|(_, f, c, b)| (match f.font_size { FontSize::Px(p) => p, _ => 0.0 }, c.0.alpha(), b.0.alpha()))
+                .unwrap()
+        };
+        assert!((15.0..=17.5).contains(&font_px), "scaled down font: {font_px}");
+        assert!((0.40..=0.58).contains(&text_alpha), "translucent text alpha: {text_alpha}");
+        assert!((0.35..=0.55).contains(&bg_alpha), "translucent panel alpha: {bg_alpha}");
     }
 }

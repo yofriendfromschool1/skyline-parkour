@@ -139,7 +139,10 @@ impl PlayerSim {
         let v = flat(self.vel);
         let speed = v.length();
         let tangent = v - n * v.dot(n);
-        let kept = speed * tune.dropdown_keep;
+        // Normal runs keep `dropdown_keep` (75%); high-speed dash chains retain up to
+        // 94% so ledge double-dashes stay blistering fast.
+        let keep = tune.dropdown_keep + ((speed - 11.5) / 10.0).clamp(0.0, 1.0) * 0.19;
+        let kept = speed * keep;
         // Along the edge the run simply continues, minus a quarter. Straight at
         // it, the body hangs back by the wall and the speed waits for whatever
         // comes next: a wall jump, a wallrun or the landing.

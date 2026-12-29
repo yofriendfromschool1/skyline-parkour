@@ -511,9 +511,13 @@ pub struct Tuning {
     pub pulse_cd: f32,
     /// No piece of gear pushes anyone past this.
     pub speed_limit: f32,
-    /// Wingsuit: seconds of flight, turn rate, drag per speed squared, and the
-    /// speed below which the nose drops.
+    /// Wingsuit: seconds of flight, turn rate, drag per speed squared, the speed
+    /// below which the nose drops, deploy stamina cost, fast-fall threshold, and
+    /// redeploy cooldown after folding.
     pub wing_time: f32,
+    pub wing_open_cost: f32,
+    pub wing_fast_fall: f32,
+    pub wing_redeploy_cd: f32,
     /// Speed a charge adds in the suit, and how long drag then stays away.
     pub wing_burst: f32,
     pub wing_hold: f32,
@@ -623,7 +627,7 @@ impl Default for Tuning {
             wallrun_bleed: 0.25,
             kick_out: 1.9,
             kick_vy: 7.7,
-            slj_speed: 12.2,
+            slj_speed: 13.8,
             slj_vy: 6.6,
             slj_height: 2.75,
             slj_fall: 20.0,
@@ -671,18 +675,18 @@ impl Default for Tuning {
             kinetic: 0.25,
             charge_window: 0.5,
             charge_cooldown: 1.35,
-            dash_bare: 3.6,
-            dash_charged: 7.0,
-            dash_double: 1.2,
-            dash_coil: 1.5,
-            dash_hooked: 1.5,
+            dash_bare: 4.4,
+            dash_charged: 8.5,
+            dash_double: 3.2,
+            dash_coil: 2.0,
+            dash_hooked: 2.0,
             dash_fresh: 0.06,
             dash_crisp_time: 0.18,
             dash_crisp: 0.85,
             dash_close: 0.45,
             dash_late: 0.35,
-            dash_knee: 11.0,
-            dash_ease: 8.0,
+            dash_knee: 22.0,
+            dash_ease: 20.0,
             dash_vy: 3.8,
             drop_convert: 0.20,
             vault_buffer: 0.18,
@@ -692,7 +696,7 @@ impl Default for Tuning {
             lip_down: 0.65,
             edge_vy: 3.0,
             edge_jump: 1.75,
-            edge_cap: 18.7,
+            edge_cap: 38.0,
             edge_near: 0.35,
             edge_time: 0.060,
             monkey_bump: 0.6,
@@ -733,7 +737,7 @@ impl Default for Tuning {
             hook_pull: 7.0,
             hook_time: 1.5,
             hook_window: 0.28,
-            hook_dash: 12.0,
+            hook_dash: 15.5,
             hook_high: 13.0,
             hook_crawl: 6.0,
             hook_crawl_time: 3.0,
@@ -742,16 +746,16 @@ impl Default for Tuning {
             save_reach: 1.7,
             save_early: 0.100,
             save_late: 0.120,
-            mag_out: 4.6,
-            mag_out_up: 3.2,
+            mag_out: 4.15,
+            mag_out_up: 2.45,
             mag_vy: 7.8,
-            mag_vy_up: 13.0,
+            mag_vy_up: 16.2,
             mag_hold: 0.35,
             mag_limit: 31.5,
             // Twice the height is the root of two in speed.
             mag_rescue: std::f32::consts::SQRT_2,
-            mag_dash: 10.8,
-            mag_dash_out: 1.7,
+            mag_dash: 14.5,
+            mag_dash_out: 1.15,
             mag_cd: 1.5,
             mag_link: 0.32,
             grip_up: 6.5,
@@ -759,8 +763,11 @@ impl Default for Tuning {
             pulse_push: 13.5,
             pulse_charges: 2,
             pulse_cd: 1.0,
-            speed_limit: 45.0,
+            speed_limit: 65.0,
             wing_time: 12.0,
+            wing_open_cost: 0.06,
+            wing_fast_fall: 14.0,
+            wing_redeploy_cd: 0.85,
             wing_burst: 11.0,
             wing_hold: 1.0,
             wing_turn: 2.3,
@@ -1243,7 +1250,7 @@ fn rotate_toward(from: Vec3, to: Vec3, max: f32) -> Vec3 {
 /// Speed gains shrink as speed grows instead of stopping at a wall: a chain can
 /// always go faster, just ever more slowly.
 fn soft_gain(speed: f32, gain: f32) -> f32 {
-    gain / (1.0 + (speed - 14.0).max(0.0) / 9.0)
+    gain / (1.0 + (speed - 22.0).max(0.0) / 18.0)
 }
 
 /// Extra clearance kept on top of the skin, so sliding along a surface is never

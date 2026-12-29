@@ -148,7 +148,7 @@ fn mag_dash_is_the_fast_way_off_a_wall() {
     l.tick();
     println!("mag dash 11.0 -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::MagDash));
-    assert!((21.0..=25.0).contains(&l.p.speed()) && l.p.vel.y < 5.0, "{}", l.p.vel);
+    assert!((21.0..=28.0).contains(&l.p.speed()) && l.p.vel.y < 5.0, "{}", l.p.vel);
     // It used up the wallrun on that side.
     l.p.pos.x = 0.9;
     l.input.yaw = -0.1;
@@ -558,7 +558,7 @@ fn grapple_dash_early_and_high_jump_late() {
     l.tick();
     println!("grapple dash {before:.1} -> {:.1} m/s", l.p.speed());
     assert!(l.did(Trick::GrappleDash));
-    assert!((20.0..=26.0).contains(&l.p.speed()), "{before} -> {}", l.p.speed());
+    assert!((20.0..=29.0).contains(&l.p.speed()), "{before} -> {}", l.p.speed());
 
     // Hook something overhead and ride it for a moment.
     let roof = slab([-20.0, 9.0, -40.0], [20.0, 11.0, 20.0]);

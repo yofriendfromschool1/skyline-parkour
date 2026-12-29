@@ -237,10 +237,10 @@ impl PlayerSim {
         };
         let mut vy = tune.mag_vy + (tune.mag_vy_up - tune.mag_vy) * up;
         let trick = if self.ago(T::Wcb) < 0.8 {
-            vy += 4.0;
+            vy += 4.2;
             Trick::MagBoost
         } else if self.ago(T::Slj) < 0.8 {
-            vy += 1.6;
+            vy += 4.8 + self.vel.y.max(0.0) * 0.35;
             Trick::MagJump
         } else {
             Trick::MagBounce
@@ -317,7 +317,7 @@ impl PlayerSim {
         // some way already. Whoever really looks away from it goes there, and the pace is
         // the same either way.
         let gap = (self.pos.dot(wall.normal) - wall.offset - self.cap.radius).max(0.0);
-        let near = tune.mag_dash_out * (1.0 - gap / 3.5).clamp(0.35, 1.0);
+        let near = tune.mag_dash_out * (1.0 - gap / 2.0).clamp(0.08, 1.0);
         let turned = ((away - 0.45) / 0.45).clamp(0.0, 1.0);
         let out = near + (away.max(0.0) * speed - near).max(0.0) * turned * turned * (3.0 - 2.0 * turned);
         let along = (facing - wall.normal * away).normalize_or_zero();

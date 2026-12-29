@@ -357,12 +357,14 @@ fn a_jump_right_at_the_edge_makes_more_of_the_speed() {
             assert!((l.p.speed() / speed - 1.75).abs() < 0.02, "{mode:?}: {speed} became {}", l.p.speed());
         }
     }
-    // Up to where legs can push it, and what is faster stays as fast.
+    // Scales cleanly with existing dash momentum up to the V8 Legacy knee (~38 m/s),
+    // then compresses smoothly with diminishing returns; Uncapper removes the knee entirely.
     let cap = Tuning::default().edge_cap;
-    assert!((off_roof(14.0, 0.4, false, VaultMode::Monkey).p.speed() - cap).abs() < 0.1);
-    assert!((off_roof(24.0, 0.4, false, VaultMode::Monkey).p.speed() - 24.0).abs() < 0.4);
+    assert!(cap >= 36.0 && (off_roof(14.0, 0.4, false, VaultMode::Monkey).p.speed() - 14.0 * 1.75).abs() < 0.2);
+    let fast_edge = off_roof(24.0, 0.4, false, VaultMode::Monkey).p.speed();
+    assert!(fast_edge > cap && fast_edge < 44.0, "{fast_edge}");
     // The uncapper knows no such place.
-    assert!((off_roof(20.0, 0.4, true, VaultMode::Monkey).p.speed() - 35.0).abs() < 0.5);
+    assert!((off_roof(30.0, 0.4, true, VaultMode::Monkey).p.speed() - 52.5).abs() < 0.5);
     // Two steps too early it is a jump like any other.
     let l = off_roof(10.0, 3.0, false, VaultMode::Monkey);
     assert!(!l.did(Trick::EdgeJump) && l.p.speed() < 10.8, "{:?} {}", l.tricks(), l.p.speed());
