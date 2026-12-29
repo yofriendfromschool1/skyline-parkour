@@ -44,7 +44,15 @@ impl Environment {
 /// What a room begins with: the command line's word first, then the settings'.
 pub fn first(args: &Args, settings: &Settings) -> Choice {
     let e = &settings.environment;
-    let mut c = if args.automated() { Choice::default() } else { e.choice(e.hour) };
+    let mut c = if args.automated() {
+        Choice::default()
+    } else if e.live_sync {
+        // Initialize immediately from offline local system clock so restarts never flash stale time.
+        let (hour, _) = crate::live_weather::local_clock();
+        Choice { hour, cycle: None, weather: e.weather }
+    } else {
+        e.choice(e.hour)
+    };
     if let Some(h) = args.hour {
         (c.hour, c.cycle) = (h, None);
     }

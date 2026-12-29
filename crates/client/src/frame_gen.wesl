@@ -1,27 +1,34 @@
-// Native GPU 2x Motion-Vector Frame Generation shader (V9 Razor-Sharp Edition).
+// Native GPU 2x Frame Generation shader (V10 Artifact-Free Forward Reprojection Edition).
 //
-// Two entry points sharing one fullscreen triangle vertex shader:
-//   - `capture_prepass`: captures MainCamera's full-resolution MotionVectorPrepass + DepthPrepass
-//     into persistent ping-pong FG history textures (Rg16Float motion, R32Float depth, Depth32Float depth).
-//   - `present`:
-//       mode == 0 -> present latest real rendered frame R_k
-//       mode == 1 -> razor-sharp analytically reprojected & flow-decomposed midpoint I_{k-0.5} + CAS
-//       mode == 2 -> side-by-side QA split (left: real rendered R_k, right: generated I_{k-0.5})
-//       mode == 3 -> blit cached real rendered frame R_{k-1} while R_k is captured
+// Even frame k (rendered):
+//   - `capture_prepass` captures full-resolution DepthPrepass + MotionVectorPrepass into
+//     ping-pong history buffers.
+//   - `present` with mode == 0 outputs sharp real frame R_k IMMEDIATELY (zero extra lag,
+//     matching Frame Warp's depth & pose 1:1!).
+//
+// Odd frame k+1 (3D/RT/PT skipped!):
+//   - `present` with mode == 1 reprojects SINGLE sharp R_k forward to live odd pose P_{k+1}
+//     using two-iteration depth-aware rigid reprojection, strict viewmodel masking
+//     (1st-person hands NEVER warp/ghost across the sky!), tightly validated dynamic-object
+//     extrapolation, and clean R_{k-1} disocclusion fill (ZERO 50/50 blending!).
+//
+// QA split (`--fg-split`, mode == 2):
+//   - Renders true R_k every frame: LEFT = real ground-truth R_k, RIGHT = R_{k-1} reprojected
+//     into P_k with the exact same odd-frame shader!
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 struct FgUniform {
-    // x: mode (0=real, 1=generated t=0.5, 2=QA split, 3=prev real), y: blend t (0.5),
+    // x: mode (0=real curr, 1=reprojected odd, 2=QA split), y: extra step scale (0.5),
     // z: 1/width, w: 1/height
     params: vec4<f32>,
-    // x: 1/motion_width, y: 1/motion_height, z: 0, w: 0
+    // x: 1/prepass_width, y: 1/prepass_height, z: vm_depth_threshold (0.048), w: 0
     prepass_inv: vec4<f32>,
-    // Analytical rigid camera reprojection matrices (NDC with reversed-Z depth).
-    mid_to_prev: mat4x4<f32>,
-    mid_to_curr: mat4x4<f32>,
+    // Analytical rigid camera reprojection matrices (NDC reversed-Z depth).
+    odd_to_prev: mat4x4<f32>,
+    odd_to_curr: mat4x4<f32>,
     curr_to_prev: mat4x4<f32>,
-    // x: camera rotation angle between R_{k-1} and R_k (radians), y: CAS strength, z/w: unused
+    // x: camera rotation angle (rad), y: CAS strength, z/w: unused
     camera_info: vec4<f32>,
 }
 
@@ -51,7 +58,7 @@ fn capture_prepass(in: FullscreenVertexOutput) -> CaptureOut {
     return out;
 }
 
-// --- Pass 2: razor-sharp analytical reprojection + dynamic decomposition + CAS -------
+// --- Pass 2: artifact-free depth-aware forward reprojection + viewmodel lock ---------
 
 @group(0) @binding(0) var<uniform> fg: FgUniform;
 @group(0) @binding(1) var linear_sampler: sampler;
@@ -61,10 +68,6 @@ fn capture_prepass(in: FullscreenVertexOutput) -> CaptureOut {
 @group(0) @binding(5) var curr_depth: texture_2d<f32>;
 @group(0) @binding(6) var prev_motion: texture_2d<f32>;
 @group(0) @binding(7) var curr_motion: texture_2d<f32>;
-
-fn luma(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
-}
 
 fn in_bounds(uv: vec2<f32>) -> bool {
     return all(uv >= vec2<f32>(0.001)) && all(uv <= vec2<f32>(0.999));
@@ -82,8 +85,34 @@ fn sample_motion(tex: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
     return textureLoad(tex, p, 0).xy;
 }
 
-// Project UV + reversed-Z depth through a clip-space reprojection matrix.
-// Returns (uv.x, uv.y, depth); returns (-10, -10, -1) if behind camera.
+// Reversed-Z projection: near=0.04 -> d > 0.048 corresponds to < 0.83 m (1st-person hands/arms).
+fn is_viewmodel(d: f32) -> bool {
+    return d > fg.prepass_inv.z;
+}
+
+fn background_depth(tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    let dc = sample_depth(tex, uv);
+    if !is_viewmodel(dc) {
+        return dc;
+    }
+    // Probe expanding ring to find clean world depth behind the 1st-person viewmodel silhouette.
+    let step = fg.prepass_inv.xy * 6.0;
+    var best = 0.0005;
+    for (var i = 0; i < 4; i = i + 1) {
+        let off = select(
+            select(vec2<f32>(0.0, -step.y), vec2<f32>(0.0, step.y), i == 3),
+            select(vec2<f32>(-step.x, 0.0), vec2<f32>(step.x, 0.0), i == 1),
+            i < 2,
+        );
+        let d = sample_depth(tex, clamp(uv + off, vec2<f32>(0.001), vec2<f32>(0.999)));
+        if !is_viewmodel(d) && d > best {
+            best = d;
+        }
+    }
+    return best;
+}
+
+// Project UV + reversed-Z depth through clip-space reprojection matrix.
 fn project_uv(mat: mat4x4<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     let clip = mat * ndc;
@@ -94,7 +123,7 @@ fn project_uv(mat: mat4x4<f32>, uv: vec2<f32>, depth: f32) -> vec3<f32> {
     return vec3<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5, p.z);
 }
 
-// 5-tap sharpening Catmull-Rom bicubic approximation (prevents bilinear reprojection blur).
+// Sharp Catmull-Rom 5-tap sampler preventing bilinear blur on reprojected frames.
 fn sample_catmull_rom(tex: texture_2d<f32>, uv: vec2<f32>) -> vec3<f32> {
     let tex_size = vec2<f32>(textureDimensions(tex));
     let inv_size = 1.0 / max(tex_size, vec2<f32>(1.0));
@@ -124,22 +153,7 @@ fn sample_catmull_rom(tex: texture_2d<f32>, uv: vec2<f32>) -> vec3<f32> {
     return max((s0 + s1 + s2 + s3 + s4) / denom, vec3<f32>(0.0));
 }
 
-// Center-preserving 3x3 foreground depth probe ONLY across silhouette depth edges.
-fn edge_aware_depth(tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
-    let dc = sample_depth(tex, uv);
-    let step = fg.prepass_inv.xy;
-    let d_l = sample_depth(tex, uv + vec2<f32>(-step.x, 0.0));
-    let d_r = sample_depth(tex, uv + vec2<f32>(step.x, 0.0));
-    let d_u = sample_depth(tex, uv + vec2<f32>(0.0, -step.y));
-    let d_d = sample_depth(tex, uv + vec2<f32>(0.0, step.y));
-    let mx = max(max(d_l, d_r), max(d_u, d_d));
-    let mn = min(min(d_l, d_r), min(d_u, d_d));
-    let span = (mx - mn) / max(mx, 1e-5);
-    return select(dc, mx, span > 0.12 && mx > dc);
-}
-
-// Clamped Contrast-Adaptive Sharpening (CAS) applied ONLY to generated frames so they
-// match native rendered frames in razor-sharp micro-contrast without ringing.
+// Clamped Contrast-Adaptive Sharpening applied lightly ONLY to reprojected frames.
 fn cas_sharpen(tex: texture_2d<f32>, uv: vec2<f32>, center: vec3<f32>, strength: f32) -> vec3<f32> {
     if strength <= 0.001 {
         return center;
@@ -153,115 +167,108 @@ fn cas_sharpen(tex: texture_2d<f32>, uv: vec2<f32>, center: vec3<f32>, strength:
     let mn = min(min(min(n, s), min(w, e)), center);
     let mx = max(max(max(n, s), max(w, e)), center);
     let amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
-    let w_cas = -sqrt(amp) * mix(0.125, 0.20, strength);
+    let w_cas = -sqrt(amp) * mix(0.10, 0.17, strength);
     let out_c = (center + (n + s + w + e) * w_cas) / (vec3<f32>(1.0) + 4.0 * w_cas);
     return clamp(out_c, mn, mx);
 }
 
-fn interpolate_mid(uv: vec2<f32>, t: f32) -> vec3<f32> {
-    // 1. Seed pure rotation reprojection into current frame to look up full-res depth.
-    let rot_curr = project_uv(fg.mid_to_curr, uv, 0.001);
-    let d_seed = select(sample_depth(curr_depth, uv), edge_aware_depth(curr_depth, rot_curr.xy), in_bounds(rot_curr.xy));
-
-    // 2. Exact analytical static camera reprojection for both frames.
-    let p_curr = project_uv(fg.mid_to_curr, uv, d_seed);
-    let p_prev = project_uv(fg.mid_to_prev, uv, d_seed);
-
-    let ok_curr = in_bounds(p_curr.xy);
-    let ok_prev = in_bounds(p_prev.xy);
-
-    let base_c_uv = clamp(p_curr.xy, vec2<f32>(0.0005), vec2<f32>(0.9995));
-    let d_curr_raw = sample_depth(curr_depth, base_c_uv);
-    // Bevy MotionVectorPrepass stores mv = curr_uv - prev_uv.
-    let raw_mv = sample_motion(curr_motion, base_c_uv);
-
-    // 3. Decompose pure rigid camera motion from dynamic object motion (cars, trains, runners).
-    let c2p = project_uv(fg.curr_to_prev, base_c_uv, d_curr_raw);
-    let cam_mv = select(vec2<f32>(0.0), base_c_uv - c2p.xy, in_bounds(c2p.xy));
-    let dyn_mv = raw_mv - cam_mv;
-    let is_dyn = length(dyn_mv) > 0.0022;
-    let clamped_dyn = select(vec2<f32>(0.0), dyn_mv * min(1.0, 0.16 / max(length(dyn_mv), 1e-5)), is_dyn);
-
-    let uv_prev = p_prev.xy - clamped_dyn * t;
-    let uv_curr = p_curr.xy + clamped_dyn * (1.0 - t);
-
-    let final_ok_p = ok_prev && in_bounds(uv_prev);
-    let final_ok_c = ok_curr && in_bounds(uv_curr);
-
-    let c_prev_uv = clamp(uv_prev, vec2<f32>(0.0005), vec2<f32>(0.9995));
-    let c_curr_uv = clamp(uv_curr, vec2<f32>(0.0005), vec2<f32>(0.9995));
-
-    let c_prev = sample_catmull_rom(prev_color, c_prev_uv);
-    let c_curr = sample_catmull_rom(curr_color, c_curr_uv);
-
-    if !final_ok_p && final_ok_c {
-        return cas_sharpen(curr_color, c_curr_uv, c_curr, fg.camera_info.y);
-    }
-    if final_ok_p && !final_ok_c {
-        return cas_sharpen(prev_color, c_prev_uv, c_prev, fg.camera_info.y);
-    }
-    if !final_ok_p && !final_ok_c {
-        let fb = sample_catmull_rom(curr_color, uv);
-        return cas_sharpen(curr_color, uv, fb, fg.camera_info.y);
+// Reproject a single sharp source frame (src_c / src_d / src_m) into the live odd-frame view.
+fn reproject_from(
+    src_c: texture_2d<f32>,
+    src_d: texture_2d<f32>,
+    src_m: texture_2d<f32>,
+    fb_c: texture_2d<f32>,
+    fb_d: texture_2d<f32>,
+    uv: vec2<f32>,
+    to_src: mat4x4<f32>,
+    to_fb: mat4x4<f32>,
+) -> vec3<f32> {
+    // 1. Lock 1st-person viewmodel hands/arms cleanly in screen space — ZERO sky ghosting!
+    let d_here = sample_depth(src_d, uv);
+    if is_viewmodel(d_here) {
+        return textureSampleLevel(src_c, linear_sampler, uv, 0.0).rgb;
     }
 
-    // 4. Strict depth, flow & color consistency rejection:
-    //    NEVER 50/50 blend misaligned pixels — snap cleanly to a single sharp source frame!
-    let d_prev_actual = sample_depth(prev_depth, c_prev_uv);
-    let d_curr_actual = sample_depth(curr_depth, c_curr_uv);
-    let err_p = abs(d_prev_actual - p_prev.z) / max(max(d_prev_actual, p_prev.z), 1e-5);
-    let err_c = abs(d_curr_actual - p_curr.z) / max(max(d_curr_actual, p_curr.z), 1e-5);
+    // 2. Two-iteration depth-aware rigid camera reprojection from single sharp source frame.
+    let rot_seed = project_uv(to_src, uv, 0.0005);
+    let d1 = select(d_here, background_depth(src_d, rot_seed.xy), in_bounds(rot_seed.xy));
+    let p1 = project_uv(to_src, uv, d1);
+    let d2 = select(d1, background_depth(src_d, p1.xy), in_bounds(p1.xy));
+    var p_src = project_uv(to_src, uv, d2);
 
-    if err_p > 0.06 && err_c <= 0.06 {
-        return cas_sharpen(curr_color, c_curr_uv, c_curr, fg.camera_info.y);
-    }
-    if err_c > 0.06 && err_p <= 0.06 {
-        return cas_sharpen(prev_color, c_prev_uv, c_prev, fg.camera_info.y);
+    // 3. Tightly validated dynamic-object motion extrapolation (cars, trains, runners).
+    if in_bounds(p_src.xy) {
+        let base_uv = clamp(p_src.xy, vec2<f32>(0.0005), vec2<f32>(0.9995));
+        let d_src = sample_depth(src_d, base_uv);
+        if !is_viewmodel(d_src) {
+            let raw_mv = sample_motion(src_m, base_uv);
+            let c2p = project_uv(fg.curr_to_prev, base_uv, d_src);
+            if in_bounds(c2p.xy) {
+                // Bevy MotionVectorPrepass: mv = src_uv - prev_uv.
+                let cam_mv = base_uv - c2p.xy;
+                let dyn_mv = raw_mv - cam_mv;
+                let dyn_len = length(dyn_mv);
+                if dyn_len > 0.003 && dyn_len < 0.06 {
+                    let prev_uv = clamp(base_uv - raw_mv, vec2<f32>(0.0005), vec2<f32>(0.9995));
+                    let prev_mv = sample_motion(prev_motion, prev_uv);
+                    // Only extrapolate moving objects whose flow is temporally consistent.
+                    if length(raw_mv - prev_mv) < 0.008 {
+                        let cand = p_src.xy - dyn_mv * fg.params.y;
+                        if in_bounds(cand) && !is_viewmodel(sample_depth(src_d, cand)) {
+                            p_src = vec3<f32>(cand.x, cand.y, p_src.z);
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // Forward/backward flow consistency check on dynamic pixels.
-    let mv_prev = sample_motion(prev_motion, c_prev_uv);
-    if is_dyn && length(raw_mv - mv_prev) > 0.012 {
-        let pick_curr = d_prev_actual >= d_curr_actual;
-        return select(
-            cas_sharpen(prev_color, c_prev_uv, c_prev, fg.camera_info.y),
-            cas_sharpen(curr_color, c_curr_uv, c_curr, fg.camera_info.y),
-            pick_curr,
-        );
+    // 4. Clean single-frame acceptance OR single-frame disocclusion fallback (NEVER 50/50 blend!).
+    if in_bounds(p_src.xy) {
+        let c_uv = clamp(p_src.xy, vec2<f32>(0.0005), vec2<f32>(0.9995));
+        let d_actual = sample_depth(src_d, c_uv);
+        let err = abs(d_actual - p_src.z) / max(max(d_actual, p_src.z), 1e-5);
+        if !is_viewmodel(d_actual) && err <= 0.14 {
+            let col = sample_catmull_rom(src_c, c_uv);
+            return cas_sharpen(src_c, c_uv, col, fg.camera_info.y);
+        }
     }
 
-    // Fast camera turn or color divergence guard: single sharp reprojected frame, zero ghosting!
-    let l_diff = abs(luma(c_prev) - luma(c_curr));
-    let c_diff = length(c_prev - c_curr);
-    let fast_turn = fg.camera_info.x > 0.035;
-    if fast_turn || l_diff > 0.075 || c_diff > 0.13 {
-        return cas_sharpen(curr_color, c_curr_uv, c_curr, fg.camera_info.y);
+    // Disocclusion fallback: try previous rendered frame rigidly (still a single sharp frame!).
+    let p_fb = project_uv(to_fb, uv, d2);
+    if in_bounds(p_fb.xy) {
+        let f_uv = clamp(p_fb.xy, vec2<f32>(0.0005), vec2<f32>(0.9995));
+        let d_fb = sample_depth(fb_d, f_uv);
+        if !is_viewmodel(d_fb) {
+            let col = sample_catmull_rom(fb_c, f_uv);
+            return cas_sharpen(fb_c, f_uv, col, fg.camera_info.y);
+        }
     }
 
-    // Only tightly agreeing static/smooth pixels blend across the midpoint, then sharpen lightly.
-    let blended = mix(c_prev, c_curr, t);
-    return cas_sharpen(curr_color, c_curr_uv, blended, fg.camera_info.y * 0.75);
+    // Edge clamp fallback.
+    let fb_uv = clamp(p_src.xy, vec2<f32>(0.001), vec2<f32>(0.999));
+    return textureSampleLevel(src_c, linear_sampler, fb_uv, 0.0).rgb;
 }
 
 @fragment
 fn present(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let mode = fg.params.x;
     if mode < 0.5 {
+        // Even frame: present fresh real frame R_k IMMEDIATELY (zero extra lag!).
         return textureSampleLevel(curr_color, linear_sampler, in.uv, 0.0);
     }
-    if mode > 2.5 {
-        // Real frame blit while R_k is captured (no extra sharpening on native rendered frames).
-        return textureSampleLevel(prev_color, linear_sampler, in.uv, 0.0);
-    }
     if mode > 1.5 {
-        // Side-by-side QA split: left = native rendered R_k, right = generated I_{k-0.5} + CAS.
+        // QA split (`--fg-split`): LEFT = ground-truth R_k, RIGHT = R_{k-1} reprojected to P_k!
         if abs(in.uv.x - 0.5) < fg.params.z * 1.5 {
             return vec4<f32>(0.05, 0.88, 1.0, 1.0);
         }
         if in.uv.x < 0.5 {
             return textureSampleLevel(curr_color, linear_sampler, in.uv, 0.0);
         }
-        return vec4<f32>(interpolate_mid(in.uv, fg.params.y), 1.0);
+        let col = reproject_from(prev_color, prev_depth, prev_motion, curr_color, curr_depth, in.uv, fg.odd_to_curr, fg.odd_to_prev);
+        return vec4<f32>(col, 1.0);
     }
-    return vec4<f32>(interpolate_mid(in.uv, fg.params.y), 1.0);
+    // Odd frame: forward-reproject sharp R_k into live pose P_{k+1}.
+    let col = reproject_from(curr_color, curr_depth, curr_motion, prev_color, prev_depth, in.uv, fg.odd_to_curr, fg.odd_to_prev);
+    return vec4<f32>(col, 1.0);
 }

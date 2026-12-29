@@ -263,8 +263,8 @@ pub fn saved_positions_input(
     if let Some(idx) = picked {
         let slots = stage.profile.data.saved_positions.entry(key.clone()).or_default();
         slots.active = idx;
-        feed.say(
-            format!("SAVE SLOT {}", idx + 1),
+        feed.ping_save(
+            format!("SLOT {}", idx + 1),
             if slots.get(idx).is_some() { crate::ui::CYAN } else { crate::ui::PALE },
         );
         if let Some(s) = sounds.as_deref() {
@@ -277,8 +277,8 @@ pub fn saved_positions_input(
         let slots = stage.profile.data.saved_positions.entry(key.clone()).or_default();
         slots.active = (slots.active + 1) % shared::saved_pos::SAVE_SLOTS;
         let idx = slots.active;
-        feed.say(
-            format!("SAVE SLOT {}", idx + 1),
+        feed.ping_save(
+            format!("SLOT {}", idx + 1),
             if slots.get(idx).is_some() { crate::ui::CYAN } else { crate::ui::PALE },
         );
         if let Some(s) = sounds.as_deref() {
@@ -294,13 +294,13 @@ pub fn saved_positions_input(
         match slots.save(active, &sim_snapshot) {
             Ok(_) => {
                 stage.profile.touch();
-                feed.say(format!("SAVED SLOT {}", active + 1), crate::ui::GREEN);
+                feed.ping_save(format!("SAVED SLOT {}", active + 1), crate::ui::GREEN);
                 if let Some(s) = sounds.as_deref() {
                     crate::audio::play(&mut commands, s, crate::audio::Sfx::Ring, settings.audio.master, 1.15);
                 }
             }
             Err(reason) => {
-                feed.say(reason.message(), crate::ui::AMBER);
+                feed.ping_save(reason.message(), crate::ui::AMBER);
                 if let Some(s) = sounds.as_deref() {
                     crate::audio::play(&mut commands, s, crate::audio::Sfx::Miss, settings.audio.master, 1.0);
                 }
@@ -313,7 +313,7 @@ pub fn saved_positions_input(
         let active_and_saved = stage.profile.data.saved_positions.get(&key).map(|s| (s.active, s.get(s.active)));
         let Some((active, Some(saved))) = active_and_saved else {
             let slot_n = active_and_saved.map_or(1, |a| a.0 + 1);
-            feed.say(format!("SLOT {slot_n} EMPTY"), crate::ui::AMBER);
+            feed.ping_save(format!("SLOT {slot_n} EMPTY"), crate::ui::AMBER);
             if let Some(s) = sounds.as_deref() {
                 crate::audio::play(&mut commands, s, crate::audio::Sfx::Miss, settings.audio.master, 1.0);
             }
@@ -330,7 +330,7 @@ pub fn saved_positions_input(
         } else {
             format!("LOADED SLOT {}", active + 1)
         };
-        feed.say(msg, crate::ui::CYAN);
+        feed.ping_save(msg, crate::ui::CYAN);
         if let Some(s) = sounds.as_deref() {
             crate::audio::play(&mut commands, s, crate::audio::Sfx::Respawn, settings.audio.master, 1.0);
         }

@@ -759,6 +759,22 @@ mod tests {
         assert!(Settings::parse("[gameplay]\ndownshift_requires_boots = true\n").unwrap().gameplay.downshift_requires_boots);
     }
 
+    #[test]
+    fn live_time_and_weather_settings_persist_across_round_trip() {
+        let mut s = Settings::default();
+        s.environment.live_sync = true;
+        s.environment.live_weather_consent = true;
+        s.environment.live_ip_geo = false;
+        s.environment.live_city_query = "Seattle, WA".into();
+        s.environment.live_lat = Some(47.6062);
+        s.environment.live_lon = Some(-122.3321);
+        s.environment.live_label = "Seattle, US".into();
+        let text = s.to_toml();
+        let back = Settings::parse(&text).unwrap();
+        assert_eq!(back.environment, s.environment);
+        assert!(back.environment.live_sync && back.environment.live_weather_consent);
+    }
+
     /// The setting must reach the controller, not just the file.
     #[test]
     fn the_file_on_disk_round_trips() {

@@ -256,11 +256,15 @@ pub struct Feed {
     pub note: Option<(String, Color, f32)>,
     /// How long ago a vault filled the wings again.
     pub refill: Option<f32>,
+    /// Auto-hiding top-center Saved Positions toast (`> 0.0` visible, `0.0` completely hidden).
+    pub save_timer: f32,
+    pub save_note: Option<(String, Color)>,
 }
 
 impl Feed {
-    pub fn say(&mut self, msg: impl Into<String>, color: Color) {
-        self.note = Some((msg.into(), color, 0.0));
+    pub fn ping_save(&mut self, msg: impl Into<String>, color: Color) {
+        self.save_timer = 2.5;
+        self.save_note = Some((msg.into(), color));
     }
 }
 
@@ -608,9 +612,18 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                 p.spawn((Item::Stash, Text::default(), ONE_LINE, text(17.0, 600, PALE), chip(12.0, 5.0)));
                 p.spawn((Item::Gains, Text::default(), TextLayout::new(Justify::Right, LineBreak::NoWrap), text(18.0, 600, ORANGE), chip(12.0, 5.0)));
             });
+            // Auto-hiding top-center Saved Positions pill (100% invisible unless saving/loading/cycling/rejected).
+            p.spawn(Node { width: percent(100), top: px(16), justify_content: JustifyContent::Center, ..abs() })
+                .with_child((
+                    Item::SaveStrip,
+                    Text::default(),
+                    ONE_LINE,
+                    text(14.5, 600, PALE),
+                    chip(14.0, 5.0),
+                    Visibility::Hidden,
+                ));
             // Chat.
             p.spawn(Node { left: px(28), bottom: px(62), width: px(620), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: px(4), ..abs() }).with_children(|p| {
-                p.spawn((Item::SaveStrip, Text::default(), ONE_LINE, text(14.5, 600, DIM), chip(9.0, 3.0)));
                 for i in (0..CHAT_ROWS).rev() {
                     p.spawn((Item::Chat(i), Text::default(), ONE_LINE, text(18.0, 500, PALE), chip(11.0, 3.0)));
                 }
@@ -719,6 +732,12 @@ pub fn update(
     }
     if let Some(n) = &mut feed.note {
         n.2 += dt;
+    }
+    if feed.save_timer > 0.0 {
+        feed.save_timer = (feed.save_timer - dt).max(0.0);
+        if feed.save_timer <= 0.0 {
+            feed.save_note = None;
+        }
     }
     if let Some(d) = p.last_dash.filter(|d| feed.dash.is_none_or(|f| f.0 != *d)) {
         feed.dash = Some((d, 0.0));
@@ -1296,45 +1315,51 @@ pub fn update(
                 }
             }
             Item::SaveStrip => {
+                let show_strip = feed.save_timer > 0.0;
+                if let Some(mut v) = vis {
+                    v.set_if_neq(if show_strip { Visibility::Inherited } else { Visibility::Hidden });
+                }
+                if !show_strip {
+                    set(text, String::new());
+                    if let Some(mut b) = bg {
+                        b.set_if_neq(BackgroundColor(Color::NONE));
+                    }
+                    paint(color, Color::NONE);
+                    continue;
+                }
+                let alpha = (feed.save_timer / 0.45).clamp(0.0, 1.0);
                 let key = shared::progress::saved_key(city.city.mode, city.city.seed);
                 let slots = profile.data.saved_positions.get(&key);
                 let active = slots.map_or(0, |s| s.active);
-                let has_any = slots.is_some_and(|s| s.filled_count() > 0);
-                let on_ground_ok = p.grounded && p.grounded_time >= shared::saved_pos::SAVE_GROUND_MIN;
-                let show_strip = has_any || telemetry || (p.state == MoveState::Truss);
-                let mut label = String::new();
-                if show_strip {
-                    let mut nums = String::with_capacity(16);
-                    for idx in 0..shared::saved_pos::SAVE_SLOTS {
-                        let filled = slots.is_some_and(|s| s.get(idx).is_some());
-                        if idx > 0 {
-                            nums.push(' ');
+                let mut nums = String::with_capacity(16);
+                for idx in 0..shared::saved_pos::SAVE_SLOTS {
+                    let filled = slots.is_some_and(|s| s.get(idx).is_some());
+                    if idx > 0 {
+                        nums.push(' ');
+                    }
+                    if idx == active {
+                        nums.push('[');
+                        nums.push(char::from(b'1' + idx as u8));
+                        if filled {
+                            nums.push('*');
                         }
-                        if idx == active {
-                            nums.push('[');
-                            nums.push(char::from(b'1' + idx as u8));
-                            if filled {
-                                nums.push('*');
-                            }
-                            nums.push(']');
-                        } else {
-                            nums.push(char::from(b'1' + idx as u8));
-                            if filled {
-                                nums.push('*');
-                            }
+                        nums.push(']');
+                    } else {
+                        nums.push(char::from(b'1' + idx as u8));
+                        if filled {
+                            nums.push('*');
                         }
                     }
-                    label = format!(
-                        "POS  {nums}   {} Save  {} Load",
-                        settings.binds.short(Action::SavePosition),
-                        settings.binds.short(Action::LoadPosition),
-                    );
                 }
-                set(text, label);
+                let (note_str, ink) = match &feed.save_note {
+                    Some((msg, col)) => (format!("  |  {msg}"), *col),
+                    None => (String::new(), PALE),
+                };
+                set(text, format!("POS  {nums}{note_str}"));
                 if let Some(mut b) = bg {
-                    b.set_if_neq(BackgroundColor(if show_strip { SLATE.with_alpha(SLATE.alpha() * 0.72) } else { Color::NONE }));
+                    b.set_if_neq(BackgroundColor(SLATE.with_alpha(SLATE.alpha() * 0.90 * alpha)));
                 }
-                paint(color, if !show_strip { Color::NONE } else if on_ground_ok { PALE.with_alpha(0.82) } else { DIM.with_alpha(0.76) });
+                paint(color, ink.with_alpha(alpha));
             }
         }
     }

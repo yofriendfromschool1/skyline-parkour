@@ -321,6 +321,7 @@ pub fn tick(
                 settings.environment.live_lat = Some(res.lat);
                 settings.environment.live_lon = Some(res.lon);
                 settings.environment.live_label = res.label.clone();
+                crate::menu::save(&settings, &args);
                 live.status = LiveStatus::Synced {
                     label: res.label,
                     weather: res.weather,
@@ -355,14 +356,17 @@ pub fn tick(
         } else if let Some(lat) = settings.environment.live_lat {
             live.geo = Some((lat, doy));
         }
+        let room_drifted = ((room.hour - hour + 12.0).rem_euclid(24.0) - 12.0).abs() > 0.08;
+        let weather_drifted = matches!(&live.status, LiveStatus::Synced { weather, .. } if *weather != room.climate.now.weather);
         let hour_moved = live.last_applied_hour.is_none_or(|h| (h - hour).abs() > 0.02);
-        if hour_moved {
+        if hour_moved || room_drifted || weather_drifted {
             let weather = match &live.status {
                 LiveStatus::Synced { weather, .. } => *weather,
                 _ => room.climate.now.weather,
             };
             room::choose(&mut room, &mut session, Choice { hour, cycle: None, weather });
             live.last_applied_hour = Some(hour);
+            live.last_applied_weather = Some(weather);
         }
     }
 

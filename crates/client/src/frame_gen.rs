@@ -83,6 +83,9 @@ impl FgStats {
     }
 }
 
+/// Reversed-Z depth threshold separating 1st-person viewmodel hands/arms (`< ~0.83 m` at `near=0.04`).
+pub const VIEWMODEL_DEPTH_MIN: f32 = 0.048;
+
 /// Extracted per-frame control state sent to `RenderApp`.
 #[derive(Resource, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
@@ -93,8 +96,8 @@ pub struct FgRender {
     pub split_qa: bool,
     pub size: UVec2,
     pub source: Option<Handle<Image>>,
-    pub mid_to_prev: Mat4,
-    pub mid_to_curr: Mat4,
+    pub odd_to_prev: Mat4,
+    pub odd_to_curr: Mat4,
     pub curr_to_prev: Mat4,
     pub turn_rad: f32,
 }
@@ -108,8 +111,8 @@ impl Default for FgRender {
             split_qa: false,
             size: UVec2::ONE,
             source: None,
-            mid_to_prev: Mat4::IDENTITY,
-            mid_to_curr: Mat4::IDENTITY,
+            odd_to_prev: Mat4::IDENTITY,
+            odd_to_curr: Mat4::IDENTITY,
             curr_to_prev: Mat4::IDENTITY,
             turn_rad: 0.0,
         }
@@ -288,55 +291,55 @@ pub fn fit(
         split_qa: args.fg_split,
         size,
         source: Some(source),
-        mid_to_prev: render.mid_to_prev,
-        mid_to_curr: render.mid_to_curr,
+        odd_to_prev: render.odd_to_prev,
+        odd_to_curr: render.odd_to_curr,
         curr_to_prev: render.curr_to_prev,
         turn_rad: render.turn_rad,
     };
 }
 
-/// Pure analytical camera reprojection matrices between two rendered camera poses.
-/// Used both by `capture_camera` on GPU and by deterministic CPU tests.
-pub fn camera_reprojection_matrices(
+/// Pure analytical camera reprojection matrices from a target pose `target` back into two
+/// rendered camera poses `(prev, curr)`. Used by `capture_camera` and deterministic CPU tests.
+#[allow(clippy::too_many_arguments)]
+pub fn odd_reprojection_matrices(
     prev_pos: Vec3,
     prev_rot: Quat,
-    prev_clip_from_view: Mat4,
+    prev_clip: Mat4,
     curr_pos: Vec3,
     curr_rot: Quat,
-    curr_clip_from_view: Mat4,
+    curr_clip: Mat4,
+    target_pos: Vec3,
+    target_rot: Quat,
+    target_clip: Mat4,
 ) -> (Mat4, Mat4, Mat4, f32) {
-    let prev_vp = prev_clip_from_view * Mat4::from_rotation_translation(prev_rot, prev_pos).inverse();
-    let curr_vp = curr_clip_from_view * Mat4::from_rotation_translation(curr_rot, curr_pos).inverse();
-    let mid_pos = prev_pos.lerp(curr_pos, 0.5);
-    let mid_rot = prev_rot.slerp(curr_rot, 0.5);
-    let mid_vp = curr_clip_from_view * Mat4::from_rotation_translation(mid_rot, mid_pos).inverse();
-    let mid_inv = mid_vp.inverse();
-    let mid_to_prev = prev_vp * mid_inv;
-    let mid_to_curr = curr_vp * mid_inv;
+    let prev_vp = prev_clip * Mat4::from_rotation_translation(prev_rot, prev_pos).inverse();
+    let curr_vp = curr_clip * Mat4::from_rotation_translation(curr_rot, curr_pos).inverse();
+    let target_vp = target_clip * Mat4::from_rotation_translation(target_rot, target_pos).inverse();
+    let target_inv = target_vp.inverse();
+    let odd_to_prev = prev_vp * target_inv;
+    let odd_to_curr = curr_vp * target_inv;
     let curr_to_prev = prev_vp * curr_vp.inverse();
-    let turn_rad = prev_rot.angle_between(curr_rot);
-    (mid_to_prev, mid_to_curr, curr_to_prev, turn_rad)
+    let turn_rad = curr_rot.angle_between(target_rot);
+    (odd_to_prev, odd_to_curr, curr_to_prev, turn_rad)
 }
 
-/// Capture exact `MainCamera` pose & projection right AFTER `player::camera` updates it
-/// so analytical reprojection matrices never lag by a frame.
+/// Capture exact `MainCamera` pose & projection right AFTER `player::camera` updates it on
+/// BOTH even (rendered) and odd (reprojected) frames so matrices NEVER lag by a frame.
+#[allow(clippy::type_complexity)]
 pub fn capture_camera(
     mut render: ResMut<FgRender>,
     cam: Query<(&Transform, &Projection), With<MainCamera>>,
-    mut prev: Local<Option<(Vec3, Quat, Mat4)>>,
+    mut hist: Local<[Option<(Vec3, Quat, Mat4)>; 2]>,
 ) {
     if !render.on || render.reset {
-        *prev = None;
-        render.mid_to_prev = Mat4::IDENTITY;
-        render.mid_to_curr = Mat4::IDENTITY;
+        *hist = [None, None];
+        render.odd_to_prev = Mat4::IDENTITY;
+        render.odd_to_curr = Mat4::IDENTITY;
         render.curr_to_prev = Mat4::IDENTITY;
         render.turn_rad = 0.0;
         if !render.on {
             return;
         }
-    }
-    if !render.even {
-        return;
     }
     let Ok((tf, proj)) = cam.single() else { return };
     let clip_from_view = match proj {
@@ -344,19 +347,44 @@ pub fn capture_camera(
         Projection::Orthographic(o) => bevy::camera::CameraProjection::get_clip_from_view(o),
         Projection::Custom(c) => c.get_clip_from_view(),
     };
-    if let Some((pp, pr, pcfv)) = *prev {
-        let (m2p, m2c, c2p, turn) = camera_reprojection_matrices(pp, pr, pcfv, tf.translation, tf.rotation, clip_from_view);
-        render.mid_to_prev = m2p;
-        render.mid_to_curr = m2c;
+    let live = (tf.translation, tf.rotation, clip_from_view);
+
+    if render.split_qa {
+        // QA split renders every frame: compare live ground-truth R_k (left) against
+        // R_{k-1} reprojected into live pose P_k (right)!
+        if let Some((cp, cr, cc)) = hist[1] {
+            let (pp, pr, pc) = hist[0].unwrap_or((cp, cr, cc));
+            let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, live.0, live.1, live.2);
+            render.odd_to_prev = o2p;
+            render.odd_to_curr = o2c;
+            render.curr_to_prev = c2p;
+            render.turn_rad = turn;
+        }
+        hist[0] = hist[1];
+        hist[1] = Some(live);
+        return;
+    }
+
+    if render.even {
+        // Record rendered pose R_k so the upcoming odd frame reprojects from exact matching poses.
+        hist[0] = hist[1];
+        hist[1] = Some(live);
+        render.odd_to_prev = Mat4::IDENTITY;
+        render.odd_to_curr = Mat4::IDENTITY;
+        if let (Some((pp, pr, pc)), Some((cp, cr, cc))) = (hist[0], hist[1]) {
+            let (_, _, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, cp, cr, cc);
+            render.curr_to_prev = c2p;
+            render.turn_rad = turn;
+        }
+    } else if let Some((cp, cr, cc)) = hist[1] {
+        // Odd frame: reproject R_k (and fallback R_{k-1}) forward to live odd pose P_{k+1}.
+        let (pp, pr, pc) = hist[0].unwrap_or((cp, cr, cc));
+        let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, live.0, live.1, live.2);
+        render.odd_to_prev = o2p;
+        render.odd_to_curr = o2c;
         render.curr_to_prev = c2p;
         render.turn_rad = turn;
-    } else {
-        render.mid_to_prev = Mat4::IDENTITY;
-        render.mid_to_curr = Mat4::IDENTITY;
-        render.curr_to_prev = Mat4::IDENTITY;
-        render.turn_rad = 0.0;
     }
-    *prev = Some((tf.translation, tf.rotation, clip_from_view));
 }
 
 // --- Render World -------------------------------------------------------------------
@@ -365,8 +393,8 @@ pub fn capture_camera(
 struct FgUniform {
     params: Vec4,
     prepass_inv: Vec4,
-    mid_to_prev: Mat4,
-    mid_to_curr: Mat4,
+    odd_to_prev: Mat4,
+    odd_to_curr: Mat4,
     curr_to_prev: Mat4,
     camera_info: Vec4,
 }
@@ -576,25 +604,24 @@ fn prepare(
     }
 
     let valid = kit.history.as_ref().map_or(0, |h| h.valid_frames);
-    // Load-balanced strictly monotonic cadence (R_0 -> I_0.5 -> R_1 -> I_1.5 -> R_2):
-    // - Even frames (heavy 3D/RT/PT render of R_k): blit R_{k-1} (mode 3, ~0.05 ms!)
-    // - Odd frames (3D/RT/PT skipped!): run GPU optical-flow midpoint I_{k-0.5} (mode 1!)
+    // V10 Artifact-Free Cadence (zero frame-behind lag, exact Frame Warp alignment):
+    // - Even frame k (rendered): present fresh R_k IMMEDIATELY (mode 0)!
+    // - Odd frame k+1 (3D/RT/PT skipped!): forward-reproject sharp R_k -> P_{k+1} (mode 1)!
+    // - QA split (`--fg-split`): left = true R_k, right = R_{k-1} reprojected -> P_k (mode 2)!
     let mode = if fg.split_qa && valid >= 2 {
         2.0
     } else if !fg.even && valid >= 2 {
         1.0
-    } else if fg.even && valid >= 2 {
-        3.0
     } else {
         0.0
     };
     kit.uniform.set(FgUniform {
         params: Vec4::new(mode, 0.5, 1.0 / size.x as f32, 1.0 / size.y as f32),
-        prepass_inv: Vec4::new(1.0 / prepass_size.x.max(1) as f32, 1.0 / prepass_size.y.max(1) as f32, 0.0, 0.0),
-        mid_to_prev: fg.mid_to_prev,
-        mid_to_curr: fg.mid_to_curr,
+        prepass_inv: Vec4::new(1.0 / prepass_size.x.max(1) as f32, 1.0 / prepass_size.y.max(1) as f32, VIEWMODEL_DEPTH_MIN, 0.0),
+        odd_to_prev: fg.odd_to_prev,
+        odd_to_curr: fg.odd_to_curr,
         curr_to_prev: fg.curr_to_prev,
-        camera_info: Vec4::new(fg.turn_rad, 0.38, 0.0, 0.0),
+        camera_info: Vec4::new(fg.turn_rad, 0.22, 0.0, 0.0),
     });
     kit.uniform.write_buffer(&device, &queue);
 
@@ -741,23 +768,21 @@ fn run(
 
 // --- Pure CPU optical-flow mirror for deterministic tests ---------------------------
 
-/// Exact CPU mirror of `frame_gen.wesl::interpolate_mid` strict single-frame snap rejection.
-/// Returns `1.0` (curr), `0.0` (prev), or `t` (tightly agreeing smooth midpoint).
+/// Exact CPU mirror of `frame_gen.wesl::reproject_from` decision rule:
+/// returns `0` = lock viewmodel in screen space, `1` = accept single sharp `src_c`,
+/// `2` = fallback single sharp `fb_c` (NEVER 50/50 blend!).
 #[cfg(test)]
-pub fn disocclusion_weight(err_prev: f32, err_curr: f32, mv_err: f32, is_dyn: bool, luma_diff: f32, color_diff: f32, turn_rad: f32, d_prev: f32, d_curr: f32, t: f32) -> f32 {
-    if err_prev > 0.06 && err_curr <= 0.06 {
-        return 1.0;
+pub fn reproject_decision(d_here: f32, src_in_bounds: bool, d_actual: f32, err: f32, fb_in_bounds: bool, d_fb: f32) -> u8 {
+    if d_here > VIEWMODEL_DEPTH_MIN {
+        return 0;
     }
-    if err_curr > 0.06 && err_prev <= 0.06 {
-        return 0.0;
+    if src_in_bounds && d_actual <= VIEWMODEL_DEPTH_MIN && err <= 0.14 {
+        return 1;
     }
-    if is_dyn && mv_err > 0.012 {
-        return if d_prev >= d_curr { 1.0 } else { 0.0 };
+    if fb_in_bounds && d_fb <= VIEWMODEL_DEPTH_MIN {
+        return 2;
     }
-    if turn_rad > 0.035 || luma_diff > 0.075 || color_diff > 0.13 {
-        return 1.0;
-    }
-    t
+    1
 }
 
 #[cfg(test)]
@@ -785,19 +810,16 @@ mod tests {
     }
 
     #[test]
-    fn disocclusion_snaps_to_single_sharp_frame_instead_of_blurry_blend() {
-        // Tightly agreeing static pixels -> smooth midpoint blend.
-        assert!((disocclusion_weight(0.01, 0.01, 0.001, false, 0.01, 0.02, 0.005, 0.5, 0.5, 0.5) - 0.5).abs() < 1e-4);
-        // Depth mismatch on prev -> strictly snap to curr (1.0, never 0.5/0.94!).
-        assert_eq!(disocclusion_weight(0.15, 0.01, 0.001, false, 0.02, 0.03, 0.005, 0.85, 0.25, 0.5), 1.0);
-        // Depth mismatch on curr -> strictly snap to prev (0.0!).
-        assert_eq!(disocclusion_weight(0.01, 0.15, 0.001, false, 0.02, 0.03, 0.005, 0.25, 0.85, 0.5), 0.0);
-        // Dynamic flow mismatch -> strictly snap to single unoccluded background frame!
-        assert_eq!(disocclusion_weight(0.01, 0.01, 0.03, true, 0.02, 0.03, 0.005, 0.85, 0.25, 0.5), 1.0);
-        assert_eq!(disocclusion_weight(0.01, 0.01, 0.03, true, 0.02, 0.03, 0.005, 0.25, 0.85, 0.5), 0.0);
-        // Fast camera turn (>0.035 rad) or color divergence -> snap strictly to sharp curr frame!
-        assert_eq!(disocclusion_weight(0.01, 0.01, 0.001, false, 0.01, 0.02, 0.08, 0.5, 0.5, 0.5), 1.0);
-        assert_eq!(disocclusion_weight(0.01, 0.01, 0.001, false, 0.12, 0.20, 0.005, 0.5, 0.5, 0.5), 1.0);
+    fn viewmodel_locks_in_screen_space_and_disocclusion_never_50_50_blends() {
+        // 1st-person hand/arm depth (> 0.048 at near=0.04) stays strictly screen-locked!
+        assert_eq!(reproject_decision(0.12, true, 0.01, 0.0, true, 0.01), 0);
+        // Valid world pixel -> single sharp curr frame (1).
+        assert_eq!(reproject_decision(0.01, true, 0.01, 0.02, true, 0.01), 1);
+        // Out-of-bounds or depth mismatch -> clean single-frame fallback to prev (2), never blend!
+        assert_eq!(reproject_decision(0.01, false, 0.01, 0.0, true, 0.01), 2);
+        assert_eq!(reproject_decision(0.01, true, 0.02, 0.35, true, 0.01), 2);
+        // Source hit viewmodel hand -> fallback cleanly to background prev frame (2)!
+        assert_eq!(reproject_decision(0.01, true, 0.14, 0.01, true, 0.01), 2);
     }
 
     #[test]
@@ -811,41 +833,36 @@ mod tests {
         let p0 = Vec3::new(0.0, 20.0, 0.0);
         let r0 = Quat::from_rotation_y(0.0);
         let p1 = Vec3::new(0.35, 20.05, -0.40);
-        let r1 = Quat::from_rotation_y(15f32.to_radians());
-        let (m2p, m2c, c2p, turn) = camera_reprojection_matrices(p0, r0, proj, p1, r1, proj);
-        assert!((turn - 15f32.to_radians()).abs() < 1e-4);
+        let r1 = Quat::from_rotation_y(12f32.to_radians());
+        let p2 = Vec3::new(0.70, 20.10, -0.80);
+        let r2 = Quat::from_rotation_y(24f32.to_radians());
+        let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(p0, r0, proj, p1, r1, proj, p2, r2, proj);
+        assert!((turn - 12f32.to_radians()).abs() < 1e-4);
 
         let world_pt = Vec3::new(-4.0, 22.0, -35.0);
-        let mid_vp = proj * Mat4::from_rotation_translation(r0.slerp(r1, 0.5), p0.lerp(p1, 0.5)).inverse();
-        let prev_vp = proj * Mat4::from_rotation_translation(r0, p0).inverse();
-        let curr_vp = proj * Mat4::from_rotation_translation(r1, p1).inverse();
-
+        let vp = |p: Vec3, r: Quat| proj * Mat4::from_rotation_translation(r, p).inverse();
         let to_ndc = |m: Mat4, p: Vec3| {
             let c = m * p.extend(1.0);
             c.truncate() / c.w
         };
-        let n_mid = to_ndc(mid_vp, world_pt);
-        let n_prev_gt = to_ndc(prev_vp, world_pt);
-        let n_curr_gt = to_ndc(curr_vp, world_pt);
-        let n_prev_re = to_ndc(m2p, n_mid);
-        let n_curr_re = to_ndc(m2c, n_mid);
-        let n_c2p_re = to_ndc(c2p, n_curr_gt);
+        let n_prev = to_ndc(vp(p0, r0), world_pt);
+        let n_curr = to_ndc(vp(p1, r1), world_pt);
+        let n_odd = to_ndc(vp(p2, r2), world_pt);
 
-        assert!((n_prev_re.truncate() - n_prev_gt.truncate()).length() * 1280.0 < 0.5, "prev reproj error");
-        assert!((n_curr_re.truncate() - n_curr_gt.truncate()).length() * 1280.0 < 0.5, "curr reproj error");
-        assert!((n_c2p_re.truncate() - n_prev_gt.truncate()).length() * 1280.0 < 0.5, "curr_to_prev error");
+        assert!((to_ndc(o2p, n_odd).truncate() - n_prev.truncate()).length() * 1920.0 < 0.5);
+        assert!((to_ndc(o2c, n_odd).truncate() - n_curr.truncate()).length() * 1920.0 < 0.5);
+        assert!((to_ndc(c2p, n_curr).truncate() - n_prev.truncate()).length() * 1920.0 < 0.5);
     }
 
     #[test]
     fn frame_gen_shader_and_rust_are_full_res_sharp() {
         let src = include_str!("frame_gen.wesl");
         assert!(src.contains("fn capture_prepass("));
-        assert!(src.contains("fn present("));
+        assert!(src.contains("fn reproject_from("));
+        assert!(src.contains("fn is_viewmodel("));
         assert!(src.contains("fn sample_catmull_rom("));
-        assert!(src.contains("fn project_uv("));
         assert!(src.contains("fn cas_sharpen("));
-        assert!(src.contains("prev_motion"));
-        assert!(src.contains("curr_motion"));
+        assert!(!src.contains("mix(c_prev, c_curr"), "must never 50/50 blend misaligned frames");
 
         let rs = include_str!("frame_gen.rs");
         let code = rs.split("#[cfg(test)]").next().unwrap_or(rs);

@@ -1211,13 +1211,13 @@ pub fn input(
                     profile.touch();
                     let msg = format!("SAVED SLOT {}", idx + 1);
                     menu.note = Some(msg.clone());
-                    feed.say(msg, crate::ui::GREEN);
+                    feed.ping_save(msg, crate::ui::GREEN);
                     play(&mut commands, &sounds, Sfx::Ring, settings.audio.master, 1.15);
                 }
                 Err(reason) => {
                     let msg = reason.message();
                     menu.note = Some(msg.into());
-                    feed.say(msg, crate::ui::AMBER);
+                    feed.ping_save(msg, crate::ui::AMBER);
                     play(&mut commands, &sounds, Sfx::Miss, settings.audio.master, 1.0);
                 }
             }
@@ -1251,7 +1251,7 @@ pub fn input(
                 } else {
                     format!("LOADED SLOT {}", idx + 1)
                 };
-                feed.say(msg, crate::ui::CYAN);
+                feed.ping_save(msg, crate::ui::CYAN);
                 play(&mut commands, &sounds, Sfx::Respawn, settings.audio.master, 1.0);
                 menu.open(Page::Closed);
             } else {
@@ -1265,7 +1265,9 @@ pub fn input(
                 st.clear(idx);
                 profile.touch();
             }
-            menu.note = Some(format!("Cleared Slot {}", idx + 1));
+            let msg = format!("Cleared Slot {}", idx + 1);
+            feed.ping_save(msg.clone(), crate::ui::DIM);
+            menu.note = Some(msg);
         }
         Act::LiveApproveCity => {
             settings.environment.live_sync = true;

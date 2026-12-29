@@ -36,11 +36,67 @@ impl SaveReject {
     }
 }
 
+/// TOML-safe serialized record omitting empty `None` slots (TOML forbids `None` in arrays).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SavedSlotRecord {
+    slot: u8,
+    pos: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
+struct SavedSlotsSerde {
+    active: usize,
+    entries: Vec<SavedSlotRecord>,
+    /// Legacy full-array reader for backward compatibility when all 5 slots were filled.
+    #[serde(default, skip_serializing)]
+    slots: Vec<SavedPos>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedSlotsSerde", into = "SavedSlotsSerde")]
 pub struct SavedSlots {
     pub slots: [Option<SavedPos>; SAVE_SLOTS],
     pub active: usize,
+}
+
+impl From<SavedSlots> for SavedSlotsSerde {
+    fn from(s: SavedSlots) -> Self {
+        let mut entries = Vec::new();
+        for (i, slot) in s.slots.into_iter().enumerate() {
+            if let Some(sp) = slot {
+                entries.push(SavedSlotRecord {
+                    slot: i as u8,
+                    pos: [sp.pos.x, sp.pos.y, sp.pos.z],
+                    yaw: sp.yaw,
+                    pitch: sp.pitch,
+                });
+            }
+        }
+        Self { active: s.active % SAVE_SLOTS, entries, slots: Vec::new() }
+    }
+}
+
+impl From<SavedSlotsSerde> for SavedSlots {
+    fn from(raw: SavedSlotsSerde) -> Self {
+        let mut out = Self { slots: [None; SAVE_SLOTS], active: raw.active % SAVE_SLOTS };
+        for (i, sp) in raw.slots.into_iter().take(SAVE_SLOTS).enumerate() {
+            out.slots[i] = Some(sp);
+        }
+        for e in raw.entries {
+            let idx = e.slot as usize;
+            if idx < SAVE_SLOTS {
+                out.slots[idx] = Some(SavedPos {
+                    pos: Vec3::new(e.pos[0], e.pos[1], e.pos[2]),
+                    yaw: e.yaw,
+                    pitch: e.pitch,
+                });
+            }
+        }
+        out
+    }
 }
 
 impl Default for SavedSlots {
