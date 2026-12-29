@@ -178,7 +178,10 @@ mod real {
     }
 
     /// Have the right network ready, and shift the small picture the way it wants.
-    fn prepare(mut held: ResMut<Held>, sdk: Res<Sdk>, device: Res<RenderDevice>, queue: Res<RenderQueue>, frame: Res<FrameCount>, wanted: Query<&Rebuild>, mut small: Query<&mut TemporalJitter, With<Small>>) {
+    fn prepare(mut held: ResMut<Held>, sdk: Res<Sdk>, device: Res<RenderDevice>, queue: Res<RenderQueue>, frame: Res<FrameCount>, fg: Res<crate::frame_gen::FgRender>, wanted: Query<&Rebuild>, mut small: Query<&mut TemporalJitter, With<Small>>) {
+        if fg.on && !fg.even {
+            return;
+        }
         let Ok(want) = wanted.single() else {
             // Its memory goes back to the card.
             (held.now, held.refused) = (None, None);

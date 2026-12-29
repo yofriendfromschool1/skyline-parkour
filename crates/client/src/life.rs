@@ -337,7 +337,7 @@ pub fn populate(
     }
     *last = Some(want);
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     if city.city.mode == shared::GameMode::Reborn {
         commands.remove_resource::<Streets>();

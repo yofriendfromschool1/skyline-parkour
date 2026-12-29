@@ -123,6 +123,8 @@ fn starter_plaza_has_at_least_three_enterable_buildings_bordering_spawn_and_gene
     let flagship = &city.interiors[near_starter[0].1];
     let door_idx = flagship.entries[0];
     let door = city.features.doors[door_idx];
+    let roof_door = city.features.doors.iter().find(|d| d.pos.y > 8.0 && (d.pos.xz() - flagship.min.xz().lerp(flagship.max.xz(), 0.5)).length() < 30.0);
+    println!("Flagship #0 lobby door={:?} normal={:?} min={:?} max={:?} roof_door={:?}", door.pos, door.normal, flagship.min, flagship.max, roof_door.map(|d| (d.pos, d.normal)));
     let facing_door = yaw_of(-door.normal);
     // At 2.65 m (beyond old 2.3 m limit, inside new 2.8 m limit) and looking 50 deg off-axis:
     let p = PlayerSim::new(door.pos + door.normal * 2.65 + Vec3::Y * 0.05, facing_door + 0.85);

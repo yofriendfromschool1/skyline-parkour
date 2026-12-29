@@ -118,7 +118,7 @@ fn main() {
         mode: if windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
         resolution: windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
         present_mode: pace::present_mode(settings.graphics.sync),
-        desired_maximum_frame_latency: pace::queue_length(settings.graphics.low_latency),
+        desired_maximum_frame_latency: if settings.graphics.frame_gen { std::num::NonZero::new(3) } else { pace::queue_length(settings.graphics.low_latency) },
         // Pictures for checks are nobody's business: they come from beside the desktop, and
         // take nothing from whoever is working on it.
         position: if aside { WindowPosition::At(IVec2::new(-12_000, 200)) } else { WindowPosition::Automatic },

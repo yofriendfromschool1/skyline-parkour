@@ -259,7 +259,7 @@ pub fn receive(
                 s.color = color;
                 if seed != city.city.seed || mode != city.city.mode {
                     for e in &parts {
-                        commands.entity(e).despawn();
+                        commands.entity(e).try_despawn();
                     }
                     *city = CityRes::new(City::generate_mode(seed, mode));
                     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
@@ -591,7 +591,7 @@ pub fn sync_city_mode(
     let want = settings.gameplay.mode;
     let seed = city.city.seed;
     for e in &parts {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     *city = CityRes::new(City::generate_mode(seed, want));
     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);

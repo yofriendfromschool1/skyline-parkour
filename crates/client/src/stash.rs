@@ -114,7 +114,7 @@ pub fn populate(
     }
     *last = Some(want);
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     let cloth = mats.add(StandardMaterial { perceptual_roughness: 0.85, ..default() });
     let (body, trim) = (meshes.add(canvas()), meshes.add(seams()));

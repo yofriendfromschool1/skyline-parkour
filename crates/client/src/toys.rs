@@ -113,7 +113,7 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, a: Res<ToyAssets>, ol
         return;
     }
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     let f = &city.city.features;
     for (i, at) in f.anchors.iter().enumerate() {
@@ -199,7 +199,7 @@ pub fn cables(
         return;
     }
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     for z in &all {
         let mut put = |m: &Handle<Mesh>, c: &Handle<StandardMaterial>, t: Transform| {

@@ -36,13 +36,14 @@ use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core2d, Core2dSystems};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::render::camera::SortedCameras;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, uniform_buffer};
 use bevy::render::render_resource::*;
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue, ViewQuery};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
@@ -237,10 +238,13 @@ pub fn fit(
         stats.primed = stats.primed.saturating_add(1).min(2);
     }
 
-    // Skip the entire heavy 3D/RT/PT/upscale pipeline on odd frames!
-    main_c.is_active = even;
+    // Keep MainCamera & UpscalePresenter active in MainWorld so Bevy NEVER expires mesh
+    // pipeline specializations, ViewTargets, Rays Canvas, or DLSS networks; instead,
+    // `skip_odd_scene_cameras` drops them from `SortedCameras` right before `camera_driver`
+    // on odd frames so 100% of 3D/RT/PT/upscale GPU passes are skipped with zero churn!
+    main_c.is_active = true;
     for (_, mut uc, _) in &mut up_cam {
-        uc.is_active = even;
+        uc.is_active = true;
     }
     let _ = main_e;
 
@@ -322,6 +326,7 @@ impl Plugin for FrameGenPlugin {
         render
             .add_systems(RenderStartup, open)
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
+            .add_systems(RenderGraph, skip_odd_scene_cameras.in_set(RenderGraphSystems::Render).before(bevy::core_pipeline::schedule::camera_driver))
             .add_systems(Core2d, run.in_set(Core2dSystems::EarlyPostProcess));
     }
 }
@@ -431,7 +436,10 @@ fn prepare(
         .single()
         .ok()
         .and_then(|p| p.depth.as_ref().map(|d| d.texture.texture.size()))
-        .map_or_else(|| kit.history.as_ref().map_or(size, |h| h.prepass_size), |e| UVec2::new(e.width, e.height));
+        .map_or_else(
+            || kit.history.as_ref().map_or((size / 2).max(UVec2::ONE), |h| h.prepass_size),
+            |e| UVec2::new(e.width.div_ceil(2), e.height.div_ceil(2)).max(UVec2::ONE),
+        );
 
     let need_alloc = kit.history.as_ref().is_none_or(|h| h.size != size || h.prepass_size != prepass_size);
     if need_alloc {
@@ -472,10 +480,15 @@ fn prepare(
     }
 
     let valid = kit.history.as_ref().map_or(0, |h| h.valid_frames);
+    // Load-balanced strictly monotonic cadence (R_0 -> I_0.5 -> R_1 -> I_1.5 -> R_2):
+    // - Even frames (heavy 3D/RT/PT render of R_k): blit R_{k-1} (mode 3, ~0.05 ms!)
+    // - Odd frames (3D/RT/PT skipped!): run GPU optical-flow midpoint I_{k-0.5} (mode 1!)
     let mode = if fg.split_qa && valid >= 2 {
         2.0
-    } else if fg.even && valid >= 2 {
+    } else if !fg.even && valid >= 2 {
         1.0
+    } else if fg.even && valid >= 2 {
+        3.0
     } else {
         0.0
     };
@@ -500,6 +513,14 @@ fn prepare(
             ..default()
         })
     });
+}
+
+/// Skip executing heavy 3D/RT/PT/upscale camera graphs on odd Frame Gen frames while
+/// keeping every specialization, ViewTarget, Rays Canvas, and DLSS context warm in VRAM.
+fn skip_odd_scene_cameras(fg: Res<FgRender>, mut sorted: ResMut<SortedCameras>, presenters: Query<(), With<FgPresenter>>) {
+    if fg.on && !fg.even {
+        sorted.0.retain(|c| presenters.contains(c.entity));
+    }
 }
 
 fn run(
@@ -596,7 +617,7 @@ fn run(
         )),
     );
     let write = target.post_process_write();
-    let label = if fg.even { "frame_gen/interpolate" } else { "frame_gen/present" };
+    let label = if !fg.even { "frame_gen/interpolate" } else { "frame_gen/present" };
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(RenderPassColorAttachment {

@@ -233,14 +233,15 @@ impl Plugin for PacePlugin {
                 if let Some(f) = hand_over.as_mut() {
                     f(main, sub);
                 }
-                let (cap, mode) = main.get_resource::<Settings>().map_or((0, Latency::Off), |s| (s.graphics.fps_cap, s.graphics.low_latency));
+                let (cap, mode, fg_on) = main.get_resource::<Settings>().map_or((0, Latency::Off, false), |s| (s.graphics.fps_cap, s.graphics.low_latency, s.graphics.frame_gen));
                 let bench = main.get_resource::<Args>().is_some_and(|a| a.bench.is_some() && a.cap.is_none());
+                let effective = if fg_on { Latency::Off } else { mode };
                 let Some(mut pace) = main.get_resource_mut::<Pace>() else { return };
                 let over = Instant::now();
-                let at = pace.next(simulated, over, mode, if bench { 0 } else { cap });
+                let at = pace.next(simulated, over, effective, if bench { 0 } else { cap });
                 // One in flight means one: only the frame just handed over may still be
                 // on its way when the next one reads its input.
-                while mode == Latency::On && pace.crowded() && over.elapsed() < Duration::from_millis(30) {
+                while effective == Latency::On && pace.crowded() && over.elapsed() < Duration::from_millis(30) {
                     std::thread::sleep(Duration::from_micros(60));
                 }
                 pace.hold += (over.elapsed().max(at - over).as_secs_f32() * 1000.0 - pace.hold) * 0.05;
@@ -381,7 +382,8 @@ pub fn window(settings: Res<Settings>, mut w: Query<&mut Window, With<PrimaryWin
         return;
     }
     let Ok(mut w) = w.single_mut() else { return };
-    let (mode, queue) = (present_mode(settings.graphics.sync), queue_length(settings.graphics.low_latency));
+    let queue = if settings.graphics.frame_gen { NonZero::new(3) } else { queue_length(settings.graphics.low_latency) };
+    let mode = present_mode(settings.graphics.sync);
     if w.present_mode != mode {
         w.present_mode = mode;
     }

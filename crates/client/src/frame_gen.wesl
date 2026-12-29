@@ -75,19 +75,24 @@ fn sample_motion(uv: vec2<f32>) -> vec2<f32> {
     return textureLoad(motion_tex, p, 0).xy;
 }
 
-// Foreground-aware 3x3 motion dilation (Bevy uses reversed-Z: larger depth = closer).
+// Foreground-aware 5-tap cross motion dilation (Bevy uses reversed-Z: larger depth = closer).
 fn dilated_motion(uv: vec2<f32>) -> vec2<f32> {
     let step = fg.prepass_inv.xy * 1.5;
+    let offsets = array<vec2<f32>, 5>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(step.x, 0.0),
+        vec2<f32>(-step.x, 0.0),
+        vec2<f32>(0.0, step.y),
+        vec2<f32>(0.0, -step.y),
+    );
     var best_d = -1.0;
-    var best_mv = sample_motion(uv);
-    for (var dy = -1; dy <= 1; dy++) {
-        for (var dx = -1; dx <= 1; dx++) {
-            let q = clamp(uv + vec2<f32>(f32(dx), f32(dy)) * step, vec2<f32>(0.0), vec2<f32>(1.0));
-            let d = sample_depth(curr_depth, q);
-            if d > best_d {
-                best_d = d;
-                best_mv = sample_motion(q);
-            }
+    var best_mv = vec2<f32>(0.0);
+    for (var i = 0; i < 5; i++) {
+        let q = clamp(uv + offsets[i], vec2<f32>(0.0), vec2<f32>(1.0));
+        let d = sample_depth(curr_depth, q);
+        if d > best_d {
+            best_d = d;
+            best_mv = sample_motion(q);
         }
     }
     // Clamp extreme outlier vectors (e.g. geometry popping near near-plane) cleanly.
@@ -151,6 +156,10 @@ fn present(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let mode = fg.params.x;
     if mode < 0.5 {
         return textureSampleLevel(curr_color, linear_sampler, in.uv, 0.0);
+    }
+    if mode > 2.5 {
+        // Even frame after bootstrap: blit cached R_{k-1} cleanly while R_k is captured.
+        return textureSampleLevel(prev_color, linear_sampler, in.uv, 0.0);
     }
     if mode > 1.5 {
         // Side-by-side QA check: left = real rendered R_k, right = GPU-interpolated I_{k-0.5}.

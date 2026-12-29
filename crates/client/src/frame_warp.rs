@@ -444,13 +444,16 @@ fn on_window(c: &ExtractedCamera) -> bool {
     matches!(c.target, Some(NormalizedRenderTarget::Window(_)))
 }
 
-fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthStencilTexture, With<Overlooks>>, (kit, fg_kit, aim, cache, queue): (Option<Res<Kit>>, Option<Res<crate::frame_gen::FgKit>>, Res<Aim>, Res<PipelineCache>, Res<RenderQueue>), mut ctx: RenderContext) {
+fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthStencilTexture, With<Overlooks>>, (kit, fg_kit, fg_render, aim, cache, queue): (Option<Res<Kit>>, Option<Res<crate::frame_gen::FgKit>>, Option<Res<crate::frame_gen::FgRender>>, Res<Aim>, Res<PipelineCache>, Res<RenderQueue>), mut ctx: RenderContext) {
     let (target, camera) = view.into_inner();
     let Some(kit) = kit else { return };
     if !aim.on || !on_window(camera) {
         return;
     }
-    let Some((many, deep)) = (if let Ok(deep) = eye.single() {
+    let fg_odd = fg_render.as_ref().is_some_and(|f| f.on && !f.even);
+    let Some((many, deep)) = (if fg_odd {
+        fg_kit.as_ref().and_then(|k| k.cached_depth_view()).map(|v| (false, v))
+    } else if let Ok(deep) = eye.single() {
         Some((deep.texture().sample_count() > 1, deep.texture().create_view(&TextureViewDescriptor { aspect: TextureAspect::DepthOnly, ..default() })))
     } else {
         fg_kit.as_ref().and_then(|k| k.cached_depth_view()).map(|v| (false, v))

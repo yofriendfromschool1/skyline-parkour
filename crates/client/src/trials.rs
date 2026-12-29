@@ -129,6 +129,9 @@ pub fn tick(
     mut last: Local<Option<(u8, Vec3)>>,
 ) {
     let t = &mut *trials;
+    if t.runs.len() != city.city.courses.len() {
+        t.load(&city.city);
+    }
     let pos = player.sim.anchor();
     let warp = player.warp;
     let prev = match *last {
