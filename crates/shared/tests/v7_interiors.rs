@@ -231,7 +231,8 @@ fn panes_high_up_break_for_a_run_and_lead_out() {
             let from = d.pos - d.normal * 3.4 + Vec3::Y * 0.05;
             assert!(!w.overlaps(STAND, from), "house {k}: no run-up at {from}");
             let mut p = PlayerSim::new(from, yaw);
-            p.vel = d.normal * 9.5;
+            // V10: Breakable interior glass requires high speed (>= 11.5 m/s) to shatter.
+            p.vel = d.normal * 14.0;
             let input = MoveInput { yaw, wish: Vec2::Y, ..Default::default() };
             let mut log = vec![];
             for _ in 0..70 {

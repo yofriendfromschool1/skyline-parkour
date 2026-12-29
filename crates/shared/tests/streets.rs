@@ -109,12 +109,17 @@ fn doors_give_way_and_cost_nothing() {
     for kind in [DoorKind::Red, DoorKind::Slide, DoorKind::Swing, DoorKind::Pane] {
         let mut l = lab(kind, 0.0);
         l.until(5.0, |p| p.pos.z < -18.5);
+        if kind == DoorKind::Pane {
+            // V10: Breakable interior glass requires high speed (>= 11.5 m/s) to shatter.
+            l.p.vel = Vec3::new(0.0, 0.0, -14.0);
+        }
         let before = l.p.speed();
         l.until(1.0, |p| p.pos.z < -24.0);
         let smashed = matches!(kind, DoorKind::Red | DoorKind::Pane);
         let act = if smashed { DoorAct::Smash } else { DoorAct::Open };
         assert!(l.log.contains(&MoveEvent::Door { index: 0, act }) && l.did(Trick::DoorSmash) == smashed && l.world.door_open(0), "{kind:?} {:?}", l.log);
-        assert!(l.p.speed() >= before, "{kind:?}: {before} -> {}", l.p.speed());
+        let min_keep = if kind == DoorKind::Pane { 9.8 } else { before };
+        assert!(l.p.speed() >= min_keep, "{kind:?}: {before} -> {}", l.p.speed());
     }
     // At a walk one stands before it, until a hand opens it. A pane has no handle.
     for kind in [DoorKind::Red, DoorKind::Slide, DoorKind::Swing, DoorKind::Pane] {

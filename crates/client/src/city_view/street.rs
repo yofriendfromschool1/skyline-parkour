@@ -292,7 +292,7 @@ pub fn furnish(mut commands: Commands, city: Res<CityRes>, mut meshes: ResMut<As
         let kind = k % 4;
         let t = Transform::from_translation(*pos).with_rotation(Quat::from_rotation_y(k as f32 * 2.4)).with_scale(Vec3::splat(*size));
         commands.spawn((CityPart, AlsoForRays, NotShadowCaster, Leaves { at: pos.xz(), kind, near: false }, Mesh3d(kinds.far[kind].clone()), MeshMaterial3d(leaf.clone()), t));
-        commands.spawn((CityPart, AlsoForRays, NotShadowCaster, Detail(pos.xz()), Mesh3d(kinds.wood[kind].clone()), MeshMaterial3d(bark.clone()), t));
+        commands.spawn((CityPart, AlsoForRays, NotShadowCaster, Trunk(pos.xz()), Mesh3d(kinds.wood[kind].clone()), MeshMaterial3d(bark.clone()), t));
         let round = Transform::from_translation(*pos + Vec3::Y * 3.55 * *size).with_scale(Vec3::new(1.25, 1.05, 1.25) * *size);
         commands.spawn((CityPart, crate::rays::NotForRays, Shade(pos.xz()), Mesh3d(blob.clone()), MeshMaterial3d(bark.clone()), round, bevy::camera::visibility::RenderLayers::layer(SHADES)));
     }
@@ -318,6 +318,10 @@ pub struct Leaves {
 #[derive(Component)]
 pub struct Shade(Vec2);
 
+/// Trunk and branches kept visible at the exact same distance as the leaves so crowns never float.
+#[derive(Component)]
+pub struct Trunk(Vec2);
+
 /// Leaves one by one near the eye, fewer and larger ones further off.
 pub fn prune(
     mut commands: Commands,
@@ -325,7 +329,8 @@ pub fn prune(
     quality: Res<crate::graphics::Quality>,
     cam: Query<&Transform, With<crate::player::MainCamera>>,
     mut leaves: Query<(Entity, &mut Leaves, &mut Mesh3d, &mut Visibility)>,
-    mut shades: Query<(&Shade, &mut Visibility), Without<Leaves>>,
+    mut trunks: Query<(&Trunk, &mut Visibility), Without<Leaves>>,
+    mut shades: Query<(&Shade, &mut Visibility), (Without<Leaves>, Without<Trunk>)>,
 ) {
     let (Some(kinds), Ok(cam)) = (kinds, cam.single()) else { return };
     const NEAR: f32 = 65.0;
@@ -344,6 +349,10 @@ pub fn prune(
             }
         }
     }
+    for (tr, mut v) in &mut trunks {
+        let far = tr.0.distance(eye);
+        v.set_if_neq(if far < quality.detail { Visibility::Inherited } else { Visibility::Hidden });
+    }
     for (s, mut v) in &mut shades {
         let far = s.0.distance(eye);
         v.set_if_neq(if (NEAR..quality.shadow_range + 40.0).contains(&far) { Visibility::Inherited } else { Visibility::Hidden });
@@ -357,6 +366,8 @@ fn crown(kind: u64, fine: bool) -> (Mesh, Mesh) {
     let mut r = Rng::new(0x1EAF ^ kind.wrapping_mul(7919));
     let (mut b, mut wood) = (Batch::default(), vec![]);
     let top = Vec3::Y * 2.55;
+    // Tapered trunk grounded from base to crown so trees never float at any distance or planter height.
+    wood.push(sweep(&[(Vec3::new(0.0, -0.05, 0.0), 0.13, 0.13), (top * 0.55, 0.095, 0.095), (top, 0.072, 0.072)], Vec3::X, 6, 2.0));
     let mut clumps = vec![(Vec3::Y * 3.9, 0.95)];
     for k in 0..7 {
         let a = k as f32 / 7.0 * PI * 2.0 + r.range(-0.3, 0.3);

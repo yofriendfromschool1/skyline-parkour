@@ -85,6 +85,7 @@ impl ActiveMode {
         for e in self.bot_entities.drain(..) {
             commands.entity(e).despawn();
         }
+        session.mode_snapshot = None;
         if let Some(net) = &mut session.net {
             net.mode(ModeAsk::Leave);
         }
@@ -104,15 +105,19 @@ impl ActiveMode {
         self.leave(commands, session);
         self.mode = if ranked { ActivityMode::Ranked(RankedKind::MatchTag) } else { ActivityMode::Tag(variant) };
         self.city_mode = Some(city.city.mode);
-        if let Some(net) = &mut session.net {
+        if let Some(net) = &mut session.net
+            && net.players.keys().any(|&id| id != net.id)
+        {
             net.mode(if ranked { ModeAsk::StartRankedTag } else { ModeAsk::StartTag(variant) });
             return;
         }
         let center = player.sim.pos;
+        let fwd = Vec3::new(-player.sim.yaw.sin(), 0.0, -player.sim.yaw.cos());
+        let right = Vec3::new(fwd.z, 0.0, -fwd.x);
         let offsets = [
-            Vec3::new(16.0, 0.0, 0.0),
-            Vec3::new(-16.0, 0.0, 10.0),
-            Vec3::new(8.0, 0.0, -18.0),
+            fwd * 7.5 + right * 2.5,
+            fwd * 6.5 - right * 3.0,
+            fwd * 10.0 + right * 0.5,
         ];
         let mut roster = vec![(0u16, "You".into(), center)];
         for (i, off) in offsets.into_iter().enumerate() {
@@ -144,15 +149,19 @@ impl ActiveMode {
         self.leave(commands, session);
         self.mode = ActivityMode::HideAndSeek { player_seeker };
         self.city_mode = Some(city.city.mode);
-        if let Some(net) = &mut session.net {
+        if let Some(net) = &mut session.net
+            && net.players.keys().any(|&id| id != net.id)
+        {
             net.mode(ModeAsk::StartHideSeek);
             return;
         }
         let center = player.sim.pos;
+        let fwd = Vec3::new(-player.sim.yaw.sin(), 0.0, -player.sim.yaw.cos());
+        let right = Vec3::new(fwd.z, 0.0, -fwd.x);
         let offsets = [
-            Vec3::new(12.0, 0.0, 12.0),
-            Vec3::new(-14.0, 0.0, 10.0),
-            Vec3::new(0.0, 0.0, -15.0),
+            fwd * 7.5 + right * 2.5,
+            fwd * 6.5 - right * 3.0,
+            fwd * 10.0 + right * 0.5,
         ];
         let hide_spots = [
             center + Vec3::new(62.0, 0.0, 48.0),
@@ -434,11 +443,12 @@ fn update_hud(
     mut pill_t: Query<&mut Text, (With<ModePillText>, Without<SeekerVeilText>)>,
     mut pill_c: Query<&mut TextColor, With<ModePillText>>,
 ) {
-    // Seeker hide-phase veil check (Solo or Multiplayer).
+    // Seeker hide-phase veil check (Solo or Multiplayer — only the Seeker is veiled, never Hiders!).
+    let my_id = session.net.as_ref().map(|n| n.id);
     let mp_hide = session
         .mode_snapshot
         .as_ref()
-        .is_some_and(|m| m.kind == SnapKind::HideSeek && m.phase == SnapPhase::Hide);
+        .is_some_and(|m| m.kind == SnapKind::HideSeek && m.phase == SnapPhase::Hide && my_id.is_some_and(|id| m.it_ids.contains(&id)));
     let solo_veiled = active.hide_seek.as_ref().is_some_and(|h| h.seeker_veiled(0));
     let show_veil = solo_veiled || mp_hide;
     for (mut v, _) in &mut veil {
@@ -480,10 +490,19 @@ fn update_hud(
             HideSeekPhase::Finished => "DONE",
         };
         Some((format!("HIDE & SEEK [{phase}]  |  {}:{:02}{pulse}", secs / 60, secs % 60), AMBER))
-    } else if let Some(mp) = &session.mode_snapshot {
+    } else if let Some(mp) = &session.mode_snapshot
+        && mp.kind != SnapKind::None
+    {
         let secs = mp.time_left_ms.div_ceil(1000);
         let col = if mp.kind == SnapKind::RankedTag { REBORN_CRIMSON } else { CYAN };
-        Some((format!("{:?}  |  {}:{:02}  |  {}", mp.kind, secs / 60, secs % 60, mp.score_line), col))
+        let title = match mp.kind {
+            SnapKind::TagClassic => "CLASSIC TAG",
+            SnapKind::TagInfection => "INFECTION TAG",
+            SnapKind::HideSeek => "HIDE & SEEK",
+            SnapKind::RankedTag => "RANKED TAG",
+            SnapKind::None => "MODE",
+        };
+        Some((format!("{title}  |  {}:{:02}  |  {}", secs / 60, secs % 60, mp.score_line), col))
     } else {
         None
     };

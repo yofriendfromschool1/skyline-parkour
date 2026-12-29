@@ -380,7 +380,7 @@ fn every_seed_makes_a_city() {
         });
         (seed, made.ok())
     });
-    let bad: Vec<_> = rows.iter().filter(|r| r.1 != Some((15, 6, 15, true))).collect();
+    let bad: Vec<_> = rows.iter().filter(|r| r.1 != Some((22, 6, 15, true))).collect();
     assert!(bad.is_empty(), "{} of {}: {bad:?}", bad.len(), rows.len());
 }
 

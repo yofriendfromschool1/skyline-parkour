@@ -282,11 +282,14 @@ impl Gen {
     /// Landscaped rooftop planter with lush foliage tree (zero bounce pads!).
     fn roof_planter(&mut self, bl: &Building, p: Vec2, r: &mut Rng) {
         let y = bl.roof;
+        let size = r.range(0.85, 1.25);
         self.solids.push(Solid::from_min_max(Vec3::new(p.x - 1.5, y, p.y - 1.5), Vec3::new(p.x + 1.5, y + 0.42, p.y + 1.5), Surface::Wood, Role::Prop).tinted(0.28));
         self.solids.push(Solid::from_min_max(Vec3::new(p.x - 1.32, y + 0.42, p.y - 1.32), Vec3::new(p.x + 1.32, y + 0.48, p.y + 1.32), Surface::Grass, Role::Decor));
+        let tall = 1.35 * size;
+        self.solids.push(Solid::cylinder(Vec3::new(p.x, y + 0.45 + tall, p.y), 0.085 * size, tall, Surface::Wood, Role::Prop).tinted(0.35));
         self.trees.push(Tree {
             pos: Vec3::new(p.x, y + 0.46, p.y),
-            size: r.range(3.6, 5.4),
+            size,
         });
     }
 

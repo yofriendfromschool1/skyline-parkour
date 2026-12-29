@@ -1238,9 +1238,12 @@ impl GlassGen {
                     let ah = half.min(Vec2::splat(16.5));
                     self.glass_atrium_building((gx, gz), dist, pos, ah, 0.48, roof.min(34.0));
                     // Lush courtyard tree flanking the atrium entrance plaza.
+                    let t_size = r.range(0.95, 1.40);
+                    let t_pos = Vec3::new(pos.x + ah.x + 3.0, 0.20, pos.y + ah.y - 2.0);
+                    self.solids.push(Solid::cylinder(t_pos + Vec3::Y * (1.35 * t_size), 0.095 * t_size, 1.35 * t_size, Surface::Wood, Role::Prop).tinted(0.35));
                     self.trees.push(Tree {
-                        pos: Vec3::new(pos.x + ah.x + 3.0, 0.20, pos.y + ah.y - 2.0),
-                        size: r.range(4.2, 6.2),
+                        pos: t_pos,
+                        size: t_size,
                     });
                     if atrium_count.is_multiple_of(2) {
                         self.glass_skybridge(
@@ -1282,9 +1285,12 @@ impl GlassGen {
                     self.sky_garden(pos + Vec2::new(r.range(-3.0, 3.0), r.range(-3.0, 3.0)), Vec2::new(4.4, 3.0), roof, true);
                 }
                 if self.trees.len() < 260 && r.chance(0.36) {
+                    let t_size = r.range(0.90, 1.38);
+                    let t_pos = Vec3::new(pos.x - hw - 3.2, 0.20, pos.y + r.range(-6.0, 6.0));
+                    self.solids.push(Solid::cylinder(t_pos + Vec3::Y * (1.35 * t_size), 0.095 * t_size, 1.35 * t_size, Surface::Wood, Role::Prop).tinted(0.35));
                     self.trees.push(Tree {
-                        pos: Vec3::new(pos.x - hw - 3.2, 0.20, pos.y + r.range(-6.0, 6.0)),
-                        size: r.range(4.0, 6.8),
+                        pos: t_pos,
+                        size: t_size,
                     });
                 }
                 if crown < 1.0 && r.chance(0.25) {
