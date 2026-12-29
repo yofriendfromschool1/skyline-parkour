@@ -15,6 +15,7 @@ mod lines;
 mod reborn;
 mod ropes;
 mod stride;
+mod truss;
 mod vaults;
 mod walls;
 pub use blades::Deck;
@@ -26,6 +27,7 @@ pub use legs::{Can, RUSH, STATIONS};
 pub use lines::POLE;
 pub use reborn::SHIFT_DASH_CD;
 pub use ropes::{Rope, RopeKind};
+pub use truss::TRUSS_CATCH_WINDOW;
 pub use vaults::{VAULT_POSE, VaultControl, VaultMode};
 pub use walls::{Boost, BoostGrade, Dash, Denied, boost_height, dash_fade, kick};
 
@@ -83,6 +85,8 @@ pub enum MoveState {
     Dive,
     /// Swinging forward on a horizontal Reborn Swing Bar.
     SwingBar,
+    /// Climbing an industrial steel lattice Truss or vertical pipe.
+    Truss,
 }
 
 impl MoveState {
@@ -118,6 +122,7 @@ impl MoveState {
             Self::Phase => "PHASE",
             Self::Dive => "DIVE",
             Self::SwingBar => "SWING BAR",
+            Self::Truss => "TRUSS",
         }
     }
 
@@ -206,6 +211,8 @@ pub enum MoveEvent {
     Upshift,
     /// Something was done to a door.
     Door { index: usize, act: DoorAct },
+    /// High/lethal fall caught cleanly on a Metal Truss with timed Shift.
+    TrussCatch,
 }
 
 /// What can be done to a door.
@@ -1051,6 +1058,10 @@ pub struct PlayerSim {
     pub reborn_dash_cd: f32,
     pub reborn_flow: f32,
     bar_cd: f32,
+    truss: Option<truss::TrussHold>,
+    truss_cd: f32,
+    /// Continuous seconds spent standing on solid walkable ground (resets on jump/air/vehicle).
+    pub grounded_time: f32,
     /// Downshifts only with Shock Boots on.
     pub downshift_boots: bool,
     /// Whether a downshift out of a coil slams. A setting; without it, it is a plain one.
@@ -1379,6 +1390,9 @@ impl PlayerSim {
             reborn_dash_cd: 0.0,
             reborn_flow: 0.0,
             bar_cd: 0.0,
+            truss: None,
+            truss_cd: 0.0,
+            grounded_time: 0.0,
             downshift_boots: false,
             allow_downslam: true,
             dive: None,
@@ -1556,6 +1570,7 @@ impl PlayerSim {
         self.dive = None;
         self.rope = None;
         self.bar = None;
+        self.truss = None;
     }
 
     /// Seconds since something last happened.
@@ -1619,7 +1634,7 @@ impl PlayerSim {
         self.wcb_charges = self.wcb_charges.min(self.perks.boosts);
         self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs - 1));
         self.stow_kit();
-        for t in [&mut self.slide_cd, &mut self.long_cd] {
+        for t in [&mut self.slide_cd, &mut self.long_cd, &mut self.truss_cd] {
             *t = (*t - dt).max(0.0);
         }
         let jump_press = input.jump && !self.jump_was;
@@ -1697,6 +1712,7 @@ impl PlayerSim {
 
         match self.state {
             _ if self.path.is_some() => self.step_path(input, world, tune, dt),
+            MoveState::Truss => self.step_truss(input, world, tune, dt),
             MoveState::SwingBar => self.step_swing_bar(input, world, tune, dt),
             MoveState::Zipline => self.step_zip(world, tune, dt),
             MoveState::Swing => self.step_yank(input, world, features, tune, dt),
@@ -1718,7 +1734,7 @@ impl PlayerSim {
             MoveState::AxeHang => self.step_axe(input, world, tune, dt),
             MoveState::Skate if self.grounded => self.step_skate(input, world, tune, dt),
             _ if self.grounded => {
-                if !self.try_reborn_slide_vault(world, tune) {
+                if !self.try_truss(input, features, tune) && !self.try_reborn_slide_vault(world, tune) {
                     self.step_ground(input, wish, world, tune, dt);
                 }
             }
@@ -1745,6 +1761,12 @@ impl PlayerSim {
             self.events.push(MoveEvent::Banked { score, chain });
         }
         self.track_safe(world, dt);
+        let solid_ground = self.grounded
+            && self.riding.is_none()
+            && self.path.is_none()
+            && self.ground_normal.y >= WALKABLE
+            && !matches!(self.state, MoveState::Dead | MoveState::Stagger | MoveState::Truss);
+        self.grounded_time = if solid_ground { self.grounded_time + dt } else { 0.0 };
     }
 
     // --- charge ------------------------------------------------------------------
@@ -2386,6 +2408,7 @@ impl PlayerSim {
         self.forget(T::Ground);
         self.mark(T::Jump);
         self.grounded = false;
+        self.grounded_time = 0.0;
         self.ground_normal = Vec3::Y;
         self.fall_peak = 0.0;
         self.diving = false;
@@ -2447,7 +2470,7 @@ impl PlayerSim {
         } else {
             MoveState::Air
         });
-        if self.slip_through(world, tune) || self.try_swing_bar(features) || self.try_zip(world, features, tune, ZIP_REACH) {
+        if self.slip_through(world, tune) || self.try_truss(input, features, tune) || self.try_swing_bar(features) || self.try_zip(world, features, tune, ZIP_REACH) {
             return;
         }
         // Down a wall: stay by it and come down gently.

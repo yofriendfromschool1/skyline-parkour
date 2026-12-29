@@ -15,6 +15,7 @@ pub mod pace;
 pub mod progress;
 pub mod protocol;
 pub mod rng;
+pub mod saved_pos;
 pub mod traffic;
 pub mod trials;
 pub mod tricks;

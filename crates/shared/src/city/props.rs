@@ -548,4 +548,87 @@ impl Gen {
             ring += 70.0;
         }
     }
+
+    /// Place industrial climbable steel lattice Trusses along building sides, rooftop
+    /// penthouses, construction scaffolding, crane masts, and shafts (strictly non-blocking).
+    pub fn place_trusses(&mut self) {
+        let sp = self
+            .spawns
+            .iter()
+            .find(|s| s.district == District::Starter)
+            .map(|s| Vec2::new(s.pos.x, s.pos.z))
+            .unwrap_or(Vec2::ZERO);
+
+        let mut order: Vec<usize> = (0..self.buildings.len()).collect();
+        order.sort_by(|&a, &b| {
+            let da = self.buildings[a].center().distance(sp);
+            let db = self.buildings[b].center().distance(sp);
+            da.total_cmp(&db)
+        });
+
+        let mut added = 0usize;
+        let mut r = self.rng(9, 1, 909);
+        for (idx, b) in order.into_iter().enumerate() {
+            if added >= 60 {
+                break;
+            }
+            let bl = self.buildings[b].clone();
+            let dist_sp = bl.center().distance(sp);
+            let take = idx < 4
+                || (dist_sp < 120.0 && bl.district == District::Starter && added < 10)
+                || (matches!(bl.district, District::Construction | District::Industrial) && r.chance(0.28))
+                || (matches!(bl.district, District::Downtown | District::Midtown) && bl.roof >= 18.0 && r.chance(0.14));
+            if !take || bl.roof < 10.0 {
+                continue;
+            }
+            let c = bl.center();
+            let half = (bl.max - bl.min) * 0.5;
+            if half.min_element() < 4.5 {
+                continue;
+            }
+            let side = if idx < 4 {
+                let to_sp = sp - c;
+                if to_sp.x.abs() > to_sp.y.abs() {
+                    if to_sp.x >= 0.0 { 0 } else { 2 }
+                } else if to_sp.y >= 0.0 {
+                    1
+                } else {
+                    3
+                }
+            } else {
+                r.below(4)
+            };
+            let (normal, out, width) = match side {
+                0 => (Vec3::X, Vec2::new(half.x + 0.04, 0.0), half.y),
+                1 => (Vec3::Z, Vec2::new(0.0, half.y + 0.04), half.x),
+                2 => (Vec3::NEG_X, Vec2::new(-half.x - 0.04, 0.0), half.y),
+                _ => (Vec3::NEG_Z, Vec2::new(0.0, -half.y - 0.04), half.x),
+            };
+            let side_shift = if width > 5.0 && idx >= 4 { r.range(-width * 0.35, width * 0.35) } else { 0.0 };
+            let tangent = Vec2::new(-normal.z, normal.x);
+            let base_xz = c + out + tangent * side_shift;
+            let base_y = if idx < 4 { 0.0 } else { (bl.roof - r.range(12.0, 28.0)).max(0.0) };
+            let height = (bl.roof - base_y).max(8.0);
+            let candidate = Vec3::new(base_xz.x, base_y, base_xz.y);
+            let blocks_route = |p: Vec3| {
+                let d_xz = Vec2::new(p.x - candidate.x, p.z - candidate.z).length();
+                d_xz < 4.5 && p.y >= base_y - 2.0 && p.y <= base_y + height + 2.5
+            };
+            let busy = self.links.iter().any(|l| l.path.iter().any(|w| blocks_route(w.pos)))
+                || self.pads.iter().any(|p| blocks_route(p.pos))
+                || self.mats.iter().any(|m| blocks_route(m.pos))
+                || self.zips.iter().any(|z| blocks_route(z.a) || blocks_route(z.b));
+            if busy {
+                continue;
+            }
+            self.trusses.push(crate::world::Truss {
+                base: candidate,
+                height,
+                normal,
+                half_width: 0.52,
+                pipe: false,
+            });
+            added += 1;
+        }
+    }
 }

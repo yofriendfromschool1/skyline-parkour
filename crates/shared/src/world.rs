@@ -342,6 +342,21 @@ pub struct Billboard {
     pub half_height: f32,
 }
 
+/// Climbable industrial steel lattice Truss (or yellow/orange vertical climb pipe in Reborn).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Truss {
+    /// Center of the bottom of the truss/pipe on the wall or ground.
+    pub base: Vec3,
+    /// Total climbable height (metres).
+    pub height: f32,
+    /// Outward unit horizontal normal facing the climber.
+    pub normal: Vec3,
+    /// Half width of the truss face (~0.52 m for steel truss, ~0.22 m for pipe).
+    pub half_width: f32,
+    /// True for Reborn yellow/orange vertical climb pipes; false for industrial steel lattice Trusses.
+    pub pipe: bool,
+}
+
 /// Interactive objects, with a grid so lookups stay cheap at 120 Hz.
 #[derive(Clone, Debug, Default)]
 pub struct Features {
@@ -355,11 +370,14 @@ pub struct Features {
     pub bars: Vec<SwingBar>,
     /// Wallrun billboards (Reborn mode).
     pub billboards: Vec<Billboard>,
+    /// Climbable metal Trusses & Reborn vertical climb pipes.
+    pub trusses: Vec<Truss>,
     pad_grid: HashMap<(i32, i32), Vec<u32>>,
     mat_grid: HashMap<(i32, i32), Vec<u32>>,
     zip_grid: HashMap<(i32, i32), Vec<u32>>,
     door_grid: HashMap<(i32, i32), Vec<u32>>,
     bar_grid: HashMap<(i32, i32), Vec<u32>>,
+    truss_grid: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl Features {
@@ -420,6 +438,45 @@ impl Features {
     pub fn with_billboards(mut self, billboards: Vec<Billboard>) -> Self {
         self.billboards = billboards;
         self
+    }
+
+    pub fn with_trusses(mut self, trusses: Vec<Truss>) -> Self {
+        self.trusses = trusses;
+        for (i, t) in self.trusses.iter().enumerate() {
+            for x in cell(t.base.x - 3.0)..=cell(t.base.x + 3.0) {
+                for z in cell(t.base.z - 3.0)..=cell(t.base.z + 3.0) {
+                    self.truss_grid.entry((x, z)).or_default().push(i as u32);
+                }
+            }
+        }
+        self
+    }
+
+    /// Nearest climbable Metal Truss or vertical pipe overlapping the runner capsule within `reach`.
+    pub fn truss_near(&self, feet: Vec3, cap_h: f32, reach: f32) -> Option<(usize, &Truss)> {
+        let list = self.truss_grid.get(&(cell(feet.x), cell(feet.z)))?;
+        let mut best: Option<(f32, usize, &Truss)> = None;
+        for &i in list {
+            let t = &self.trusses[i as usize];
+            if feet.y + cap_h < t.base.y + 0.15 || feet.y > t.base.y + t.height + 0.25 {
+                continue;
+            }
+            let rel = feet - t.base;
+            let dist_n = rel.dot(t.normal);
+            if dist_n < -0.35 || dist_n > reach + 0.45 {
+                continue;
+            }
+            let side = Vec3::new(-t.normal.z, 0.0, t.normal.x);
+            let lat = rel.dot(side).abs();
+            if lat > t.half_width + reach {
+                continue;
+            }
+            let score = dist_n.abs() + lat * 0.5;
+            if best.is_none_or(|b| score < b.0) {
+                best = Some((score, i as usize, t));
+            }
+        }
+        best.map(|(_, i, t)| (i, t))
     }
 
     /// Nearest horizontal swing bar within `max` metres of the hands (`p`).

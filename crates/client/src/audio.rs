@@ -124,14 +124,16 @@ pub enum Sfx {
     WetLand,
     /// Into the harbour.
     Splash,
+    /// Metallic grab clang when catching a Truss from a lethal fall with timed Shift.
+    TrussCatch,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 65] = {
+    const ALL: [Sfx; 66] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), SnowLand, SnowSlide, WetStep(0), WetStep(1), WetStep(2), PuddleSplash(0), PuddleSplash(1), PuddleSplash(2), WetLand, Splash,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), SnowLand, SnowSlide, WetStep(0), WetStep(1), WetStep(2), PuddleSplash(0), PuddleSplash(1), PuddleSplash(2), WetLand, Splash, TrussCatch,
         ]
     };
 }
@@ -492,6 +494,13 @@ fn synth(s: Sfx) -> Pcm {
                 impact + spray + body + bubble * 0.24
             })
         }
+        Sfx::TrussCatch => render(0.38, move |t| {
+            // Tactile metallic truss rung grab: firm palm slap + hollow steel ring + low arrest thump.
+            let slap = h.next(2400.0) * env(t, 0.001, 0.018) * 0.90;
+            let ring = (tone(t, 640.0) * 0.40 + tone(t, 1185.0) * 0.28 + tone(t, 1890.0) * 0.14) * env(t, 0.001, 0.11);
+            let thump = tone(t, 92.0 - 30.0 * t) * env(t, 0.003, 0.065) * 0.72;
+            slap + ring + thump
+        }),
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }
 }
@@ -726,6 +735,10 @@ pub fn react(
             }
             // Those are heard from where they are, whoever opens them.
             MoveEvent::Door { .. } => {}
+            MoveEvent::TrussCatch => {
+                out(Sfx::TrussCatch, 0.95, vary);
+                out(Sfx::Clean, 0.30, 1.15);
+            }
             MoveEvent::HookMissed => out(Sfx::Miss, 0.6, 1.0),
             MoveEvent::HookReleased => out(Sfx::Jump, 0.6, 1.1),
             // The better the timing, the brighter the ring.
@@ -835,6 +848,8 @@ pub fn react(
                 Trick::RebornGrapple => out(Sfx::Zip, 0.72, 1.15),
                 Trick::Paraglide => out(Sfx::Wing, 0.75, 1.08),
                 Trick::FlowStride => out(Sfx::Sweep, 0.68, 1.18),
+                Trick::TrussClimb => out(Sfx::Grab, 0.62, vary),
+                Trick::TrussCatch => {}
             },
         }
     }

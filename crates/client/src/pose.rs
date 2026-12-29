@@ -604,6 +604,21 @@ pub fn target(d: &RigInput, phase: f32, lean: f32) -> Pose {
             p.leg(L, 0.62 * arc + 0.18, 0.03, -0.70, -0.35);
             p.leg(R, 0.52 * arc + 0.06, 0.03, -0.58, -0.40);
         }
+        MoveState::Truss => {
+            // Alternating hands and feet climbing rungs on a steel lattice Truss.
+            let step = (phase * 1.4).sin();
+            p.set(Hips, -0.06, 0.0, step * 0.04);
+            p.bow(0.08, -step * 0.06, 0.0);
+            p.look(0.32 + d.pitch * 0.35, 0.0, 0.0);
+            for side in [L, R] {
+                let s = side * step;
+                let h = 1.62 + s * 0.24;
+                p.reach(side, Vec3::new(side * 0.22, h, -0.28), Vec3::new(side * 0.55, -0.45, 0.45));
+                p.palm(side, Vec3::new(0.0, 1.0, -0.1), Vec3::new(0.0, 0.0, 1.0));
+                p.grip(side, 0.95);
+                p.plant(side, Vec3::new(side * 0.18, 0.38 - s * 0.16, -0.22), Vec3::new(side * 0.2, 0.2, -1.0), Quat::from_rotation_x(0.45));
+            }
+        }
     }
     p.shrug();
     if d.spin != 0.0 && d.vault.is_none() {
@@ -662,7 +677,7 @@ mod tests {
 
     fn all_states() -> Vec<MoveState> {
         use MoveState::*;
-        vec![Idle, Run, Air, Coil, Dropdown, Crouch, Slide, Roll, Vault, Mantle, WallrunL, WallrunR, WallClimb, Zipline, Swing, MagHang, WallSlide, Glide, Stagger, Dead, Boost, Downshift, Wingsuit, Skydive, Tether, AxeHang, Skate, Phase, Dive]
+        vec![Idle, Run, Air, Coil, Dropdown, Crouch, Slide, Roll, Vault, Mantle, WallrunL, WallrunR, WallClimb, Zipline, Swing, MagHang, WallSlide, Glide, Stagger, Dead, Boost, Downshift, Wingsuit, Skydive, Tether, AxeHang, Skate, Phase, Dive, SwingBar, Truss]
     }
 
     /// How far a joint is bent about its own axis, forward or back.

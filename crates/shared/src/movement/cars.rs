@@ -82,6 +82,9 @@ impl PlayerSim {
             .then(|| near.iter().find(|(k, p)| BoxWorld::new(&traffic.solids(*k, p).collect::<Vec<_>>()).cast_ray(self.pos + Vec3::Y * 0.2, Vec3::NEG_Y, 0.5).is_some()))
             .flatten();
         self.riding = under.map(|u| u.0);
+        if self.riding.is_some() {
+            self.grounded_time = 0.0;
+        }
         match (was, under) {
             // On to it: from here on speed is told from the car.
             (None, Some((_, p))) => {

@@ -71,6 +71,13 @@ pub struct Progress {
     /// Medals by what they are for, bronze 1 to master 4; see the `*_key` functions.
     pub medals: BTreeMap<String, u8>,
     pub loadout: Loadout,
+    /// Five-slot saved positions persisted per `(GameMode, seed)`.
+    pub saved_positions: BTreeMap<String, crate::saved_pos::SavedSlots>,
+}
+
+/// Key under which saved positions are persisted for a given mode and city seed.
+pub fn saved_key(mode: crate::GameMode, seed: u64) -> String {
+    format!("{:?}/{seed}", mode)
 }
 
 /// What a medal is for. Every city and every division has its own.

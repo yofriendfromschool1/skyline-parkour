@@ -65,9 +65,10 @@ pub struct Gen {
     pub fans: Vec<Fan>,
     pub trees: Vec<Tree>,
     pub stashes: Vec<Stash>,
-    /// Orbs to swing from, and doors to run through.
+    /// Orbs to swing from, doors to run through, and climbable Metal Trusses.
     pub anchors: Vec<Vec3>,
     pub way_doors: Vec<Door>,
+    pub trusses: Vec<crate::world::Truss>,
     /// Which of the solids each building's block is.
     pub hulls: Vec<usize>,
     /// Houses that are to be gone into, and where their stairhead is to stand: its middle, and
@@ -1010,6 +1011,7 @@ pub fn generate(seed: u64) -> City {
         stashes: Vec::new(),
         anchors: Vec::new(),
         way_doors: Vec::new(),
+        trusses: Vec::new(),
         hulls: Vec::new(),
         heads: Vec::new(),
         interiors: Vec::new(),
@@ -1040,6 +1042,7 @@ pub fn generate(seed: u64) -> City {
     g.street_trees();
     g.street_life();
     g.roof_plant();
+    g.place_trusses();
     g.go_inside();
     g.courses.sort_by_key(|c| c.level);
     g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));
@@ -1050,7 +1053,7 @@ pub fn generate(seed: u64) -> City {
         trams: Vec::new(),
         trees: g.trees,
         stashes: g.stashes,
-        features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors),
+        features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors).with_trusses(g.trusses),
         solids: g.solids,
         buildings: g.buildings,
         links: g.links,

@@ -1250,6 +1250,63 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
         let c = Solid::cylinder((z.a + z.b) * 0.5, 0.045, d.length() * 0.5, zip_surf, Role::Route).rotated(rot);
         emit(&mut batches, &c, 0, Grade::Fine);
     }
+    // Climbable industrial steel lattice Trusses & Reborn yellow vertical climb pipes.
+    for (ti, t) in city.features.trusses.iter().enumerate() {
+        let side = Vec3::new(-t.normal.z, 0.0, t.normal.x);
+        let center_y = t.base.y + t.height * 0.5;
+        let out = t.normal * 0.14;
+        if t.pipe {
+            let p = Solid::cylinder(Vec3::new(t.base.x, center_y, t.base.z) + out, 0.10, t.height * 0.5, Surface::RunnerYellow, Role::Decor);
+            emit(&mut batches, &p, ti, Grade::Plain);
+            let mut y = t.base.y + 0.6;
+            while y < t.base.y + t.height {
+                let bracket = Solid::block(Vec3::new(t.base.x, y, t.base.z) + t.normal * 0.07, Vec3::new(0.06, 0.04, 0.08), Surface::Metal, Role::Decor)
+                    .rotated(Quat::from_rotation_y(f32::atan2(-t.normal.z, t.normal.x)));
+                emit(&mut batches, &bracket, ti, Grade::Plain);
+                y += 1.6;
+            }
+        } else {
+            let yaw = f32::atan2(-side.z, side.x);
+            let rot = Quat::from_rotation_y(yaw);
+            // Twin outer galvanized steel rails.
+            for s in [-t.half_width, t.half_width] {
+                let rail = Solid::block(Vec3::new(t.base.x, center_y, t.base.z) + out + side * s, Vec3::new(0.055, t.height * 0.5, 0.055), Surface::Metal, Role::Decor).rotated(rot);
+                emit(&mut batches, &rail, ti, Grade::Plain);
+            }
+            // Horizontal rungs every 0.45 m for clear visual rhythm.
+            let mut y = t.base.y + 0.35;
+            while y < t.base.y + t.height - 0.1 {
+                let rung = Solid::block(Vec3::new(t.base.x, y, t.base.z) + out, Vec3::new(t.half_width, 0.025, 0.025), Surface::Metal, Role::Decor).rotated(rot);
+                emit(&mut batches, &rung, ti, Grade::Plain);
+                y += 0.45;
+            }
+            // Diagonal steel X-bracing bays every 1.4 m (crisp industrial lattice silhouette).
+            let mut by = t.base.y;
+            let bay = 1.4;
+            while by + 0.5 < t.base.y + t.height {
+                let top = (by + bay).min(t.base.y + t.height);
+                let h = top - by;
+                let a = Vec3::new(t.base.x, by, t.base.z) + out - side * t.half_width;
+                let b = Vec3::new(t.base.x, top, t.base.z) + out + side * t.half_width;
+                let d1 = b - a;
+                let diag1 = Solid::block((a + b) * 0.5, Vec3::new(0.018, d1.length() * 0.5, 0.018), Surface::Metal, Role::Decor)
+                    .rotated(Quat::from_rotation_arc(Vec3::Y, d1.normalize_or(Vec3::Y)));
+                emit(&mut batches, &diag1, ti, Grade::Plain);
+                if h > 0.8 {
+                    let c = Vec3::new(t.base.x, by, t.base.z) + out + side * t.half_width;
+                    let d = Vec3::new(t.base.x, top, t.base.z) + out - side * t.half_width;
+                    let d2 = d - c;
+                    let diag2 = Solid::block((c + d) * 0.5, Vec3::new(0.018, d2.length() * 0.5, 0.018), Surface::Metal, Role::Decor)
+                        .rotated(Quat::from_rotation_arc(Vec3::Y, d2.normalize_or(Vec3::Y)));
+                    emit(&mut batches, &diag2, ti, Grade::Plain);
+                }
+                by += bay;
+            }
+            // Standoff wall brackets + subtle amber/orange safety cap at top for readability.
+            let cap = Solid::block(Vec3::new(t.base.x, t.base.y + t.height - 0.08, t.base.z) + out, Vec3::new(t.half_width + 0.04, 0.05, 0.08), Surface::RunnerOrange, Role::Decor).rotated(rot);
+            emit(&mut batches, &cap, ti, Grade::Plain);
+        }
+    }
     if legacy {
         street::road(&mut batches, city.seed);
         street::pools(&mut batches);

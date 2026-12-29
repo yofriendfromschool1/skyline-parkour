@@ -233,6 +233,109 @@ pub fn keys(mut stage: Stage, (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<But
     }
 }
 
+/// 5-slot saved positions: Quick-Save (`K`), Quick-Load (`L`), cycle slot (`O`), direct select (`Numpad1..5`, or `Digit1..5` in Reborn).
+pub fn saved_positions_input(
+    mut commands: Commands,
+    mut stage: Stage,
+    (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
+    settings: Res<Settings>,
+    chat: Res<ChatBox>,
+    focus: Res<Focus>,
+    menu: Res<Menu>,
+    mut feed: ResMut<crate::hud::Feed>,
+    sounds: Option<Res<crate::audio::Sounds>>,
+) {
+    if !focus.game || chat.open || menu.page != Page::Closed {
+        return;
+    }
+    let mode = stage.city.city.mode;
+    let key = shared::progress::saved_key(mode, stage.city.city.seed);
+    let hit = |a: Action| settings.binds.just_pressed(a, &keys, &mouse);
+
+    // Direct slot selection: Numpad1..5 always, Digit1..5 in Reborn mode.
+    let numpads = [KeyCode::Numpad1, KeyCode::Numpad2, KeyCode::Numpad3, KeyCode::Numpad4, KeyCode::Numpad5];
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+    let mut picked = numpads.iter().position(|k| keys.just_pressed(*k));
+    if picked.is_none() && mode == shared::GameMode::Reborn {
+        picked = digits.iter().position(|k| keys.just_pressed(*k));
+    }
+    if let Some(idx) = picked {
+        let slots = stage.profile.data.saved_positions.entry(key.clone()).or_default();
+        slots.active = idx;
+        feed.say(
+            format!("SAVE SLOT {}", idx + 1),
+            if slots.get(idx).is_some() { crate::ui::CYAN } else { crate::ui::PALE },
+        );
+        if let Some(s) = sounds.as_deref() {
+            crate::audio::play(&mut commands, s, crate::audio::Sfx::Click, settings.audio.master, 1.0);
+        }
+        return;
+    }
+
+    if hit(Action::NextSaveSlot) {
+        let slots = stage.profile.data.saved_positions.entry(key.clone()).or_default();
+        slots.active = (slots.active + 1) % shared::saved_pos::SAVE_SLOTS;
+        let idx = slots.active;
+        feed.say(
+            format!("SAVE SLOT {}", idx + 1),
+            if slots.get(idx).is_some() { crate::ui::CYAN } else { crate::ui::PALE },
+        );
+        if let Some(s) = sounds.as_deref() {
+            crate::audio::play(&mut commands, s, crate::audio::Sfx::Click, settings.audio.master, 1.0);
+        }
+        return;
+    }
+
+    if hit(Action::SavePosition) {
+        let sim_snapshot = stage.player.sim.clone();
+        let slots = stage.profile.data.saved_positions.entry(key.clone()).or_default();
+        let active = slots.active;
+        match slots.save(active, &sim_snapshot) {
+            Ok(_) => {
+                stage.profile.touch();
+                feed.say(format!("SAVED SLOT {}", active + 1), crate::ui::GREEN);
+                if let Some(s) = sounds.as_deref() {
+                    crate::audio::play(&mut commands, s, crate::audio::Sfx::Ring, settings.audio.master, 1.15);
+                }
+            }
+            Err(reason) => {
+                feed.say(reason.message(), crate::ui::AMBER);
+                if let Some(s) = sounds.as_deref() {
+                    crate::audio::play(&mut commands, s, crate::audio::Sfx::Miss, settings.audio.master, 1.0);
+                }
+            }
+        }
+        return;
+    }
+
+    if hit(Action::LoadPosition) {
+        let active_and_saved = stage.profile.data.saved_positions.get(&key).map(|s| (s.active, s.get(s.active)));
+        let Some((active, Some(saved))) = active_and_saved else {
+            let slot_n = active_and_saved.map_or(1, |a| a.0 + 1);
+            feed.say(format!("SLOT {slot_n} EMPTY"), crate::ui::AMBER);
+            if let Some(s) = sounds.as_deref() {
+                crate::audio::play(&mut commands, s, crate::audio::Sfx::Miss, settings.audio.master, 1.0);
+            }
+            return;
+        };
+        let was_active = stage.contest.now != Now::Free || stage.trials.active.is_some();
+        stage.table().clear();
+        stage.player.teleport(saved.pos, saved.yaw);
+        stage.player.pitch = saved.pitch;
+        stage.player.sim.pitch = saved.pitch;
+        stage.player.sim.grounded_time = 0.0;
+        let msg = if was_active {
+            format!("LOADED SLOT {} (run cancelled)", active + 1)
+        } else {
+            format!("LOADED SLOT {}", active + 1)
+        };
+        feed.say(msg, crate::ui::CYAN);
+        if let Some(s) = sounds.as_deref() {
+            crate::audio::play(&mut commands, s, crate::audio::Sfx::Respawn, settings.audio.master, 1.0);
+        }
+    }
+}
+
 /// Things that end by themselves.
 pub fn settle(mut stage: Stage, time: Res<Time>) {
     let s = &mut stage;
@@ -748,5 +851,33 @@ mod tests {
         g.tap(KeyCode::F10);
         g.frames(5);
         assert!(g.texts().is_empty(), "{:?}", g.texts().iter().map(|t| t.1.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn loading_a_saved_position_cancels_an_active_trial() {
+        let mut g = Game::playing();
+        g.frames(10);
+        let save_pos = {
+            let mut p = g.app.world_mut().resource_mut::<Player>();
+            p.sim.grounded = true;
+            p.sim.grounded_time = 0.65;
+            p.sim.pos
+        };
+        g.tap(KeyCode::KeyK);
+        g.frames(2);
+        let key = {
+            let city = &g.app.world().resource::<CityRes>().city;
+            shared::progress::saved_key(city.mode, city.seed)
+        };
+        assert!(g.app.world().resource::<Profile>().data.saved_positions.get(&key).and_then(|s| s.get(0)).is_some());
+
+        // Start a Time Trial, then load slot 1 -> active trial is strictly cancelled!
+        g.app.world_mut().resource_mut::<Contest>().now = Now::Trial(0, false);
+        g.app.world_mut().resource_mut::<Trials>().active = Some(0);
+        g.tap(KeyCode::KeyL);
+        g.frames(3);
+        assert_eq!(contest(&g).now, Now::Free);
+        assert_eq!(g.app.world().resource::<Trials>().active, None);
+        assert!(g.player().sim.pos.distance(save_pos) < 0.2);
     }
 }

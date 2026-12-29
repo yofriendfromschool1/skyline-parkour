@@ -41,6 +41,7 @@ pub enum Page {
     Graphics,
     Sound,
     Environment,
+    SavedPositions,
     /// Trials, missions, races and lessons; see `board.rs`.
     Board,
     Loadout,
@@ -64,6 +65,9 @@ enum Act {
     Adjust(Knob),
     Bind(Action),
     ResetBinds,
+    SaveSlot(usize),
+    LoadSlot(usize),
+    ClearSlot(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,7 +325,7 @@ fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
     s.repair();
 }
 
-fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> {
+fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crate::profile::Profile, city: &crate::city_view::CityRes) -> Vec<Entry> {
     let r = |act: Act, label: &str, v: &str| Entry { act, label: label.into(), values: if v.is_empty() { vec![] } else { vec![v.into()] } };
     let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, room)] };
     let back = r(Act::Back, "Back", "");
@@ -346,6 +350,7 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
             r(Act::Tab(Tab::Races), "Races", s.binds.short(Action::RaceBoard)),
             r(Act::Tab(Tab::Lessons), "Tutorials", ""),
             r(Act::Open(Page::Loadout), "Gear & Gloves", s.binds.short(Action::Loadout)),
+            r(Act::Open(Page::SavedPositions), "Saved Positions", &format!("{} / {}", s.binds.short(Action::SavePosition), s.binds.short(Action::LoadPosition))),
             r(Act::Open(Page::Keybinds), "Keybinds", ""),
             r(Act::Open(Page::Settings), "Settings", ""),
             r(Act::Leave, "Leave to main menu", &session.label),
@@ -409,6 +414,31 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room) -> Vec<Entry> 
             back,
         ],
         Page::Environment => vec![k(Knob::Time, "Time of day"), k(Knob::Cycle, "Day/Night cycle"), k(Knob::DayLength, "Cycle speed"), k(Knob::Weather, "Weather"), back],
+        Page::SavedPositions => {
+            let key = shared::progress::saved_key(city.city.mode, city.city.seed);
+            let slots = profile.data.saved_positions.get(&key);
+            let active = slots.map_or(0, |st| st.active);
+            let mut v = Vec::with_capacity(shared::saved_pos::SAVE_SLOTS + 2);
+            v.push(r(
+                Act::SaveSlot(active),
+                &format!("Save to Active Slot {}", active + 1),
+                &format!("[{}] 0.5s grounded", s.binds.short(Action::SavePosition)),
+            ));
+            for i in 0..shared::saved_pos::SAVE_SLOTS {
+                let mark = if i == active { " [ACTIVE]" } else { "" };
+                let val = match slots.and_then(|st| st.get(i)) {
+                    Some(sp) => format!("({:.0}, {:.0}, {:.0})  [Load / \u{2190}Save / \u{2192}Clear]", sp.pos.x, sp.pos.y, sp.pos.z),
+                    None => "Empty  [\u{2190}Save]".into(),
+                };
+                v.push(Entry {
+                    act: Act::LoadSlot(i),
+                    label: format!("Slot {}{mark}", i + 1),
+                    values: vec![val],
+                });
+            }
+            v.push(back);
+            v
+        }
         Page::Sound => vec![k(Knob::Master, "Master volume"), k(Knob::Wind, "Wind"), k(Knob::Sfx, "Effects"), k(Knob::Radio, "Pocket radio"), back],
         Page::Keybinds => {
             let mut v: Vec<Entry> = Action::ALL
@@ -447,6 +477,7 @@ fn emblem(act: Act) -> Option<Icon> {
         Act::Open(Page::Camera) => Icon::Mouse,
         Act::Open(Page::Graphics) => Icon::Monitor,
         Act::Open(Page::Environment) => Icon::Cloud,
+        Act::Open(Page::SavedPositions) | Act::SaveSlot(_) | Act::LoadSlot(_) | Act::ClearSlot(_) => Icon::Door,
         Act::Open(Page::Sound) => Icon::Speaker,
         _ => return None,
     })
@@ -505,9 +536,9 @@ pub fn build(
     old: Query<Entity, With<MenuRoot>>,
     settings: Res<Settings>,
     session: Res<Session>,
-    (room, icons): (Res<Room>, Res<Icons>),
+    (room, icons, profile, city): (Res<Room>, Res<Icons>, Res<crate::profile::Profile>, Res<crate::city_view::CityRes>),
 ) {
-    let want = rows(menu.page, &settings, &session, &room);
+    let want = rows(menu.page, &settings, &session, &room, &profile, &city);
     if want == menu.rows && !menu.dirty {
         return;
     }
@@ -529,6 +560,7 @@ pub fn build(
         Page::Graphics => ("GRAPHICS", "Changes apply straight away"),
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
+        Page::SavedPositions => ("SAVED POSITIONS", "5 slots per mode & seed (stand grounded 0.5 s to save)"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         Page::Closed | Page::Loadout | Page::Board => ("", ""),
     };
@@ -829,6 +861,9 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
         Some(Act::Adjust(Knob::ThirdPerson)) => Some("The camera key switches this at any time"),
         Some(Act::Adjust(Knob::OwnBody)) => Some("Your own chest and legs when you look down"),
         Some(Act::Adjust(Knob::Telemetry)) => Some("Speed, arms, climb boosts and fall risk in the corner"),
+        Some(Act::SaveSlot(_)) => Some("Save your current position into the active slot (requires 0.5 s continuous grounded time)"),
+        Some(Act::LoadSlot(_)) => Some("Enter/Click loads (cancels active runs), Left saves here, Right clears slot"),
+        Some(Act::ClearSlot(_)) => Some("Clear this saved position slot"),
         _ => None,
     };
     match (problem, connecting, &menu.note) {
@@ -852,9 +887,18 @@ pub fn input(
     (args, sounds, mut board): (Res<Args>, Res<Sounds>, ResMut<Board>),
     (screen, mut next, mut exit): (Res<State<Screen>>, ResMut<NextState<Screen>>, MessageWriter<AppExit>),
     mut chat: ResMut<ChatBox>,
-    mut was_open: Local<bool>,
+    (mut was_open, mut pointer): (Local<bool>, Local<(Option<Vec2>, u8)>),
     (windows, dlss): (Query<&Window, With<PrimaryWindow>>, Res<Support>),
-    mut pointer: Local<(Option<Vec2>, u8)>,
+    (mut profile, city, mut player, mut feed, mut contest, mut jobs, mut racing, mut school): (
+        ResMut<crate::profile::Profile>,
+        Res<crate::city_view::CityRes>,
+        ResMut<crate::player::Player>,
+        ResMut<crate::hud::Feed>,
+        ResMut<crate::contest::Contest>,
+        ResMut<crate::missions::Jobs>,
+        ResMut<crate::races::Racing>,
+        ResMut<crate::school::School>,
+    ),
 ) {
     // A pointer at rest leaves the choice to the arrow keys. What it is over is known a
     // frame or two after it moves.
@@ -986,28 +1030,34 @@ pub fn input(
         }
         menu.dirty = true;
     }
-    if let Some((i, d)) = nudge
-        && let Some(Act::Adjust(knob)) = menu.rows.get(i).map(|r| r.act)
-    {
-        turn(knob, &mut settings, &room, d);
-        if of_the_sky(knob) {
-            let e = &mut settings.environment;
-            // From the hour it is, unless that is what was turned.
-            if knob == Knob::Cycle {
-                e.cycle = room.climate.now.cycle.is_none();
+    if let Some((i, d)) = nudge {
+        match menu.rows.get(i).map(|r| r.act) {
+            Some(Act::Adjust(knob)) => {
+                turn(knob, &mut settings, &room, d);
+                if of_the_sky(knob) {
+                    let e = &mut settings.environment;
+                    // From the hour it is, unless that is what was turned.
+                    if knob == Knob::Cycle {
+                        e.cycle = room.climate.now.cycle.is_none();
+                    }
+                    let from = if knob == Knob::Time { e.hour } else { room.hour };
+                    e.hour = from;
+                    let choice = e.choice(from);
+                    room::choose(&mut room, &mut session, choice);
+                }
+                if knob == Knob::Upscaling && settings.graphics.upscaling == Upscaling::Dlss && !dlss.scaling {
+                    // Not on this card: on to the next.
+                    turn(knob, &mut settings, &room, d);
+                }
+                menu.dirty = true;
+                save(&settings, &args);
+                play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.2);
             }
-            let from = if knob == Knob::Time { e.hour } else { room.hour };
-            e.hour = from;
-            let choice = e.choice(from);
-            room::choose(&mut room, &mut session, choice);
+            Some(Act::LoadSlot(idx)) if menu.page == Page::SavedPositions => {
+                act = Some(if d < 0.0 { Act::SaveSlot(idx) } else { Act::ClearSlot(idx) });
+            }
+            _ => {}
         }
-        if knob == Knob::Upscaling && settings.graphics.upscaling == Upscaling::Dlss && !dlss.scaling {
-            // Not on this card: on to the next.
-            turn(knob, &mut settings, &room, d);
-        }
-        menu.dirty = true;
-        save(&settings, &args);
-        play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.2);
     }
     if let Some((i, s, clear)) = slot
         && let Some(Act::Bind(a)) = menu.rows.get(i).map(|r| r.act)
@@ -1077,6 +1127,71 @@ pub fn input(
         Act::Adjust(Knob::GameMode) => {
             turn(Knob::GameMode, &mut settings, &room, 1.0);
             save(&settings, &args);
+        }
+        Act::SaveSlot(idx) => {
+            let key = shared::progress::saved_key(city.city.mode, city.city.seed);
+            let snap = player.sim.clone();
+            let slots = profile.data.saved_positions.entry(key).or_default();
+            match slots.save(idx, &snap) {
+                Ok(_) => {
+                    profile.touch();
+                    let msg = format!("SAVED SLOT {}", idx + 1);
+                    menu.note = Some(msg.clone());
+                    feed.say(msg, crate::ui::GREEN);
+                    play(&mut commands, &sounds, Sfx::Ring, settings.audio.master, 1.15);
+                }
+                Err(reason) => {
+                    let msg = reason.message();
+                    menu.note = Some(msg.into());
+                    feed.say(msg, crate::ui::AMBER);
+                    play(&mut commands, &sounds, Sfx::Miss, settings.audio.master, 1.0);
+                }
+            }
+        }
+        Act::LoadSlot(idx) => {
+            let key = shared::progress::saved_key(city.city.mode, city.city.seed);
+            let saved = profile.data.saved_positions.get_mut(&key).and_then(|st| {
+                st.active = idx % shared::saved_pos::SAVE_SLOTS;
+                st.get(idx)
+            });
+            if let Some(sp) = saved {
+                let was_active = contest.now != crate::contest::Now::Free || trials.active.is_some();
+                let mut table = crate::contest::Table {
+                    contest: &mut contest,
+                    trials: &mut trials,
+                    jobs: &mut jobs,
+                    racing: &mut racing,
+                    school: &mut school,
+                    player: &mut player,
+                    session: &mut session,
+                    profile: &profile,
+                    city: &city.city,
+                };
+                table.clear();
+                player.teleport(sp.pos, sp.yaw);
+                player.pitch = sp.pitch;
+                player.sim.pitch = sp.pitch;
+                player.sim.grounded_time = 0.0;
+                let msg = if was_active {
+                    format!("LOADED SLOT {} (run cancelled)", idx + 1)
+                } else {
+                    format!("LOADED SLOT {}", idx + 1)
+                };
+                feed.say(msg, crate::ui::CYAN);
+                play(&mut commands, &sounds, Sfx::Respawn, settings.audio.master, 1.0);
+                menu.open(Page::Closed);
+            } else {
+                menu.note = Some(format!("Slot {} is empty", idx + 1));
+                play(&mut commands, &sounds, Sfx::Miss, settings.audio.master, 1.0);
+            }
+        }
+        Act::ClearSlot(idx) => {
+            let key = shared::progress::saved_key(city.city.mode, city.city.seed);
+            if let Some(st) = profile.data.saved_positions.get_mut(&key) {
+                st.clear(idx);
+                profile.touch();
+            }
+            menu.note = Some(format!("Cleared Slot {}", idx + 1));
         }
         Act::Adjust(_) => {}
     }

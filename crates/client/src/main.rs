@@ -245,7 +245,7 @@ fn interface(app: &mut App) {
         .add_systems(
             Update,
             (
-                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, (corner::toggle, contest::keys, board::input).chain(), menu::focus, player::look, room::keys, (contest::learn, contest::settle.run_if(in_state(Screen::Playing)), trials::cast).chain(), debug::overlay, debug::automate).chain().in_set(Phase::Input),
+                (hud::scale, fonts::resize, menu::input, (loadout_ui::toggle, loadout_ui::typing, loadout_ui::input, loadout_ui::stage).chain(), hud::chat_input, (corner::toggle, contest::keys, contest::saved_positions_input.run_if(in_state(Screen::Playing)), board::input).chain(), menu::focus, player::look, room::keys, (contest::learn, contest::settle.run_if(in_state(Screen::Playing)), trials::cast).chain(), debug::overlay, debug::automate).chain().in_set(Phase::Input),
                 (hud::visibility, corner::signs, corner::pill, (hud::update, hud::slot_icons, gauges::update, hud::labels, hud::door, (audio::heartbeat, hud::vignette).chain()).run_if(in_state(Screen::Playing)), (menu::build, menu::mark).chain(), (loadout_ui::build, loadout_ui::hover).chain(), (board::build, board::hover).chain(), card::update.run_if(in_state(Screen::Playing))).in_set(Phase::Show),
                 (ui::glide, ui::rise).chain().after(Phase::Show).before(Phase::End),
                 player::clear_events.in_set(Phase::End),

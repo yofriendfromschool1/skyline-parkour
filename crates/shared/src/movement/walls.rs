@@ -403,7 +403,8 @@ impl PlayerSim {
         let f = look_flat(self.yaw);
         let r = Vec3::new(-f.z, 0.0, f.x);
         let back = [-f, (-f + r * 0.8).normalize(), (-f - r * 0.8).normalize()];
-        let sides: &[Vec3] = if self.ago(T::Dropdown) < 1.2 { &[r, -r] } else { &[] };
+        // Check back rays first, then side rays so back-to-wall AND side-to-wall SLJ both work.
+        let sides: &[Vec3] = &[r, -r];
         back.iter()
             .chain(sides)
             .flat_map(|d| [(1.15, d), (0.35, d)])
@@ -413,10 +414,11 @@ impl PlayerSim {
             .map(|h| Wall::new(&h))
     }
 
-    /// `Charge` then `UpMovement` in midair with a wall behind. Holding a
-    /// direction goes that way; holding none goes straight up.
+    /// `Charge` then `UpMovement` in midair with a wall behind or beside. Holding WASD
+    /// launches strictly along that horizontal WASD vector (never camera pitch/look bias);
+    /// holding NO WASD launches purely straight UP for Height Combos.
     pub(super) fn try_slj(&mut self, world: &impl CollisionWorld, tune: &Tuning) -> bool {
-        if self.grounded || !self.primed() || self.ago(T::JumpPress) >= tune.buffer || self.honest_fall(-self.vel.y, tune) > tune.slj_fall {
+        if self.is_reborn() || self.grounded || !self.primed() || self.ago(T::JumpPress) >= tune.buffer || self.honest_fall(-self.vel.y, tune) > tune.slj_fall {
             return false;
         }
         // With a direction held, a tap this close behind a kick is a stray one from
@@ -429,21 +431,28 @@ impl PlayerSim {
         };
         self.climb_ready = true;
         if self.wish.length() < 0.1 {
-            // Height adds to whatever climb is already under way.
+            // Zero WASD held: purely straight UP (zero horizontal drift!), except Mag Bounce pull-back.
             self.vel = Vec3::Y * self.vel.y.max(0.0).hypot((2.0 * tune.gravity_up * tune.slj_height).sqrt());
             if bounced && self.ago(T::Mag) < 1.5 {
-                // The bounce went out from the wall, and this goes back to it, or a few of
-                // them in a row would end over the street.
                 let gap = self.pos.dot(wall.normal) - wall.offset - self.cap.radius;
                 self.vel -= wall.normal * ((gap - 0.25) * 1.8).clamp(0.0, 3.0);
             }
         } else {
+            // Strict horizontal WASD direction ONLY (transformed by yaw, zero pitch bias,
+            // zero unconditional wall-normal pull off axis). Only avoid driving into solid wall behind.
+            // During a dropdown (< 1.5 s), retain the tiny 0.03 wall clearance so dropdown dashes never clip the rim.
             let wish = self.wish.normalize();
-            // Down from an edge it stays by the wall, which is what comes next.
-            let off = if self.ago(T::Dropdown) < 1.5 { 0.03 } else { 0.12 };
-            let dir = (wish + wall.normal * (off - wish.dot(wall.normal)).max(0.0)).normalize_or(wall.normal);
+            let min_off = if self.ago(T::Dropdown) < 1.5 { 0.03 } else { -0.05 };
+            let dir = if self.ago(T::Dropdown) < 1.5 {
+                (wish + wall.normal * (min_off - wish.dot(wall.normal)).max(0.0)).normalize_or(wall.normal)
+            } else if wish.dot(wall.normal) < min_off {
+                let tangent = wish - wall.normal * wish.dot(wall.normal);
+                tangent.try_normalize().unwrap_or(wall.normal)
+            } else {
+                wish
+            };
             let speed = self.speed().max(self.carry);
-            // From a dropdown it stays flat, or the wall would end above it.
+            // Fixed clean vertical SLJ arc — NEVER biased by camera pitch!
             let vy = if self.ago(T::Dropdown) < 1.5 { tune.slj_vy * 0.55 } else { tune.slj_vy };
             self.vel = dir * (speed + self.gain(speed, 2.2)).max(tune.slj_speed) + Vec3::Y * vy.max(self.vel.y * 0.6);
         }

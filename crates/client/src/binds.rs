@@ -124,6 +124,9 @@ actions! {
     Chat, "Chat", [K(C::KeyT)];
     Respawn, "Respawn", [K(C::Backspace)];
     RestartTrial, "Restart trial / mission / race / lesson", [K(C::F4)];
+    SavePosition, "Save position (0.5s grounded)", [K(C::KeyK)];
+    LoadPosition, "Load saved position", [K(C::KeyL)];
+    NextSaveSlot, "Next save position slot", [K(C::KeyO)];
     TrialBoard, "Time trials", [K(C::KeyB)];
     MissionBoard, "Missions", [K(C::KeyM)];
     RaceBoard, "Races, and ready to start", [K(C::KeyN)];
@@ -357,7 +360,7 @@ mod tests {
     use super::*;
 
     /// The whole mapping, exactly as designed.
-    const LEGACY: [(Action, &str); 31] = [
+    const LEGACY: [(Action, &str); 34] = [
         (Action::MoveForward, "W"),
         (Action::MoveBack, "S"),
         (Action::MoveLeft, "A"),
@@ -386,6 +389,9 @@ mod tests {
         (Action::Chat, "T"),
         (Action::Respawn, "Backspace"),
         (Action::RestartTrial, "F4"),
+        (Action::SavePosition, "K"),
+        (Action::LoadPosition, "L"),
+        (Action::NextSaveSlot, "O"),
         (Action::TrialBoard, "B"),
         (Action::MissionBoard, "M"),
         (Action::RaceBoard, "N"),
