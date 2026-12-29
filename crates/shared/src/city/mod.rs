@@ -6,6 +6,7 @@ mod districts;
 mod dressing;
 mod extras;
 mod interiors;
+mod lava;
 mod r#gen;
 mod pieces;
 mod props;
@@ -374,6 +375,11 @@ impl City {
         }
     }
 
+    /// Generate the dedicated **Floor Is Lava** vertical-ascent gauntlet map for `mode`.
+    pub fn generate_lava(seed: u64, mode: GameMode) -> Self {
+        lava::generate(seed, mode)
+    }
+
     pub fn district_name(&self, d: District) -> &'static str {
         d.name_for(self.mode)
     }
@@ -394,6 +400,9 @@ impl City {
     }
 
     pub fn district_at(&self, p: Vec3) -> Option<District> {
+        if self.is_lava_map {
+            return (p.x * p.x + p.z * p.z <= 345.0 * 345.0).then_some(District::Spire);
+        }
         if self.mode == GameMode::Reborn {
             if p.x.abs() > REBORN_HALF_EXTENT + 40.0 || p.z.abs() > REBORN_HALF_EXTENT + 40.0 {
                 return None;

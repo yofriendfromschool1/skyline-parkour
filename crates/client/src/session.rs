@@ -603,10 +603,11 @@ pub fn sync_city_mode(
     }
     let want = settings.gameplay.mode;
     let seed = city.city.seed;
+    let is_lava = city.city.is_lava_map;
     for e in &parts {
         commands.entity(e).try_despawn();
     }
-    *city = CityRes::new(City::generate_mode(seed, want));
+    *city = CityRes::new(if is_lava { City::generate_lava(seed, want) } else { City::generate_mode(seed, want) });
     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
     player.sim.mode = want;
     let sp = city.city.spawn(District::Starter);

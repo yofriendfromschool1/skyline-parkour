@@ -22,6 +22,11 @@ pub const PULSE_INTERVAL: f32 = 35.0;
 pub const CAPTURE_RADIUS: f32 = 1.6;
 pub const ARENA_RADIUS: f32 = 220.0;
 
+pub const LAVA_COUNTDOWN: f32 = 8.0;
+pub const LAVA_START_Y: f32 = -2.0;
+pub const LAVA_RISE_RATE: f32 = 2.05;
+pub const LAVA_SUMMIT_RADIUS: f32 = 4.2;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TagVariant {
     #[default]
@@ -52,6 +57,7 @@ pub enum ActivityMode {
     Tag(TagVariant),
     HideAndSeek { player_seeker: bool },
     Ranked(RankedKind),
+    FloorIsLava,
 }
 
 impl ActivityMode {
@@ -68,6 +74,7 @@ impl ActivityMode {
             Self::Ranked(RankedKind::SoloTrial(_)) => "Ranked Trial",
             Self::Ranked(RankedKind::MatchRace) => "Ranked Race",
             Self::Ranked(RankedKind::MatchTag) => "Ranked Tag",
+            Self::FloorIsLava => "Floor Is Lava",
         }
     }
 }
@@ -407,6 +414,8 @@ impl TagMatch {
             score_line,
             elo_delta,
             winner: self.winner.clone(),
+            lava_y_cm: 0,
+            summit_cm: [0; 3],
         }
     }
 }
@@ -595,6 +604,8 @@ impl HideSeekMatch {
             score_line: format!("{remaining} hiders left"),
             elo_delta: 0,
             winner: self.winner.clone(),
+            lava_y_cm: 0,
+            summit_cm: [0; 3],
         }
     }
 }
@@ -676,6 +687,203 @@ impl ModeBot {
     }
 }
 
+// --- Floor Is Lava Profile & Match -----------------------------------------------------------
+
+/// Persistent Floor Is Lava wins & fastest summit times stored inside `Progress` (`profile.toml`).
+/// Plain integer fields only — strictly TOML-safe.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LavaProfile {
+    pub legacy_wins: u32,
+    pub reborn_wins: u32,
+    pub legacy_best_ms: u32,
+    pub reborn_best_ms: u32,
+}
+
+impl LavaProfile {
+    pub fn wins(&self, mode: GameMode) -> u32 {
+        match mode {
+            GameMode::Legacy => self.legacy_wins,
+            GameMode::Reborn => self.reborn_wins,
+        }
+    }
+
+    pub fn best_ms(&self, mode: GameMode) -> u32 {
+        match mode {
+            GameMode::Legacy => self.legacy_best_ms,
+            GameMode::Reborn => self.reborn_best_ms,
+        }
+    }
+
+    pub fn record_win(&mut self, mode: GameMode, elapsed_ms: u32) {
+        let (wins, best) = match mode {
+            GameMode::Legacy => (&mut self.legacy_wins, &mut self.legacy_best_ms),
+            GameMode::Reborn => (&mut self.reborn_wins, &mut self.reborn_best_ms),
+        };
+        *wins = wins.saturating_add(1);
+        if elapsed_ms > 0 && (*best == 0 || elapsed_ms < *best) {
+            *best = elapsed_ms;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LavaPhase {
+    #[default]
+    Countdown,
+    Rising,
+    Finished,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LavaPlayer {
+    pub id: u16,
+    pub name: String,
+    pub pos: Vec3,
+    pub alive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LavaMatch {
+    pub phase: LavaPhase,
+    pub countdown_left: f32,
+    pub elapsed_s: f32,
+    pub lava_y: f32,
+    pub rise_rate: f32,
+    pub summit: Vec3,
+    pub finish_ms: u32,
+    pub winner_id: Option<u16>,
+    pub winner: String,
+    pub players: Vec<LavaPlayer>,
+}
+
+impl LavaMatch {
+    pub fn new(summit: Vec3, players: Vec<(u16, String, Vec3)>) -> Self {
+        Self {
+            phase: LavaPhase::Countdown,
+            countdown_left: LAVA_COUNTDOWN,
+            elapsed_s: 0.0,
+            lava_y: LAVA_START_Y,
+            rise_rate: LAVA_RISE_RATE,
+            summit,
+            finish_ms: 0,
+            winner_id: None,
+            winner: String::new(),
+            players: players
+                .into_iter()
+                .map(|(id, name, pos)| LavaPlayer { id, name, pos, alive: true })
+                .collect(),
+        }
+    }
+
+    pub fn update_pos(&mut self, id: u16, pos: Vec3) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == id) {
+            p.pos = pos;
+        }
+    }
+
+    pub fn is_alive(&self, id: u16) -> bool {
+        self.players.iter().any(|p| p.id == id && p.alive)
+    }
+
+    pub fn alive_count(&self) -> usize {
+        self.players.iter().filter(|p| p.alive).count()
+    }
+
+    /// Step lava countdown, rise, eliminations, and summit/last-survivor victory.
+    /// Returns `(newly_eliminated_ids, winner_id_if_just_finished)`.
+    pub fn step(&mut self, dt: f32) -> (Vec<u16>, Option<u16>) {
+        if self.phase == LavaPhase::Finished {
+            return (Vec::new(), None);
+        }
+        self.elapsed_s += dt;
+        if self.phase == LavaPhase::Countdown {
+            self.countdown_left = (self.countdown_left - dt).max(0.0);
+            if self.countdown_left <= 0.0 {
+                self.phase = LavaPhase::Rising;
+            }
+            return (Vec::new(), None);
+        }
+
+        // Advance molten lava upward toward the summit.
+        self.lava_y = (self.lava_y + self.rise_rate * dt).min(self.summit.y + 3.0);
+
+        // Instant victory if any surviving runner touches the Summit Beacon Dot!
+        for p in self.players.iter().filter(|p| p.alive) {
+            let horiz = Vec2::new(p.pos.x - self.summit.x, p.pos.z - self.summit.z).length();
+            let hit = p.pos.distance(self.summit) <= LAVA_SUMMIT_RADIUS
+                || (horiz <= LAVA_SUMMIT_RADIUS && (p.pos.y - (self.summit.y - 1.5)).abs() <= 2.5);
+            if hit {
+                self.phase = LavaPhase::Finished;
+                self.winner_id = Some(p.id);
+                self.winner = p.name.clone();
+                self.finish_ms = (self.elapsed_s * 1000.0).round() as u32;
+                return (Vec::new(), Some(p.id));
+            }
+        }
+
+        // Eliminate any runner touching the molten lava.
+        let mut eliminated = Vec::new();
+        for p in &mut self.players {
+            if p.alive && p.pos.y <= self.lava_y + 0.15 {
+                p.alive = false;
+                eliminated.push(p.id);
+            }
+        }
+
+        let alive = self.alive_count();
+        if self.players.len() > 1 && alive == 1 {
+            if let Some(last) = self.players.iter().find(|p| p.alive) {
+                let wid = last.id;
+                let wname = last.name.clone();
+                self.phase = LavaPhase::Finished;
+                self.winner_id = Some(wid);
+                self.winner = wname;
+                self.finish_ms = (self.elapsed_s * 1000.0).round() as u32;
+                return (eliminated, Some(wid));
+            }
+        } else if alive == 0 {
+            self.phase = LavaPhase::Finished;
+            self.winner_id = None;
+            self.winner = "The Lava".into();
+            self.finish_ms = (self.elapsed_s * 1000.0).round() as u32;
+        }
+        (eliminated, None)
+    }
+
+    pub fn snapshot(&self) -> ModeSnapshot {
+        let alive = self.alive_count();
+        let score_line = match self.phase {
+            LavaPhase::Countdown => format!("HEAD START {:.0}s  |  {alive} alive", self.countdown_left.ceil()),
+            LavaPhase::Rising => format!("LAVA {:.0}m  |  {alive} alive", self.lava_y.max(0.0)),
+            LavaPhase::Finished => format!("WINNER: {}", self.winner),
+        };
+        ModeSnapshot {
+            kind: SnapKind::FloorIsLava,
+            phase: match self.phase {
+                LavaPhase::Countdown => SnapPhase::Hide,
+                LavaPhase::Rising => SnapPhase::Active,
+                LavaPhase::Finished => SnapPhase::Finished,
+            },
+            time_left_ms: (self.countdown_left * 1000.0).round() as u32,
+            it_ids: Vec::new(),
+            caught_ids: self.players.iter().filter(|p| !p.alive).map(|p| p.id).collect(),
+            pulse_tier: PulseTier::None,
+            pulse_dist_m: 0,
+            pulse_seq: 0,
+            score_line,
+            elo_delta: 0,
+            winner: self.winner.clone(),
+            lava_y_cm: (self.lava_y * 100.0).round() as i32,
+            summit_cm: [
+                (self.summit.x * 100.0).round() as i32,
+                (self.summit.y * 100.0).round() as i32,
+                (self.summit.z * 100.0).round() as i32,
+            ],
+        }
+    }
+}
+
 // --- Network Wire Types ----------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -683,6 +891,7 @@ pub enum ModeAsk {
     StartTag(TagVariant),
     StartHideSeek,
     StartRankedTag,
+    StartFloorIsLava,
     Leave,
     SetRank(u8),
 }
@@ -695,6 +904,7 @@ pub enum SnapKind {
     TagInfection,
     HideSeek,
     RankedTag,
+    FloorIsLava,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,4 +928,6 @@ pub struct ModeSnapshot {
     pub score_line: String,
     pub elo_delta: i32,
     pub winner: String,
+    pub lava_y_cm: i32,
+    pub summit_cm: [i32; 3],
 }

@@ -396,15 +396,37 @@ pub fn populate(
     old: Query<Entity, Or<(With<Car>, With<Body>, With<Glow>, With<Blades>, With<TramView>, With<SkyDrone>, With<SkyTraffic>, With<SkyHolo>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<(u64, shared::GameMode, bool)>>,
+    mut last: Local<Option<(u64, shared::GameMode, bool, bool)>>,
 ) {
-    let want = (city.city.seed, city.city.mode, quality.fans);
+    let want = (city.city.seed, city.city.mode, city.city.is_lava_map, quality.fans);
     if *last == Some(want) {
         return;
     }
     *last = Some(want);
     for e in &old {
         commands.entity(e).try_despawn();
+    }
+    if city.city.is_lava_map {
+        commands.remove_resource::<Streets>();
+        commands.remove_resource::<Fleet>();
+        commands.remove_resource::<TrafficGlow>();
+        if quality.fans && !city.city.fans.is_empty() {
+            let mut r = Rng::new(city.city.seed ^ 0xFA25);
+            let blades = meshes.add(fan_mesh());
+            let body = mats.add(StandardMaterial { base_color: Color::srgb(0.16, 0.17, 0.19), metallic: 0.72, perceptual_roughness: 0.42, ..default() });
+            for f in &city.city.fans {
+                commands.spawn((
+                    CityPart,
+                    crate::rays::NotForRays,
+                    Blades { speed: r.range(5.0, 11.0) / f.radius.sqrt(), at: Vec2::new(f.pos.x, f.pos.z) },
+                    Mesh3d(blades.clone()),
+                    MeshMaterial3d(body.clone()),
+                    Transform::from_translation(f.pos).with_scale(Vec3::new(f.radius, 1.0, f.radius)),
+                    NotShadowCaster,
+                ));
+            }
+        }
+        return;
     }
     if city.city.mode == shared::GameMode::Reborn {
         commands.remove_resource::<Streets>();

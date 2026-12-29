@@ -220,7 +220,7 @@ fn speed_carries_into_a_wallrun_and_bleeds_if_held() {
 fn a_dash_registers_after_fifteen_milliseconds() {
     // Up tapped again as fast as a key can go: let go for one tick, then down.
     let wall = slab([1.6, -60.0, -90.0], [6.0, 60.0, 90.0]);
-    let mut l = midair(&[wall], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 3.0, -12.0));
+    let mut l = midair(&[wall], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 3.0, -14.5));
     assert!(reach_for(&mut l, 1.0, 0.0, 0.4));
     let before = l.p.speed();
     let start = l.t;

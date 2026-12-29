@@ -16,6 +16,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use shared::bot::Bot;
 use shared::city::{District, Kit};
+use shared::world::CollisionWorld;
 use shared::loadout::{BackGear, Glove, HipGear, Item, LeftGear, LegGear, Loadout};
 use shared::movement::{Tuning, VaultMode};
 
@@ -371,6 +372,41 @@ pub fn automate(
                     a.pending = Some(crate::modes_client::PendingMode::HideSeek { player_seeker: false });
                 }
             }
+            Some("lava") => {
+                if let Some(a) = active_mode.as_deref_mut() {
+                    a.pending = Some(crate::modes_client::PendingMode::FloorIsLava);
+                }
+            }
+            Some("glass_thruster") => {
+                stage_.profile.data.sandbox = true;
+                stage_.profile.data.loadout.leg = LegGear::Thrusters;
+                stage_.player.loadout.leg = LegGear::Thrusters;
+                if let Some(pane) = stage_.city.city.features.doors.iter().find(|d| d.kind == shared::world::DoorKind::Pane).copied() {
+                    let yaw = shared::movement::yaw_of(-pane.normal);
+                    let start = pane.pos + pane.normal * 2.6 + Vec3::Y * 0.08;
+                    stage_.player.teleport(start, yaw);
+                    stage_.player.pitch = 0.0;
+                    stage_.player.sim.pitch = 0.0;
+                    stage_.player.sim.vel = -pane.normal * 18.5;
+                    stage_.player.sim.grounded = true;
+                    stage_.player.sim.thrust_cap = 26.5;
+                }
+            }
+            Some("legacy_fan_billboard") => {
+                if let Some(fan) = stage_.city.city.fans.iter().find(|f| f.radius >= 1.5).copied() {
+                    // Stand 7.5 m back on the same roof, looking across the spinning turbine fan toward skyline billboards.
+                    let spot = fan.pos + Vec3::new(0.0, -0.87, 7.5);
+                    let safe = if stage_.city.world.cast_ray(spot + Vec3::Y * 1.0, Vec3::NEG_Y, 3.0).is_some() {
+                        spot
+                    } else {
+                        fan.pos + Vec3::new(0.0, 2.5, 9.0)
+                    };
+                    let yaw = shared::movement::yaw_of(Vec3::new(fan.pos.x - safe.x, 0.0, fan.pos.z - safe.z));
+                    stage_.player.teleport(safe, yaw);
+                    stage_.player.pitch = -0.14;
+                    stage_.player.sim.pitch = -0.14;
+                }
+            }
             Some("glass") => {
                 if let Some(pane) = stage_.city.city.features.doors.iter().find(|d| d.kind == shared::world::DoorKind::Pane).copied() {
                     let yaw = shared::movement::yaw_of(-pane.normal);
@@ -402,6 +438,25 @@ pub fn automate(
             Some("saved") => menu.open(Page::SavedPositions),
             _ => {}
         }
+    }
+    if *stage >= 1 && args.ui.as_deref() == Some("lava") && stage_.city.city.is_lava_map && *unseen == 0 {
+        *unseen = 1;
+        if let Some(a) = active_mode.as_deref_mut()
+            && let Some(l) = &mut a.lava
+        {
+            l.phase = shared::modes::LavaPhase::Rising;
+            l.countdown_left = 0.0;
+            l.lava_y = 52.0;
+        }
+        // Scenic mid-climb vantage on Tower 5 looking south-east across the rising molten lava
+        // bowl straight up at the 285 m Apex Tower & Summit Dot!
+        let pos = Vec3::new(-18.0, 122.05, -64.0);
+        let target = Vec3::new(0.0, 175.0, 0.0);
+        let d = target - pos;
+        let yaw = shared::movement::yaw_of(Vec3::new(d.x, 0.0, d.z));
+        stage_.player.teleport(pos, yaw);
+        stage_.player.pitch = 0.08;
+        stage_.player.sim.pitch = 0.08;
     }
     let player = &mut *stage_.player;
     if let Some("race") = args.ui.as_deref()

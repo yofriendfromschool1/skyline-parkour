@@ -2546,7 +2546,7 @@ impl PlayerSim {
         }
         if primed && self.near_edge(world, heading, 0.9 + speed * 0.1) {
             // Charge then jump at an edge: all that an edge gives at any pace, and more.
-            let from = self.off_edge(speed, tune);
+            let from = self.off_edge_full(speed, tune);
             let target = (from + self.gain(from, tune.long_add + coil_add)).max(tune.long_min + coil_add);
             // With the stim in and Crouch held it goes twice as high.
             let leap = self.overdrive > 0.0 && input.crouch;

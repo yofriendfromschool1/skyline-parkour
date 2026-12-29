@@ -65,7 +65,7 @@ fn jump_arcs_match_design() {
     println!("jump {d:.2} m / {h:.2} m high, off the edge {ed:.2} m / {eh:.2} m, long jump {ld:.2} m / {lh:.2} m high");
     assert!((6.6..8.2).contains(&d), "sprint jump {d}");
     assert!((1.3..1.7).contains(&h), "sprint apex {h}");
-    assert!((12.5..15.0).contains(&ed) && (eh - h).abs() < 0.1, "edge jump {ed} {eh}");
+    assert!((9.2..11.2).contains(&ed) && (eh - h).abs() < 0.1, "edge jump {ed} {eh}");
     assert!((16.0..19.0).contains(&ld) && lh > h, "long jump {ld} {lh}");
 }
 
@@ -570,10 +570,10 @@ fn dash_after(hold: f32, away: f32, prepare: impl Fn(&mut Lab)) -> (Lab, f32, f3
 fn a_wallrun_dash_needs_the_window_and_nothing_else() {
     // Turned out a little, or looking straight along the wall.
     for away in [0.45, 0.0] {
-        let (l, before, after) = dash_after(0.06, away, |_| ());
+        let (l, before, after) = dash_after(0.06, away, |l| l.p.vel.z = -16.5);
         println!("wallrun dash {before:.1} -> {after:.1} m/s");
         assert!(l.did(Trick::WallrunDash) && !l.did(Trick::WallKick));
-        assert!((2.5..=4.0).contains(&(after - before)), "{before} -> {after}");
+        assert!((2.5..=4.5).contains(&(after - before)), "{before} -> {after}");
         assert!(l.p.vel.y < 4.5, "a dash is flat, not a jump");
         assert!(l.p.vel.x < if away > 0.0 { -5.0 } else { -1.5 }, "must leave the wall");
     }

@@ -99,6 +99,7 @@ struct Player {
 enum ServerMode {
     Tag(shared::modes::TagMatch),
     HideSeek(shared::modes::HideSeekMatch),
+    Lava(shared::modes::LavaMatch),
 }
 
 pub struct Server {
@@ -287,6 +288,7 @@ impl Server {
             let snap = match ms {
                 ServerMode::Tag(t) => t.snapshot(0),
                 ServerMode::HideSeek(h) => h.snapshot(),
+                ServerMode::Lava(l) => l.snapshot(),
             };
             channel.push(ServerEvent::Mode(snap));
         }
@@ -538,6 +540,18 @@ impl Server {
                         self.mode_tick_acc = 0.0;
                         self.announce(ServerEvent::Mode(snap));
                     }
+                    ModeAsk::StartFloorIsLava => {
+                        let roster: Vec<_> = self
+                            .players
+                            .iter()
+                            .map(|p| (p.id, p.name.clone(), p.latest.map_or(Vec3::new(0.0, 0.05, 118.0), |l| l.1.pos)))
+                            .collect();
+                        let l = shared::modes::LavaMatch::new(Vec3::new(0.0, 286.5, 0.0), roster);
+                        let snap = l.snapshot();
+                        self.mode_state = Some(ServerMode::Lava(l));
+                        self.mode_tick_acc = 0.0;
+                        self.announce(ServerEvent::Mode(snap));
+                    }
                     ModeAsk::StartHideSeek => {
                         let center = self.players[i].latest.map_or(Vec3::ZERO, |l| l.1.pos);
                         let roster: Vec<_> = self
@@ -629,6 +643,7 @@ impl Server {
                     match ms {
                         ServerMode::Tag(t) => t.update_pos(p.id, st.pos),
                         ServerMode::HideSeek(h) => h.update_pos(p.id, st.pos),
+                        ServerMode::Lava(l) => l.update_pos(p.id, st.pos),
                     }
                 }
             }
@@ -644,6 +659,13 @@ impl Server {
                         broadcast_now = true;
                     }
                 }
+                ServerMode::Lava(l) => {
+                    let was_phase = l.phase;
+                    let (elim, won) = l.step(refill);
+                    if !elim.is_empty() || won.is_some() || l.phase != was_phase || l.phase == shared::modes::LavaPhase::Finished {
+                        broadcast_now = true;
+                    }
+                }
             }
             self.mode_tick_acc += refill;
             if broadcast_now || self.mode_tick_acc >= 0.25 {
@@ -651,6 +673,7 @@ impl Server {
                 let snap = match ms {
                     ServerMode::Tag(t) => t.snapshot(0),
                     ServerMode::HideSeek(h) => h.snapshot(),
+                    ServerMode::Lava(l) => l.snapshot(),
                 };
                 self.announce(ServerEvent::Mode(snap));
             }

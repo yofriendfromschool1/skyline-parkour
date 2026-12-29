@@ -240,7 +240,7 @@ fn squares(city: &City, cleared: bool) -> Vec<Square> {
     for (i, s) in city.solids.iter().enumerate().filter(|(_, s)| street_side(s, cleared)) {
         by.entry(at(s)).or_default().push((*s, i));
     }
-    if city.mode == shared::GameMode::Legacy {
+    if city.mode == shared::GameMode::Legacy && !city.is_lava_map {
         let mut street: Vec<Listed> = street::furniture().into_iter().map(|s| (s, 0)).collect();
         for (stones, number) in [(true, STONE), (false, BAR)] {
             let mut kerb = vec![];
@@ -419,7 +419,7 @@ pub fn ray_batches(city: &City, cleared: bool) -> Vec<(Look, Mesh)> {
     const CHUNK: f32 = 450.0;
     let mut by: BTreeMap<(i32, i32), Vec<Listed>> = BTreeMap::new();
     let mut street = Vec::new();
-    if city.mode == shared::GameMode::Legacy {
+    if city.mode == shared::GameMode::Legacy && !city.is_lava_map {
         street = street::furniture();
         street::kerbs(&mut street, false);
     }

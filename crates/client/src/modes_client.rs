@@ -6,7 +6,7 @@
 //! despawned when returning to Free Roam or switching cities so `--soak 50` VRAM stays flat).
 
 use crate::audio::{self, Sfx, Sounds};
-use crate::city_view::{CityPart, CityRes};
+use crate::city_view::{CityMaterials, CityPart, CityRes, spawn_city};
 use crate::contest::{Contest, Now};
 use crate::hud::text;
 use crate::player::Player;
@@ -18,11 +18,13 @@ use crate::trials::Trials;
 use crate::ui::{AMBER, CYAN, DIM, GREEN, ONE_LINE, PALE, REBORN_CRIMSON, REBORN_CYAN, RED, SLATE, micro};
 use bevy::prelude::*;
 use shared::GameMode;
+use shared::bot::Bot;
+use shared::city::{City, District};
 use shared::modes::{
-    ActivityMode, HideSeekMatch, HideSeekPhase, ModeAsk, ModeBot, RankedKind, SnapKind, SnapPhase,
-    TagMatch, TagVariant,
+    ActivityMode, HideSeekMatch, HideSeekPhase, LavaMatch, LavaPhase, ModeAsk, ModeBot, RankedKind,
+    SnapKind, SnapPhase, TagMatch, TagVariant,
 };
-use shared::movement::Tuning;
+use shared::movement::{MoveState, PlayerSim, Tuning};
 
 /// Marker on spawned Solo AI mode-bot runner rigs.
 #[derive(Component)]
@@ -47,6 +49,7 @@ pub enum PendingMode {
     HideSeek { player_seeker: bool },
     RankedTrial(usize),
     RankedTag,
+    FloorIsLava,
     Leave,
 }
 
@@ -57,13 +60,18 @@ pub struct ActiveMode {
     pub pending: Option<PendingMode>,
     pub tag: Option<TagMatch>,
     pub hide_seek: Option<HideSeekMatch>,
+    pub lava: Option<LavaMatch>,
     pub bots: Vec<ModeBot>,
+    pub lava_bots: Vec<(u16, String, Bot, PlayerSim)>,
     pub bot_entities: Vec<Entity>,
     pub last_pulse_seq: u32,
     pub ranked_trial_active: Option<usize>,
     pub ranked_banner: Option<(String, f32)>,
     pub city_mode: Option<GameMode>,
     pub rank_sent: bool,
+    lava_recorded: bool,
+    lava_elim_played: bool,
+    lava_sub_acc: f32,
 }
 
 impl ActiveMode {
@@ -79,11 +87,16 @@ impl ActiveMode {
         self.mode = ActivityMode::FreeRoam;
         self.tag = None;
         self.hide_seek = None;
+        self.lava = None;
         self.bots.clear();
+        self.lava_bots.clear();
         self.ranked_trial_active = None;
         self.last_pulse_seq = 0;
+        self.lava_recorded = false;
+        self.lava_elim_played = false;
+        self.lava_sub_acc = 0.0;
         for e in self.bot_entities.drain(..) {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         }
         session.mode_snapshot = None;
         if let Some(net) = &mut session.net {
@@ -269,19 +282,24 @@ fn enforce_ranked_fair_play(active: Res<ActiveMode>, mut player: ResMut<Player>)
 fn tick_modes(
     mut commands: Commands,
     time: Res<Time>,
-    city: Res<CityRes>,
+    mut city: ResMut<CityRes>,
     mut player: ResMut<Player>,
     mut active: ResMut<ActiveMode>,
     mut session: ResMut<Session>,
     mut profile: ResMut<Profile>,
-    (trials, contest, settings, sounds, rig_meshes, mut std_mats): (
+    (trials, contest, settings, sounds, rig_meshes): (
         Res<Trials>,
         Res<Contest>,
         Res<Settings>,
         Option<Res<Sounds>>,
         Option<Res<rig::RigMeshes>>,
+    ),
+    (city_mats, mut meshes, mut std_mats): (
+        Res<CityMaterials>,
+        ResMut<Assets<Mesh>>,
         ResMut<Assets<StandardMaterial>>,
     ),
+    city_parts: Query<Entity, (With<CityPart>, Without<ModeBotRig>)>,
     mut bot_tfs: Query<(&ModeBotRig, &mut Transform)>,
 ) {
     if let Some(req) = active.pending.take() {
@@ -304,8 +322,73 @@ fn tick_modes(
             PendingMode::RankedTrial(idx) => {
                 active.start_solo_ranked_trial(idx, &mut commands, &mut session);
             }
-            PendingMode::Leave => {
+            PendingMode::FloorIsLava => {
                 active.leave(&mut commands, &mut session);
+                let seed = city.city.seed;
+                let mode = settings.gameplay.mode;
+                if !city.city.is_lava_map || city.city.mode != mode {
+                    for e in &city_parts {
+                        commands.entity(e).try_despawn();
+                    }
+                    *city = CityRes::new(City::generate_lava(seed, mode));
+                    spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
+                }
+                active.mode = ActivityMode::FloorIsLava;
+                active.city_mode = Some(mode);
+                let sp = city.city.spawn(District::Starter);
+                player.sim.mode = mode;
+                player.sim.health = 100.0;
+                player.spectate = None;
+                player.teleport(sp.pos, sp.yaw);
+                let summit = city.city.lava_summit.unwrap_or(Vec3::new(0.0, 286.5, 0.0));
+                if let Some(net) = &mut session.net
+                    && net.players.keys().any(|&id| id != net.id)
+                {
+                    net.mode(ModeAsk::StartFloorIsLava);
+                } else {
+                    let mut roster = vec![(0u16, "You".into(), sp.pos)];
+                    let offsets = [
+                        Vec3::new(-2.8, 0.0, 1.5),
+                        Vec3::new(2.8, 0.0, 1.5),
+                        Vec3::new(0.0, 0.0, 3.6),
+                    ];
+                    let path = city.city.courses.first().map(|c| c.path.clone()).unwrap_or_default();
+                    for (i, off) in offsets.into_iter().enumerate() {
+                        let id = (i + 1) as u16;
+                        let name = format!("Climber {}", id);
+                        let start = sp.pos + off;
+                        let mut sim = PlayerSim::new(start, sp.yaw);
+                        sim.mode = mode;
+                        let bot = Bot::new(path.clone(), start);
+                        active.lava_bots.push((id, name.clone(), bot, sim));
+                        if let Some(rm) = rig_meshes.as_ref() {
+                            let c = rig::accent((i as u8 + 1) * 3);
+                            let root = rig::spawn(&mut commands, rm, &mut std_mats, Skin::Solid(c));
+                            commands.entity(root).insert((ModeBotRig(id), CityPart, rig::Dress::default()));
+                            active.bot_entities.push(root);
+                        }
+                        roster.push((id, name, start));
+                    }
+                    active.lava = Some(LavaMatch::new(summit, roster));
+                }
+            }
+            PendingMode::Leave => {
+                let was_lava = city.city.is_lava_map;
+                let seed = city.city.seed;
+                let mode = settings.gameplay.mode;
+                active.leave(&mut commands, &mut session);
+                player.spectate = None;
+                if was_lava {
+                    for e in &city_parts {
+                        commands.entity(e).try_despawn();
+                    }
+                    *city = CityRes::new(City::generate_mode(seed, mode));
+                    spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
+                    let sp = city.city.spawn(District::Starter);
+                    player.sim.mode = mode;
+                    player.sim.health = 100.0;
+                    player.teleport(sp.pos, sp.yaw);
+                }
             }
         }
     }
@@ -424,11 +507,78 @@ fn tick_modes(
         active.hide_seek = Some(hs);
     }
 
+    // Step Solo Floor Is Lava match & AI climber bots.
+    if let Some(mut lava) = active.lava.take() {
+        lava.update_pos(0, player.sim.pos);
+        let sub_dt = 1.0 / 120.0;
+        active.lava_sub_acc += dt;
+        while active.lava_sub_acc >= sub_dt {
+            active.lava_sub_acc -= sub_dt;
+            for (id, _, bot, sim) in &mut active.lava_bots {
+                if lava.is_alive(*id) && lava.phase != LavaPhase::Finished {
+                    let input = bot.think(sim, &city.world, sub_dt);
+                    sim.step(&input, &city.world, &city.city.features, &player.tune, sub_dt);
+                    lava.update_pos(*id, sim.pos);
+                }
+            }
+            let (elim, won) = lava.step(sub_dt);
+            if elim.contains(&0) && !active.lava_elim_played {
+                active.lava_elim_played = true;
+                player.sim.state = MoveState::Dead;
+                player.sim.health = 0.0;
+                if let Some(s) = sounds.as_ref() {
+                    audio::play(&mut commands, s, Sfx::Slam, settings.audio.master, 0.72);
+                }
+            }
+            if won == Some(0) && !active.lava_recorded {
+                active.lava_recorded = true;
+                profile.data.lava.record_win(city.city.mode, lava.finish_ms);
+                profile.touch();
+                let secs = lava.finish_ms as f32 / 1000.0;
+                active.ranked_banner = Some((format!("FLOOR IS LAVA VICTORY!  {secs:.1}s"), 6.0));
+                if let Some(s) = sounds.as_ref() {
+                    audio::play(&mut commands, s, Sfx::Finish, settings.audio.master, 1.0);
+                }
+            }
+        }
+        if !lava.is_alive(0) {
+            let best_target = lava
+                .players
+                .iter()
+                .filter(|p| p.alive && p.id != 0)
+                .max_by(|a, b| a.pos.y.total_cmp(&b.pos.y))
+                .map(|p| p.pos);
+            player.spectate = best_target;
+        } else {
+            player.spectate = None;
+        }
+        active.lava = Some(lava);
+    } else if let Some(mp) = &session.mode_snapshot
+        && mp.kind == SnapKind::FloorIsLava
+        && let Some(net) = &session.net
+    {
+        if mp.caught_ids.contains(&net.id) {
+            player.sim.state = MoveState::Dead;
+            player.sim.health = 0.0;
+            player.spectate = session
+                .remotes
+                .iter()
+                .filter(|(id, _)| **id != net.id && !mp.caught_ids.contains(id))
+                .filter_map(|(_, r)| r.shown.map(|s| s.pos))
+                .max_by(|a, b| a.y.total_cmp(&b.y));
+        } else {
+            player.spectate = None;
+        }
+    }
+
     // Update spawned AI bot rig transforms.
     for (rig_id, mut tf) in &mut bot_tfs {
         if let Some(bot) = active.bots.iter().find(|b| b.id == rig_id.0) {
             tf.translation = bot.sim.pos;
             tf.rotation = Quat::from_rotation_y(bot.sim.yaw);
+        } else if let Some((_, _, _, sim)) = active.lava_bots.iter().find(|(id, _, _, _)| *id == rig_id.0) {
+            tf.translation = sim.pos;
+            tf.rotation = Quat::from_rotation_y(sim.yaw);
         }
     }
 }
@@ -490,16 +640,35 @@ fn update_hud(
             HideSeekPhase::Finished => "DONE",
         };
         Some((format!("HIDE & SEEK [{phase}]  |  {}:{:02}{pulse}", secs / 60, secs % 60), AMBER))
+    } else if let Some(lava) = &active.lava {
+        let alive = lava.alive_count();
+        let (msg, col) = match lava.phase {
+            LavaPhase::Countdown => (format!("FLOOR IS LAVA  |  HEAD START {:.0}s  |  {alive} alive", lava.countdown_left.ceil()), AMBER),
+            LavaPhase::Rising => {
+                let col = if !lava.is_alive(0) { RED } else { AMBER };
+                let tag = if !lava.is_alive(0) { "ELIMINATED — SPECTATING" } else { "CLIMB TO SUMMIT!" };
+                (format!("FLOOR IS LAVA  |  LAVA {:.0}m  |  {alive} alive  |  {tag}", lava.lava_y.max(0.0)), col)
+            }
+            LavaPhase::Finished => (format!("FLOOR IS LAVA  |  WINNER: {}", lava.winner), GREEN),
+        };
+        Some((msg, col))
     } else if let Some(mp) = &session.mode_snapshot
         && mp.kind != SnapKind::None
     {
         let secs = mp.time_left_ms.div_ceil(1000);
-        let col = if mp.kind == SnapKind::RankedTag { REBORN_CRIMSON } else { CYAN };
+        let col = if mp.kind == SnapKind::RankedTag {
+            REBORN_CRIMSON
+        } else if mp.kind == SnapKind::FloorIsLava {
+            AMBER
+        } else {
+            CYAN
+        };
         let title = match mp.kind {
             SnapKind::TagClassic => "CLASSIC TAG",
             SnapKind::TagInfection => "INFECTION TAG",
             SnapKind::HideSeek => "HIDE & SEEK",
             SnapKind::RankedTag => "RANKED TAG",
+            SnapKind::FloorIsLava => "FLOOR IS LAVA",
             SnapKind::None => "MODE",
         };
         Some((format!("{title}  |  {}:{:02}  |  {}", secs / 60, secs % 60, mp.score_line), col))

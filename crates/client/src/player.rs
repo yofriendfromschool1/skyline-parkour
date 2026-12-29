@@ -61,6 +61,8 @@ pub struct Player {
     pub showroom: Option<Stage>,
     /// What the camera goes round in third person.
     pub pivot: Vec3,
+    /// Follow-spectator camera target (e.g. surviving runner after lava elimination).
+    pub spectate: Option<Vec3>,
 }
 
 /// The camera of the loadout screen.
@@ -118,6 +120,7 @@ impl Player {
             cam: CameraFeel::default(),
             showroom: None,
             pivot: pos,
+            spectate: None,
         }
     }
 
@@ -577,6 +580,15 @@ pub fn camera(
         // In at once when something is in the way, out again gently.
         c.back = if room < c.back { room } else { c.back + (room - c.back) * ease(6.0) };
         *tf = Transform::from_translation(pivot + way * c.back).with_rotation(look);
+        p.pivot = pivot;
+    } else if let Some(target) = p.spectate {
+        // Smooth follow-spectator orbit around a surviving runner after elimination.
+        let look = Quat::from_euler(EulerRot::YXZ, p.yaw + args.orbit, p.pitch.clamp(-1.1, 0.35), 0.0);
+        let pivot = target + Vec3::Y * 1.6;
+        let way = look * Vec3::new(0.0, 0.22, 1.0).normalize();
+        let dist = 6.8;
+        let room = world.cast_ray(pivot, way, dist + 0.4).map_or(dist, |h| (h.dist - 0.4).max(1.2));
+        *tf = Transform::from_translation(pivot + way * room).with_rotation(look);
         p.pivot = pivot;
     } else {
         c.back = 0.4;

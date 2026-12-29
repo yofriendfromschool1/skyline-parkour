@@ -27,6 +27,7 @@ mod hand;
 mod hud;
 mod kit_fx;
 mod laps;
+mod lava;
 mod life;
 mod live_weather;
 mod loadout_ui;
@@ -139,7 +140,7 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
         .add_plugins((pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_gen::FrameGenPlugin, frame_warp::FrameWarpPlugin))
-        .add_plugins((audio::AudioFx, laps::LapsPlugin, city_view::CityMaterialsPlugin, modes_client::ModesPlugin, interface))
+        .add_plugins((audio::AudioFx, laps::LapsPlugin, lava::LavaPlugin, city_view::CityMaterialsPlugin, modes_client::ModesPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
         .insert_resource(GlobalAmbientLight::NONE)

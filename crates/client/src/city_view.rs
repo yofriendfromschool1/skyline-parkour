@@ -1234,7 +1234,12 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
     let began = std::time::Instant::now();
     let legacy = city.mode == shared::GameMode::Legacy;
     cells::spawn(commands, meshes, mats, city, cleared);
-    for (look, b) in shore::build(city.seed, city.mode).into_iter().chain(holo::build(city)) {
+    let extra_meshes = if city.is_lava_map {
+        holo::build(city)
+    } else {
+        shore::build(city.seed, city.mode).into_iter().chain(holo::build(city)).collect()
+    };
+    for (look, b) in extra_meshes {
         let mut e = commands.spawn((CityPart, crate::rays::NotForRays, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
         cells::dress(&mut e, mats, look);
     }
@@ -1309,7 +1314,7 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
             emit(&mut batches, &cap, ti, Grade::Fine);
         }
     }
-    if legacy {
+    if legacy && !city.is_lava_map {
         street::road(&mut batches, city.seed);
         street::pools(&mut batches);
     }

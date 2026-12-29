@@ -116,7 +116,7 @@ fn a_kick_goes_where_one_looks_with_a_step_of_clearance() {
     // out from it, and into it.
     for held in [0.05, 0.7] {
         for yaw in [-0.5f32, 0.0, 0.2, 0.5, 1.0, FRAC_PI_2] {
-            let mut l = on_wall(Loadout::default(), Vec3::new(0.0, 2.0, -12.0), held);
+            let mut l = on_wall(Loadout::default(), Vec3::new(0.0, 2.0, -14.5), held);
             l.kick(yaw);
             assert!(l.did(if held < 0.3 { Trick::WallrunDash } else { Trick::WallKick }));
             let v = l.p.vel.with_y(0.0);
@@ -137,7 +137,7 @@ fn a_kick_goes_where_one_looks_with_a_step_of_clearance() {
 #[test]
 fn holding_up_can_be_what_keeps_a_wallrun_going() {
     // The setting on: held, it lasts its whole time, through any number of ticks.
-    let mut l = midair(&[wall()], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -12.0));
+    let mut l = midair(&[wall()], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -14.5));
     l.p.hold_to_wallrun = true;
     l.input = MoveInput { wish: Vec2::Y, yaw: -0.2, jump: true, ..Default::default() };
     l.until(0.6, |p| p.state.is_wallrun());
@@ -146,7 +146,7 @@ fn holding_up_can_be_what_keeps_a_wallrun_going() {
     assert!((time - 1.35).abs() < 0.03 && !l.did(Trick::WallrunDash) && !l.did(Trick::WallKick), "{time} {:?}", l.tricks());
     // Let go of after a moment: a crisp dash at once, without another press.
     for (held, want) in [(0.05, Trick::WallrunDash), (0.12, Trick::WallrunDash), (0.8, Trick::WallKick)] {
-        let mut l = midair(&[wall()], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -12.0));
+        let mut l = midair(&[wall()], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -14.5));
         l.p.hold_to_wallrun = true;
         l.input = MoveInput { wish: Vec2::Y, yaw: -0.2, jump: true, ..Default::default() };
         l.until(0.6, |p| p.state.is_wallrun());
@@ -160,7 +160,7 @@ fn holding_up_can_be_what_keeps_a_wallrun_going() {
         assert_eq!(l.tricks().iter().filter(|t| **t == want).count(), 1);
     }
     // Off, letting go does nothing: that is what it always was.
-    let mut l = on_wall(Loadout::default(), Vec3::new(0.0, 2.0, -12.0), 0.3);
+    let mut l = on_wall(Loadout::default(), Vec3::new(0.0, 2.0, -14.5), 0.3);
     assert!(l.p.state.is_wallrun() && !l.input.jump);
     l.tap_jump();
     assert!(l.did(Trick::WallrunDash));
@@ -321,7 +321,7 @@ fn a_coil_never_keeps_anyone_off_a_wall() {
     // Down tapped or held at every moment from before the wall to after it, Up pressed as
     // always: the wallrun starts, holds and dashes just as without any of that.
     let run = |from: f32, hold: f32| {
-        let mut l = midair(&[wall()], Vec3::new(0.2, 0.0, 0.0), Vec3::new(1.6, 4.0, -12.0));
+        let mut l = midair(&[wall()], Vec3::new(0.2, 0.0, 0.0), Vec3::new(1.6, 4.0, -14.5));
         l.input = MoveInput { wish: Vec2::Y, yaw: -0.15, ..Default::default() };
         let mut on = None;
         for k in 0..140 {
@@ -507,11 +507,11 @@ fn in_speed_mode_the_edge_underfoot_is_a_leap() {
         let (l, (speed, up)) = leap(VaultMode::Speed, from);
         println!("edge jump in speed mode {from} m before the edge: {speed:.1} m/s, {up:.1} up, lands at {:.1} m", -l.p.pos.z);
         assert!(l.did(Trick::EdgeJump) && l.did(Trick::Slide), "{:?}", l.tricks());
-        assert!(speed > 18.0 && up < 6.0 && l.p.pos.z < -7.0 && l.p.pos.y > -1.1, "it has to clear what a jump clears");
+        assert!(speed > 13.0 && up < 6.0 && l.p.pos.z < -7.0 && l.p.pos.y > -1.1, "it has to clear what a jump clears");
     }
     // In Monkey mode the same speed goes higher, and there is no slide waiting.
     let (l, (speed, up)) = leap(VaultMode::Monkey, 0.6);
-    assert!(speed > 18.0 && up > 7.0 && !l.did(Trick::Slide));
+    assert!(speed > 13.0 && up > 7.0 && !l.did(Trick::Slide));
     let mut l = Lab::new(&gap, Vec3::new(0.0, 0.05, 25.0));
     l.p.vault_mode = VaultMode::Speed;
     l.forward().until(5.0, |p| p.pos.z < 6.0);

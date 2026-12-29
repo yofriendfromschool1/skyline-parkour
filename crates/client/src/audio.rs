@@ -126,14 +126,16 @@ pub enum Sfx {
     Splash,
     /// Metallic grab clang when catching a Truss from a lethal fall with timed Shift.
     TrussCatch,
+    /// Low molten rumble while rising lava closes in below.
+    LavaRumble,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 66] = {
+    const ALL: [Sfx; 67] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), SnowLand, SnowSlide, WetStep(0), WetStep(1), WetStep(2), PuddleSplash(0), PuddleSplash(1), PuddleSplash(2), WetLand, Splash, TrussCatch,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), SnowLand, SnowSlide, WetStep(0), WetStep(1), WetStep(2), PuddleSplash(0), PuddleSplash(1), PuddleSplash(2), WetLand, Splash, TrussCatch, LavaRumble,
         ]
     };
 }
@@ -500,6 +502,13 @@ fn synth(s: Sfx) -> Pcm {
             let ring = (tone(t, 640.0) * 0.40 + tone(t, 1185.0) * 0.28 + tone(t, 1890.0) * 0.14) * env(t, 0.001, 0.11);
             let thump = tone(t, 92.0 - 30.0 * t) * env(t, 0.003, 0.065) * 0.72;
             slap + ring + thump
+        }),
+        Sfx::LavaRumble => render(2.2, move |t| {
+            // Deep subterranean magma boil & rumble.
+            let swell = (t / 0.45).min(1.0) * (1.0 - ((t - 1.55) / 0.65).clamp(0.0, 1.0));
+            let sub = tone(t, 38.0 + (t * 2.1).sin() * 5.0) * 0.55 + tone(t, 56.0 + (t * 1.4).cos() * 4.0) * 0.30;
+            let boil = h.next(180.0 + (t * 3.0).sin() * 60.0) * 0.35;
+            (sub + boil) * swell
         }),
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }

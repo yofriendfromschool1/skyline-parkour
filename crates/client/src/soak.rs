@@ -67,6 +67,7 @@ pub fn run(
     device: Option<Res<RenderDevice>>,
     (images, meshes, mats): (Res<Assets<Image>>, Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>),
     mut s: Local<Soak>,
+    mut active: Option<ResMut<crate::modes_client::ActiveMode>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(times) = args.soak else { return };
@@ -135,8 +136,18 @@ pub fn run(
             (g.preset, g.lighting, g.upscaling) = ROUND[k];
             g.frame_warp = k.is_multiple_of(2);
             g.frame_gen = k.is_multiple_of(3);
-            // Exercise live Legacy <-> Reborn city rebuilds mid-lap while returning to Legacy for each apples-to-apples lap check.
-            settings.gameplay.mode = if (4..=6).contains(&k) { shared::GameMode::Reborn } else { shared::GameMode::Legacy };
+            // Exercise live Legacy <-> Reborn AND Free Roam <-> Floor Is Lava map rebuilds mid-lap
+            // while returning cleanly to Free Roam Legacy for each apples-to-apples lap check.
+            if k == 3
+                && let Some(a) = active.as_deref_mut()
+            {
+                a.pending = Some(crate::modes_client::PendingMode::FloorIsLava);
+            } else if k == 6
+                && let Some(a) = active.as_deref_mut()
+            {
+                a.pending = Some(crate::modes_client::PendingMode::Leave);
+            }
+            settings.gameplay.mode = if (4..=5).contains(&k) { shared::GameMode::Reborn } else { shared::GameMode::Legacy };
             settings.environment.weather = match k % 4 {
                 0 => shared::climate::Weather::Clear,
                 1 => shared::climate::Weather::Snow,

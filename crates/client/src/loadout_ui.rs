@@ -298,7 +298,7 @@ impl Sheet<'_> {
             Worn(worn),
             Node {
                 width: if wide { percent(32.5) } else { percent(100) },
-                height: px(if wide { 118 } else { 51 }),
+                height: px(if wide { 118 } else { 46 }),
                 padding: UiRect::axes(px(12), px(if wide { 12 } else { 0 })),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5),
@@ -528,7 +528,7 @@ pub fn build(
                     for column in columns {
                         r.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|r| {
                             for (n, (slot, items)) in column.into_iter().filter(|c| !c.1.is_empty()).enumerate() {
-                                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(if items.len() > 9 { 3.2 } else { 7.0 }), margin: UiRect::top(px(if n > 0 { 6 } else { 0 })), ..default() }).with_children(|r| {
+                                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(if items.len() > 10 { 2.5 } else if items.len() > 9 { 3.2 } else { 7.0 }), margin: UiRect::top(px(if n > 0 { 6 } else { 0 })), ..default() }).with_children(|r| {
                                     heading(r, &icons, slot, slot.map_or("GLOVES & TOOLS", Slot::title), slot.and_then(key));
                                     items.into_iter().for_each(|i| sheet.card(r, i, false));
                                 });

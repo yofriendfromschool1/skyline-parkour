@@ -110,10 +110,10 @@ impl Gen {
         r.deck(self, 0.0, 34.0, y);
         r.lesson("Run", "Hold {MoveForward} and look where you want to go. Running is always on; {Walk} walks. Through the ring!", r.at(2.5, y), r.at(20.0, y), &[], bare);
         // Too wide for a plain jump.
-        r.deck(self, 47.0, 82.0, y);
+        r.deck(self, 43.2, 82.0, y);
         r.lesson(
             "Edge jump",
-            "Press {UpMovement} on the very last step of a roof. An edge jump leaves with 1.75 times your speed; a jump from further back falls short.",
+            "Press {UpMovement} on the very last step of a roof. Edge jumps boost speed cleanly off a run and scale up to 1.75x at dash speed; jumping too early falls short.",
             r.at(23.0, y),
             r.at(53.0, y),
             &[Trick::EdgeJump],
@@ -211,7 +211,7 @@ impl Gen {
             "Jump at the wall on your right and hold {MoveForward} to run along it. Then press {UpMovement} within the first moments: a dash, faster than any run.",
             r.at(46.0, top),
             r.at(84.0, top),
-            &[Trick::WallrunDash],
+            &[Trick::WallrunDash, Trick::ChargedDash],
             bare,
         );
         // A long wall beside a deck: there and back again.
@@ -297,7 +297,7 @@ impl Gen {
             "Jump off the edge, hook the yellow weight with {UseLeftArmGear}, and press {UpMovement} the moment the cable pulls: it lets go and throws you on.",
             r.at(58.5, top),
             r.at(97.0, top),
-            &[Trick::GrappleDash],
+            &[Trick::GrappleDash, Trick::PropDash],
             with(Kit::Winch),
         );
         let land = top - 17.0;

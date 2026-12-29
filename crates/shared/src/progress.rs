@@ -77,6 +77,9 @@ pub struct Progress {
     pub saved_positions: BTreeMap<String, crate::saved_pos::SavedSlots>,
     /// Persistent competitive Ranked ELO & win stats (Legacy & Reborn kept separate).
     pub ranked: crate::modes::RankedProfile,
+    /// Persistent Floor Is Lava wins & fastest summit times (Legacy & Reborn kept separate).
+    #[serde(default)]
+    pub lava: crate::modes::LavaProfile,
 }
 
 /// Key under which saved positions are persisted for a given mode and city seed.

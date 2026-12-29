@@ -83,6 +83,7 @@ enum Act {
     StartHideSeekSeeker,
     StartRankedTrial,
     StartRankedTag,
+    StartFloorIsLava,
     LeaveActivityMode,
 }
 
@@ -362,7 +363,12 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
         Page::Main => vec![
             k(Knob::GameMode, "Game Mode"),
             r(Act::Solo, "Play solo", s.gameplay.mode.label()),
-            r(Act::Open(Page::Modes), "Play Modes", "Tag / H&S / Ranked"),
+            r(Act::Open(Page::Modes), "Play Modes", "Lava / Tag / H&S / Ranked"),
+            if city.city.is_lava_map {
+                r(Act::LeaveActivityMode, "Leave Floor Is Lava", "Return to Free Roam")
+            } else {
+                r(Act::StartFloorIsLava, "Floor Is Lava", "Street to 285m Summit")
+            },
             r(Act::Tab(Tab::Lessons), "Tutorials", "three stages"),
             r(Act::Host, "Host a game", "UDP 7777"),
             r(Act::Join, "Join a game", ""),
@@ -374,7 +380,12 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
         Page::Pause => vec![
             r(Act::Resume, "Resume", ""),
             r(Act::SwitchMode, "Switch Mode", &format!("{} -> {}", s.gameplay.mode.label(), s.gameplay.mode.toggle().label())),
-            r(Act::Open(Page::Modes), "Play Modes", "Tag / H&S / Ranked"),
+            r(Act::Open(Page::Modes), "Play Modes", "Lava / Tag / H&S / Ranked"),
+            if city.city.is_lava_map {
+                r(Act::LeaveActivityMode, "Leave Floor Is Lava", "Return to Free Roam")
+            } else {
+                r(Act::StartFloorIsLava, "Floor Is Lava", "Street to 285m Summit")
+            },
             r(Act::Tab(Tab::Trials), "Time trials", s.binds.short(Action::TrialBoard)),
             r(Act::Tab(Tab::Missions), "Missions", s.binds.short(Action::MissionBoard)),
             r(Act::Tab(Tab::Races), "Races", s.binds.short(Action::RaceBoard)),
@@ -475,7 +486,15 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
         Page::Modes => {
             let tier = profile.data.ranked.tier(city.city.mode);
             let elo = profile.data.ranked.elo(city.city.mode);
+            let lwins = profile.data.lava.wins(city.city.mode);
+            let lbest = profile.data.lava.best_ms(city.city.mode);
+            let lava_sub = if lwins > 0 && lbest > 0 {
+                format!("{lwins} wins  |  best {:.1}s", lbest as f32 / 1000.0)
+            } else {
+                "Street to 285m Summit  |  Rising Magma".into()
+            };
             vec![
+                r(Act::StartFloorIsLava, "Floor Is Lava", &lava_sub),
                 r(Act::StartTagClassic, "Tag — Classic", "3:00  |  1.5s immunity"),
                 r(Act::StartTagInfection, "Tag — Infection", "3:00  |  convert runners"),
                 r(Act::StartHideSeekHider, "Hide & Seek — Hider", "30s hide  |  3:30 seek"),
@@ -1372,6 +1391,12 @@ pub fn input(
             }
             profile.data.sandbox = false;
             player.tune = shared::movement::Tuning::default();
+            menu.open(Page::Closed);
+        }
+        Act::StartFloorIsLava => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.pending = Some(crate::modes_client::PendingMode::FloorIsLava);
+            }
             menu.open(Page::Closed);
         }
         Act::LeaveActivityMode => {

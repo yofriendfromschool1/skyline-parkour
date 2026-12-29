@@ -4,12 +4,30 @@
 use super::*;
 
 impl PlayerSim {
+    /// Full classic edge multiplier curve (used by Charged Long Jump and Reborn mode).
+    pub(super) fn off_edge_full(&self, speed: f32, tune: &Tuning) -> f32 {
+        let more = speed * tune.edge_jump;
+        if self.uncapped {
+            return more;
+        }
+        if more <= tune.edge_cap {
+            more
+        } else {
+            let base = speed.max(tune.edge_cap);
+            let extra = (more - base).max(0.0);
+            base + extra / (1.0 + extra / 12.0)
+        }
+    }
+
     /// Pace off the edge of a roof from a run at `speed`:
     /// Authentic *PARKOUR Legacy* speed-dependent Edge Jump curve:
     /// - At plain run speed (~10.7 m/s): modest ~1.26x bump (~13.5 m/s, NOT a rocket launch!).
     /// - At high dash/slide speed (>= 18–25+ m/s): scales smoothly up to `tune.edge_jump` (~1.75x),
     ///   capped cleanly at the Legacy knee (`edge_cap`) unless Uncapper is active.
     pub(super) fn off_edge(&self, speed: f32, tune: &Tuning) -> f32 {
+        if self.is_reborn() {
+            return self.off_edge_full(speed, tune);
+        }
         let t = ((speed - 11.0) / 9.0).clamp(0.0, 1.0);
         let smooth = t * t * (3.0 - 2.0 * t);
         let mult = 1.26 + (tune.edge_jump - 1.26) * smooth;
@@ -48,7 +66,10 @@ impl PlayerSim {
             self.speedy(speed, Trick::EdgeJump);
             self.vault_style = VaultMode::Speed;
             self.redirecting = tune.vault_turn_time;
-            self.vel = heading * to + Vec3::Y * (tune.edge_vy + ramp);
+            let t_vy = ((speed - 11.0) / 4.0).clamp(0.0, 1.0);
+            let smooth_vy = t_vy * t_vy * (3.0 - 2.0 * t_vy);
+            let speed_vy = if self.is_reborn() { tune.edge_vy } else { tune.edge_vy + (1.0 - smooth_vy) * 2.2 };
+            self.vel = heading * to + Vec3::Y * (speed_vy + ramp);
         } else {
             self.trick(Trick::EdgeJump);
             self.vel = heading * to + Vec3::Y * (tune.jump_vy + ramp);

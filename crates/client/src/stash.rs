@@ -106,9 +106,9 @@ pub fn populate(
     old: Query<Entity, With<Bag>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<(u64, shared::GameMode)>>,
+    mut last: Local<Option<(u64, shared::GameMode, bool)>>,
 ) {
-    let want = (city.city.seed, city.city.mode);
+    let want = (city.city.seed, city.city.mode, city.city.is_lava_map);
     if *last == Some(want) {
         return;
     }

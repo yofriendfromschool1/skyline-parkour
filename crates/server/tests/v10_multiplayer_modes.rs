@@ -130,3 +130,76 @@ fn udp_two_clients_sync_tag_hide_seek_rank_badges_and_breakable_glass() {
     stop.store(true, Ordering::Relaxed);
     let _ = handle.join();
 }
+
+#[test]
+fn udp_two_clients_sync_floor_is_lava_elimination_and_summit_win() {
+    let (addr, stop, handle) = start_server(GameMode::Legacy);
+    let mut a = NetClient::connect(addr, "LavaAlice").expect("connect A");
+    let mut b = NetClient::connect(addr, "LavaBob").expect("connect B");
+    wait_connected(&mut a);
+    wait_connected(&mut b);
+
+    // Start Floor Is Lava match with both players at street level.
+    a.mode(ModeAsk::StartFloorIsLava);
+    let mut saw_countdown = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !saw_countdown {
+        a.send(Some(PlayerState { pos: Vec3::new(0.0, 0.5, 118.0), ..Default::default() }));
+        b.send(Some(PlayerState { pos: Vec3::new(2.0, 0.5, 118.0), ..Default::default() }));
+        let _ = a.poll();
+        for ev in b.poll() {
+            if let NetEvent::Mode(m) = ev
+                && m.kind == SnapKind::FloorIsLava
+                && m.phase == SnapPhase::Hide
+                && m.summit_cm[1] >= 28500
+            {
+                saw_countdown = true;
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(saw_countdown, "client B must receive Floor Is Lava countdown snapshot with summit >= 285m");
+
+    // Wait through the 8 s countdown into Rising phase, keeping Alice high and Bob safe, then
+    // advance Alice directly onto the Summit Dot to trigger instant authoritative victory!
+    let mut saw_rising = false;
+    let rise_deadline = Instant::now() + Duration::from_secs(11);
+    while Instant::now() < rise_deadline && !saw_rising {
+        a.send(Some(PlayerState { pos: Vec3::new(0.0, 40.0, 0.0), ..Default::default() }));
+        b.send(Some(PlayerState { pos: Vec3::new(2.0, 40.0, 0.0), ..Default::default() }));
+        let _ = a.poll();
+        for ev in b.poll() {
+            if let NetEvent::Mode(m) = ev
+                && m.kind == SnapKind::FloorIsLava
+                && m.phase == SnapPhase::Active
+                && m.lava_y_cm > -200
+            {
+                saw_rising = true;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(saw_rising, "server must transition Floor Is Lava into Rising phase with rising lava_y");
+
+    let mut saw_win = false;
+    let win_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < win_deadline && !saw_win {
+        a.send(Some(PlayerState { pos: Vec3::new(0.0, 286.0, 0.0), ..Default::default() }));
+        b.send(Some(PlayerState { pos: Vec3::new(2.0, 40.0, 0.0), ..Default::default() }));
+        let _ = a.poll();
+        for ev in b.poll() {
+            if let NetEvent::Mode(m) = ev
+                && m.kind == SnapKind::FloorIsLava
+                && m.phase == SnapPhase::Finished
+                && m.winner == "LavaAlice"
+            {
+                saw_win = true;
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(saw_win, "client B must receive authoritative Floor Is Lava summit victory for LavaAlice");
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+}

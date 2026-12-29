@@ -506,8 +506,10 @@ impl PlayerSim {
             return false;
         }
         // A run is level at best, so Up held since the take-off waits until the jump has
-        // given most of its height. A press of its own takes the wall at once.
-        if self.vel.y > RISING && self.ago(T::JumpPress) >= 0.2 {
+        // given most of its height. A press of its own, or turning round onto the other
+        // arm right after kicking off a wallrun, takes the wall at once.
+        let turning_back = self.ago(T::LastRun) < 0.9 && !self.arm_used(1 - self.run_side);
+        if self.vel.y > RISING && self.ago(T::JumpPress) >= 0.2 && !turning_back {
             return false;
         }
         let v = flat(self.vel) / moving.max(0.01);
@@ -557,7 +559,9 @@ impl PlayerSim {
             let facing_along = facing - wall.normal * facing.dot(wall.normal);
             let v_along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
             let allow_back = v_along.length() >= 3.5 || mag_chain || double || self.ago(T::Quickturn) < 0.8;
-            let ahead = if allow_back && v_along.length() > 1.5 && (v_along.dot(facing_along) < 0.0 || mag_chain) {
+            let pressing_back = self.wish.dot(facing) < -0.1;
+            let want_back = mag_chain || (allow_back && (pressing_back || !double) && v_along.dot(facing_along) < 0.0);
+            let ahead = if want_back && v_along.length() > 1.5 {
                 v_along.normalize()
             } else if facing_along.length() >= 0.55 {
                 facing_along.normalize()
@@ -668,9 +672,9 @@ impl PlayerSim {
         let speed = along.length();
         let along = along.normalize_or_zero();
         let facing = look_flat(self.yaw);
-        let _reversed = facing.dot(along) < -0.6;
-        // Quickturn (`Q`) explicitly swaps arms on a wall; do NOT hijack Space during backwards wallrunning!
-        if input.quickturn && self.swap_arms(wall, along, speed, tune) {
+        let reversed = facing.dot(along) < -0.6;
+        // Quickturn (`Q`) or mouse-turn while holding forward swaps arms on a wall; do NOT hijack Space during backwards wallrunning (`S`)!
+        if (input.quickturn || (input.jump && reversed && self.wish.dot(facing) >= -0.1)) && self.swap_arms(wall, along, speed, tune) {
             return;
         }
         // Pressed again, or with that setting on, let go of.

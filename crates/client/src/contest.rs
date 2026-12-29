@@ -56,7 +56,7 @@ pub const STAYS: f32 = 9.0;
 pub struct Contest {
     pub now: Now,
     pub paces: Paces,
-    seed: Option<(u64, shared::GameMode)>,
+    seed: Option<(u64, shared::GameMode, bool)>,
     pub verdict: Option<Verdict>,
     /// How long there has been nothing under way since the last start line.
     idle: f32,
@@ -65,7 +65,7 @@ pub struct Contest {
 impl Contest {
     /// Know the times to beat in this city (keyed by BOTH seed and GameMode).
     pub fn learn(&mut self, city: &City) {
-        let key = (city.seed, city.mode);
+        let key = (city.seed, city.mode, city.is_lava_map);
         if self.seed == Some(key) {
             return;
         }

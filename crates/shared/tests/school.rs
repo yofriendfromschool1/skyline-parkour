@@ -229,12 +229,14 @@ fn static_long_jump() {
 #[test]
 fn wallrun_dash() {
     let mut c = Class::new("Wallrun dash");
-    // Over to the right, along the wall, and off again at once.
+    // Over to the right, along the wall, and off again at once (>= 13.5 m/s entry via Long Jump).
     c.i.wish = Vec2::Y;
     c.i.yaw = EAST - 0.32;
     assert!(c.until(2.0, |p| p.pos.x > c_edge("Wallrun dash", 8.6)));
+    c.i.charge = true;
     c.i.jump = true;
     assert!(c.until(1.2, |p| p.state.is_wallrun()), "{:?} at {:.1}", c.p.state, c.p.pos);
+    c.i.charge = false;
     c.i.jump = false;
     c.i.yaw = EAST;
     c.run(0.05);
@@ -376,7 +378,9 @@ fn grapple_dash() {
     let mut c = Class::new("Grapple dash");
     c.i.wish = Vec2::Y;
     assert!(c.until(3.0, |p| p.pos.x > c_edge("Grapple dash", 7.0)));
+    c.i.charge = true;
     c.jump();
+    c.i.charge = false;
     c.run(0.35);
     let l = c.l;
     aim(&mut c, Vec3::new(l.start.x + 23.5, l.start.y + 5.0, l.start.z));
