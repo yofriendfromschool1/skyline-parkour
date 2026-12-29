@@ -263,6 +263,210 @@ pub fn moon_at(hour: f32) -> (f32, f32) {
     ((std::f32::consts::PI * night).sin().max(-0.4) * 41f32.to_radians(), (120.0 + h * 9.0).to_radians())
 }
 
+// --- surface weather queries & bounded footprint decal pool -------------------------
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Deterministic integer-grid corner hash matching `outdoor.wesl::corner` bit-for-bit.
+fn noise_corner(px: i32, pz: i32) -> f32 {
+    let mut vx = (px as u32).wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    let mut vz = (pz as u32).wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    vx = vx.wrapping_add(vz.wrapping_mul(1_664_525));
+    vz = vz.wrapping_add(vx.wrapping_mul(1_664_525));
+    vx ^= vx >> 16;
+    vz ^= vz >> 16;
+    vx = vx.wrapping_add(vz.wrapping_mul(1_664_525));
+    ((vx ^ (vx >> 16)) & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
+/// 2D value noise matching `outdoor.wesl::value_noise` bit-for-bit.
+pub fn ground_value_noise(p: glam::Vec2) -> f32 {
+    let ix = p.x.floor() as i32;
+    let iz = p.y.floor() as i32;
+    let fx = p.x - ix as f32;
+    let fz = p.y - iz as f32;
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uz = fz * fz * (3.0 - 2.0 * fz);
+    let a = noise_corner(ix, iz);
+    let b = noise_corner(ix + 1, iz);
+    let c = noise_corner(ix, iz + 1);
+    let d = noise_corner(ix + 1, iz + 1);
+    let ab = a + (b - a) * ux;
+    let cd = c + (d - c) * ux;
+    ab + (cd - ab) * uz
+}
+
+/// Standing water puddle film thickness in `[0, 1]` at world `xz` for surface wetness `wet`,
+/// matching `ground.wesl::soaked` so splash SFX/VFX trigger exactly where puddles appear.
+pub fn puddle_depth(xz: glam::Vec2, wet: f32) -> f32 {
+    if wet <= 0.001 {
+        return 0.0;
+    }
+    let dip = ground_value_noise(xz * 0.33 + glam::Vec2::splat(5.0)) * 0.6
+        + ground_value_noise(xz * 1.15 + glam::Vec2::splat(41.0)) * 0.4;
+    smoothstep(0.62 - 0.34 * wet, 0.78 - 0.30 * wet, dip)
+}
+
+/// Snow accumulation coverage in `[0, 1]` at world `xz` for snow depth `white`,
+/// matching `ground.wesl::soaked`.
+pub fn snow_cover(xz: glam::Vec2, white: f32) -> f32 {
+    if white <= 0.001 {
+        return 0.0;
+    }
+    let drift = ground_value_noise(xz * 0.21 + glam::Vec2::splat(3.0)) * 0.55
+        + ground_value_noise(xz * 0.93) * 0.30
+        + ground_value_noise(xz * 6.1) * 0.15;
+    smoothstep(0.86 - 0.90 * white, 1.02 - 0.72 * white, drift + 0.10)
+}
+
+/// Fixed maximum size of the footprint decal ring buffer (zero leak guarantee).
+pub const FOOTPRINT_CAP: usize = 160;
+/// Duration (seconds) a snow footprint remains visible before fading completely.
+pub const SNOW_PRINT_LIFE: f32 = 22.0;
+/// Duration (seconds) a damp wet footprint remains visible after leaving a puddle.
+pub const WET_PRINT_LIFE: f32 = 6.5;
+/// Number of trailing damp footsteps left after stepping out of a rain puddle.
+pub const WET_TRAIL_STEPS: u8 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FootprintKind {
+    Snow,
+    Wet,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footprint {
+    pub pos: glam::Vec3,
+    pub yaw: f32,
+    pub right_foot: bool,
+    pub kind: FootprintKind,
+    pub age: f32,
+    pub max_age: f32,
+}
+
+impl Footprint {
+    /// Current opacity in `[0, 1]`: crisp when fresh, fading smoothly in the final 45%.
+    pub fn opacity(&self) -> f32 {
+        if self.max_age <= 0.0 || self.age >= self.max_age {
+            return 0.0;
+        }
+        let u = (self.age / self.max_age).clamp(0.0, 1.0);
+        if u < 0.55 { 1.0 } else { 1.0 - smoothstep(0.55, 1.0, u) }
+    }
+}
+
+/// Bounded fixed-capacity ring buffer for left/right alternating shoe footprints.
+#[derive(Clone, Debug)]
+pub struct FootprintPool {
+    slots: Vec<Option<Footprint>>,
+    cursor: usize,
+    next_right: bool,
+    wet_steps_left: u8,
+}
+
+impl Default for FootprintPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FootprintPool {
+    pub fn new() -> Self {
+        Self {
+            slots: vec![None; FOOTPRINT_CAP],
+            cursor: 0,
+            next_right: false,
+            wet_steps_left: 0,
+        }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn slots(&self) -> &[Option<Footprint>] {
+        &self.slots
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.slots.iter().filter(|s| s.is_some()).count()
+    }
+
+    pub fn wet_steps_remaining(&self) -> u8 {
+        self.wet_steps_left
+    }
+
+    /// Stamp a footprint on a step event if snow or puddle/wet-trail conditions apply.
+    /// Returns the overwritten ring-buffer slot index and the newly stamped footprint.
+    pub fn stamp_step(
+        &mut self,
+        feet: glam::Vec3,
+        travel_yaw: f32,
+        air: Air,
+        outdoors: bool,
+    ) -> Option<(usize, Footprint)> {
+        let wetness = air.wet.max(air.rain);
+        let in_puddle = outdoors && wetness > 0.10 && puddle_depth(glam::Vec2::new(feet.x, feet.z), wetness) > 0.20;
+        let on_snow = outdoors && (air.white > 0.12 || air.snow > 0.10);
+
+        let kind = if on_snow {
+            self.wet_steps_left = 0;
+            Some((FootprintKind::Snow, SNOW_PRINT_LIFE))
+        } else if in_puddle {
+            self.wet_steps_left = WET_TRAIL_STEPS;
+            Some((FootprintKind::Wet, WET_PRINT_LIFE))
+        } else if outdoors && wetness > 0.25 {
+            self.wet_steps_left = self.wet_steps_left.max(WET_TRAIL_STEPS / 2);
+            Some((FootprintKind::Wet, WET_PRINT_LIFE))
+        } else if self.wet_steps_left > 0 {
+            self.wet_steps_left -= 1;
+            Some((FootprintKind::Wet, WET_PRINT_LIFE))
+        } else {
+            None
+        }?;
+
+        let right_foot = self.next_right;
+        self.next_right = !self.next_right;
+        // Lateral stride offset (~13 cm left/right of center along runner heading).
+        let (sin, cos) = travel_yaw.sin_cos();
+        let right = glam::Vec3::new(cos, 0.0, -sin);
+        let side = if right_foot { 0.135 } else { -0.135 };
+        let fp = Footprint {
+            pos: feet + right * side,
+            yaw: travel_yaw,
+            right_foot,
+            kind: kind.0,
+            age: 0.0,
+            max_age: kind.1,
+        };
+        let slot = self.cursor;
+        self.slots[slot] = Some(fp);
+        self.cursor = (self.cursor + 1) % FOOTPRINT_CAP;
+        Some((slot, fp))
+    }
+
+    /// Advance ages and clear expired decals without changing buffer capacity.
+    pub fn tick(&mut self, dt: f32) {
+        for slot in &mut self.slots {
+            if let Some(fp) = slot {
+                fp.age += dt;
+                if fp.age >= fp.max_age {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.slots.fill(None);
+        self.cursor = 0;
+        self.wet_steps_left = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -22,6 +22,8 @@ use shared::movement::{Tuning, VaultMode};
 #[derive(Resource, Default)]
 pub struct Overlay {
     pub open: bool,
+    pub towers_open: bool,
+    tower_pick: usize,
     pick: usize,
     timer: f32,
 }
@@ -137,23 +139,60 @@ pub fn overlay(
                 stage.player.lent = (c.kit != Kit::None).then_some(worn);
             }
         }
-        let n = FIELDS.len();
-        if keys.just_pressed(KeyCode::BracketLeft) {
-            o.pick = (o.pick + n - 1) % n;
-        }
-        if keys.just_pressed(KeyCode::BracketRight) {
-            o.pick = (o.pick + 1) % n;
-        }
-        let d = keys.just_pressed(KeyCode::Equal) as i32 - keys.just_pressed(KeyCode::Minus) as i32;
-        if d != 0 {
-            let (_, step, get) = FIELDS[o.pick];
-            let v = get(&mut stage.player.tune);
-            *v = (*v + step * d as f32).max(0.0);
+        if keys.just_pressed(KeyCode::KeyT) {
+            o.towers_open = !o.towers_open;
             o.timer = 0.0;
         }
-        if keys.just_pressed(KeyCode::Digit0) {
-            stage.player.tune = Tuning::default();
-            o.timer = 0.0;
+        if o.towers_open {
+            let count = stage.city.city.interiors.len();
+            if count > 0 {
+                if keys.just_pressed(KeyCode::BracketLeft) || keys.just_pressed(KeyCode::ArrowUp) {
+                    o.tower_pick = (o.tower_pick + count - 1) % count;
+                    o.timer = 0.0;
+                }
+                if keys.just_pressed(KeyCode::BracketRight) || keys.just_pressed(KeyCode::ArrowDown) {
+                    o.tower_pick = (o.tower_pick + 1) % count;
+                    o.timer = 0.0;
+                }
+                let to_lobby = keys.just_pressed(KeyCode::Enter);
+                let to_roof = keys.just_pressed(KeyCode::PageUp);
+                if to_lobby || to_roof {
+                    stage.table().clear();
+                    let idx = o.tower_pick % count;
+                    let house = &stage.city.city.interiors[idx];
+                    if to_roof {
+                        let b = &stage.city.city.buildings[house.building];
+                        let at = Vec3::new(house.shaft.x + 3.2, b.roof + 0.1, house.shaft.y);
+                        let yaw = shared::movement::yaw_of(Vec3::new(house.shaft.x, b.roof, house.shaft.y) - at);
+                        stage.player.teleport(at, yaw);
+                    } else if let Some(&door_i) = house.entries.first() {
+                        let d = stage.city.city.features.doors[door_i];
+                        let at = d.pos + d.normal * 3.0 + Vec3::Y * 0.05;
+                        let yaw = shared::movement::yaw_of(-d.normal);
+                        stage.player.teleport(at, yaw);
+                    }
+                    o.timer = 0.0;
+                }
+            }
+        } else {
+            let n = FIELDS.len();
+            if keys.just_pressed(KeyCode::BracketLeft) {
+                o.pick = (o.pick + n - 1) % n;
+            }
+            if keys.just_pressed(KeyCode::BracketRight) {
+                o.pick = (o.pick + 1) % n;
+            }
+            let d = keys.just_pressed(KeyCode::Equal) as i32 - keys.just_pressed(KeyCode::Minus) as i32;
+            if d != 0 {
+                let (_, step, get) = FIELDS[o.pick];
+                let v = get(&mut stage.player.tune);
+                *v = (*v + step * d as f32).max(0.0);
+                o.timer = 0.0;
+            }
+            if keys.just_pressed(KeyCode::Digit0) {
+                stage.player.tune = Tuning::default();
+                o.timer = 0.0;
+            }
         }
     }
     o.timer -= time.delta_secs();
@@ -194,14 +233,32 @@ pub fn overlay(
         p.vel.y,
     );
     *worst = 0.0;
-    for (i, (name, _, get)) in FIELDS.iter().enumerate() {
-        // A slider: half way is what the game ships with.
-        let (v, usual) = (*get(&mut player.tune), *get(&mut Tuning::default()));
-        let at = ((v / usual.max(1e-3)) * 6.0).round().clamp(0.0, 12.0) as usize;
-        s += &format!("{} [{}|{}] {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " }, "=".repeat(at), "-".repeat(12 - at));
+    if o.towers_open {
+        let sp = city.city.spawn(District::Starter).pos;
+        let total = city.city.interiors.len();
+        s += &format!("ENTERABLE TOWERS ({total} buildings)   [T] back to tuning\n");
+        let start = o.tower_pick.saturating_sub(6);
+        let end = (start + 14).min(total);
+        for k in start..end {
+            let h = &city.city.interiors[k];
+            let b = &city.city.buildings[h.building];
+            let dist = Vec2::new(b.center().x, b.center().y).distance(Vec2::new(sp.x, sp.z));
+            let mark = if k == o.tower_pick { ">" } else { " " };
+            let tag = if b.district == District::Starter && dist < 65.0 { " [SPAWN]" } else { "" };
+            s += &format!("{mark} #{:02} {:<20} {} fl   {:.0} m from spawn{tag}\n", k + 1, b.district.name(), h.floors.len(), dist);
+        }
+        s += "\n[ ] / Up Down select   Enter lobby door   PgUp rooftop penthouse\n";
+    } else {
+        for (i, (name, _, get)) in FIELDS.iter().enumerate() {
+            // A slider: half way is what the game ships with.
+            let (v, usual) = (*get(&mut player.tune), *get(&mut Tuning::default()));
+            let at = ((v / usual.max(1e-3)) * 6.0).round().clamp(0.0, 12.0) as usize;
+            s += &format!("{} [{}|{}] {name}  {v:.2}\n", if i == o.pick { ">" } else { "  " }, "=".repeat(at), "-".repeat(12 - at));
+        }
+        s += "[ ] pick    - = change    0 reset    T Enterable Towers\n";
     }
     s += &format!(
-        "[ ] pick    - = change    0 reset\n\nF6 Starter   F7 Downtown   F8 Industrial   F9 Spire\nF11 watch the runner   F10 telemetry   {} respawn   {} restart trial",
+        "\nF6 Starter   F7 Downtown   F8 Industrial   F9 Spire\nF11 watch the runner   F10 telemetry   {} respawn   {} restart trial",
         settings.binds.short(Action::Respawn),
         settings.binds.short(Action::RestartTrial)
     );

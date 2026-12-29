@@ -61,6 +61,7 @@ mod vehicles;
 mod veil;
 mod viewmodel;
 mod weather;
+mod weather_fx;
 
 use args::Launch;
 use settings::{Settings, WindowKind};
@@ -145,7 +146,7 @@ fn main() {
             Startup,
             (
                 (player::spawn_camera, city_view::make_materials, rig::setup, session::setup, sky::setup),
-                ((build_city, sky::flood), weather::setup, trials::setup, contest::setup, (fx::setup, fx::blow, life::hang_lights), kit_fx::setup, toys::setup, doors::setup, viewmodel::setup, fx::rope, light_layers),
+                ((build_city, sky::flood), weather::setup, weather_fx::setup, trials::setup, contest::setup, (fx::setup, fx::blow, life::hang_lights), kit_fx::setup, toys::setup, doors::setup, viewmodel::setup, fx::rope, light_layers),
                 launch,
             )
                 .chain(),
@@ -161,7 +162,7 @@ fn main() {
                 )
                     .in_set(Phase::Camera),
                 (
-                    (fx::speed_lines, fx::wisps, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
+                    (fx::speed_lines, fx::wisps, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, weather_fx::update, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
                     (toys::furnish, doors::hang, toys::near, (toys::orbs, doors::work, doors::shards, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
                     (rig::attire, rig::lod, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),

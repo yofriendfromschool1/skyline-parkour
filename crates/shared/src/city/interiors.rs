@@ -34,7 +34,7 @@ const SHAFT: Vec2 = Vec2::new(1.30, DOOR.x + 0.08);
 /// Depth of the ledges in a shaft: as much as it takes to pull oneself onto one.
 const LEDGE: f32 = 0.88;
 /// Houses there should be, by district in the order of [`District::ALL`].
-const WANTED: [usize; 6] = [8, 9, 7, 4, 9, 5];
+const WANTED: [usize; 6] = [10, 9, 7, 4, 9, 5];
 
 /// What a floor is used for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -296,16 +296,43 @@ impl Gen {
             size.min_element() > 20.0 && size.max_element() < 60.0 && (15.0..62.0).contains(&bl.roof) && g.looks[b].surface != Surface::Crates && b != g.spire && b != g.site
         };
         let mut picked: Vec<usize> = Vec::new();
-        let mut can = |g: &Gen, b: usize| spots.entry(b).or_insert_with(|| g.head_spot(b, on.get(&b).map_or(&[], |v| v))).is_some();
+        let mut spot_of = |g: &Gen, b: usize| *spots.entry(b).or_insert_with(|| g.head_spot(b, on.get(&b).map_or(&[], |v| v)));
+        let world_check = BoxWorld::new(&self.solids);
         for (d, want) in District::ALL.into_iter().zip(WANTED) {
+            let mut n = 0;
+            // Guarantee at least 3 unmistakable enterable buildings directly bordering
+            // Starter Plaza spawn (within 25-60 m of spawn) while preserving all other
+            // districts' exact V7 placement and crossings.
+            if d == District::Starter
+                && let Some(sp) = self.spawns.iter().find(|s| s.district == District::Starter).map(|s| s.pos.xz())
+            {
+                let mut nearby: Vec<(f32, usize)> = (0..self.buildings.len())
+                    .filter(|b| self.buildings[*b].district == d && fit(self, *b))
+                    .map(|b| (self.buildings[b].center().distance(sp), b))
+                    .filter(|(dist, _)| *dist >= 16.0 && *dist <= 62.0)
+                    .collect();
+                nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (_, b) in nearby {
+                    if n >= 4 || n >= want {
+                        break;
+                    }
+                    if picked.contains(&b) {
+                        continue;
+                    }
+                    let Some((p, turn)) = spot_of(self, b) else { continue };
+                    if self.plan(b, p, turn, &world_check).is_some() {
+                        picked.push(b);
+                        n += 1;
+                    }
+                }
+            }
             let mut all: Vec<(f32, usize)> = (0..self.buildings.len()).filter(|b| self.buildings[*b].district == d && fit(self, *b)).map(|b| (r.f(), b)).collect();
             all.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut n = 0;
             // Spread out first, then wherever there is one.
             for apart in [150.0f32, 90.0, 45.0] {
                 for (_, b) in &all {
                     let c = self.buildings[*b].center();
-                    if n < want && !picked.contains(b) && picked.iter().all(|o| self.buildings[*o].center().distance(c) > apart) && can(self, *b) {
+                    if n < want && !picked.contains(b) && picked.iter().all(|o| self.buildings[*o].center().distance(c) > apart) && spot_of(self, *b).is_some() {
                         picked.push(*b);
                         n += 1;
                         // Every other one with its neighbour across the lane, to be joined.
@@ -317,7 +344,7 @@ impl Gen {
                             && r.chance(0.6)
                             && let Some(o) = (0..self.buildings.len()).filter(near).min_by_key(|o| (self.buildings[*o].center().distance(c) * 100.0) as i32)
                             && self.buildings[o].district == d
-                            && can(self, o)
+                            && spot_of(self, o).is_some()
                         {
                             picked.push(o);
                             n += 1;
@@ -456,9 +483,15 @@ impl Gen {
         let first = r.below(4);
         let mut sides: Vec<usize> = (0..4).map(|k| (first + k) % 4).collect();
         let face = |side: usize| Face::of(outer.center(), outer.half(), side);
+        let starter_sp = (bl.district == District::Starter)
+            .then(|| self.spawns.iter().find(|s| s.district == District::Starter).map(|s| s.pos.xz()))
+            .flatten()
+            .filter(|sp| bl.center().distance(*sp) < 70.0);
         sides.sort_by_key(|s| {
             let f = face(*s);
-            ((f.o - c).dot(f.n) < 34.0) as u8
+            let toward_spawn = starter_sp.is_some_and(|sp| (sp - f.o).normalize_or_zero().dot(f.n) > 0.35);
+            let outer_street = (f.o - c).dot(f.n) >= 34.0;
+            (!toward_spawn as u8) * 2 + (!outer_street as u8)
         });
         for side in sides.iter().copied() {
             let f = face(side);
@@ -723,10 +756,16 @@ impl Gen {
                 for y in [y0 + 2.49, y1 - 0.04] {
                     frame(h, [a, b], [y - 0.04, y + 0.04], [-0.16, -0.002]);
                 }
-                // A canopy with light under it, high enough for anyone.
-                h.wall(f.block([a - 0.35, b + 0.35], [0.0, 1.35], [y1 + 0.18, y1 + 0.30], dark, Role::Decor));
-                h.wall(f.block([a - 0.1, b + 0.1], [0.25, 1.15], [y1 + 0.163, y1 + 0.18], Surface::Lamp, Role::Decor).tinted(0.3));
-                h.wall(f.block([a, b], [-WALL - 0.9, 0.9], [STREET + 0.005, STREET + 0.018], Surface::Carpet, Role::Decor).tinted(0.05));
+                // Bright, unmistakable architectural canopy with warm soffit lighting and
+                // crisp cyan accent trim, plus lit side portal pilasters and welcome mat.
+                h.wall(f.block([a - 0.55, b + 0.55], [0.0, 2.05], [y1 + 0.18, y1 + 0.36], dark, Role::Decor));
+                h.wall(f.block([a - 0.55, b + 0.55], [2.02, 2.09], [y1 + 0.22, y1 + 0.32], Surface::NeonCyan, Role::Decor));
+                h.wall(f.block([a - 0.30, b + 0.30], [0.18, 1.85], [y1 + 0.155, y1 + 0.18], Surface::Lamp, Role::Decor).tinted(0.22));
+                for s in [a - 0.14, b + 0.14] {
+                    h.wall(f.block([s - 0.05, s + 0.05], [0.0, 0.12], [STREET + 0.15, y1 + 0.18], Surface::Lamp, Role::Decor).tinted(0.25));
+                }
+                h.wall(f.block([a - 0.15, b + 0.15], [-WALL - 1.1, 1.45], [STREET + 0.005, STREET + 0.020], Surface::Carpet, Role::Decor).tinted(0.05));
+                h.wall(f.block([a - 0.15, b + 0.15], [1.38, 1.46], [STREET + 0.006, STREET + 0.022], Surface::RunnerCyan, Role::Decor));
                 entries.push(self.way_doors.len());
                 self.way_doors.push(Door { pos: f.at(m, -0.035, STREET), normal: Vec3::new(f.n.x, 0.0, f.n.y), half_width: 1.15, height: 2.45, kind: DoorKind::Slide });
             }

@@ -313,7 +313,7 @@ impl Door {
         let to = feet - self.pos;
         let ahead = to.dot(self.normal);
         let side = (to - self.normal * ahead).dot(Vec3::new(-self.normal.z, 0.0, self.normal.x));
-        ((-1.2..self.height).contains(&to.y) && side.abs() < self.half_width + 0.9).then_some(ahead)
+        ((-1.2..self.height).contains(&to.y) && side.abs() < self.half_width + 1.15).then_some(ahead)
     }
 }
 

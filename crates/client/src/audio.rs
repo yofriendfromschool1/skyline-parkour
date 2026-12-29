@@ -114,18 +114,24 @@ pub enum Sfx {
     /// Far off, and right overhead.
     Thunder,
     Crack,
-    /// Snow underfoot.
+    /// Snow underfoot, soft snow landing, and snow slide scrape.
     Crunch(u8),
+    SnowLand,
+    SnowSlide,
+    /// Shallow wet step, standing-water puddle splash, and wet landing splash.
+    WetStep(u8),
+    PuddleSplash(u8),
+    WetLand,
     /// Into the harbour.
     Splash,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 56] = {
+    const ALL: [Sfx; 65] = {
         use Sfx::*;
         [
             Step(0), Step(1), Step(2), Step(3), Step(4), Step(5), Step(6), Step(7), Step(8), Step(9), Step(10), Step(11), Jump, Boost, Dash, Clean, Vault, Plant, Sweep, Land, Slam, Roll, Pad, Kick, Grab, Hook, Mag, Wing, Miss, Zip, Ring, Start,
-            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), Splash,
+            Finish, Bag, Respawn, Click, Heart, Stim, Smash, Latch, Shut, Slide, Shatter, Can, Phase, Wheels, Tick, Confirm, Snap, Buckle, Thunder, Crack, Crunch(0), Crunch(1), Crunch(2), SnowLand, SnowSlide, WetStep(0), WetStep(1), WetStep(2), PuddleSplash(0), PuddleSplash(1), PuddleSplash(2), WetLand, Splash,
         ]
     };
 }
@@ -204,6 +210,9 @@ fn tone(t: f32, f: f32) -> f32 {
 fn synth(s: Sfx) -> Pcm {
     let mut h = Hiss::new(match s {
         Sfx::Step(k) => 100 + k as u64,
+        Sfx::Crunch(k) => 200 + k as u64,
+        Sfx::WetStep(k) => 300 + k as u64,
+        Sfx::PuddleSplash(k) => 400 + k as u64,
         _ => 7,
     });
     match s {
@@ -423,6 +432,66 @@ fn synth(s: Sfx) -> Pcm {
             let grit = (0.5 + 0.5 * (t * (1130.0 + 170.0 * k as f32)).sin() * (t * 397.0).sin()).powi(2);
             h.next(2900.0 + 350.0 * k as f32) * (env(t, 0.010, 0.030) + if t > 0.055 { env(t - 0.055, 0.012, 0.028) * 0.8 } else { 0.0 }) * grit * 1.25 + tone(t, 74.0) * env(t, 0.006, 0.026) * 0.30
         }),
+        Sfx::SnowLand => render(0.28, move |t| {
+            // Soft cushioned landing into snow: muffled low pack thump + dense granular crunch.
+            let grit = (0.45 + 0.55 * (t * 980.0).sin() * (t * 421.0).sin()).powi(2);
+            tone(t, 64.0 - 24.0 * t) * env(t, 0.012, 0.068) * 0.85
+                + h.next(2300.0) * env(t, 0.014, 0.075) * grit * 1.35
+                + h.next(4200.0) * env((t - 0.03).max(0.0), 0.015, 0.055) * 0.45
+        }),
+        Sfx::SnowSlide => render(0.36, move |t| {
+            // Powdery snow-scrape burst when dropping into a slide across snow.
+            let grain = 0.65 + 0.35 * (t * 640.0).sin();
+            h.next(3200.0 - 900.0 * t) * env(t, 0.020, 0.13) * grain * 0.95
+                + h.next(1100.0) * env(t, 0.015, 0.09) * 0.45
+        }),
+        Sfx::WetStep(k) => render(0.16, move |t| {
+            // Crisp shallow wet-pavement step: quick damp slap + short fine water spray.
+            let spray = h.next(4800.0 + 450.0 * k as f32) * env(t, 0.004, 0.032) * 0.72;
+            let slap = h.next(1700.0) * env(t, 0.0015, 0.016) * 0.55 + tone(t, 112.0 + k as f32 * 14.0) * env(t, 0.002, 0.022) * 0.40;
+            spray + slap
+        }),
+        Sfx::PuddleSplash(k) => {
+            let mut r = Rng::new(710 + k as u64);
+            let drops: Vec<(f32, f32, f32)> = (0..12)
+                .map(|j| (0.012 + j as f32 * 0.016 + r.range(0.0, 0.012), r.range(520.0, 1480.0), r.range(0.25, 0.85)))
+                .collect();
+            render(0.30, move |t| {
+                // Layered standing-water splash: plunge thump, wide spray sheet, and bubbly droplets.
+                let plunge = tone(t, 135.0 - 70.0 * t) * env(t, 0.003, 0.032) * 0.48;
+                let sheet = h.next(5400.0 - 2400.0 * t) * env(t, 0.008, 0.068) * 1.05;
+                let body = h.next(1600.0) * env(t, 0.005, 0.048) * 0.60;
+                let bubble: f32 = drops
+                    .iter()
+                    .filter(|d| t > d.0 && t < d.0 + 0.045)
+                    .map(|d| {
+                        let u = t - d.0;
+                        tone(u, d.1 + 420.0 * u) * env(u, 0.001, 0.010) * d.2
+                    })
+                    .sum();
+                plunge + sheet + body + bubble * 0.22
+            })
+        }
+        Sfx::WetLand => {
+            let mut r = Rng::new(799);
+            let drops: Vec<(f32, f32, f32)> = (0..16)
+                .map(|j| (0.015 + j as f32 * 0.018 + r.range(0.0, 0.015), r.range(460.0, 1620.0), r.range(0.30, 0.95)))
+                .collect();
+            render(0.42, move |t| {
+                let impact = tone(t, 92.0 - 45.0 * t) * env(t, 0.003, 0.055) * 0.85;
+                let spray = h.next(5800.0 - 2600.0 * t) * env(t, 0.008, 0.115) * 1.15;
+                let body = h.next(1400.0) * env(t, 0.006, 0.085) * 0.72;
+                let bubble: f32 = drops
+                    .iter()
+                    .filter(|d| t > d.0 && t < d.0 + 0.05)
+                    .map(|d| {
+                        let u = t - d.0;
+                        tone(u, d.1 + 380.0 * u) * env(u, 0.001, 0.012) * d.2
+                    })
+                    .sum();
+                impact + spray + body + bubble * 0.24
+            })
+        }
         Sfx::Click => render(0.05, move |t| tone(t, 1250.0) * env(t, 0.001, 0.009) * 0.35),
     }
 }
@@ -552,15 +621,42 @@ pub fn react(
 ) {
     let v = settings.audio.master * settings.audio.sfx;
     let mut out = |s: Sfx, vol: f32, speed: f32| play(&mut commands, &sounds, s, vol * v, speed);
+    let outdoors = city.city.house_at(player.sim.pos).is_none();
+    let snowy = outdoors && (room.air.snow > 0.05 || room.air.white > 0.15);
+    let wetness = room.air.wet.max(room.air.rain);
+    let rainy = outdoors && !snowy && wetness > 0.10;
+    let puddle = if rainy { shared::climate::puddle_depth(Vec2::new(player.sim.pos.x, player.sim.pos.z), wetness) } else { 0.0 };
     for e in &player.events {
         *n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         let vary = 0.94 + (*n >> 16 & 0xFF) as f32 / 255.0 * 0.12;
+        let pick = (*n >> 20) as u8 % 3;
         match e {
-            MoveEvent::Step if room.air.white > 0.35 && player.sim.grounded && city.city.house_at(player.sim.pos).is_none() => out(Sfx::Crunch((*n >> 20) as u8 % 3), 0.42 + player.sim.speed() * 0.014, vary),
-            MoveEvent::Step => out(Sfx::Step(floor.under(&player.sim, &city.world) * 3 + (*n >> 20) as u8 % 3), 0.30 + player.sim.speed() * 0.012, vary),
+            MoveEvent::Step if snowy && player.sim.grounded => out(Sfx::Crunch(pick), 0.44 + player.sim.speed() * 0.014, vary),
+            MoveEvent::Step if rainy && player.sim.grounded => {
+                if puddle > 0.20 {
+                    out(Sfx::PuddleSplash(pick), 0.46 + player.sim.speed() * 0.015, vary);
+                } else {
+                    out(Sfx::WetStep(pick), 0.36 + player.sim.speed() * 0.013, vary);
+                }
+            }
+            MoveEvent::Step => out(Sfx::Step(floor.under(&player.sim, &city.world) * 3 + pick), 0.30 + player.sim.speed() * 0.012, vary),
             MoveEvent::Jump => out(Sfx::Jump, 0.5, vary),
+            MoveEvent::Land { impact } if snowy => out(Sfx::SnowLand, (impact * 0.060).clamp(0.20, 0.92), vary),
+            MoveEvent::Land { impact } if rainy => {
+                out(Sfx::WetLand, (impact * 0.062).clamp(0.22, 0.95), vary);
+                if puddle > 0.20 {
+                    out(Sfx::PuddleSplash(pick), (impact * 0.05).clamp(0.25, 0.80), vary * 0.92);
+                }
+            }
             MoveEvent::Land { impact } => out(Sfx::Land, (impact * 0.055).clamp(0.15, 0.9), vary),
-            MoveEvent::HardLanding { .. } => out(Sfx::Slam, 1.0, 1.0),
+            MoveEvent::HardLanding { .. } => {
+                out(Sfx::Slam, 1.0, 1.0);
+                if rainy {
+                    out(Sfx::WetLand, 0.95, 0.88);
+                } else if snowy {
+                    out(Sfx::SnowLand, 0.85, 0.85);
+                }
+            }
             MoveEvent::Rolled(r) if r.damage <= 0.0 && r.grade == RollGrade::Crisp && r.lead > 0.0 => out(Sfx::Clean, 0.22, 1.25),
             MoveEvent::Rolled(_) => {}
             MoveEvent::MatLanding => out(Sfx::Slam, 0.55, 1.35),
@@ -668,8 +764,23 @@ pub fn react(
                 Trick::DoubleWallrun => out(Sfx::Kick, 0.55, 1.35),
                 Trick::WallKick => out(Sfx::Kick, 0.8, vary),
                 Trick::Coil => out(Sfx::Jump, 0.35, 1.5),
-                Trick::Slide => out(Sfx::Roll, 0.4, 1.35),
-                Trick::Roll => out(Sfx::Roll, 0.85, vary),
+                Trick::Slide => {
+                    if snowy {
+                        out(Sfx::SnowSlide, 0.62, vary);
+                    } else if rainy {
+                        out(Sfx::PuddleSplash(pick), 0.65, vary * 0.95);
+                    } else {
+                        out(Sfx::Roll, 0.4, 1.35);
+                    }
+                }
+                Trick::Roll => {
+                    out(Sfx::Roll, 0.85, vary);
+                    if rainy {
+                        out(Sfx::WetLand, 0.60, vary * 1.05);
+                    } else if snowy {
+                        out(Sfx::SnowLand, 0.50, vary * 1.05);
+                    }
+                }
                 Trick::Springboard | Trick::SpringPad => out(Sfx::Pad, 0.75, 1.0),
                 Trick::Wingsuit | Trick::WingVault => out(Sfx::Wing, 0.75, vary),
                 Trick::WingDash => {
@@ -762,7 +873,12 @@ pub fn loops(player: Res<Player>, settings: Res<Settings>, (room, city): (Res<cr
             }
             Loop::Scrape => {
                 let on = matches!(p.state, MoveState::Slide | MoveState::Skate) || p.state.is_wallrun();
-                (if on { 0.10 + v * 0.008 } else { 0.0 }, 0.7 + v * 0.025)
+                let weather_pitch = if p.state == MoveState::Slide && out > 0.5 {
+                    if room.air.snow > 0.05 || room.air.white > 0.15 { 0.82 } else if room.air.wet > 0.15 || room.air.rain > 0.05 { 1.24 } else { 1.0 }
+                } else {
+                    1.0
+                };
+                (if on { 0.10 + v * 0.008 } else { 0.0 }, (0.7 + v * 0.025) * weather_pitch)
             }
             Loop::Rain => (0.55 * room.air.rain.powf(0.7) * out, (0.92 + 0.16 * room.air.rain) * (0.55 + 0.45 * out)),
             Loop::Gale => ((0.42 * room.air.storm + 0.12 * room.air.snow) * out, (0.9 + 0.2 * room.air.wind) * (0.6 + 0.4 * out)),
@@ -985,7 +1101,7 @@ mod tests {
         ];
         for text in sources {
             for name in text.split("Sfx::").skip(1).map(|t| t.split(|c: char| !c.is_alphanumeric()).next().unwrap()) {
-                if name.is_empty() || name == "ALL" || name == "Step" || name == "Crunch" {
+                if name.is_empty() || name == "ALL" || name == "Step" || name == "Crunch" || name == "WetStep" || name == "PuddleSplash" {
                     continue;
                 }
                 assert!(made.iter().any(|m| m == name), "Sfx::{name} is used but never synthesised");

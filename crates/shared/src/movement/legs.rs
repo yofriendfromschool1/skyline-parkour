@@ -18,7 +18,7 @@ const HOLD: f32 = 0.18;
 /// Running at a door this fast is enough to go through it, whatever it is.
 pub const RUSH: f32 = 5.0;
 /// How far off a door can be reached for.
-const REACH: f32 = 2.3;
+const REACH: f32 = 2.8;
 
 impl PlayerSim {
     /// 0 ready, 1 just used.
@@ -178,7 +178,7 @@ impl PlayerSim {
             .filter_map(|(i, d)| {
                 let off = d.off(self.pos)?;
                 let to = flat(d.pos - self.pos);
-                let seen = off.abs() < 0.8 || to.dot(facing) > -0.2 * to.length();
+                let seen = off.abs() < 1.05 || to.dot(facing) > -0.35 * to.length();
                 (off.abs() < REACH && seen).then_some((off.abs(), i))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))

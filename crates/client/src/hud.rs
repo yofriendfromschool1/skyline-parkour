@@ -379,16 +379,25 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                     Visibility::Hidden,
                 ));
             }
-            // A door at hand: the key, and what it does.
+            // A door at hand: crisp door icon badge, key cap, and Open/Close action.
             p.spawn((
                 DoorPrompt::Whole,
-                Node { padding: UiRect::axes(px(8), px(6)), column_gap: px(9), left: px(0), top: px(0), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(8)), ..abs() },
+                Node { padding: UiRect::axes(px(10), px(6)), column_gap: px(8), left: px(0), top: px(0), align_items: AlignItems::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::all(px(8)), ..abs() },
                 BackgroundColor(SLATE),
-                BorderColor::all(HAIR),
+                BorderColor::all(CYAN.with_alpha(0.65)),
                 Visibility::Hidden,
             ))
             .with_children(|p| {
-                p.spawn((Node { min_width: px(25), height: px(25), padding: UiRect::horizontal(px(6)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::all(px(5)), ..default() }, BorderColor::all(PALE.with_alpha(0.75))))
+                // Miniature geometric door icon (framed portal + handle dot).
+                p.spawn((
+                    Node { width: px(15), height: px(21), border: UiRect::all(px(1.5)), border_radius: BorderRadius::top(px(2)), align_items: AlignItems::Center, justify_content: JustifyContent::FlexEnd, padding: UiRect::right(px(2)), ..default() },
+                    BorderColor::all(CYAN.with_alpha(0.90)),
+                ))
+                .with_child((
+                    Node { width: px(3), height: px(3), border_radius: BorderRadius::MAX, ..default() },
+                    BackgroundColor(CYAN),
+                ));
+                p.spawn((Node { min_width: px(25), height: px(25), padding: UiRect::horizontal(px(6)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(px(1.5)), border_radius: BorderRadius::all(px(5)), ..default() }, BorderColor::all(PALE.with_alpha(0.85))))
                     .with_child((DoorPrompt::Key, Text::default(), ONE_LINE, text(15.0, 700, PALE)));
                 p.spawn((DoorPrompt::Does, Text::default(), ONE_LINE, text(17.0, 600, PALE), Node { margin: UiRect::right(px(4)), ..default() }));
             });

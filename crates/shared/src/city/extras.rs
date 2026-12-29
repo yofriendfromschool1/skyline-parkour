@@ -268,6 +268,15 @@ impl Gen {
         }
         self.solids.push(Solid::block(at(0.0, top + 0.10, 0.0), half(2.42, 0.10, w + 0.30), Surface::White, Role::Prop));
         self.solids.push(Solid::block(at(0.0, top - 0.06, 0.0), half(1.7, 0.03, 0.06), Surface::Skylight, Role::Decor));
+        if head {
+            // Unmistakable enterable rooftop stairwell penthouse crown: glowing cyan perimeter
+            // fascia band, illuminated door awning, and bright threshold so rooftop runners can
+            // spot openable building access immediately from neighboring roofs.
+            self.solids.push(Solid::block(at(0.0, top + 0.25, 0.0), half(2.48, 0.07, w + 0.34), Surface::NeonCyan, Role::Decor));
+            self.solids.push(Solid::block(at(2.75, top + 0.02, 0.0), half(0.55, 0.06, w + 0.26), Surface::Metal, Role::Decor));
+            self.solids.push(Solid::block(at(2.75, top - 0.05, 0.0), half(0.45, 0.02, w + 0.12), Surface::Lamp, Role::Decor).tinted(0.25));
+            self.solids.push(Solid::block(at(3.55, 0.014, 0.0), half(0.18, 0.012, DOOR.x + 0.10), Surface::NeonCyan, Role::Decor));
+        }
     }
 
     /// A green pyramid that throws whoever lands on it straight up.
