@@ -611,7 +611,7 @@ pub fn build(
         Page::Graphics => ("GRAPHICS", "Changes apply straight away"),
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
-        Page::LiveWeatherConsent => ("LIVE TIME & WEATHER PERMISSION", "Read local clock offline + optional HTTPS Open-Meteo weather (zero requests if declined)"),
+        Page::LiveWeatherConsent => ("LIVE WEATHER SYNC", "Local clock offline + optional HTTPS Open-Meteo weather (zero requests if declined)"),
         Page::SavedPositions => ("SAVED POSITIONS", "5 slots per mode & seed (stand grounded 0.5 s to save)"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         Page::Closed | Page::Loadout | Page::Board => ("", ""),

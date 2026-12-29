@@ -502,6 +502,15 @@ impl GlassGen {
             part: Part::Shell(k),
             ..Solid::from_min_max(Vec3::new(center.x - sky_half.x, roof - 0.16, center.y - sky_half.y), Vec3::new(center.x + sky_half.x, roof, center.y + sky_half.y), Surface::Pane, Role::Building)
         });
+        // Crisp white architectural mid-spandrel band & upper curtain-wall glass so Glass Atriums look solid from aerial vistas.
+        self.solids.push(Solid {
+            part: Part::Shell(k),
+            ..Solid::from_min_max(Vec3::new(lo.x - 0.12, mid_y - 0.35, lo.y - 0.12), Vec3::new(hi.x + 0.12, mid_y + 0.25, hi.y + 0.12), Surface::White, Role::Decor)
+        });
+        self.solids.push(Solid {
+            part: Part::Shell(k),
+            ..Solid::from_min_max(Vec3::new(lo.x + 0.25, mid_y + 0.25, lo.y + 0.25), Vec3::new(hi.x - 0.25, roof - 0.45, hi.y - 0.25), Surface::FacadeGlass, Role::Decor).tinted(0.22)
+        });
 
         let p_w = 1.6;
         for sx in [-1.0f32, 1.0] {
@@ -1093,7 +1102,16 @@ impl GlassGen {
     /// Glass Atriums, Swing Bars, climbable steel Trusses, yellow pipes, wind turbines & stashes.
     fn populate_skyline(&mut self) {
         let deck = REBORN_HALF_EXTENT + 20.0; // 1120 m
-        self.box_tinted(Vec3::new(-deck, -2.0, -deck), Vec3::new(deck, 0.20, deck), Surface::Marble, Role::Ground, 0.12);
+        // Matte bright architectural white-concrete ground plaza (NOT shiny mirror Marble!).
+        self.box_tinted(Vec3::new(-deck, -2.0, -deck), Vec3::new(deck, 0.20, deck), Surface::Sidewalk, Role::Ground, 0.86);
+        // Subtle sunlit crisp boulevard lanes giving strong ground-plane scale & perspective.
+        for k in -4..=4 {
+            let coord = k as f32 * 220.0;
+            self.box_tinted(Vec3::new(-deck, 0.20, coord - 14.0), Vec3::new(deck, 0.22, coord + 14.0), Surface::Asphalt, Role::Decor, 0.38);
+            self.box_tinted(Vec3::new(coord - 14.0, 0.20, -deck), Vec3::new(coord + 14.0, 0.22, deck), Surface::Asphalt, Role::Decor, 0.38);
+            self.box_tinted(Vec3::new(-deck, 0.22, coord - 0.45), Vec3::new(deck, 0.24, coord + 0.45), Surface::White, Role::Decor, 0.96);
+            self.box_tinted(Vec3::new(coord - 0.45, 0.22, -deck), Vec3::new(coord + 0.45, 0.24, deck), Surface::White, Role::Decor, 0.96);
+        }
         // Scenic white coastal seawall rim on West bay side only.
         self.box_tinted(Vec3::new(-deck - 1.5, 0.2, -deck), Vec3::new(-deck + 1.2, 1.35, deck), Surface::White, Role::Prop, 0.98);
 
@@ -1139,22 +1157,22 @@ impl GlassGen {
             for gz in -8..=8 {
                 let mut r = self.rng(gx as i64, gz as i64, 888);
                 let cell = Vec2::new(gx as f32 * 120.0, gz as f32 * 120.0);
-                // Leave occasional wide sunlit plazas & sky-avenues so it never feels like a uniform box-grid!
-                if r.chance(0.14) {
+                // Leave occasional wide sunlit plazas & sky-avenues while keeping skyline rich & cohesive!
+                if r.chance(0.05) {
                     continue;
                 }
-                let jitter = Vec2::new(r.range(-12.0, 12.0), r.range(-12.0, 12.0));
+                let jitter = Vec2::new(r.range(-10.0, 10.0), r.range(-10.0, 10.0));
                 let pos = cell + jitter;
                 if pos.abs().max_element() > REBORN_HALF_EXTENT - 75.0 || reserved(pos) {
                     continue;
                 }
                 let dist = district_of(pos);
                 let (hw, hd, roof) = match dist {
-                    District::Starter => (r.range(16.0, 26.0), r.range(14.0, 24.0), r.range(18.0, 38.0)),
-                    District::Downtown => (r.range(16.0, 28.0), r.range(16.0, 28.0), r.range(64.0, 185.0)),
-                    District::Midtown => (r.range(15.0, 24.0), r.range(15.0, 26.0), r.range(40.0, 112.0)),
-                    District::Construction => (r.range(17.0, 26.0), r.range(15.0, 24.0), r.range(38.0, 128.0)),
-                    District::Industrial => (r.range(15.0, 25.0), r.range(15.0, 25.0), r.range(26.0, 74.0)),
+                    District::Starter => (r.range(18.0, 30.0), r.range(16.0, 28.0), r.range(18.0, 38.0)),
+                    District::Downtown => (r.range(20.0, 34.0), r.range(20.0, 34.0), r.range(64.0, 185.0)),
+                    District::Midtown => (r.range(18.0, 30.0), r.range(18.0, 30.0), r.range(40.0, 112.0)),
+                    District::Construction => (r.range(20.0, 32.0), r.range(18.0, 28.0), r.range(38.0, 128.0)),
+                    District::Industrial => (r.range(18.0, 30.0), r.range(18.0, 30.0), r.range(26.0, 74.0)),
                     District::Spire => continue,
                 };
                 let half = Vec2::new(hw, hd);

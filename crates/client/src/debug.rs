@@ -367,6 +367,7 @@ pub fn automate(
             Some("graphics") => menu.open(Page::Graphics),
             Some("environment") => menu.open(Page::Environment),
             Some("liveconsent") => menu.open(Page::LiveWeatherConsent),
+            Some("saved") => menu.open(Page::SavedPositions),
             _ => {}
         }
     }
@@ -555,6 +556,7 @@ fn play_scene(scene: &str, t: f32, player: &mut Player, focus: &mut Focus) -> Ve
         "blink" => (Vec3::new(112.0, 66.1, -300.0), Vec3::ZERO, 0.0, -0.06, &[(UseRightLeg, 0.2, 0.7)]),
         // The runner on the move, for looking at from outside.
         "run" => (Vec3::new(203.0, 66.06, -300.0), Vec3::new(10.7, 0.0, 0.0), 0.0, -0.10, &[(MoveForward, 0.0, 9.0)]),
+        "strafesnow" => (Vec3::new(203.0, 66.06, -300.0), Vec3::new(6.0, 0.0, 0.0), FRAC_PI_2, -0.50, &[(MoveRight, 0.0, 9.0)]),
         "hang" => (Vec3::new(152.0, 68.6, -302.1), Vec3::ZERO, 0.0, -0.05, &[(DownMovement, 0.0, 0.25), (UseLeftArmGear, 0.05, 99.0)]),
         "glide" => (Vec3::new(120.0, 130.0, -300.0), Vec3::new(14.0, 0.0, 0.0), 0.0, -0.18, &[(MoveForward, 0.0, 99.0), (UseBackGear, 0.1, 0.2)]),
         // On a rope over a street of the default city, looking along it.

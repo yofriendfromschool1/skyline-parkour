@@ -1270,14 +1270,14 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
             let rot = Quat::from_rotation_y(yaw);
             // Twin outer galvanized steel rails.
             for s in [-t.half_width, t.half_width] {
-                let rail = Solid::block(Vec3::new(t.base.x, center_y, t.base.z) + out + side * s, Vec3::new(0.055, t.height * 0.5, 0.055), Surface::Metal, Role::Decor).rotated(rot);
-                emit(&mut batches, &rail, ti, Grade::Plain);
+                let rail = Solid::block(Vec3::new(t.base.x, center_y, t.base.z) + out + side * s, Vec3::new(0.058, t.height * 0.5, 0.058), Surface::Metal, Role::Decor).rotated(rot).tinted(0.28);
+                emit(&mut batches, &rail, ti, Grade::Fine);
             }
-            // Horizontal rungs every 0.45 m for clear visual rhythm.
+            // Horizontal rungs every 0.45 m for clear visual rhythm (Grade::Fine so Grade::Plain never culls them!).
             let mut y = t.base.y + 0.35;
             while y < t.base.y + t.height - 0.1 {
-                let rung = Solid::block(Vec3::new(t.base.x, y, t.base.z) + out, Vec3::new(t.half_width, 0.025, 0.025), Surface::Metal, Role::Decor).rotated(rot);
-                emit(&mut batches, &rung, ti, Grade::Plain);
+                let rung = Solid::block(Vec3::new(t.base.x, y, t.base.z) + out, Vec3::new(t.half_width, 0.036, 0.036), Surface::Metal, Role::Decor).rotated(rot).tinted(0.32);
+                emit(&mut batches, &rung, ti, Grade::Fine);
                 y += 0.45;
             }
             // Diagonal steel X-bracing bays every 1.4 m (crisp industrial lattice silhouette).
@@ -1289,22 +1289,24 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
                 let a = Vec3::new(t.base.x, by, t.base.z) + out - side * t.half_width;
                 let b = Vec3::new(t.base.x, top, t.base.z) + out + side * t.half_width;
                 let d1 = b - a;
-                let diag1 = Solid::block((a + b) * 0.5, Vec3::new(0.018, d1.length() * 0.5, 0.018), Surface::Metal, Role::Decor)
-                    .rotated(Quat::from_rotation_arc(Vec3::Y, d1.normalize_or(Vec3::Y)));
-                emit(&mut batches, &diag1, ti, Grade::Plain);
+                let diag1 = Solid::block((a + b) * 0.5, Vec3::new(0.028, d1.length() * 0.5, 0.028), Surface::Metal, Role::Decor)
+                    .rotated(Quat::from_rotation_arc(Vec3::Y, d1.normalize_or(Vec3::Y)))
+                    .tinted(0.32);
+                emit(&mut batches, &diag1, ti, Grade::Fine);
                 if h > 0.8 {
                     let c = Vec3::new(t.base.x, by, t.base.z) + out + side * t.half_width;
                     let d = Vec3::new(t.base.x, top, t.base.z) + out - side * t.half_width;
                     let d2 = d - c;
-                    let diag2 = Solid::block((c + d) * 0.5, Vec3::new(0.018, d2.length() * 0.5, 0.018), Surface::Metal, Role::Decor)
-                        .rotated(Quat::from_rotation_arc(Vec3::Y, d2.normalize_or(Vec3::Y)));
-                    emit(&mut batches, &diag2, ti, Grade::Plain);
+                    let diag2 = Solid::block((c + d) * 0.5, Vec3::new(0.028, d2.length() * 0.5, 0.028), Surface::Metal, Role::Decor)
+                        .rotated(Quat::from_rotation_arc(Vec3::Y, d2.normalize_or(Vec3::Y)))
+                        .tinted(0.32);
+                    emit(&mut batches, &diag2, ti, Grade::Fine);
                 }
                 by += bay;
             }
             // Standoff wall brackets + subtle amber/orange safety cap at top for readability.
-            let cap = Solid::block(Vec3::new(t.base.x, t.base.y + t.height - 0.08, t.base.z) + out, Vec3::new(t.half_width + 0.04, 0.05, 0.08), Surface::RunnerOrange, Role::Decor).rotated(rot);
-            emit(&mut batches, &cap, ti, Grade::Plain);
+            let cap = Solid::block(Vec3::new(t.base.x, t.base.y + t.height - 0.08, t.base.z) + out, Vec3::new(t.half_width + 0.05, 0.06, 0.09), Surface::RunnerOrange, Role::Decor).rotated(rot);
+            emit(&mut batches, &cap, ti, Grade::Fine);
         }
     }
     if legacy {

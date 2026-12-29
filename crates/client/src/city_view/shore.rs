@@ -106,8 +106,8 @@ fn build_reborn(seed: u64) -> BTreeMap<Look, Batch> {
     let slab_h = 1.2; // top at y = -0.40
     // East mainland spanning full Z (-outer..+outer, x: edge..outer)
     things.push(
-        Solid::block(Vec3::new((edge + outer) * 0.5, slab_y, 0.0), Vec3::new((outer - edge) * 0.5 + 10.0, slab_h, outer), Surface::Concrete, Role::Decor)
-            .tinted(0.86),
+        Solid::block(Vec3::new((edge + outer) * 0.5, slab_y, 0.0), Vec3::new((outer - edge) * 0.5 + 10.0, slab_h, outer), Surface::Sidewalk, Role::Decor)
+            .tinted(0.84),
     );
     // North & South mainland strips bordering playable core (x: -edge..edge)
     for side in [-1.0f32, 1.0] {
@@ -115,10 +115,10 @@ fn build_reborn(seed: u64) -> BTreeMap<Look, Batch> {
             Solid::block(
                 Vec3::new(0.0, slab_y, side * (edge + outer) * 0.5),
                 Vec3::new(edge + 10.0, slab_h, (outer - edge) * 0.5 + 10.0),
-                Surface::Concrete,
+                Surface::Sidewalk,
                 Role::Decor,
             )
-            .tinted(0.86),
+            .tinted(0.84),
         );
     }
 
@@ -131,7 +131,7 @@ fn build_reborn(seed: u64) -> BTreeMap<Look, Batch> {
 
     // Distant western coastal peninsula across the bay (x = -2900..-4900).
     let pen_x = -3850.0f32;
-    things.push(Solid::block(Vec3::new(pen_x, -1.0, 0.0), Vec3::new(980.0, 2.8, 3400.0), Surface::Concrete, Role::Decor).tinted(0.88));
+    things.push(Solid::block(Vec3::new(pen_x, -1.0, 0.0), Vec3::new(980.0, 2.8, 3400.0), Surface::Sidewalk, Role::Decor).tinted(0.86));
     things.push(Solid::block(Vec3::new(pen_x + 975.0, -0.5, 0.0), Vec3::new(14.0, 2.6, 3400.0), Surface::White, Role::Decor).tinted(0.97));
 
     // Futuristic cable-stayed sky-viaduct bridge spanning the western bay!
