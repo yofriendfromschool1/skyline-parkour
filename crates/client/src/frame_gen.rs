@@ -447,6 +447,33 @@ impl FgKit {
     }
 }
 
+#[derive(Resource, Default)]
+struct FgFrameCounter(u32);
+
+/// Pure helper advancing the render-world `FrameCount` strictly on rendered (even) frames
+/// while Frame Generation is active, so Bevy's TAA history ping-pong alternates every
+/// rendered frame instead of locking onto the same parity forever.
+fn advance_rendered_frame_count(counter: &mut u32, raw: u32, fg_on: bool, fg_even: bool) -> u32 {
+    if !fg_on {
+        *counter = raw;
+        return raw;
+    }
+    if fg_even {
+        *counter = counter.wrapping_add(1);
+    }
+    *counter
+}
+
+fn sync_rendered_frame_count(
+    fg: Res<FgRender>,
+    mut counter: ResMut<FgFrameCounter>,
+    mut frame_count: Option<ResMut<bevy::diagnostic::FrameCount>>,
+) {
+    if let Some(fc) = frame_count.as_deref_mut() {
+        fc.0 = advance_rendered_frame_count(&mut counter.0, fc.0, fg.on, fg.even);
+    }
+}
+
 pub struct FrameGenPlugin;
 
 impl Plugin for FrameGenPlugin {
@@ -457,7 +484,9 @@ impl Plugin for FrameGenPlugin {
             .add_plugins((ExtractResourcePlugin::<FgRender>::default(), ExtractComponentPlugin::<FgPresenter>::default()));
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render
+            .init_resource::<FgFrameCounter>()
             .add_systems(RenderStartup, open)
+            .add_systems(Render, sync_rendered_frame_count.in_set(RenderSystems::CreateViews))
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
             .add_systems(RenderGraph, skip_odd_scene_cameras.in_set(RenderGraphSystems::Render).before(bevy::core_pipeline::schedule::camera_driver))
             .add_systems(Core2d, run.in_set(Core2dSystems::EarlyPostProcess));
@@ -879,5 +908,26 @@ mod tests {
         let rs = include_str!("frame_gen.rs");
         let code = rs.split("#[cfg(test)]").next().unwrap_or(rs);
         assert!(!code.contains("div_ceil(2)"), "must not downsample prepass to half-res");
+    }
+
+    #[test]
+    fn rendered_frame_count_alternates_parity_on_even_frames() {
+        let mut c = 0u32;
+        // FG off: mirrors raw frame count directly.
+        assert_eq!(advance_rendered_frame_count(&mut c, 42, false, true), 42);
+        assert_eq!(advance_rendered_frame_count(&mut c, 43, false, false), 43);
+        // FG on: even rendered frames strictly advance by +1 (alternating parity!),
+        // even though raw main-world FrameCount only lands on even numbers (44, 46, 48).
+        let e1 = advance_rendered_frame_count(&mut c, 44, true, true);
+        let o1 = advance_rendered_frame_count(&mut c, 45, true, false);
+        let e2 = advance_rendered_frame_count(&mut c, 46, true, true);
+        let o2 = advance_rendered_frame_count(&mut c, 47, true, false);
+        let e3 = advance_rendered_frame_count(&mut c, 48, true, true);
+        assert_eq!(o1, e1, "odd skipped frame must hold counter steady");
+        assert_eq!(o2, e2, "odd skipped frame must hold counter steady");
+        assert_ne!(e1 % 2, e2 % 2, "consecutive rendered frames must alternate TAA parity");
+        assert_ne!(e2 % 2, e3 % 2, "consecutive rendered frames must alternate TAA parity");
+        // FG off again: cleanly tracks raw FrameCount.
+        assert_eq!(advance_rendered_frame_count(&mut c, 100, false, true), 100);
     }
 }

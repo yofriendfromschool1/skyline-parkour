@@ -393,8 +393,52 @@ pub fn automate(
                 }
             }
             Some("legacy_fan_billboard") => {
-                if let Some(fan) = stage_.city.city.fans.iter().find(|f| f.radius >= 1.5).copied() {
-                    // Stand 7.5 m back on the same roof, looking across the spinning turbine fan toward skyline billboards.
+                // Pair a prominent rooftop updraft fan with a nearby large facade billboard
+                // so both read crisply in one shot.
+                let mut best: Option<(f32, Vec3, f32, f32)> = None;
+                for fan in stage_.city.city.fans.iter().filter(|f| f.radius >= 1.5) {
+                    for plate in stage_
+                        .city
+                        .city
+                        .solids
+                        .iter()
+                        .filter(|s| s.surface == shared::world::Surface::Plate && s.half.max_element() >= 3.5)
+                    {
+                        let d_vec = Vec3::new(fan.pos.x - plate.center.x, 0.0, fan.pos.z - plate.center.z);
+                        let hdist = d_vec.length();
+                        if !(18.0..=85.0).contains(&hdist) || plate.center.y < fan.pos.y - 8.0 {
+                            continue;
+                        }
+                        let dir = d_vec / hdist;
+                        let spot = Vec3::new(fan.pos.x, fan.pos.y - 0.87, fan.pos.z) + dir * 7.0;
+                        let on_roof = stage_.city.world.cast_ray(spot + Vec3::Y * 1.2, Vec3::NEG_Y, 2.2).is_some();
+                        if !on_roof {
+                            continue;
+                        }
+                        let eye = spot + Vec3::Y * 1.65;
+                        let to_bill = plate.center - eye;
+                        let blocked = stage_
+                            .city
+                            .world
+                            .cast_ray(eye, to_bill.normalize_or(Vec3::Z), (to_bill.length() - 2.5).max(1.0))
+                            .is_some();
+                        if blocked {
+                            continue;
+                        }
+                        let score = hdist + (plate.center.y - eye.y).abs() * 0.4;
+                        if best.is_none_or(|(bs, ..)| score < bs) {
+                            let yaw = shared::movement::yaw_of(Vec3::new(plate.center.x - spot.x, 0.0, plate.center.z - spot.z));
+                            let aim_y = (plate.center.y * 0.55 + fan.pos.y * 0.45) - eye.y;
+                            let pitch = (aim_y / (to_bill.length() * 0.65).max(10.0)).atan().clamp(-0.08, 0.14);
+                            best = Some((score, spot, yaw, pitch));
+                        }
+                    }
+                }
+                if let Some((_, spot, yaw, pitch)) = best {
+                    stage_.player.teleport(spot, yaw);
+                    stage_.player.pitch = pitch;
+                    stage_.player.sim.pitch = pitch;
+                } else if let Some(fan) = stage_.city.city.fans.iter().find(|f| f.radius >= 1.5).copied() {
                     let spot = fan.pos + Vec3::new(0.0, -0.87, 7.5);
                     let safe = if stage_.city.world.cast_ray(spot + Vec3::Y * 1.0, Vec3::NEG_Y, 3.0).is_some() {
                         spot
@@ -441,22 +485,68 @@ pub fn automate(
     }
     if *stage >= 1 && args.ui.as_deref() == Some("lava") && stage_.city.city.is_lava_map && *unseen == 0 {
         *unseen = 1;
-        if let Some(a) = active_mode.as_deref_mut()
-            && let Some(l) = &mut a.lava
-        {
-            l.phase = shared::modes::LavaPhase::Rising;
-            l.countdown_left = 0.0;
-            l.lava_y = 52.0;
+        let lava_y = 78.0f32;
+        if let Some(a) = active_mode.as_deref_mut() {
+            a.ranked_banner = None;
+            if let Some(l) = &mut a.lava {
+                l.phase = shared::modes::LavaPhase::Rising;
+                l.countdown_left = 0.0;
+                l.lava_y = lava_y;
+                l.winner.clear();
+                l.winner_id = None;
+                for p in &mut l.players {
+                    p.alive = true;
+                }
+                let bot_spots = [
+                    Vec3::new(42.0, 100.05, -56.0),
+                    Vec3::new(-18.0, 122.05, -64.0),
+                    Vec3::new(-64.0, 146.05, -18.0),
+                ];
+                for ((id, _, _, sim), spot) in a.lava_bots.iter_mut().zip(bot_spots) {
+                    sim.pos = spot;
+                    sim.vel = Vec3::ZERO;
+                    sim.grounded = true;
+                    l.update_pos(*id, spot);
+                }
+            }
         }
-        // Scenic mid-climb vantage on Tower 5 looking south-east across the rising molten lava
-        // bowl straight up at the 285 m Apex Tower & Summit Dot!
-        let pos = Vec3::new(-18.0, 122.05, -64.0);
-        let target = Vec3::new(0.0, 175.0, 0.0);
-        let d = target - pos;
-        let yaw = shared::movement::yaw_of(Vec3::new(d.x, 0.0, d.z));
+        // Choose an outer Ring 3 tower roof with clear sightlines to both the glowing magma
+        // canyon below (y=82) and the 285 m Apex Summit Tower & Beacon (y=270).
+        let mut chosen: Option<Vec3> = None;
+        let mut fallback: Option<(f32, Vec3)> = None;
+        for b in &stage_.city.city.buildings {
+            let c = b.center();
+            let dist = c.length();
+            if !(175.0..=285.0).contains(&dist) || !(135.0..=215.0).contains(&b.roof) {
+                continue;
+            }
+            let half = (b.max - b.min) * 0.5;
+            let to_origin = (-c).normalize_or(Vec2::Y);
+            let edge_t = ((half.x - 2.0) / to_origin.x.abs().max(1e-4)).min((half.y - 2.0) / to_origin.y.abs().max(1e-4));
+            let stand_xz = c + to_origin * edge_t.max(0.0);
+            let stand = Vec3::new(stand_xz.x, b.roof + 0.05, stand_xz.y);
+            if fallback.is_none_or(|(h, _)| b.roof > h) {
+                fallback = Some((b.roof, stand));
+            }
+            let eye = stand + Vec3::Y * 1.65;
+            let clear_top = {
+                let d = Vec3::new(0.0, 270.0, 0.0) - eye;
+                stage_.city.world.cast_ray(eye, d.normalize_or(Vec3::Y), (d.length() - 25.0).max(5.0)).is_none()
+            };
+            let clear_lava = {
+                let d = Vec3::new(0.0, 82.0, 0.0) - eye;
+                stage_.city.world.cast_ray(eye, d.normalize_or(Vec3::Y), (d.length() - 28.0).max(5.0)).is_none()
+            };
+            if clear_top && clear_lava {
+                chosen = Some(stand);
+                break;
+            }
+        }
+        let pos = chosen.or_else(|| fallback.map(|(_, p)| p)).unwrap_or(Vec3::new(-18.0, 122.05, -64.0));
+        let yaw = shared::movement::yaw_of(Vec3::new(-pos.x, 0.0, -pos.z));
         stage_.player.teleport(pos, yaw);
-        stage_.player.pitch = 0.08;
-        stage_.player.sim.pitch = 0.08;
+        stage_.player.pitch = -0.05;
+        stage_.player.sim.pitch = -0.05;
     }
     let player = &mut *stage_.player;
     if let Some("race") = args.ui.as_deref()
