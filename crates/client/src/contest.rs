@@ -102,6 +102,7 @@ pub struct Table<'a> {
     pub session: &'a mut Session,
     pub profile: &'a Profile,
     pub city: &'a City,
+    pub opened: Option<&'a mut crate::doors::Opened>,
 }
 
 impl Table<'_> {
@@ -128,6 +129,9 @@ impl Table<'_> {
 
     pub fn start(&mut self, what: Now) {
         self.clear();
+        if let Some(o) = self.opened.as_deref_mut() {
+            o.request_reset();
+        }
         self.contest.now = what;
         let own = self.profile.data.loadout;
         match what {
@@ -183,6 +187,7 @@ pub struct Stage<'w> {
     pub session: ResMut<'w, Session>,
     pub profile: ResMut<'w, Profile>,
     pub city: Res<'w, CityRes>,
+    pub opened: Option<ResMut<'w, crate::doors::Opened>>,
 }
 
 impl Stage<'_> {
@@ -197,6 +202,7 @@ impl Stage<'_> {
             session: &mut self.session,
             profile: &self.profile,
             city: &self.city.city,
+            opened: self.opened.as_deref_mut(),
         }
     }
 }

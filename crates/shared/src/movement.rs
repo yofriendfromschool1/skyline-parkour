@@ -23,7 +23,7 @@ pub use drops::{DownshiftMode, FallRisk};
 pub use gear::{Senses, mag_spin};
 pub use harm::{RollGrade, RollTime};
 pub use kit::SPRING_RADIUS;
-pub use legs::{Can, RUSH, STATIONS};
+pub use legs::{Can, GLASS_SHATTER_SPEED, RUSH, STATIONS};
 pub use lines::POLE;
 pub use reborn::{REBORN_PERKS, REBORN_SURGE_CD, REBORN_SURGE_DUR, SHIFT_DASH_CD};
 pub use ropes::{Rope, RopeKind};
@@ -231,8 +231,8 @@ pub enum DoorAct {
     Smash,
 }
 
-/// Seconds until a smashed door is back.
-pub const DOOR_BACK: f32 = 14.0;
+/// Seconds until a smashed door or breakable glass pane is back.
+pub const DOOR_BACK: f32 = 45.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MoveInput {

@@ -17,6 +17,8 @@ pub struct Can {
 const HOLD: f32 = 0.18;
 /// Running at a door this fast is enough to go through it, whatever it is.
 pub const RUSH: f32 = 5.0;
+/// High-speed threshold required to shatter enterable-interior breakable glass panes (`>= 11.5 m/s`).
+pub const GLASS_SHATTER_SPEED: f32 = 11.5;
 /// How far off a door can be reached for.
 const REACH: f32 = 2.8;
 
@@ -213,17 +215,26 @@ impl PlayerSim {
         }
         let near: Vec<(usize, Door)> = features.doors_by(self.pos).map(|(i, d)| (i, *d)).filter(|(i, _)| !world.door_open(*i)).collect();
         for (index, d) in near {
+            let need = if d.kind == DoorKind::Pane { GLASS_SHATTER_SPEED } else { RUSH };
+            if speed < need {
+                continue;
+            }
             // Going at it, and there within two ticks.
             let to = self.pos - d.pos;
             let ahead = to.dot(d.normal);
             let toward = -v.dot(d.normal) * ahead.signum();
             let side = (to - d.normal * ahead).dot(Vec3::new(-d.normal.z, 0.0, d.normal.x));
             let tall = -self.cap.height < to.y && to.y < d.height;
-            if !tall || side.abs() > d.half_width + self.cap.radius * 0.6 || toward < RUSH * 0.6 || ahead.abs() > self.cap.radius + 0.08 + toward * dt * 2.5 {
+            if !tall || side.abs() > d.half_width + self.cap.radius * 0.6 || toward < need * 0.5 || ahead.abs() > self.cap.radius + 0.08 + toward * dt * 2.5 {
                 continue;
             }
             world.set_door(index, true);
             let act = if matches!(d.kind, DoorKind::Red | DoorKind::Pane) { DoorAct::Smash } else { DoorAct::Open };
+            if d.kind == DoorKind::Pane {
+                // Bursting through interior glass preserves ~95% horizontal momentum.
+                self.vel.x *= 0.95;
+                self.vel.z *= 0.95;
+            }
             self.events.push(MoveEvent::Door { index, act });
             if act == DoorAct::Smash {
                 self.trick(Trick::DoorSmash);

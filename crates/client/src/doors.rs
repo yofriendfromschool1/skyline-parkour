@@ -43,6 +43,15 @@ pub struct Opened {
     ways: HashMap<usize, Way>,
     /// Shut by somebody else while we stand in it: done as soon as we are out of there.
     late: Vec<usize>,
+    /// Set by trial/mission/race/match start to regenerate all smashed panes immediately.
+    reset_pending: bool,
+}
+
+impl Opened {
+    /// Immediately restore all smashed glass panes and shut doors on next tick.
+    pub fn request_reset(&mut self) {
+        self.reset_pending = true;
+    }
 }
 
 /// A piece of glass on its way down.
@@ -257,6 +266,12 @@ pub fn work(
     let (doors, world) = (&city.city.features.doors, &city.world);
     let ear = cam.single().map_or(player.sim.pos, |c| c.translation);
     let o = &mut *opened;
+    if o.reset_pending {
+        o.reset_pending = false;
+        o.ways.clear();
+        o.late.clear();
+        world.reset_doors();
+    }
     for w in o.ways.values_mut() {
         w.age += time.delta_secs();
     }
@@ -323,7 +338,10 @@ pub fn work(
         let v = settings.audio.master * settings.audio.sfx * heard((d.pos + Vec3::Y).distance(ear));
         let mut out = |s: Sfx, volume: f32, speed: f32| audio::play(&mut commands, sounds, s, volume * v, speed);
         match (way.act, d.kind) {
-            (DoorAct::Smash, DoorKind::Pane) => out(Sfx::Shatter, 1.0, 1.0),
+            (DoorAct::Smash, DoorKind::Pane) => {
+                out(Sfx::Shatter, 1.0, 1.0);
+                out(Sfx::Latch, 0.35, 1.45);
+            }
             (DoorAct::Smash, _) => out(Sfx::Smash, 0.9, 1.0),
             (DoorAct::Open, DoorKind::Slide) => out(Sfx::Slide, 0.65, 1.06),
             (DoorAct::Shut, DoorKind::Slide) => out(Sfx::Slide, 0.65, 0.92),
@@ -370,26 +388,28 @@ pub fn work(
     }
 }
 
-/// A pane in pieces, most of them going on with whoever broke it.
+/// A pane in sparkling ballistic shards flying forward along the runner's burst cone.
 fn shatter(commands: &mut Commands, a: &mut DoorAssets, d: &Door, vel: Vec3) {
     let side = Vec3::new(-d.normal.z, 0.0, d.normal.x);
+    let fwd = if vel.length_squared() > 1.0 { vel.normalize() } else { d.normal };
+    let base_speed = vel.length().clamp(8.0, 28.0);
     let a = &mut *a;
-    for k in 0..64 {
+    for k in 0..76 {
         let r = &mut a.rng;
-        let at = d.pos + side * r.range(-1.0, 1.0) * d.half_width + Vec3::Y * r.range(0.1, d.height);
-        let out = Vec3::new(r.range(-1.0, 1.0), r.range(-0.3, 1.1), r.range(-1.0, 1.0)) * 2.4;
-        let life = r.range(1.4, 2.8);
+        let at = d.pos + side * r.range(-1.0, 1.0) * d.half_width + Vec3::Y * r.range(0.08, d.height);
+        let spread = side * r.range(-2.6, 2.6) + Vec3::Y * r.range(-0.4, 2.2) + fwd * r.range(-0.4, 2.0);
+        let life = r.range(1.2, 2.5);
         commands.spawn((
             Shard {
-                vel: vel.clamp_length_max(26.0) * r.range(0.25, 0.85) + out,
+                vel: fwd * (base_speed * r.range(0.35, 0.92)) + spread,
                 axis: Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)).normalize_or(Vec3::X),
-                spin: r.range(4.0, 17.0),
+                spin: r.range(5.0, 22.0),
                 life,
                 floor: d.pos.y,
             },
             Mesh3d(a.shards[k % a.shards.len()].clone()),
             MeshMaterial3d(a.broken.clone()),
-            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(r.range(0.0, TAU))).with_scale(Vec3::splat(r.range(0.05, 0.26))),
+            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(r.range(0.0, TAU))).with_scale(Vec3::splat(r.range(0.04, 0.24))),
             NotShadowCaster,
         ));
     }

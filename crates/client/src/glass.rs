@@ -25,6 +25,7 @@ use bevy::ui_render::{ExtractedUiMaterialNodes, TransparentUi, UiCameraView, ui_
 pub struct Look {
     pub tint: Vec4,
     pub edge: Vec4,
+    pub accent: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -65,13 +66,27 @@ const SOFT: Handle<Image> = uuid_handle!("6d1f0a35-7f0b-4b0e-9d51-6a1f6b0a9c04")
 const STEPS: [UVec2; 4] = [UVec2::new(640, 360), UVec2::new(320, 180), UVec2::new(160, 90), UVec2::new(80, 45)];
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
-fn looks() -> [(Handle<Glass>, Look); 3] {
-    [
-        (HUD, Look { tint: Vec4::new(0.0050, 0.0072, 0.0105, 0.090), edge: Vec4::new(0.34, 0.10, 0.0045, 1.0) }),
-        (PAGE, Look { tint: Vec4::new(0.0034, 0.0050, 0.0076, 0.060), edge: Vec4::new(0.26, 0.05, 0.0030, 1.0) }),
-        (CARD, Look { tint: Vec4::new(0.0085, 0.0118, 0.0165, 0.070), edge: Vec4::new(0.32, 0.08, 0.0065, 1.0) }),
-    ]
+fn looks(reborn: bool) -> [(Handle<Glass>, Look); 3] {
+    if reborn {
+        let crimson = Vec4::new(0.95, 0.14, 0.18, 1.0);
+        [
+            (HUD, Look { tint: Vec4::new(0.0038, 0.0068, 0.0125, 0.095), edge: Vec4::new(0.68, 0.24, 0.0060, 1.0), accent: crimson }),
+            (PAGE, Look { tint: Vec4::new(0.0028, 0.0055, 0.0108, 0.068), edge: Vec4::new(0.55, 0.18, 0.0045, 1.0), accent: crimson }),
+            (CARD, Look { tint: Vec4::new(0.0060, 0.0105, 0.0185, 0.075), edge: Vec4::new(0.72, 0.26, 0.0072, 1.0), accent: crimson }),
+        ]
+    } else {
+        let none = Vec4::ZERO;
+        [
+            (HUD, Look { tint: Vec4::new(0.0050, 0.0072, 0.0105, 0.090), edge: Vec4::new(0.34, 0.10, 0.0045, 1.0), accent: none }),
+            (PAGE, Look { tint: Vec4::new(0.0034, 0.0050, 0.0076, 0.060), edge: Vec4::new(0.26, 0.05, 0.0030, 1.0), accent: none }),
+            (CARD, Look { tint: Vec4::new(0.0085, 0.0118, 0.0165, 0.070), edge: Vec4::new(0.32, 0.08, 0.0065, 1.0), accent: none }),
+        ]
+    }
 }
+
+/// Tracks whether the futuristic Reborn obsidian-glass UI theme is currently active.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ModeTheme(pub bool);
 
 /// How far the page now open has come up, from 0 to 1.
 #[derive(Resource, Default, PartialEq)]
@@ -87,7 +102,11 @@ impl Plugin for GlassPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "glass.wesl");
         embedded_asset!(app, "frost.wesl");
-        app.add_plugins(UiMaterialPlugin::<Glass>::default()).add_systems(Startup, panes).add_systems(PostUpdate, rise.run_if(resource_exists_and_changed::<Rising>));
+        app.init_resource::<ModeTheme>()
+            .add_plugins(UiMaterialPlugin::<Glass>::default())
+            .add_systems(Startup, panes)
+            .add_systems(Update, sync_mode_theme)
+            .add_systems(PostUpdate, rise.run_if(resource_exists_and_changed::<Rising>));
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render
             .add_systems(RenderStartup, pipelines)
@@ -101,12 +120,45 @@ fn panes(mut glass: ResMut<Assets<Glass>>, mut images: ResMut<Assets<Image>>) {
     let mut soft = Image::new_fill(size, TextureDimension::D2, &[24, 28, 34, 255], FORMAT, RenderAssetUsages::RENDER_WORLD);
     soft.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_DST;
     let _ = images.insert(&SOFT, soft);
-    for (h, look) in looks() {
+    let base = looks(false);
+    let fade_look = base[0].1;
+    for (h, look) in base {
         let _ = glass.insert(&h, Glass { look, behind: SOFT });
     }
     for h in &FADES {
-        let look = looks()[0].1;
-        let _ = glass.insert(h, Glass { look: Look { edge: look.edge.with_w(0.0), ..look }, behind: SOFT });
+        let _ = glass.insert(h, Glass { look: Look { edge: fade_look.edge.with_w(0.0), ..fade_look }, behind: SOFT });
+    }
+}
+
+/// Automatically swaps every smoked-glass panel/page/card between Legacy and futuristic Reborn styling.
+fn sync_mode_theme(
+    settings: Option<Res<crate::settings::Settings>>,
+    city: Option<Res<crate::city_view::CityRes>>,
+    mut theme: ResMut<ModeTheme>,
+    mut glass: ResMut<Assets<Glass>>,
+) {
+    let reborn = city
+        .as_ref()
+        .map(|c| c.city.mode == shared::GameMode::Reborn)
+        .or_else(|| settings.as_ref().map(|s| s.gameplay.mode == shared::GameMode::Reborn))
+        .unwrap_or(false);
+    if theme.0 == reborn {
+        return;
+    }
+    theme.0 = reborn;
+    let set = looks(reborn);
+    let fade_look = set[0].1;
+    for (h, look) in set {
+        if let Some(mut g) = glass.get_mut(&h) {
+            let alpha = g.look.edge.w;
+            g.look = Look { edge: look.edge.with_w(alpha), ..look };
+        }
+    }
+    for h in &FADES {
+        if let Some(mut g) = glass.get_mut(h) {
+            let alpha = g.look.edge.w;
+            g.look = Look { edge: fade_look.edge.with_w(alpha), ..fade_look };
+        }
     }
 }
 
@@ -118,8 +170,8 @@ pub fn fade(glass: &mut Assets<Glass>, n: usize, alpha: f32) {
 }
 
 /// Pages come up out of nothing; the display is simply there.
-fn rise(rising: Res<Rising>, mut glass: ResMut<Assets<Glass>>) {
-    for (h, look) in looks().into_iter().skip(1) {
+fn rise(rising: Res<Rising>, theme: Res<ModeTheme>, mut glass: ResMut<Assets<Glass>>) {
+    for (h, look) in looks(theme.0).into_iter().skip(1) {
         if let Some(mut g) = glass.get_mut(&h) {
             g.look.edge.w = look.edge.w * rising.0;
         }

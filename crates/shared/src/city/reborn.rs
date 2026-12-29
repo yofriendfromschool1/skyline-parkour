@@ -456,6 +456,7 @@ impl GlassGen {
         base_y: f32,
         roof: f32,
     ) -> usize {
+        let base_y = base_y.max(0.48);
         let lo = center - half;
         let hi = center + half;
         let k = self.interiors.len() as u16;
@@ -472,14 +473,16 @@ impl GlassGen {
         let mut entries = Vec::new();
         let mut panes = Vec::new();
 
+        // Raised interior slab strictly above ground deck (0.20) and asphalt lanes (0.22),
+        // finished in pale architectural terrazzo (NOT glossy black granite or road z-fight!).
         self.solids.push(Solid {
             part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x, base_y - 0.4, lo.y), Vec3::new(hi.x, base_y, hi.y), Surface::Marble, Role::Building).tinted(0.05)
+            ..Solid::from_min_max(Vec3::new(lo.x, 0.16, lo.y), Vec3::new(hi.x, base_y, hi.y), Surface::Marble, Role::Building).tinted(0.68)
         });
         if roof - base_y > 11.0 {
             self.solids.push(Solid {
                 part: Part::Shell(k),
-                ..Solid::from_min_max(Vec3::new(lo.x + wall_t, mid_y - 0.32, lo.y + wall_t), Vec3::new(hi.x - wall_t, mid_y, center.y - 1.5), Surface::Marble, Role::Building).tinted(0.05)
+                ..Solid::from_min_max(Vec3::new(lo.x + wall_t, mid_y - 0.32, lo.y + wall_t), Vec3::new(hi.x - wall_t, mid_y, center.y - 1.5), Surface::Marble, Role::Building).tinted(0.40)
             });
             self.solids.push(Solid {
                 part: Part::Inside(k),
@@ -502,15 +505,19 @@ impl GlassGen {
             part: Part::Shell(k),
             ..Solid::from_min_max(Vec3::new(center.x - sky_half.x, roof - 0.16, center.y - sky_half.y), Vec3::new(center.x + sky_half.x, roof, center.y + sky_half.y), Surface::Pane, Role::Building)
         });
-        // Crisp white architectural mid-spandrel band & upper curtain-wall glass so Glass Atriums look solid from aerial vistas.
-        self.solids.push(Solid {
-            part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x - 0.12, mid_y - 0.35, lo.y - 0.12), Vec3::new(hi.x + 0.12, mid_y + 0.25, hi.y + 0.12), Surface::White, Role::Decor)
-        });
-        self.solids.push(Solid {
-            part: Part::Shell(k),
-            ..Solid::from_min_max(Vec3::new(lo.x + 0.25, mid_y + 0.25, lo.y + 0.25), Vec3::new(hi.x - 0.25, roof - 0.45, hi.y - 0.25), Surface::FacadeGlass, Role::Decor).tinted(0.22)
-        });
+        // 4 thin perimeter architectural mid-spandrel strips (NEVER solid slabs filling the hollow atrium!).
+        let bt = 0.35;
+        for (x0, x1, z0, z1) in [
+            (lo.x - 0.12, hi.x + 0.12, lo.y - 0.12, lo.y + bt),
+            (lo.x - 0.12, hi.x + 0.12, hi.y - bt, hi.y + 0.12),
+            (lo.x - 0.12, lo.x + bt, lo.y + bt, hi.y - bt),
+            (hi.x - bt, hi.x + 0.12, lo.y + bt, hi.y - bt),
+        ] {
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(x0, mid_y - 0.35, z0), Vec3::new(x1, mid_y + 0.25, z1), Surface::White, Role::Decor).tinted(0.98)
+            });
+        }
 
         let p_w = 1.6;
         for sx in [-1.0f32, 1.0] {
@@ -545,6 +552,13 @@ impl GlassGen {
             self.solids.push(Solid {
                 part: Part::Shell(k),
                 ..Solid::from_min_max(Vec3::new(center.x - door_hw - 1.2, base_y + door_h + 0.08, za), Vec3::new(center.x + door_hw + 1.2, base_y + door_h + 0.30, zb), Surface::White, Role::Decor)
+            });
+            // Smooth pale-concrete threshold step bridging ground plaza (0.20) up to raised interior floor (0.48).
+            let st_z0 = side_z + normal_z * 0.05;
+            let st_z1 = side_z + normal_z * 1.15;
+            self.solids.push(Solid {
+                part: Part::Shell(k),
+                ..Solid::from_min_max(Vec3::new(center.x - door_hw - 0.8, 0.20, st_z0.min(st_z1)), Vec3::new(center.x + door_hw + 0.8, base_y * 0.65 + 0.07, st_z0.max(st_z1)), Surface::Sidewalk, Role::Route).tinted(0.90)
             });
             entries.push(self.doors.len());
             self.doors.push(Door {
@@ -599,11 +613,7 @@ impl GlassGen {
             let rot = Quat::from_rotation_x(-d.y.atan2((p1.z - p0.z).abs()));
             self.solids.push(Solid {
                 part: Part::Inside(k),
-                ..Solid::block((p0 + p1) * 0.5 - Vec3::Y * 0.16, Vec3::new(1.5, 0.16, len * 0.5 + 0.2), Surface::Marble, Role::Route).rotated(rot).tinted(0.04)
-            });
-            self.solids.push(Solid {
-                part: Part::Inside(k),
-                ..Solid::from_min_max(Vec3::new(center.x - 0.45, base_y + 0.005, lo.y + 1.0), Vec3::new(center.x + 0.45, base_y + 0.025, hi.y - 1.0), Surface::RunnerRed, Role::Decor)
+                ..Solid::block((p0 + p1) * 0.5 - Vec3::Y * 0.16, Vec3::new(1.5, 0.16, len * 0.5 + 0.2), Surface::Marble, Role::Route).rotated(rot).tinted(0.66)
             });
         }
 
@@ -650,7 +660,7 @@ impl GlassGen {
         let half = if along_x { Vec3::new(22.0, 0.35, 4.2) } else { Vec3::new(4.2, 0.35, 22.0) };
         let side = if along_x { Vec3::Z } else { Vec3::X };
         let platform = center + side * 6.4 + Vec3::Y * 2.55;
-        self.solids.push(Solid::block(platform, half, Surface::Marble, Role::Route).tinted(0.06));
+        self.solids.push(Solid::block(platform, half, Surface::Marble, Role::Route).tinted(0.68));
         // Overhead sleek canopy wing + crisp glass screen.
         self.solids.push(
             Solid::block(platform + Vec3::Y * 3.8, Vec3::new(half.x * 0.85, 0.16, half.z * 0.85), Surface::White, Role::Decor)
@@ -723,7 +733,7 @@ impl GlassGen {
     /// culminating in a panoramic summit sky-garden and 335 m antenna needle.
     fn build_apex_spire(&mut self) -> Vec<usize> {
         let mut tiers = Vec::new();
-        self.box_tinted(Vec3::new(-98.0, -0.4, -98.0), Vec3::new(98.0, 0.35, 98.0), Surface::Marble, Role::Ground, 0.04);
+        self.box_tinted(Vec3::new(-98.0, -0.4, -98.0), Vec3::new(98.0, 0.35, 98.0), Surface::Marble, Role::Ground, 0.68);
         for sx in [-1.0f32, 1.0] {
             self.box_mm(Vec3::new(sx * 60.0 - 16.0, 0.20, -52.0), Vec3::new(sx * 60.0 + 16.0, 0.36, 52.0), Surface::Water, Role::Decor);
         }
@@ -1104,14 +1114,6 @@ impl GlassGen {
         let deck = REBORN_HALF_EXTENT + 20.0; // 1120 m
         // Matte bright architectural white-concrete ground plaza (NOT shiny mirror Marble!).
         self.box_tinted(Vec3::new(-deck, -2.0, -deck), Vec3::new(deck, 0.20, deck), Surface::Sidewalk, Role::Ground, 0.86);
-        // Subtle sunlit crisp boulevard lanes giving strong ground-plane scale & perspective.
-        for k in -4..=4 {
-            let coord = k as f32 * 220.0;
-            self.box_tinted(Vec3::new(-deck, 0.20, coord - 14.0), Vec3::new(deck, 0.22, coord + 14.0), Surface::Asphalt, Role::Decor, 0.38);
-            self.box_tinted(Vec3::new(coord - 14.0, 0.20, -deck), Vec3::new(coord + 14.0, 0.22, deck), Surface::Asphalt, Role::Decor, 0.38);
-            self.box_tinted(Vec3::new(-deck, 0.22, coord - 0.45), Vec3::new(deck, 0.24, coord + 0.45), Surface::White, Role::Decor, 0.96);
-            self.box_tinted(Vec3::new(coord - 0.45, 0.22, -deck), Vec3::new(coord + 0.45, 0.24, deck), Surface::White, Role::Decor, 0.96);
-        }
         // Scenic white coastal seawall rim on West bay side only.
         self.box_tinted(Vec3::new(-deck - 1.5, 0.2, -deck), Vec3::new(-deck + 1.2, 1.35, deck), Surface::White, Role::Prop, 0.98);
 
@@ -1235,6 +1237,31 @@ impl GlassGen {
             }
         }
     }
+    /// Boulevard asphalt strips built AFTER all buildings are registered so roads NEVER bleed under interiors.
+    fn build_boulevards(&mut self) {
+        let deck = REBORN_HALF_EXTENT + 20.0;
+        let footprints: Vec<(Vec2, Vec2)> = self.buildings.iter().map(|b| (b.min, b.max)).collect();
+        let clips = |x0: f32, z0: f32, x1: f32, z1: f32| -> bool {
+            footprints.iter().any(|(lo, hi)| x1 > lo.x - 0.8 && x0 < hi.x + 0.8 && z1 > lo.y - 0.8 && z0 < hi.y + 0.8)
+        };
+        let step = 12.0f32;
+        for k in -4..=4 {
+            let coord = k as f32 * 220.0;
+            let mut s = -deck;
+            while s < deck {
+                let s1 = (s + step).min(deck);
+                if !clips(s, coord - 14.0, s1, coord + 14.0) {
+                    self.box_tinted(Vec3::new(s, 0.19, coord - 14.0), Vec3::new(s1, 0.215, coord + 14.0), Surface::Asphalt, Role::Decor, 0.38);
+                    self.box_tinted(Vec3::new(s, 0.215, coord - 0.45), Vec3::new(s1, 0.23, coord + 0.45), Surface::White, Role::Decor, 0.96);
+                }
+                if !clips(coord - 14.0, s, coord + 14.0, s1) {
+                    self.box_tinted(Vec3::new(coord - 14.0, 0.19, s), Vec3::new(coord + 14.0, 0.215, s1), Surface::Asphalt, Role::Decor, 0.38);
+                    self.box_tinted(Vec3::new(coord - 0.45, 0.215, s), Vec3::new(coord + 0.45, 0.23, s1), Surface::White, Role::Decor, 0.96);
+                }
+                s = s1;
+            }
+        }
+    }
 }
 
 pub fn generate(seed: u64) -> City {
@@ -1243,6 +1270,7 @@ pub fn generate(seed: u64) -> City {
     g.build_monorail();
     g.build_hero_routes(&apex_tiers);
     g.populate_skyline();
+    g.build_boulevards();
     g.courses.sort_by_key(|c| c.level);
     g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));
 

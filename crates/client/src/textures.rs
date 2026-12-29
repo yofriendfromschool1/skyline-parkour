@@ -800,7 +800,7 @@ impl Painter {
         // Feet dull the middle of the way, never the edges.
         let worn = smooth(0.45, 0.75, self.noise.fbm(u, v, 3.0));
         let k = (0.80 + 0.10 * own + 0.12 * cloud + 0.04 * speck) * (1.0 - 0.36 * strong) * (1.0 - 0.26 * faint) * (1.0 - 0.62 * joint);
-        Texel { color: mix3(mul3([0.90, 0.89, 0.875], k), mul3([0.62, 0.52, 0.40], k), strong * 0.35), rough: 0.10 + 0.09 * worn + 0.03 * speck + 0.5 * joint, ao: 1.0 - 0.4 * joint, height: -0.0016 * joint + 0.0004 * own, ..default() }
+        Texel { color: mix3(mul3([0.90, 0.89, 0.875], k), mul3([0.62, 0.52, 0.40], k), strong * 0.35), rough: 0.38 + 0.14 * worn + 0.04 * speck + 0.36 * joint, ao: 1.0 - 0.4 * joint, height: -0.0016 * joint + 0.0004 * own, ..default() }
     }
 
     /// Boards eighteen centimetres wide, laid end to end and never in step.

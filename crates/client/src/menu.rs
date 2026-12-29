@@ -643,15 +643,17 @@ pub fn build(
         ))
         .with_children(|p| {
             // --- the head ---
+            let accent = if settings.gameplay.mode == GameMode::Reborn { crate::ui::REBORN_CRIMSON } else { ORANGE };
+            let accent_alt = if settings.gameplay.mode == GameMode::Reborn { crate::ui::REBORN_CYAN } else { ORANGE.mix(&Color::WHITE, 0.18) };
             p.spawn((Node { margin: UiRect::left(px(20)), column_gap: px(12), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
-                p.spawn((Node { width: px(34), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE), Pickable::IGNORE));
+                p.spawn((Node { width: px(if settings.gameplay.mode == GameMode::Reborn { 42.0 } else { 34.0 }), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(accent), Pickable::IGNORE));
                 let over = match menu.page {
-                    Page::Main => "FREE RUNNING".to_string(),
+                    Page::Main => if settings.gameplay.mode == GameMode::Reborn { "REBORN  //  GLASS CITY".to_string() } else { "FREE RUNNING".to_string() },
                     Page::Pause => session.label.to_uppercase(),
                     Page::Settings => "OPTIONS".into(),
                     _ => "OPTIONS  /  SETTINGS".into(),
                 };
-                p.spawn((Text::new(over), micro(14.0, ORANGE.mix(&Color::WHITE, 0.18))));
+                p.spawn((Text::new(over), micro(14.0, accent_alt)));
             });
             let big = if main { 104.0 } else if binds { 50.0 } else { 62.0 };
             p.spawn((Text::new(title), text(big, 700, PALE), LetterSpacing::Px(if main { 7.0 } else { 1.5 }), Node { margin: UiRect::new(px(17), px(0), px(if main { -6.0 } else { 0.0 }), px(0)), ..default() }, ONE_LINE, Pickable::IGNORE));
@@ -689,7 +691,13 @@ pub fn build(
 fn line(p: &mut ChildSpawnerCommands, i: usize, menu: &Menu, fit: Fit, settings: &Settings, room: &Room, icons: &Icons) {
     let row = &menu.rows[i];
     let on = i == menu.selected;
-    let (back, edge) = lit(on);
+    let reborn = settings.gameplay.mode == GameMode::Reborn;
+    let accent = if reborn { crate::ui::REBORN_CRIMSON } else { ORANGE };
+    let (back, edge) = if on {
+        (if reborn { crate::ui::REBORN_CYAN.with_alpha(0.11) } else { GLASS.with_alpha(0.115) }, accent)
+    } else {
+        (CLEAR, accent.with_alpha(0.0))
+    };
     p.spawn((
         Hit(i, Part::Row),
         Hovered(false),
@@ -788,11 +796,6 @@ fn line(p: &mut ChildSpawnerCommands, i: usize, menu: &Menu, fit: Fit, settings:
     });
 }
 
-/// Ground and edge of a row that is chosen, or not.
-fn lit(on: bool) -> (Color, Color) {
-    if on { (GLASS.with_alpha(0.115), ORANGE) } else { (CLEAR, ORANGE.with_alpha(0.0)) }
-}
-
 /// The picture on row `0`.
 #[derive(Component)]
 pub struct Emblem(usize);
@@ -813,10 +816,17 @@ pub fn mark(
     mut emblems: Query<(&Emblem, &mut ImageNode)>,
     mut note: Query<(&mut Text, &mut TextColor), With<Note>>,
 ) {
+    let reborn = settings.gameplay.mode == GameMode::Reborn;
+    let accent = if reborn { crate::ui::REBORN_CRIMSON } else { ORANGE };
+    let hi = if reborn { crate::ui::REBORN_CYAN } else { CYAN };
     for (h, over, socket, mut to) in &mut rows {
         let (back, edge) = match (h.1, socket) {
-            (Part::Row, _) => lit(h.0 == menu.selected),
-            (_, Some(s)) if over.0 && s.0 != ORANGE => (HOT, CYAN.with_alpha(0.55)),
+            (Part::Row, _) => if h.0 == menu.selected {
+                (if reborn { hi.with_alpha(0.11) } else { GLASS.with_alpha(0.115) }, accent)
+            } else {
+                (CLEAR, accent.with_alpha(0.0))
+            },
+            (_, Some(s)) if over.0 && s.0 != ORANGE && s.0 != accent => (HOT, hi.with_alpha(0.55)),
             (_, Some(s)) => (s.0, s.1),
             _ => (if over.0 { HOT } else { CLEAR }, CLEAR),
         };
@@ -826,7 +836,7 @@ pub fn mark(
         c.set_if_neq(TextColor(if n.0 == menu.selected { Color::WHITE } else { DIM }));
     }
     for (n, mut i) in &mut emblems {
-        let want = if n.0 == menu.selected { ORANGE } else { FAINT };
+        let want = if n.0 == menu.selected { accent } else { FAINT };
         if i.color != want {
             i.color = want;
         }
@@ -1240,6 +1250,7 @@ pub fn input(
                     session: &mut session,
                     profile: &profile,
                     city: &city.city,
+                    opened: None,
                 };
                 table.clear();
                 player.teleport(sp.pos, sp.yaw);

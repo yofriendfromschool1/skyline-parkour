@@ -295,21 +295,26 @@ pub fn build(
         ))
         .with_children(|p| {
             // Title, pages, and the way out.
+            let reborn_ui = settings.gameplay.mode == shared::GameMode::Reborn;
+            let accent = if reborn_ui { crate::ui::REBORN_CRIMSON } else { ORANGE };
+            let accent_hi = if reborn_ui { crate::ui::REBORN_CYAN } else { ORANGE.mix(&Color::WHITE, 0.18) };
+            let round = if reborn_ui { crate::ui::REBORN_ROUND } else { ROUND };
+            let snug = if reborn_ui { crate::ui::REBORN_ROUND } else { SNUG };
             p.spawn(Node { width: px(WIDE), max_width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::FlexEnd, ..default() }).with_children(|p| {
                 p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
                     p.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|p| {
-                        p.spawn((Node { width: px(34), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(ORANGE)));
-                        p.spawn((Text::new(b.tab.over()), micro(13.0, ORANGE.mix(&Color::WHITE, 0.18))));
+                        p.spawn((Node { width: px(if reborn_ui { 42.0 } else { 34.0 }), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(accent)));
+                        p.spawn((Text::new(b.tab.over()), micro(13.0, accent_hi)));
                     });
                     p.spawn((Text::new(b.tab.title()), ONE_LINE, text(50.0, 700, PALE), LetterSpacing::Px(1.2)));
                 });
                 p.spawn(Node { column_gap: px(18), align_items: AlignItems::Center, margin: UiRect::bottom(px(8)), ..default() }).with_children(|p| {
                     // The four pages, as one row of keys in a groove.
-                    p.spawn((Node { padding: UiRect::all(px(5)), column_gap: px(4), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(ROUND)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.30)), BorderColor::all(HAIR.with_alpha(0.10)))).with_children(|p| {
+                    p.spawn((Node { padding: UiRect::all(px(5)), column_gap: px(4), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(round)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.30)), BorderColor::all(if reborn_ui { crate::ui::REBORN_HAIR } else { HAIR.with_alpha(0.10) }))).with_children(|p| {
                         for t in Tab::ALL {
                             let on = t == b.tab;
-                            let (rest, rim) = if on { (ORANGE.with_alpha(0.92), Color::srgb(1.0, 0.62, 0.36)) } else { (CLEAR, CLEAR) };
-                            p.spawn((Press::Tab(t), Hovered(false), Rest(rest, rim), Node { height: px(42), padding: UiRect::horizontal(px(16)), column_gap: px(10), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() }, Glide::at(rest, rim))).with_children(|p| {
+                            let (rest, rim) = if on { (accent.with_alpha(0.92), accent_hi) } else { (CLEAR, CLEAR) };
+                            p.spawn((Press::Tab(t), Hovered(false), Rest(rest, rim), Node { height: px(42), padding: UiRect::horizontal(px(16)), column_gap: px(10), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(snug)), ..default() }, Glide::at(rest, rim))).with_children(|p| {
                                 p.spawn(icons.at(t.icon(), 19.0, if on { Color::WHITE } else { DIM }));
                                 p.spawn((Text::new(t.name()), ONE_LINE, text(18.0, 600, if on { Color::WHITE } else { DIM }), Pickable::IGNORE));
                                 if let Some(a) = t.key() {

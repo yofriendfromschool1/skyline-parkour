@@ -18,7 +18,7 @@ use crate::settings::Settings;
 use crate::contest::{Contest, Now};
 use crate::trials::{Ghosts, Trials};
 pub use crate::ui::{CYAN, ORANGE};
-use crate::ui::{AMBER, DIM, FAINT, GREEN, HAIR, ONE_LINE, PALE, RED, SLATE, chip, fill, groove, micro, panel, rule};
+use crate::ui::{AMBER, DIM, FAINT, GREEN, HAIR, ONE_LINE, PALE, REBORN_CRIMSON, REBORN_CYAN, RED, SLATE, chip, fill, groove, micro, panel, rule};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -827,6 +827,12 @@ pub fn update(
                 paint(color, PALE.mix(&ORANGE, k));
             }
             Item::Tier => {
+                if reborn {
+                    let rf = p.reborn_flow();
+                    set(text, format!("MOMENTUM  {:.0}%", rf * 100.0));
+                    paint(color, REBORN_CYAN.mix(&REBORN_CRIMSON, rf));
+                    continue;
+                }
                 let f = &p.flow;
                 set(text, format!("FLOW  +{:.0}%", f.percent()));
                 paint(color, if f.chain > 0 { flow_color(f.percent()) } else { FAINT });
@@ -839,18 +845,45 @@ pub fn update(
             Item::SpeedBar => {
                 width(node, *shown / FAST);
                 if let Some(mut b) = bg {
-                    b.set_if_neq(BackgroundColor(PALE.mix(&ORANGE, ((*shown - 9.0) / 11.0).clamp(0.0, 1.0))));
+                    let c = if reborn {
+                        REBORN_CYAN.mix(&REBORN_CRIMSON, ((*shown - 8.5) / 10.5).clamp(0.0, 1.0))
+                    } else {
+                        PALE.mix(&ORANGE, ((*shown - 9.0) / 11.0).clamp(0.0, 1.0))
+                    };
+                    b.set_if_neq(BackgroundColor(c));
                 }
             }
             Item::FlowBar => {
-                // Of all there could be with nothing on: gear leaves part of it empty.
-                width(node, p.flow.percent() / FLOW as f32);
+                let frac = if reborn { p.reborn_flow() } else { p.flow.percent() / FLOW as f32 };
+                if let Some(mut n) = node {
+                    let want_w = percent(frac.clamp(0.0, 1.0) * 100.0);
+                    if n.width != want_w {
+                        n.width = want_w;
+                    }
+                    if reborn {
+                        let want_h = px(5.0 + 3.0 * frac.clamp(0.0, 1.0));
+                        if n.height != want_h {
+                            n.height = want_h;
+                        }
+                    }
+                }
                 if let Some(mut b) = bg {
-                    b.set_if_neq(BackgroundColor(flow_color(p.flow.percent())));
+                    let c = if reborn {
+                        REBORN_CYAN.mix(&REBORN_CRIMSON, frac.clamp(0.0, 1.0))
+                    } else {
+                        flow_color(p.flow.percent())
+                    };
+                    b.set_if_neq(BackgroundColor(c));
                 }
             }
             Item::FlowRow => {
-                let want = if p.flow.chain > 0 || p.flow.percent() > 0.5 { Display::Flex } else { Display::None };
+                let want = if reborn {
+                    if p.reborn_flow() > 0.04 { Display::Flex } else { Display::None }
+                } else if p.flow.chain > 0 || p.flow.percent() > 0.5 {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
                 if let Some(mut n) = node
                     && n.display != want
                 {
@@ -1170,7 +1203,11 @@ pub fn update(
                             _ => false,
                         }
                     };
-                    b.set_if_neq(BackgroundColor(if live { ORANGE.with_alpha(0.42) } else { Color::NONE }));
+                    b.set_if_neq(BackgroundColor(if live {
+                        if reborn { REBORN_CRIMSON.with_alpha(0.38) } else { ORANGE.with_alpha(0.42) }
+                    } else {
+                        Color::NONE
+                    }));
                 }
             }
             Item::SlotKey(i) | Item::SlotName(i) => {

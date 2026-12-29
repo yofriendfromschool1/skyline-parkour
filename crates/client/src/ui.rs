@@ -24,6 +24,11 @@ pub const CLEAR: Color = Color::srgba(0.80, 0.90, 1.0, 0.0);
 
 pub const ORANGE: Color = Color::srgb(1.0, 0.45, 0.12);
 pub const CYAN: Color = Color::srgb(0.36, 0.90, 1.0);
+/// Futuristic sci-fi REBORN palette (obsidian-glass, luminous cyan, Runner's Vision crimson).
+pub const REBORN_CYAN: Color = Color::srgb(0.14, 0.90, 1.0);
+pub const REBORN_CRIMSON: Color = Color::srgb(0.98, 0.18, 0.24);
+pub const REBORN_HAIR: Color = Color::srgba(0.20, 0.88, 1.0, 0.28);
+pub const REBORN_ROUND: f32 = 3.0;
 /// Letters: what matters, what explains, and what only names. All of them solid.
 pub const PALE: Color = Color::srgb(0.97, 0.98, 1.0);
 pub const DIM: Color = Color::srgb(0.81, 0.86, 0.92);

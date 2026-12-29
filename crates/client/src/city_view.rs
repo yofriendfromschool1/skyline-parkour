@@ -533,7 +533,7 @@ pub fn make_materials(
             mat = StandardMaterial { base_color: Color::BLACK, base_color_texture: mat.emissive_texture.take(), unlit: true, alpha_mode: AlphaMode::Add, cull_mode: None, double_sided: true, ..default() };
         }
         if matches!(l, Look::Marble | Look::Wood) {
-            mat.reflectance = 0.5;
+            mat.reflectance = 0.35;
         }
         if matches!(l, Look::Shop | Look::Vista) {
             mat.perceptual_roughness = 0.06;

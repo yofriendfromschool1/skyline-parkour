@@ -579,6 +579,8 @@ pub trait CollisionWorld {
         true
     }
     fn set_door(&self, _door: usize, _open: bool) {}
+    /// Reset every door and breakable glass pane back to shut/intact.
+    fn reset_doors(&self) {}
 }
 
 /// Combine `(outward normal, depth)` pairs into one correction.
@@ -853,6 +855,12 @@ impl CollisionWorld for BoxWorld {
     fn set_door(&self, door: usize, open: bool) {
         if let Some(d) = self.doors.get(door) {
             d.store(open, Ordering::Relaxed);
+        }
+    }
+
+    fn reset_doors(&self) {
+        for d in &self.doors {
+            d.store(false, Ordering::Relaxed);
         }
     }
 }

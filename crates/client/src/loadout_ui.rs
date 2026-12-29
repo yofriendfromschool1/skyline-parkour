@@ -688,7 +688,9 @@ fn wearing(l: &Loadout, s: Slot) -> Pick {
 
 fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: &Icons) {
     let rl = p.reborn_loadout;
-    let crimson = Color::srgb(0.92, 0.14, 0.16);
+    let crimson = crate::ui::REBORN_CRIMSON;
+    let rcyan = crate::ui::REBORN_CYAN;
+    let rad = crate::ui::REBORN_ROUND;
     commands
         .spawn((
             Root,
@@ -708,7 +710,7 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                     padding: UiRect::axes(px(34), px(28)),
                     flex_direction: FlexDirection::Column,
                     row_gap: px(22),
-                    border_radius: BorderRadius::all(px(ROUND + 4.0)),
+                    border_radius: BorderRadius::all(px(rad)),
                     ..default()
                 },
                 MaterialNode(crate::glass::PAGE),
@@ -717,10 +719,10 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                 // Header
                 pane.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|r| {
                     r.spawn(Node { column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                        r.spawn((Node { width: px(38), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(crimson)));
-                        r.spawn((Text::new("GLASS CITY RUNNER"), micro(13.0, crimson.mix(&Color::WHITE, 0.18))));
+                        r.spawn((Node { width: px(42), height: px(3), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(crimson)));
+                        r.spawn((Text::new("REBORN  //  GLASS CITY RUNNER"), micro(13.0, rcyan)));
                     });
-                    r.spawn((Text::new("REBORN KIT"), ONE_LINE, text(48.0, 700, PALE), LetterSpacing::Px(2.0)));
+                    r.spawn((Text::new("REBORN KIT"), ONE_LINE, text(48.0, 700, PALE), LetterSpacing::Px(2.8)));
                     r.spawn((Text::new("Dedicated Reborn gear & runner style — toggle any module on or off"), text(17.0, 400, DIM)));
                 });
 
@@ -728,7 +730,7 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                 pane.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(14), row_gap: px(14), ..default() }).with_children(|grid| {
                     for g in RebornGear::ALL {
                         let on = rl.has(g);
-                        let (back, edge) = if on { (crimson.with_alpha(0.18), crimson) } else { (GLASS, HAIR.with_alpha(0.12)) };
+                        let (back, edge) = if on { (crimson.with_alpha(0.18), crimson) } else { (GLASS, crate::ui::REBORN_HAIR.with_alpha(0.20)) };
                         grid.spawn((
                             Pick::Reborn(g),
                             Hovered(false),
@@ -740,7 +742,7 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                                 flex_direction: FlexDirection::Column,
                                 justify_content: JustifyContent::SpaceBetween,
                                 border: UiRect::all(px(1.5)),
-                                border_radius: BorderRadius::all(px(SNUG + 2.0)),
+                                border_radius: BorderRadius::all(px(rad)),
                                 ..default()
                             },
                             Glide::at(back, edge),
