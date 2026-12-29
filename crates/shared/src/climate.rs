@@ -256,6 +256,44 @@ pub fn sun_at(hour: f32) -> (f32, f32) {
     (up.to_radians(), (148.0 + (hour - 13.0) * 10.0).to_radians())
 }
 
+/// Real-world solar elevation and azimuth for local solar `hour`, latitude `lat_deg`
+/// (clamped to `[-85, 85]`), and `day_of_year` (`1..=366`).
+pub fn sun_at_geo(hour: f32, lat_deg: f32, day_of_year: u16) -> (f32, f32) {
+    let lat = lat_deg.clamp(-85.0, 85.0).to_radians();
+    let doy = day_of_year.clamp(1, 366) as f32;
+    let decl = (23.44f32 * (std::f32::consts::TAU * (284.0 + doy) / 365.0).sin()).to_radians();
+    let ha = ((hour.rem_euclid(24.0) - 12.0) * 15.0).to_radians();
+    let sin_alt = (lat.sin() * decl.sin() + lat.cos() * decl.cos() * ha.cos()).clamp(-1.0, 1.0);
+    let alt = sin_alt.asin();
+    let cos_alt = alt.cos().max(1e-4);
+    let cos_az = ((decl.sin() - sin_alt * lat.sin()) / (cos_alt * lat.cos().max(1e-4))).clamp(-1.0, 1.0);
+    let mut az = cos_az.acos();
+    if ha > 0.0 {
+        az = std::f32::consts::TAU - az;
+    }
+    // Map North-CW azimuth smoothly into Skyline's +Z -> +X convention.
+    (alt, az)
+}
+
+/// Map a WMO weather interpretation code (Open-Meteo `weather_code`) to Skyline's [`Weather`].
+pub fn map_wmo_weather(code: u16) -> Weather {
+    match code {
+        0 | 1 => Weather::Clear,
+        2 | 3 | 45 | 48 => Weather::Overcast,
+        51 | 53 | 55 | 56 | 57 | 61 | 63 | 65 | 66 | 67 | 80 | 81 | 82 => Weather::Rain,
+        71 | 73 | 75 | 77 | 85 | 86 => Weather::Snow,
+        95 | 96 | 99 => Weather::Storm,
+        _ => Weather::Clear,
+    }
+}
+
+/// Orient shoe footprints strictly from the runner's actual body/foot facing yaw
+/// (never velocity direction), so strafing left/right or walking backward keeps toes
+/// pointing straight ahead.
+pub fn footprint_facing_yaw(body_yaw: f32, body_spin: f32) -> f32 {
+    (body_yaw + body_spin).rem_euclid(std::f32::consts::TAU)
+}
+
 /// The same for the moon.
 pub fn moon_at(hour: f32) -> (f32, f32) {
     let h = (hour + 12.0).rem_euclid(24.0) - 12.0;
@@ -404,7 +442,7 @@ impl FootprintPool {
     pub fn stamp_step(
         &mut self,
         feet: glam::Vec3,
-        travel_yaw: f32,
+        facing_yaw: f32,
         air: Air,
         outdoors: bool,
     ) -> Option<(usize, Footprint)> {
@@ -430,13 +468,13 @@ impl FootprintPool {
 
         let right_foot = self.next_right;
         self.next_right = !self.next_right;
-        // Lateral stride offset (~13 cm left/right of center along runner heading).
-        let (sin, cos) = travel_yaw.sin_cos();
+        // Lateral stride offset (~13.5 cm left/right of center along body facing right axis).
+        let (sin, cos) = facing_yaw.sin_cos();
         let right = glam::Vec3::new(cos, 0.0, -sin);
         let side = if right_foot { 0.135 } else { -0.135 };
         let fp = Footprint {
             pos: feet + right * side,
-            yaw: travel_yaw,
+            yaw: facing_yaw,
             right_foot,
             kind: kind.0,
             age: 0.0,

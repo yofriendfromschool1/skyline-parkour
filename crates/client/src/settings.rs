@@ -421,7 +421,7 @@ pub struct Settings {
 }
 
 /// Hour and weather, for a game of one's own.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Environment {
     /// 0 to 24.
@@ -430,11 +430,34 @@ pub struct Environment {
     pub cycle: bool,
     pub day_minutes: f32,
     pub weather: Weather,
+    /// Opt-in real-world local clock & live weather sync (default Off).
+    pub live_sync: bool,
+    /// Explicit user permission for HTTPS weather lookups (zero requests while false).
+    pub live_weather_consent: bool,
+    /// Optional explicit opt-in to coarse IP-based city detection.
+    pub live_ip_geo: bool,
+    /// Optional manually entered city or ZIP code for Open-Meteo geocoding.
+    pub live_city_query: String,
+    pub live_lat: Option<f32>,
+    pub live_lon: Option<f32>,
+    pub live_label: String,
 }
 
 impl Default for Environment {
     fn default() -> Self {
-        Self { hour: HOURS[1].1, cycle: false, day_minutes: 20.0, weather: Weather::Clear }
+        Self {
+            hour: HOURS[1].1,
+            cycle: false,
+            day_minutes: 20.0,
+            weather: Weather::Clear,
+            live_sync: false,
+            live_weather_consent: false,
+            live_ip_geo: false,
+            live_city_query: String::new(),
+            live_lat: None,
+            live_lon: None,
+            live_label: String::new(),
+        }
     }
 }
 
@@ -555,6 +578,10 @@ impl Settings {
         let e = &mut self.environment;
         e.hour = if e.hour.is_finite() { e.hour.rem_euclid(24.0) } else { d.environment.hour };
         fit(&mut e.day_minutes, 1.0, 240.0, d.environment.day_minutes);
+        e.live_city_query = e.live_city_query.trim().chars().filter(|c| !c.is_control()).take(64).collect();
+        e.live_label = e.live_label.chars().filter(|c| !c.is_control()).take(64).collect();
+        e.live_lat = e.live_lat.filter(|v| v.is_finite()).map(|v| v.clamp(-85.0, 85.0));
+        e.live_lon = e.live_lon.filter(|v| v.is_finite()).map(|v| v.clamp(-180.0, 180.0));
         fit(&mut self.controls.sensitivity, 0.5, 40.0, d.controls.sensitivity);
         fit(&mut self.view.fov, 60.0, 120.0, d.view.fov);
         fit(&mut self.view.fov_max, 60.0, 140.0, d.view.fov_max);

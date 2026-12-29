@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn the_command_line_speaks_before_the_settings() {
-        let s = Settings { environment: Environment { hour: 18.95, cycle: true, day_minutes: 20.0, weather: Weather::Snow }, ..default() };
+        let s = Settings { environment: Environment { hour: 18.95, cycle: true, day_minutes: 20.0, weather: Weather::Snow, ..default() }, ..default() };
         assert_eq!(first(&Args::default(), &s), Choice { hour: 18.95, cycle: Some(20.0), weather: Weather::Snow });
         let a = Args { hour: Some(0.0), weather: Some(Weather::Rain), ..default() };
         assert_eq!(first(&a, &s), Choice { hour: 0.0, cycle: None, weather: Weather::Rain });

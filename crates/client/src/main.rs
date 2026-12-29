@@ -28,6 +28,7 @@ mod hud;
 mod kit_fx;
 mod laps;
 mod life;
+mod live_weather;
 mod loadout_ui;
 mod menu;
 mod models;
@@ -162,9 +163,9 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::sync_city_mode, room::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
+                (session::receive, session::sync_city_mode, room::tick, live_weather::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
                 (
-                    (frame_warp::foresee, player::camera).chain().run_if(in_state(Screen::Playing)),
+                    (frame_warp::foresee, player::camera, frame_gen::capture_camera).chain().run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
                 )
                     .in_set(Phase::Camera),
@@ -223,6 +224,7 @@ fn interface(app: &mut App) {
         .init_resource::<sky::Struck>()
         .init_resource::<sky::Stamp>()
         .init_resource::<room::Room>()
+        .init_resource::<live_weather::LiveWeather>()
         .init_resource::<menu::Menu>()
         .init_resource::<hand::Hand>()
         .init_resource::<glass::Rising>()

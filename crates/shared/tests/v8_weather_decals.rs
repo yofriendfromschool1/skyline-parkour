@@ -137,3 +137,36 @@ fn starter_plaza_has_at_least_three_enterable_buildings_bordering_spawn_and_gene
     let far = PlayerSim::new(door.pos + door.normal * 3.4 + Vec3::Y * 0.05, facing_door);
     assert_eq!(far.door_at_hand(&world, &city.features), None);
 }
+
+#[test]
+fn footprints_align_with_body_facing_when_strafing_or_backing_up() {
+    use shared::climate::footprint_facing_yaw;
+    let mut pool = FootprintPool::new();
+    let snow_air = Air { snow: 1.0, white: 1.0, ..Air::default() };
+    let facing = 0.0f32; // Facing North (-Z)
+    // Pure East strafe (+X velocity), West strafe (-X velocity), and backward walk (+Z velocity).
+    for (label, vel, spin) in [
+        ("strafe_east", Vec3::new(8.5, 0.0, 0.0), 0.0f32),
+        ("strafe_west", Vec3::new(-8.5, 0.0, 0.0), 0.0f32),
+        ("walk_back", Vec3::new(0.0, 0.0, 5.2), 0.0f32),
+        ("turned_strafe", Vec3::new(0.0, 0.0, 7.0), 0.04f32),
+    ] {
+        let mut p = PlayerSim::new(Vec3::new(0.0, 1.0, 0.0), facing);
+        p.vel = vel;
+        let fy = footprint_facing_yaw(p.yaw, spin);
+        let (_, fp1) = pool.stamp_step(p.pos, fy, snow_air, true).expect("first print");
+        let (_, fp2) = pool.stamp_step(p.pos, fy, snow_air, true).expect("second print");
+        let diff_deg = ((fp1.yaw - (facing + spin) + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs().to_degrees();
+        assert!(diff_deg <= 5.0, "{label}: footprint yaw drifted {diff_deg}° from facing yaw");
+        // Velocity yaw would be >= 85° off — prove we are NOT using velocity!
+        let vel_yaw = f32::atan2(-vel.x, -vel.z);
+        let vs_vel = ((fp1.yaw - vel_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs().to_degrees();
+        assert!(vs_vel > 45.0, "{label}: footprint aligned with velocity instead of body facing");
+        // Lateral offset alternates left/right perpendicular to body facing.
+        assert_ne!(fp1.right_foot, fp2.right_foot);
+        let (sin, cos) = fy.sin_cos();
+        let right = Vec3::new(cos, 0.0, -sin);
+        let sep = (fp2.pos - fp1.pos).dot(right).abs();
+        assert!((sep - 0.27).abs() < 0.01, "{label}: expected ~0.27 m lateral separation, got {sep}");
+    }
+}

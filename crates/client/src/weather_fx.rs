@@ -21,8 +21,9 @@ use shared::world::CollisionWorld;
 use std::f32::consts::TAU;
 
 const ALPHA_BUCKETS: usize = 8;
-const DROPLET_CAP: usize = 96;
+const DROPLET_CAP: usize = 128;
 const RIPPLE_CAP: usize = 32;
+const MIST_CAP: usize = 24;
 
 #[derive(Component)]
 pub struct FootprintDecal;
@@ -42,19 +43,31 @@ pub struct PuddleRipple {
     max_radius: f32,
 }
 
+#[derive(Component)]
+pub struct SplashMist {
+    vel: Vec3,
+    life: f32,
+    max: f32,
+    start_scale: f32,
+    end_scale: f32,
+}
+
 #[derive(Resource)]
 pub struct WeatherFx {
     pub pool: FootprintPool,
     snow_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS],
     wet_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS],
     ripple_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS],
+    mist_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS],
     left_shoe: Handle<Mesh>,
     right_shoe: Handle<Mesh>,
     prints: Vec<Entity>,
     droplets: Vec<Entity>,
     ripples: Vec<Entity>,
+    mists: Vec<Entity>,
     drop_cursor: usize,
     ripple_cursor: usize,
+    mist_cursor: usize,
     slide_timer: f32,
     rng: Rng,
 }
@@ -150,8 +163,46 @@ pub fn shoe_sole_image() -> Image {
     img
 }
 
-/// Procedural expanding concentric water ripple ring texture.
+/// Procedural ultra-thin specular Fresnel water ripple wavelets (128×128).
 pub fn ripple_ring_image() -> Image {
+    let n = 128usize;
+    let mut data = vec![0u8; n * n * 4];
+    for py in 0..n {
+        let y = (py as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+        for px in 0..n {
+            let x = (px as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let r = x.hypot(y);
+            // Razor-thin outer specular crest + subtle inner wavelet (never thick donuts).
+            let outer = (-((r - 0.86) / 0.024).powi(2)).exp();
+            let inner = (-((r - 0.62) / 0.020).powi(2)).exp() * 0.38;
+            let edge_fade = 1.0 - ((r - 0.92) / 0.08).clamp(0.0, 1.0);
+            let a = ((outer + inner) * edge_fade).clamp(0.0, 1.0);
+            let idx = (py * n + px) * 4;
+            data[idx] = 228;
+            data[idx + 1] = 240;
+            data[idx + 2] = 252;
+            data[idx + 3] = (a * 255.0) as u8;
+        }
+    }
+    let mut img = Image::new(
+        Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    img
+}
+
+/// Procedural soft radial Gaussian micro-spray mist puff (64×64).
+pub fn mist_puff_image() -> Image {
     let n = 64usize;
     let mut data = vec![0u8; n * n * 4];
     for py in 0..n {
@@ -159,14 +210,13 @@ pub fn ripple_ring_image() -> Image {
         for px in 0..n {
             let x = (px as f32 + 0.5) / n as f32 * 2.0 - 1.0;
             let r = x.hypot(y);
-            // Primary outer crest + softer inner secondary crest.
-            let ring1 = (-((r - 0.80) / 0.075).powi(2)).exp();
-            let ring2 = (-((r - 0.54) / 0.065).powi(2)).exp() * 0.55;
-            let a = ((ring1 + ring2) * (1.0 - ((r - 0.92) / 0.08).clamp(0.0, 1.0))).clamp(0.0, 1.0);
+            let gauss = (-(r * r) / 0.24).exp();
+            let edge = (1.0 - ((r - 0.72) / 0.28).clamp(0.0, 1.0)).powi(2);
+            let a = (gauss * edge).clamp(0.0, 1.0);
             let idx = (py * n + px) * 4;
-            data[idx] = 225;
-            data[idx + 1] = 242;
-            data[idx + 2] = 255;
+            data[idx] = 212;
+            data[idx + 1] = 228;
+            data[idx + 2] = 244;
             data[idx + 3] = (a * 255.0) as u8;
         }
     }
@@ -199,6 +249,7 @@ pub fn setup(
 ) {
     let sole_tex = images.add(shoe_sole_image());
     let ripple_tex = images.add(ripple_ring_image());
+    let mist_tex = images.add(mist_puff_image());
 
     let snow_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS] = std::array::from_fn(|i| {
         let a = (i as f32 + 1.0) / ALPHA_BUCKETS as f32;
@@ -228,9 +279,25 @@ pub fn setup(
     let ripple_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS] = std::array::from_fn(|i| {
         let a = (i as f32 + 1.0) / ALPHA_BUCKETS as f32;
         mats.add(StandardMaterial {
-            base_color: Color::srgba(0.78, 0.90, 1.0, 0.68 * a),
+            // Subtle specular Fresnel glint — lit by sky, never bright opaque white donuts.
+            base_color: Color::srgba(0.84, 0.92, 1.0, 0.28 * a),
             base_color_texture: Some(ripple_tex.clone()),
-            unlit: true,
+            perceptual_roughness: 0.05,
+            reflectance: 0.98,
+            unlit: false,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        })
+    });
+    let mist_mats: [Handle<StandardMaterial>; ALPHA_BUCKETS] = std::array::from_fn(|i| {
+        let a = (i as f32 + 1.0) / ALPHA_BUCKETS as f32;
+        mats.add(StandardMaterial {
+            // Fine semi-transparent sky-lit micro-spray mist puff.
+            base_color: Color::srgba(0.74, 0.84, 0.92, 0.22 * a),
+            base_color_texture: Some(mist_tex.clone()),
+            perceptual_roughness: 0.92,
+            unlit: false,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             ..default()
@@ -238,10 +305,9 @@ pub fn setup(
     });
 
     let droplet_mat = mats.add(StandardMaterial {
-        base_color: Color::srgba(0.76, 0.88, 0.98, 0.72),
-        emissive: LinearRgba::rgb(0.18, 0.28, 0.38),
-        perceptual_roughness: 0.06,
-        reflectance: 0.95,
+        base_color: Color::srgba(0.78, 0.88, 0.96, 0.52),
+        perceptual_roughness: 0.04,
+        reflectance: 0.98,
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
@@ -249,6 +315,7 @@ pub fn setup(
     let left_shoe = meshes.add(flat_quad(0.17, 0.34, false));
     let right_shoe = meshes.add(flat_quad(0.17, 0.34, true));
     let ripple_mesh = meshes.add(flat_quad(1.0, 1.0, false));
+    let mist_mesh = meshes.add(flat_quad(1.0, 1.0, false));
     let droplet_mesh = meshes.add(Sphere::new(0.5).mesh().ico(1).unwrap());
 
     let prints: Vec<Entity> = (0..FOOTPRINT_CAP)
@@ -289,9 +356,26 @@ pub fn setup(
         .map(|_| {
             commands
                 .spawn((
-                    PuddleRipple { life: 0.0, max: 0.55, max_radius: 1.0 },
+                    PuddleRipple { life: 0.0, max: 0.48, max_radius: 0.75 },
                     Mesh3d(ripple_mesh.clone()),
                     MeshMaterial3d(ripple_mats[ALPHA_BUCKETS - 1].clone()),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    NotShadowCaster,
+                    NotShadowReceiver,
+                    crate::rays::NotForRays,
+                ))
+                .id()
+        })
+        .collect();
+
+    let mists: Vec<Entity> = (0..MIST_CAP)
+        .map(|_| {
+            commands
+                .spawn((
+                    SplashMist { vel: Vec3::ZERO, life: 0.0, max: 0.32, start_scale: 0.18, end_scale: 0.56 },
+                    Mesh3d(mist_mesh.clone()),
+                    MeshMaterial3d(mist_mats[ALPHA_BUCKETS - 1].clone()),
                     Transform::default(),
                     Visibility::Hidden,
                     NotShadowCaster,
@@ -307,13 +391,16 @@ pub fn setup(
         snow_mats,
         wet_mats,
         ripple_mats,
+        mist_mats,
         left_shoe,
         right_shoe,
         prints,
         droplets,
         ripples,
+        mists,
         drop_cursor: 0,
         ripple_cursor: 0,
+        mist_cursor: 0,
         slide_timer: 0.0,
         rng: Rng::new(0xF007_D3C4),
     });
@@ -326,9 +413,10 @@ pub fn update(
     room: Res<Room>,
     time: Res<Time>,
     mut fx: ResMut<WeatherFx>,
-    mut print_q: Query<(&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (With<FootprintDecal>, Without<SplashDroplet>, Without<PuddleRipple>)>,
-    mut drop_q: Query<(&mut SplashDroplet, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<PuddleRipple>)>,
-    mut rip_q: Query<(&mut PuddleRipple, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<SplashDroplet>)>,
+    mut print_q: Query<(&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (With<FootprintDecal>, Without<SplashDroplet>, Without<PuddleRipple>, Without<SplashMist>)>,
+    mut drop_q: Query<(&mut SplashDroplet, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<PuddleRipple>, Without<SplashMist>)>,
+    mut rip_q: Query<(&mut PuddleRipple, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<SplashDroplet>, Without<SplashMist>)>,
+    mut mist_q: Query<(&mut SplashMist, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<SplashDroplet>, Without<PuddleRipple>)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let fx = &mut *fx;
@@ -338,39 +426,59 @@ pub fn update(
     let in_rain = outdoors && wetness > 0.10;
     let puddle = if in_rain { puddle_depth(Vec2::new(p.pos.x, p.pos.z), wetness) } else { 0.0 };
 
-    // Travel heading for shoe orientation (falls back to facing yaw when slow).
-    let flat_v = Vec2::new(p.vel.x, p.vel.z);
-    let travel_yaw = if flat_v.length_squared() > 0.25 { f32::atan2(-flat_v.x, -flat_v.y) } else { p.yaw };
+    // Strictly orient shoe footprints from body/foot forward facing yaw (NEVER velocity.xz).
+    let facing_yaw = shared::climate::footprint_facing_yaw(p.yaw, p.spin());
+    let flat_v = Vec3::new(p.vel.x, 0.0, p.vel.z);
+    let stride_dir = flat_v.try_normalize().unwrap_or_else(|| shared::movement::look_flat(facing_yaw));
 
     let mut spawn_splash = |origin: Vec3, count: usize, spread: f32, lift: f32, ripple_radius: f32| {
-        // Spawn 3D water droplet burst from bounded ring buffer.
+        // Fine ballistic droplets kicking low and outward along the runner's stride vector.
         for _ in 0..count {
             let e = fx.droplets[fx.drop_cursor];
             fx.drop_cursor = (fx.drop_cursor + 1) % DROPLET_CAP;
             if let Ok((mut d, mut tf, mut vis)) = drop_q.get_mut(e) {
                 let ang = fx.rng.f() * TAU;
-                let spd = fx.rng.range(0.35, 1.0) * spread;
-                let life = fx.rng.range(0.24, 0.50);
-                d.vel = Vec3::new(ang.cos() * spd, fx.rng.range(0.55, 1.25) * lift, ang.sin() * spd) + p.vel * 0.16;
+                let fan = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let out_dir = (fan * 0.65 + stride_dir * 0.55).normalize_or(fan);
+                let spd = fx.rng.range(0.32, 1.0) * spread;
+                let life = fx.rng.range(0.26, 0.40);
+                d.vel = out_dir * spd + Vec3::Y * (fx.rng.range(0.65, 1.15) * lift) + p.vel * 0.14;
                 d.life = life;
                 d.max = life;
-                d.size = fx.rng.range(0.022, 0.048);
-                tf.translation = origin + Vec3::Y * 0.04;
+                d.size = fx.rng.range(0.008, 0.018);
+                tf.translation = origin + Vec3::Y * 0.03;
                 tf.scale = Vec3::splat(d.size);
                 vis.set_if_neq(Visibility::Inherited);
             }
         }
-        // Spawn expanding concentric puddle ripple ring from bounded ring buffer.
+        // Subtle sky-lit micro-spray mist puff hovering just above the wet contact point.
+        let me = fx.mists[fx.mist_cursor];
+        fx.mist_cursor = (fx.mist_cursor + 1) % MIST_CAP;
+        if let Ok((mut m, mut mat, mut tf, mut vis)) = mist_q.get_mut(me) {
+            let life = fx.rng.range(0.26, 0.36);
+            m.vel = stride_dir * (0.45 + p.speed() * 0.06) + Vec3::Y * 0.42;
+            m.life = life;
+            m.max = life;
+            m.start_scale = 0.18;
+            m.end_scale = (0.44 + ripple_radius * 0.22).min(0.72);
+            mat.0 = fx.mist_mats[ALPHA_BUCKETS - 1].clone();
+            tf.translation = origin + Vec3::Y * 0.06;
+            tf.rotation = Quat::from_rotation_y(fx.rng.f() * TAU);
+            tf.scale = Vec3::new(m.start_scale, 1.0, m.start_scale);
+            vis.set_if_neq(Visibility::Inherited);
+        }
+        // Delicate specular Fresnel puddle ripple ring.
         let re = fx.ripples[fx.ripple_cursor];
         fx.ripple_cursor = (fx.ripple_cursor + 1) % RIPPLE_CAP;
         if let Ok((mut r, mut mat, mut tf, mut vis)) = rip_q.get_mut(re) {
-            r.life = 0.55;
-            r.max = 0.55;
-            r.max_radius = ripple_radius;
+            let life = fx.rng.range(0.42, 0.52);
+            r.life = life;
+            r.max = life;
+            r.max_radius = ripple_radius.clamp(0.42, 0.96);
             mat.0 = fx.ripple_mats[ALPHA_BUCKETS - 1].clone();
-            tf.translation = origin + Vec3::Y * 0.018;
+            tf.translation = origin + Vec3::Y * 0.015;
             tf.rotation = Quat::IDENTITY;
-            tf.scale = Vec3::new(0.14, 1.0, 0.14);
+            tf.scale = Vec3::new(0.10, 1.0, 0.10);
             vis.set_if_neq(Visibility::Inherited);
         }
     };
@@ -384,7 +492,7 @@ pub fn update(
     for e in &player.events {
         match e {
             MoveEvent::Step if p.grounded => {
-                if let Some((slot, fp)) = fx.pool.stamp_step(p.pos, travel_yaw, room.air, outdoors)
+                if let Some((slot, fp)) = fx.pool.stamp_step(p.pos, facing_yaw, room.air, outdoors)
                     && let Some((pos, normal)) = ground_hit(fp.pos)
                     && let Ok((mut mesh, mut mat, mut tf, mut vis)) = print_q.get_mut(fx.prints[slot])
                 {
@@ -402,37 +510,38 @@ pub fn update(
                 if in_rain && let Some((pos, _)) = ground_hit(p.pos) {
                     let deep = puddle > 0.20;
                     let spd = p.speed();
-                    let drops = if deep { 11 + (spd * 0.3) as usize } else { 5 };
-                    spawn_splash(pos, drops.min(18), if deep { 2.6 + spd * 0.08 } else { 1.4 }, if deep { 2.3 } else { 1.2 }, if deep { 1.05 } else { 0.62 });
+                    let sprint_k = ((spd - 3.5) / 8.0).clamp(0.0, 1.0);
+                    let drops = if deep { 10 + (sprint_k * 8.0) as usize } else { 4 + (sprint_k * 4.0) as usize };
+                    spawn_splash(pos, drops.min(18), if deep { 1.65 + sprint_k * 1.15 } else { 1.05 + sprint_k * 0.55 }, if deep { 1.45 + sprint_k * 0.50 } else { 0.90 + sprint_k * 0.25 }, if deep { 0.72 + sprint_k * 0.18 } else { 0.48 + sprint_k * 0.12 });
                 }
             }
             MoveEvent::Land { impact } if in_rain => {
                 if let Some((pos, _)) = ground_hit(p.pos) {
-                    let mult = (*impact / 8.0).clamp(0.7, 2.2);
-                    spawn_splash(pos, (14.0 * mult) as usize, 3.2 * mult, 2.8 * mult, (1.15 * mult).min(2.0));
+                    let mult = (*impact / 9.0).clamp(0.65, 1.85);
+                    spawn_splash(pos, (14.0 * mult) as usize, 2.2 * mult, 1.65 * mult, (0.68 * mult).min(0.95));
                 }
             }
             MoveEvent::HardLanding { .. } | MoveEvent::Trick(Trick::Roll) if in_rain => {
                 if let Some((pos, _)) = ground_hit(p.pos) {
-                    spawn_splash(pos, 24, 4.4, 3.2, 1.85);
+                    spawn_splash(pos, 24, 3.0, 1.95, 0.95);
                 }
             }
             MoveEvent::Trick(Trick::Slide) if in_rain => {
                 if let Some((pos, _)) = ground_hit(p.pos) {
-                    spawn_splash(pos, 14, 3.4, 2.2, 1.35);
+                    spawn_splash(pos, 14, 2.4, 1.45, 0.80);
                 }
             }
             _ => {}
         }
     }
 
-    // Continuous water spray & ripples while sliding across wet roofs/streets.
+    // Continuous subtle water spray & ripples while sliding across wet roofs/streets.
     if in_rain && p.grounded && p.state == MoveState::Slide && p.speed() > 4.0 {
         fx.slide_timer -= dt;
         if fx.slide_timer <= 0.0 {
             fx.slide_timer = 0.075;
             if let Some((pos, _)) = ground_hit(p.pos) {
-                spawn_splash(pos, 6, 2.8, 1.9, 0.90);
+                spawn_splash(pos, 6, 2.0, 1.25, 0.62);
             }
         }
     } else {
@@ -470,16 +579,16 @@ pub fn update(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
-        d.vel.y -= 13.5 * dt;
+        d.vel.y -= 15.5 * dt;
         tf.translation += d.vel * dt;
         let k = (d.life / d.max).clamp(0.0, 1.0);
         let dir = d.vel.normalize_or(Vec3::Y);
         tf.rotation = Quat::from_rotation_arc(Vec3::Y, dir);
-        let stretch = (1.0 + d.vel.length() * 0.22).min(3.0);
+        let stretch = (1.0 + d.vel.length() * 0.18).min(2.6);
         tf.scale = Vec3::new(d.size * k, d.size * stretch * k, d.size * k);
     }
 
-    // Advance pooled expanding puddle ripple rings.
+    // Advance pooled expanding subtle Fresnel puddle ripple rings.
     for (mut r, mut mat, mut tf, mut vis) in &mut rip_q {
         if r.life <= 0.0 {
             continue;
@@ -490,9 +599,30 @@ pub fn update(
             continue;
         }
         let u = 1.0 - (r.life / r.max).clamp(0.0, 1.0);
-        let radius = 0.14 + (r.max_radius - 0.14) * u.sqrt();
+        let radius = 0.10 + (r.max_radius - 0.10) * u.sqrt();
         tf.scale = Vec3::new(radius, 1.0, radius);
-        let want = &fx.ripple_mats[bucket((1.0 - u).powf(1.3))];
+        let want = &fx.ripple_mats[bucket((1.0 - u).powf(2.1))];
+        if mat.0 != *want {
+            mat.0 = want.clone();
+        }
+    }
+
+    // Advance pooled fine sky-lit micro-spray mist puffs.
+    for (mut m, mut mat, mut tf, mut vis) in &mut mist_q {
+        if m.life <= 0.0 {
+            continue;
+        }
+        m.life -= dt;
+        if m.life <= 0.0 {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        m.vel *= (1.0 - 4.5 * dt).max(0.0);
+        tf.translation += m.vel * dt;
+        let u = 1.0 - (m.life / m.max).clamp(0.0, 1.0);
+        let s = m.start_scale + (m.end_scale - m.start_scale) * u.sqrt();
+        tf.scale = Vec3::new(s, 1.0, s);
+        let want = &fx.mist_mats[bucket((1.0 - u).powf(1.8))];
         if mat.0 != *want {
             mat.0 = want.clone();
         }
@@ -513,8 +643,16 @@ mod tests {
 
         let rip = ripple_ring_image();
         let rbytes = rip.data.as_ref().expect("ripple bytes");
-        let center_a = rbytes[(32 * 64 + 32) * 4 + 3];
-        let ring_a = rbytes[(32 * 64 + 57) * 4 + 3];
-        assert!(center_a < 20 && ring_a > 140, "ripple center={center_a} ring={ring_a}");
+        // 128×128: center is transparent, ultra-thin outer crest at r=0.86 (pixel 64 + 0.86*64 ≈ 119) is crisp.
+        let center_a = rbytes[(64 * 128 + 64) * 4 + 3];
+        let ring_a = rbytes[(64 * 128 + 119) * 4 + 3];
+        let gap_a = rbytes[(64 * 128 + 95) * 4 + 3];
+        assert!(center_a < 8 && gap_a < 25 && ring_a > 160, "ripple center={center_a} gap={gap_a} ring={ring_a}");
+
+        let mist = mist_puff_image();
+        let mbytes = mist.data.as_ref().expect("mist bytes");
+        let mc = mbytes[(32 * 64 + 32) * 4 + 3];
+        let me = mbytes[3];
+        assert!(mc > 180 && me < 10, "mist center={mc} corner={me}");
     }
 }

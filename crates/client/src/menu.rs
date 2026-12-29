@@ -41,6 +41,7 @@ pub enum Page {
     Graphics,
     Sound,
     Environment,
+    LiveWeatherConsent,
     SavedPositions,
     /// Trials, missions, races and lessons; see `board.rs`.
     Board,
@@ -68,6 +69,12 @@ enum Act {
     SaveSlot(usize),
     LoadSlot(usize),
     ClearSlot(usize),
+    LiveCity,
+    LiveApproveCity,
+    LiveApproveIp,
+    LiveClockOnly,
+    LiveDecline,
+    LiveRefresh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +104,8 @@ enum Knob {
     Cycle,
     DayLength,
     Weather,
+    LiveSync,
+    LiveIpGeo,
     Preset,
     Window,
     Resolution,
@@ -225,6 +234,8 @@ fn knob_value(k: Knob, s: &Settings, room: &Room) -> String {
             let w = room.climate.now.weather;
             if w == Weather::Dynamic { format!("Dynamic: {}", room.weather().label()) } else { w.label().into() }
         }
+        Knob::LiveSync => onoff(s.environment.live_sync),
+        Knob::LiveIpGeo => onoff(s.environment.live_ip_geo),
         Knob::Preset => format!("{:?}", s.graphics.preset),
         Knob::Window => format!("{:?}", s.graphics.window),
         Knob::Resolution => if s.graphics.window == WindowKind::Windowed { format!("{w} x {h}") } else { "Native".into() },
@@ -299,6 +310,14 @@ fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
         Knob::Cycle => {}
         Knob::DayLength => s.environment.day_minutes = cycle(&DAY_MINUTES, s.environment.day_minutes, d),
         Knob::Weather => s.environment.weather = cycle(&Weather::ALL, room.climate.now.weather, d),
+        Knob::LiveSync => s.environment.live_sync = !s.environment.live_sync,
+        Knob::LiveIpGeo => {
+            s.environment.live_ip_geo = !s.environment.live_ip_geo;
+            if s.environment.live_ip_geo {
+                s.environment.live_lat = None;
+                s.environment.live_lon = None;
+            }
+        }
         Knob::Preset => s.graphics.preset = cycle(&Preset::ALL, s.graphics.preset, d),
         Knob::Window => s.graphics.window = cycle(&[WindowKind::Borderless, WindowKind::Windowed], s.graphics.window, d),
         Knob::Resolution => s.graphics.resolution = cycle(&RESOLUTIONS, s.graphics.resolution, d),
@@ -325,7 +344,7 @@ fn turn(k: Knob, s: &mut Settings, room: &Room, d: f32) {
     s.repair();
 }
 
-fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crate::profile::Profile, city: &crate::city_view::CityRes) -> Vec<Entry> {
+fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crate::profile::Profile, city: &crate::city_view::CityRes, live: &crate::live_weather::LiveWeather) -> Vec<Entry> {
     let r = |act: Act, label: &str, v: &str| Entry { act, label: label.into(), values: if v.is_empty() { vec![] } else { vec![v.into()] } };
     let k = |k: Knob, label: &str| Entry { act: Act::Adjust(k), label: label.into(), values: vec![knob_value(k, s, room)] };
     let back = r(Act::Back, "Back", "");
@@ -413,7 +432,31 @@ fn rows(page: Page, s: &Settings, session: &Session, room: &Room, profile: &crat
             k(Knob::ShowFps, "Show FPS & Delay (ms)"),
             back,
         ],
-        Page::Environment => vec![k(Knob::Time, "Time of day"), k(Knob::Cycle, "Day/Night cycle"), k(Knob::DayLength, "Cycle speed"), k(Knob::Weather, "Weather"), back],
+        Page::Environment => {
+            let mut v = vec![
+                k(Knob::Time, "Time of day"),
+                k(Knob::Cycle, "Day/Night cycle"),
+                k(Knob::DayLength, "Cycle speed"),
+                k(Knob::Weather, "Weather"),
+                k(Knob::LiveSync, "Sync Real-World Time & Weather"),
+            ];
+            if s.environment.live_sync {
+                v.push(r(Act::LiveCity, "City / ZIP (manual)", &s.environment.live_city_query));
+                v.push(k(Knob::LiveIpGeo, "Approximate IP city detection"));
+                v.push(r(Act::LiveRefresh, "Refresh live weather now", &live.readout()));
+            } else {
+                v.push(r(Act::Open(Page::LiveWeatherConsent), "Live Sync privacy & permission...", ""));
+            }
+            v.push(back);
+            v
+        }
+        Page::LiveWeatherConsent => vec![
+            r(Act::LiveCity, "City / ZIP (recommended)", &s.environment.live_city_query),
+            r(Act::LiveApproveCity, "Allow HTTPS Weather (City / ZIP)", "Open-Meteo"),
+            r(Act::LiveApproveIp, "Allow Approximate IP City + Weather", "Opt-in HTTPS"),
+            r(Act::LiveClockOnly, "Use Local System Clock Only", "100% Offline"),
+            r(Act::LiveDecline, "Decline / Keep Off", ""),
+        ],
         Page::SavedPositions => {
             let key = shared::progress::saved_key(city.city.mode, city.city.seed);
             let slots = profile.data.saved_positions.get(&key);
@@ -476,7 +519,9 @@ fn emblem(act: Act) -> Option<Icon> {
         Act::Open(Page::Visuals) => Icon::Eye,
         Act::Open(Page::Camera) => Icon::Mouse,
         Act::Open(Page::Graphics) => Icon::Monitor,
-        Act::Open(Page::Environment) => Icon::Cloud,
+        Act::Open(Page::Environment) | Act::LiveRefresh | Act::LiveApproveCity | Act::LiveApproveIp => Icon::Cloud,
+        Act::Open(Page::LiveWeatherConsent) | Act::LiveClockOnly | Act::LiveDecline => Icon::Globe,
+        Act::LiveCity => Icon::Person,
         Act::Open(Page::SavedPositions) | Act::SaveSlot(_) | Act::LoadSlot(_) | Act::ClearSlot(_) => Icon::Door,
         Act::Open(Page::Sound) => Icon::Speaker,
         _ => return None,
@@ -505,6 +550,8 @@ fn dial(k: Knob, s: &Settings, room: &Room) -> Dial {
         Knob::FrameWarp => Dial::Switch(s.graphics.frame_warp),
         Knob::FrameGen => Dial::Switch(s.graphics.frame_gen),
         Knob::Cycle => Dial::Switch(room.climate.now.cycle.is_some()),
+        Knob::LiveSync => Dial::Switch(s.environment.live_sync),
+        Knob::LiveIpGeo => Dial::Switch(s.environment.live_ip_geo),
         Knob::BodyFade => Dial::Share(s.visuals.body_transparency),
         Knob::ArmsFade => Dial::Share(s.visuals.arms_transparency),
         Knob::Master => Dial::Share(s.audio.master),
@@ -536,9 +583,9 @@ pub fn build(
     old: Query<Entity, With<MenuRoot>>,
     settings: Res<Settings>,
     session: Res<Session>,
-    (room, icons, profile, city): (Res<Room>, Res<Icons>, Res<crate::profile::Profile>, Res<crate::city_view::CityRes>),
+    (room, icons, profile, city, live): (Res<Room>, Res<Icons>, Res<crate::profile::Profile>, Res<crate::city_view::CityRes>, Res<crate::live_weather::LiveWeather>),
 ) {
-    let want = rows(menu.page, &settings, &session, &room, &profile, &city);
+    let want = rows(menu.page, &settings, &session, &room, &profile, &city, &live);
     if want == menu.rows && !menu.dirty {
         return;
     }
@@ -560,6 +607,7 @@ pub fn build(
         Page::Graphics => ("GRAPHICS", "Changes apply straight away"),
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
+        Page::LiveWeatherConsent => ("LIVE TIME & WEATHER PERMISSION", "Read local clock offline + optional HTTPS Open-Meteo weather (zero requests if declined)"),
         Page::SavedPositions => ("SAVED POSITIONS", "5 slots per mode & seed (stand grounded 0.5 s to save)"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         Page::Closed | Page::Loadout | Page::Board => ("", ""),
@@ -716,7 +764,7 @@ fn line(p: &mut ChildSpawnerCommands, i: usize, menu: &Menu, fit: Fit, settings:
                     }
                 });
             }
-            Act::Name | Act::Address => {
+            Act::Name | Act::Address | Act::LiveCity => {
                 let edit = on && menu.editing;
                 let v = row.values.first().cloned().unwrap_or_default();
                 p.spawn((Node { min_width: px(250), height: px(36), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(SNUG)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.28)), BorderColor::all(if edit { ORANGE } else { HAIR.with_alpha(0.16) }), Pickable::IGNORE))
@@ -864,6 +912,14 @@ fn words(menu: &Menu, settings: &Settings, session: &Session, able: bool, dlss: 
         Some(Act::SaveSlot(_)) => Some("Save your current position into the active slot (requires 0.5 s continuous grounded time)"),
         Some(Act::LoadSlot(_)) => Some("Enter/Click loads (cancels active runs), Left saves here, Right clears slot"),
         Some(Act::ClearSlot(_)) => Some("Clear this saved position slot"),
+        Some(Act::Adjust(Knob::LiveSync)) => Some("Sync sun angle & sky to your real-world local clock and optional live HTTPS weather (default Off)"),
+        Some(Act::Adjust(Knob::LiveIpGeo)) => Some("Explicit opt-in: allow approximate city lookup from IP address when no City/ZIP is entered"),
+        Some(Act::LiveCity) => Some("Click/Enter and type a City or ZIP code for keyless Open-Meteo weather (no IP lookup needed)"),
+        Some(Act::LiveApproveCity) => Some("Grant permission for HTTPS weather fetches using your entered City / ZIP (15 min cache)"),
+        Some(Act::LiveApproveIp) => Some("Grant permission for coarse IP city lookup + Open-Meteo HTTPS weather (15 min cache)"),
+        Some(Act::LiveClockOnly) => Some("Sync real-world local time of day strictly offline — zero network requests"),
+        Some(Act::LiveDecline) => Some("Keep real-world sync disabled — zero network requests"),
+        Some(Act::LiveRefresh) => Some("Fetch updated live weather now in the background without hitching frames"),
         _ => None,
     };
     match (problem, connecting, &menu.note) {
@@ -889,7 +945,7 @@ pub fn input(
     mut chat: ResMut<ChatBox>,
     (mut was_open, mut pointer): (Local<bool>, Local<(Option<Vec2>, u8)>),
     (windows, dlss): (Query<&Window, With<PrimaryWindow>>, Res<Support>),
-    (mut profile, city, mut player, mut feed, mut contest, mut jobs, mut racing, mut school): (
+    (mut profile, city, mut player, mut feed, mut contest, mut jobs, mut racing, mut school, mut live): (
         ResMut<crate::profile::Profile>,
         Res<crate::city_view::CityRes>,
         ResMut<crate::player::Player>,
@@ -898,6 +954,7 @@ pub fn input(
         ResMut<crate::missions::Jobs>,
         ResMut<crate::races::Racing>,
         ResMut<crate::school::School>,
+        ResMut<crate::live_weather::LiveWeather>,
     ),
 ) {
     // A pointer at rest leaves the choice to the arrow keys. What it is over is known a
@@ -989,6 +1046,7 @@ pub fn input(
             let field = match current {
                 Some(Act::Name) => Some((&mut settings.player.name, MAX_NAME)),
                 Some(Act::Address) => Some((&mut settings.player.server, 64)),
+                Some(Act::LiveCity) => Some((&mut settings.environment.live_city_query, 64)),
                 _ => None,
             };
             if let Some((field, max)) = field {
@@ -1033,7 +1091,18 @@ pub fn input(
     if let Some((i, d)) = nudge {
         match menu.rows.get(i).map(|r| r.act) {
             Some(Act::Adjust(knob)) => {
+                let was_live = settings.environment.live_sync;
                 turn(knob, &mut settings, &room, d);
+                if knob == Knob::LiveSync && !was_live && settings.environment.live_sync && !settings.environment.live_weather_consent {
+                    // Explicit permission dialog on first enable!
+                    settings.environment.live_sync = false;
+                    menu.open(Page::LiveWeatherConsent);
+                    play(&mut commands, &sounds, Sfx::Click, settings.audio.master, 1.0);
+                    return;
+                }
+                if knob == Knob::LiveIpGeo && settings.environment.live_ip_geo {
+                    live.request_refresh();
+                }
                 if of_the_sky(knob) {
                     let e = &mut settings.environment;
                     // From the hour it is, unless that is what was turned.
@@ -1079,12 +1148,13 @@ pub fn input(
         Act::Solo => session.open(Launch::Solo, &args, &settings),
         Act::Host => session.open(Launch::Host, &args, &settings),
         Act::Join => session.open(Launch::Join, &Args { connect: String::new(), ..args.clone() }, &settings),
-        Act::Name | Act::Address => menu.editing = true,
+        Act::Name | Act::Address | Act::LiveCity => menu.editing = true,
         Act::Open(p) => menu.open(p),
         Act::Back => match menu.page {
             Page::Pause | Page::Loadout => menu.open(Page::Closed),
             Page::Main => {}
             Page::Keybinds if menu.from == Page::Pause => menu.open(home),
+            Page::LiveWeatherConsent => menu.open(Page::Environment),
             Page::Gameplay | Page::Visuals | Page::Camera | Page::Keybinds | Page::Graphics | Page::Sound | Page::Environment => menu.open(Page::Settings),
             _ => menu.open(home),
         },
@@ -1192,6 +1262,46 @@ pub fn input(
                 profile.touch();
             }
             menu.note = Some(format!("Cleared Slot {}", idx + 1));
+        }
+        Act::LiveApproveCity => {
+            settings.environment.live_sync = true;
+            settings.environment.live_weather_consent = true;
+            settings.environment.live_ip_geo = false;
+            live.request_refresh();
+            save(&settings, &args);
+            menu.open(Page::Environment);
+            menu.note = Some("Live Weather enabled for entered City / ZIP".into());
+        }
+        Act::LiveApproveIp => {
+            settings.environment.live_sync = true;
+            settings.environment.live_weather_consent = true;
+            settings.environment.live_ip_geo = true;
+            settings.environment.live_lat = None;
+            settings.environment.live_lon = None;
+            live.request_refresh();
+            save(&settings, &args);
+            menu.open(Page::Environment);
+            menu.note = Some("Live Weather enabled with approximate IP city lookup".into());
+        }
+        Act::LiveClockOnly => {
+            settings.environment.live_sync = true;
+            settings.environment.live_weather_consent = false;
+            settings.environment.live_ip_geo = false;
+            save(&settings, &args);
+            menu.open(Page::Environment);
+            menu.note = Some("Using offline local system clock only (zero network calls)".into());
+        }
+        Act::LiveDecline => {
+            settings.environment.live_sync = false;
+            settings.environment.live_weather_consent = false;
+            settings.environment.live_ip_geo = false;
+            save(&settings, &args);
+            menu.open(Page::Environment);
+            menu.note = Some("Live Time & Weather kept Off".into());
+        }
+        Act::LiveRefresh => {
+            live.request_refresh();
+            menu.note = Some(live.readout());
         }
         Act::Adjust(_) => {}
     }

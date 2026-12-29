@@ -28,7 +28,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
-use shared::climate::{Air, moon_at, sun_at};
+use shared::climate::{Air, moon_at, sun_at, sun_at_geo};
 use std::sync::Arc;
 
 /// How light becomes a picture: AgX. Bright colours pale toward white as they do on film,
@@ -154,7 +154,11 @@ impl TimeOfDay {
     /// The look at an hour in this air. What is above the horizon, sun or moon, gives the
     /// light; between them there is a moment without either.
     fn at(hour: f32, air: &Air) -> Self {
-        let (up, round) = sun_at(hour);
+        Self::at_geo(hour, air, None)
+    }
+
+    fn at_geo(hour: f32, air: &Air, geo: Option<(f32, u16)>) -> Self {
+        let (up, round) = geo.map_or_else(|| sun_at(hour), |(lat, doy)| sun_at_geo(hour, lat, doy));
         let high = up.to_degrees();
         let night = 1.0 - smooth(-8.0, 2.5, high);
         let day = smooth(11.0, 27.0, high);
@@ -683,13 +687,14 @@ pub struct Struck(pub Vec3);
 /// and the sky itself.
 pub fn follow(
     mut skies: ResMut<Skies>,
-    (room, quality, struck): (Res<Room>, Res<Quality>, Res<Struck>),
+    (room, quality, struck, settings, live): (Res<Room>, Res<Quality>, Res<Struck>, Res<Settings>, Option<Res<crate::live_weather::LiveWeather>>),
     mut sun: Query<(&mut DirectionalLight, &mut Transform), (With<Sun>, Without<Flash>)>,
     mut flash: Query<(&mut DirectionalLight, &mut Transform, &mut Visibility), (With<Flash>, Without<Sun>)>,
     mut camera: Query<(Option<&mut DistanceFog>, Option<&mut Skybox>, Option<&mut EnvironmentMapLight>, Option<&mut GeneratedEnvironmentMapLight>, Option<&mut VolumetricFog>), With<MainCamera>>,
 ) {
-    let t = TimeOfDay::at(room.hour, &room.air);
-    let high = sun_at(room.hour).0.to_degrees();
+    let geo = live.as_deref().and_then(|l| l.active_geo(&settings));
+    let t = TimeOfDay::at_geo(room.hour, &room.air, geo);
+    let high = geo.map_or_else(|| sun_at(room.hour), |(lat, doy)| sun_at_geo(room.hour, lat, doy)).0.to_degrees();
     let night = 1.0 - smooth(-9.0, 0.5, high);
     let glare = skies.glare;
     (skies.t, skies.night, skies.jumps) = (t, night, room.jumps);

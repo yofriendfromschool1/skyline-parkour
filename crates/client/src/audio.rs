@@ -447,51 +447,51 @@ fn synth(s: Sfx) -> Pcm {
             h.next(3200.0 - 900.0 * t) * env(t, 0.020, 0.13) * grain * 0.95
                 + h.next(1100.0) * env(t, 0.015, 0.09) * 0.45
         }),
-        Sfx::WetStep(k) => render(0.16, move |t| {
-            // Crisp shallow wet-pavement step: quick damp slap + short fine water spray.
-            let spray = h.next(4800.0 + 450.0 * k as f32) * env(t, 0.004, 0.032) * 0.72;
-            let slap = h.next(1700.0) * env(t, 0.0015, 0.016) * 0.55 + tone(t, 112.0 + k as f32 * 14.0) * env(t, 0.002, 0.022) * 0.40;
-            spray + slap
+        Sfx::WetStep(k) => render(0.14, move |t| {
+            // Subtle realistic damp pavement step: muted sole tap + soft low spray.
+            let spray = h.next(2600.0 + 280.0 * k as f32) * env(t, 0.005, 0.026) * 0.42;
+            let tap = h.next(1050.0) * env(t, 0.002, 0.015) * 0.36 + tone(t, 96.0 + k as f32 * 10.0) * env(t, 0.002, 0.020) * 0.28;
+            (spray + tap) * 0.72
         }),
         Sfx::PuddleSplash(k) => {
             let mut r = Rng::new(710 + k as u64);
-            let drops: Vec<(f32, f32, f32)> = (0..12)
-                .map(|j| (0.012 + j as f32 * 0.016 + r.range(0.0, 0.012), r.range(520.0, 1480.0), r.range(0.25, 0.85)))
+            let drops: Vec<(f32, f32, f32)> = (0..10)
+                .map(|j| (0.014 + j as f32 * 0.018 + r.range(0.0, 0.012), r.range(480.0, 1240.0), r.range(0.22, 0.65)))
                 .collect();
-            render(0.30, move |t| {
-                // Layered standing-water splash: plunge thump, wide spray sheet, and bubbly droplets.
-                let plunge = tone(t, 135.0 - 70.0 * t) * env(t, 0.003, 0.032) * 0.48;
-                let sheet = h.next(5400.0 - 2400.0 * t) * env(t, 0.008, 0.068) * 1.05;
-                let body = h.next(1600.0) * env(t, 0.005, 0.048) * 0.60;
+            render(0.28, move |t| {
+                // Refined shallow-puddle splash: warm low plunge, damped water sheet, gentle droplets.
+                let plunge = tone(t, 118.0 - 52.0 * t) * env(t, 0.004, 0.032) * 0.38;
+                let sheet = h.next(2850.0 - 1100.0 * t) * env(t, 0.010, 0.062) * 0.56;
+                let body = h.next(1120.0) * env(t, 0.006, 0.048) * 0.46;
                 let bubble: f32 = drops
                     .iter()
-                    .filter(|d| t > d.0 && t < d.0 + 0.045)
+                    .filter(|d| t > d.0 && t < d.0 + 0.042)
                     .map(|d| {
                         let u = t - d.0;
-                        tone(u, d.1 + 420.0 * u) * env(u, 0.001, 0.010) * d.2
+                        tone(u, d.1 + 320.0 * u) * env(u, 0.002, 0.011) * d.2
                     })
                     .sum();
-                plunge + sheet + body + bubble * 0.22
+                (plunge + sheet + body + bubble * 0.14) * 0.68
             })
         }
         Sfx::WetLand => {
             let mut r = Rng::new(799);
-            let drops: Vec<(f32, f32, f32)> = (0..16)
-                .map(|j| (0.015 + j as f32 * 0.018 + r.range(0.0, 0.015), r.range(460.0, 1620.0), r.range(0.30, 0.95)))
+            let drops: Vec<(f32, f32, f32)> = (0..14)
+                .map(|j| (0.015 + j as f32 * 0.019 + r.range(0.0, 0.014), r.range(420.0, 1320.0), r.range(0.25, 0.72)))
                 .collect();
-            render(0.42, move |t| {
-                let impact = tone(t, 92.0 - 45.0 * t) * env(t, 0.003, 0.055) * 0.85;
-                let spray = h.next(5800.0 - 2600.0 * t) * env(t, 0.008, 0.115) * 1.15;
-                let body = h.next(1400.0) * env(t, 0.006, 0.085) * 0.72;
+            render(0.38, move |t| {
+                let impact = tone(t, 86.0 - 36.0 * t) * env(t, 0.004, 0.056) * 0.66;
+                let spray = h.next(3050.0 - 1200.0 * t) * env(t, 0.010, 0.105) * 0.62;
+                let body = h.next(1020.0) * env(t, 0.007, 0.080) * 0.52;
                 let bubble: f32 = drops
                     .iter()
-                    .filter(|d| t > d.0 && t < d.0 + 0.05)
+                    .filter(|d| t > d.0 && t < d.0 + 0.046)
                     .map(|d| {
                         let u = t - d.0;
-                        tone(u, d.1 + 380.0 * u) * env(u, 0.001, 0.012) * d.2
+                        tone(u, d.1 + 290.0 * u) * env(u, 0.002, 0.012) * d.2
                     })
                     .sum();
-                impact + spray + body + bubble * 0.24
+                (impact + spray + body + bubble * 0.15) * 0.68
             })
         }
         Sfx::TrussCatch => render(0.38, move |t| {

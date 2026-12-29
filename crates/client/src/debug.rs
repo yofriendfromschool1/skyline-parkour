@@ -365,6 +365,8 @@ pub fn automate(
             Some("loadout" | "loadoutarm" | "loadoutback" | "loadoutglove" | "loadoutleg") => menu.open(Page::Loadout),
             Some("binds") => menu.open(Page::Keybinds),
             Some("graphics") => menu.open(Page::Graphics),
+            Some("environment") => menu.open(Page::Environment),
+            Some("liveconsent") => menu.open(Page::LiveWeatherConsent),
             _ => {}
         }
     }

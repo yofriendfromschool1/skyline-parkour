@@ -2252,6 +2252,7 @@ dependencies = [
  "dlss_wgpu",
  "lz4_flex",
  "serde",
+ "serde_json",
  "server",
  "shared",
  "toml",
