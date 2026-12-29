@@ -841,6 +841,8 @@ pub fn update(
             MoveEvent::TrussCatch => feed.note = Some(("TRUSS CATCH".into(), GREEN, 0.0)),
             MoveEvent::RebornMagGrip(on) => feed.note = Some((if *on { "MAG-GRIP ON" } else { "MAG-GRIP OFF" }.into(), CYAN, 0.0)),
             MoveEvent::RebornSurge => feed.note = Some(("ADRENALINE SURGE".into(), GREEN, 0.0)),
+            MoveEvent::LeverPulled { .. } => feed.note = Some(("BLAST GATE OPENED".into(), GREEN, 0.0)),
+            MoveEvent::PoolSplash(_) => feed.note = Some(("POOL SAVE".into(), CYAN, 0.0)),
             _ => {}
         }
     }
@@ -1170,8 +1172,19 @@ pub fn update(
             Item::Prompt => {
                 let key = settings.binds.short(if near.anchor.is_some() && p.powers().anchor { Action::UseRightArmGear } else { Action::UseLeftArmGear });
                 let set_key = settings.binds.short(Action::UseBackGear);
+                let lever_prompt = if reborn {
+                    city.city
+                        .features
+                        .lever_near(p.pos, 2.8)
+                        .filter(|(_, lv)| !world.door_open(lv.door))
+                        .map(|_| format!("[{}] PULL LEVER  (BLAST GATE)", settings.binds.short(Action::Interact).to_uppercase()))
+                } else {
+                    None
+                };
                 let (s, c) = if p.state == MoveState::Dead || p.scoped {
                     (String::new(), Color::NONE)
+                } else if let Some(msg) = lever_prompt {
+                    (msg, REBORN_CRIMSON)
                 } else if p.line_start.is_some() {
                     match p.line_end(world, &player.tune) {
                         Some((a, b)) => (format!("[{set_key}] CABLE  {:.0} m", a.distance(b)), GREEN),

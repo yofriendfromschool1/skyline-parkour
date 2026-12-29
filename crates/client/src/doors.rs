@@ -26,8 +26,20 @@ pub struct Leaf {
     normal: Vec3,
     aside: Vec3,
     width: f32,
+    height: f32,
     kind: DoorKind,
 }
+
+/// Interactive Foundry red lever pivoting arm linked to a `DoorKind::Blast` gate.
+#[derive(Component)]
+pub struct LeverHandle {
+    door: usize,
+    rest_rot: Quat,
+}
+
+/// Status lamp above an interactive Foundry lever (red locked -> green open).
+#[derive(Component)]
+pub struct LeverLamp(usize);
 
 /// What has been done to a door, how long ago, and which way whoever did it was going.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +90,8 @@ pub struct DoorAssets {
     broken: Handle<StandardMaterial>,
     leaf: Handle<StandardMaterial>,
     frost: Handle<StandardMaterial>,
+    lamp_red: Handle<StandardMaterial>,
+    lamp_green: Handle<StandardMaterial>,
     rng: Rng,
 }
 
@@ -100,6 +114,8 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         ..default()
     });
     let broken = mats.add(StandardMaterial { base_color: Color::srgba(0.80, 0.92, 0.94, 0.55), perceptual_roughness: 0.12, reflectance: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, ..default() });
+    let lamp_red = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.18, 0.12), emissive: LinearRgba::rgb(1.0, 0.16, 0.10) * 6.0, ..default() });
+    let lamp_green = mats.add(StandardMaterial { base_color: Color::srgb(0.18, 1.0, 0.42), emissive: LinearRgba::rgb(0.16, 1.0, 0.40) * 6.0, ..default() });
     commands.insert_resource(DoorAssets {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         rod: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(16)),
@@ -112,6 +128,8 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         broken,
         leaf,
         frost,
+        lamp_red,
+        lamp_green,
         rng: Rng::new(4711),
     });
     commands.init_resource::<Opened>();
@@ -158,10 +176,29 @@ pub fn hang(mut commands: Commands, city: Res<CityRes>, a: Res<DoorAssets>, mut 
             let along = -side * *s;
             let width = if two { d.half_width } else { d.half_width * 2.0 };
             let rest = Transform::from_translation(d.pos + side * *s * d.half_width).with_rotation(Quat::from_rotation_y(f32::atan2(-along.z, along.x)));
-            let leaf = Leaf { index, rest, normal: d.normal, aside: -along, width, kind: d.kind };
+            let leaf = Leaf { index, rest, normal: d.normal, aside: -along, width, height: d.height, kind: d.kind };
             let mut e = commands.spawn((Fixture, Near::new(d.pos, range), leaf, rest, Visibility::default()));
             e.with_children(|p| dress(p, &a, d, width));
         }
+    }
+    // Interactive Foundry levers linked to `DoorKind::Blast` gates.
+    for l in &city.city.features.levers {
+        let base_rot = Quat::from_rotation_y(f32::atan2(l.normal.x, l.normal.z));
+        let rest_rot = Quat::from_rotation_x(-0.55);
+        commands
+            .spawn((Fixture, Near::new(l.pos, 140.0), Transform::from_translation(l.pos).with_rotation(base_rot), Visibility::default()))
+            .with_children(|p| {
+                // Dark steel console pedestal & housing.
+                p.spawn((Mesh3d(a.cube.clone()), MeshMaterial3d(a.dark.clone()), Transform::from_xyz(0.0, 0.65, -0.10).with_scale(Vec3::new(0.52, 1.30, 0.34))));
+                p.spawn((Mesh3d(a.cube.clone()), MeshMaterial3d(a.metal.clone()), Transform::from_xyz(0.0, 1.15, 0.08).with_scale(Vec3::new(0.40, 0.56, 0.14))));
+                // Status lamp (flips red -> green when pulled).
+                p.spawn((LeverLamp(l.door), Mesh3d(a.cube.clone()), MeshMaterial3d(a.lamp_red.clone()), Transform::from_xyz(0.0, 1.54, 0.06).with_scale(Vec3::new(0.28, 0.12, 0.16))));
+                // Pivoting crimson handle bar.
+                p.spawn((LeverHandle { door: l.door, rest_rot }, Transform::from_xyz(0.0, 1.10, 0.16).with_rotation(rest_rot))).with_children(|h| {
+                    h.spawn((Mesh3d(a.rod.clone()), MeshMaterial3d(a.metal.clone()), Transform::from_xyz(0.0, 0.28, 0.0).with_scale(Vec3::new(0.055, 0.56, 0.055))));
+                    h.spawn((Mesh3d(a.rod.clone()), MeshMaterial3d(a.red.clone()), Transform::from_xyz(0.0, 0.56, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(0.11, 0.34, 0.11))));
+                });
+            });
     }
 }
 
@@ -269,8 +306,10 @@ pub fn work(
     city: Res<CityRes>,
     mut a: ResMut<DoorAssets>,
     (mut opened, sounds, settings): (ResMut<Opened>, Option<Res<Sounds>>, Res<Settings>),
-    mut q: Query<(&Leaf, &mut Transform, &mut Visibility), Without<MainCamera>>,
-    cam: Query<&Transform, With<MainCamera>>,
+    mut q: Query<(&Leaf, &mut Transform, &mut Visibility), (Without<MainCamera>, Without<LeverHandle>)>,
+    mut levers: Query<(&LeverHandle, &mut Transform), (Without<MainCamera>, Without<Leaf>)>,
+    mut lamps: Query<(&LeverLamp, &mut MeshMaterial3d<StandardMaterial>)>,
+    cam: Query<&Transform, (With<MainCamera>, Without<Leaf>, Without<LeverHandle>)>,
     time: Res<Time>,
 ) {
     let (doors, world) = (&city.city.features.doors, &city.world);
@@ -287,16 +326,26 @@ pub fn work(
     }
     let mut news: Vec<(usize, Way)> = Vec::new();
     for e in &player.events {
-        if let MoveEvent::Door { index, act } = e
-            && let Some(d) = doors.get(*index)
-        {
-            let v = player.sim.vel.dot(d.normal);
-            let going = if v.abs() > 0.5 { v.signum() } else { (d.pos - player.sim.pos).dot(d.normal).signum() };
-            news.push((*index, Way { act: *act, age: 0.0, going }));
-            o.late.retain(|l| l != index);
-            if let Some(net) = &mut session.net {
-                net.door(*index, *act);
+        match e {
+            MoveEvent::Door { index, act } => {
+                if let Some(d) = doors.get(*index) {
+                    let v = player.sim.vel.dot(d.normal);
+                    let going = if v.abs() > 0.5 { v.signum() } else { (d.pos - player.sim.pos).dot(d.normal).signum() };
+                    news.push((*index, Way { act: *act, age: 0.0, going }));
+                    o.late.retain(|l| l != index);
+                    if let Some(net) = &mut session.net {
+                        net.door(*index, *act);
+                    }
+                }
             }
+            MoveEvent::LeverPulled { door, .. } if *door < doors.len() => {
+                news.push((*door, Way { act: DoorAct::Open, age: 0.0, going: 1.0 }));
+                o.late.retain(|l| l != door);
+                if let Some(net) = &mut session.net {
+                    net.door(*door, DoorAct::Open);
+                }
+            }
+            _ => {}
         }
     }
     for (index, act, ago) in std::mem::take(&mut session.doors) {
@@ -388,12 +437,25 @@ pub fn work(
             }
             // Into the wall beside it, all but the handle.
             (_, DoorKind::Slide) => t.translation = leaf.rest.translation + leaf.aside * k * (leaf.width - 0.16),
+            // Heavy Foundry blast gate slides smoothly upward!
+            (_, DoorKind::Blast) => t.translation = leaf.rest.translation + Vec3::Y * k * (leaf.height - 0.18),
             _ => {
                 // Away from whoever pushed it.
                 let turn = -w.going * leaf.normal.cross(-leaf.aside).y.signum();
                 t.rotation = Quat::from_rotation_y(turn * k * 1.72) * leaf.rest.rotation;
                 t.translation = leaf.rest.translation;
             }
+        }
+    }
+    for (lh, mut t) in &mut levers {
+        let open = world.door_open(lh.door);
+        let target = if open { lh.rest_rot * Quat::from_rotation_x(1.25) } else { lh.rest_rot };
+        t.rotation = t.rotation.slerp(target, (12.0 * time.delta_secs()).min(1.0));
+    }
+    for (ll, mut mat) in &mut lamps {
+        let want = if world.door_open(ll.0) { &a.lamp_green } else { &a.lamp_red };
+        if mat.0 != *want {
+            mat.0 = want.clone();
         }
     }
 }

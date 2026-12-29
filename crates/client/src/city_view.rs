@@ -397,7 +397,7 @@ fn style(s: Surface, tint: f32) -> (Look, Vec3, f32) {
         Surface::Pane => (Look::Pane, Vec3::ONE),
         Surface::Plate => (Look::Plate, Vec3::ONE),
         Surface::Shop => (Look::Shop, Vec3::ONE),
-        Surface::Water => (Look::Water, Vec3::new(0.018, 0.045, 0.052)),
+        Surface::Water => (Look::Water, if tint > 0.5 { Vec3::new(0.10, 0.56, 0.72) } else { Vec3::new(0.018, 0.045, 0.052) }),
         // Charcoal, cream, forest, navy, wine, slate; bark, and the green of bins.
         // Not the paint of walls outside: that has rain and chips in it.
         Surface::Cloth => (Look::Plaster, CLOTH[((tint * CLOTHS as f32) as usize).min(CLOTHS - 1)]),
@@ -976,8 +976,8 @@ fn shop(batches: &mut BTreeMap<Key, Batch>, s: &Solid, grade: Grade, (cx, cz, la
 }
 
 fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grade) {
-    // For the eyes there is one sea; rays have it in pieces.
-    if s.role == Role::Hidden || grade.skips(s) || s.surface == Surface::Water && grade != Grade::Ray {
+    // For the eyes there is one sea; rays have it in pieces. Rooftop pools (y >= 0) always draw.
+    if s.role == Role::Hidden || grade.skips(s) || (s.surface == Surface::Water && s.center.y < 0.0 && grade != Grade::Ray) {
         return;
     }
     let lay = layer(s);
@@ -1009,7 +1009,7 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
                     n[axis] = sign;
                     let wn = r3 * n;
                     // Undersides at ground level are never seen.
-                    if (s.role == Role::Ground || s.surface == Surface::Water) && axis != 1 || (sign < 0.0 && axis == 1 && s.center.y - s.half.y < 0.5) {
+                    if (s.role == Role::Ground || (s.surface == Surface::Water && s.center.y < 0.0)) && axis != 1 || (sign < 0.0 && axis == 1 && s.center.y - s.half.y < 0.5) {
                         continue;
                     }
                     let (ua, va) = match axis {
@@ -1040,8 +1040,12 @@ fn emit(batches: &mut BTreeMap<Key, Batch>, s: &Solid, index: usize, grade: Grad
                         (look, color, scale)
                     };
                     let mut dirs = (r3 * ua, r3 * -va);
-                    let uv = if art {
+                    let uv = if art && s.surface == Surface::Sign {
                         let k = ((s.tint * textures::SIGNS as f32) as usize).min(textures::SIGNS - 1);
+                        let o = Vec2::new((k % 4) as f32 * 0.25, (k / 4) as f32 * 0.25);
+                        [Vec2::new(0.0, 0.25), Vec2::new(0.25, 0.25), Vec2::new(0.25, 0.0), Vec2::ZERO].map(|q| q + o)
+                    } else if art {
+                        let k = ((s.tint * 8.0) as usize).min(7);
                         let o = Vec2::new((k % 2) as f32 * 0.5, (k / 2) as f32 * 0.25);
                         [Vec2::new(0.0, 0.25), Vec2::new(0.5, 0.25), Vec2::new(0.5, 0.0), Vec2::ZERO].map(|q| q + o)
                     } else if facade && !top {

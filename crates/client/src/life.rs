@@ -505,18 +505,31 @@ pub fn populate(
                 NotShadowCaster,
             ));
         }
-        // Spinning rooftop architectural wind turbines on Helios Research towers.
+        // Spinning rooftop architectural wind turbines + horizontal updraft fans in Reborn.
         if quality.fans {
             let rotor_h = meshes.add(turbine_rotor_mesh());
+            let blades_h = meshes.add(fan_mesh());
+            let dark_metal = mats.add(StandardMaterial { base_color: Color::srgb(0.14, 0.16, 0.19), perceptual_roughness: 0.42, metallic: 0.85, ..default() });
             for fan in &city.city.fans {
-                commands.spawn((
-                    CityPart,
-                    Blades { speed: 1.8 + (fan.pos.x * 0.013).sin().abs() * 1.4, at: Vec2::new(fan.pos.x, fan.pos.z) },
-                    Mesh3d(rotor_h.clone()),
-                    MeshMaterial3d(shell_mat.clone()),
-                    Transform::from_translation(fan.pos).with_scale(Vec3::splat((fan.radius / 2.6).clamp(0.7, 1.8))),
-                    NotShadowCaster,
-                ));
+                if fan.updraft {
+                    commands.spawn((
+                        CityPart,
+                        Blades { speed: 8.0 / fan.radius.sqrt().max(0.5), at: Vec2::new(fan.pos.x, fan.pos.z) },
+                        Mesh3d(blades_h.clone()),
+                        MeshMaterial3d(dark_metal.clone()),
+                        Transform::from_translation(fan.pos).with_scale(Vec3::new(fan.radius, 1.0, fan.radius)),
+                        NotShadowCaster,
+                    ));
+                } else {
+                    commands.spawn((
+                        CityPart,
+                        Blades { speed: 1.8 + (fan.pos.x * 0.013).sin().abs() * 1.4, at: Vec2::new(fan.pos.x, fan.pos.z) },
+                        Mesh3d(rotor_h.clone()),
+                        MeshMaterial3d(shell_mat.clone()),
+                        Transform::from_translation(fan.pos).with_scale(Vec3::splat((fan.radius / 2.6).clamp(0.7, 1.8))),
+                        NotShadowCaster,
+                    ));
+                }
             }
         }
         // ~24 subtle animated rooftop holographic sculptures across Skyline Heights & Glass Spire Core.

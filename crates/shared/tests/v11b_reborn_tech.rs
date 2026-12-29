@@ -512,3 +512,97 @@ fn reborn_beta_gear_kit_gloves_yank_swing_launch_rail_spring_hook_cable_glider_a
     assert!(prog.has_reborn_tier(3));
     assert!(prog.has_reborn_cable(RebornCable::CableGlider));
 }
+
+#[test]
+fn reborn_city_of_vera_density_zero_empty_space_pools_levers_fans_and_landmarks() {
+    let city = shared::city::City::generate_mode(shared::DEFAULT_SEED, GameMode::Reborn);
+    let world = city.world();
+    let tune = Tuning::default();
+
+    // 1. Strict zero-empty-space horizontal distance check across inner City of Vera core.
+    let mut checked = 0usize;
+    let mut near_22 = 0usize;
+    let mut max_dist = 0.0f32;
+    let mut far_pts = Vec::new();
+    let mut gx = -240;
+    while gx <= 240 {
+        let mut gz = -240;
+        while gz <= 240 {
+            let p = Vec2::new(gx as f32, gz as f32);
+            let apex_core = p.x.abs() < 48.0 && p.y.abs() < 48.0;
+            let monorail_lane = (p.x - 250.0).abs() < 16.0
+                || (p.x + 250.0).abs() < 16.0
+                || (p.y - 215.0).abs() < 16.0
+                || (p.y + 250.0).abs() < 16.0;
+            if !apex_core && !monorail_lane {
+                let d = city
+                    .buildings
+                    .iter()
+                    .map(|b| {
+                        let cx = p.x.clamp(b.min.x, b.max.x);
+                        let cz = p.y.clamp(b.min.y, b.max.y);
+                        p.distance(Vec2::new(cx, cz))
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                checked += 1;
+                if d <= 22.0 {
+                    near_22 += 1;
+                } else if far_pts.len() < 12 {
+                    far_pts.push((gx, gz, (d * 10.0).round() / 10.0));
+                }
+                max_dist = max_dist.max(d);
+            }
+            gz += 24;
+        }
+        gx += 24;
+    }
+    let ratio = near_22 as f32 / checked.max(1) as f32;
+    assert!(
+        ratio >= 0.95 && max_dist <= 36.0,
+        "City of Vera inner core has empty space: {near_22}/{checked} ({:.1}%) within 22 m, max={max_dist:.1} m, sample={far_pts:?}",
+        ratio * 100.0
+    );
+
+    // 2. Signature feature counts & lean solid budget.
+    let blast_doors = city.features.doors.iter().filter(|d| d.kind == DoorKind::Blast).count();
+    let updraft_fans = city.features.fans.iter().filter(|f| f.updraft).count();
+    assert!(city.features.pools.len() >= 15, "expected >= 15 pools, got {}", city.features.pools.len());
+    assert!(city.features.levers.len() >= 2, "expected >= 2 levers, got {}", city.features.levers.len());
+    assert!(blast_doors >= 2, "expected >= 2 Blast doors, got {blast_doors}");
+    assert!(updraft_fans >= 16, "expected >= 16 updraft fans, got {updraft_fans}");
+    assert!(city.features.billboards.len() >= 20, "expected >= 20 billboards, got {}", city.features.billboards.len());
+    assert!(city.features.bars.len() >= 18, "expected >= 18 swing bars, got {}", city.features.bars.len());
+    assert!(city.solids.len() < 35_000, "Reborn solids must stay < 35_000, got {}", city.solids.len());
+
+    // 3. All 6 signature landmarks present in courses.
+    let names: Vec<&str> = city.courses.iter().map(|c| c.name).collect();
+    for needle in ["Skyline", "PRK Tech", "Apollo", "Crest", "Polaris", "Foundry"] {
+        assert!(names.iter().any(|n| n.contains(needle)), "missing landmark course containing '{needle}' in {names:?}");
+    }
+
+    // 4. Pulling Foundry Lever 0 in real generated City of Vera opens its linked Blast gate!
+    let lv0 = city.features.levers[0];
+    assert_eq!(city.features.doors[lv0.door].kind, DoorKind::Blast);
+    assert!(!world.door_open(lv0.door));
+    let mut runner = reborn_sim(lv0.pos + lv0.normal * 1.1, 0.0);
+    runner.grounded = true;
+    runner.step(&MoveInput { interact: true, ..Default::default() }, &world, &city.features, &tune, SIM_DT);
+    assert!(world.door_open(lv0.door), "pulling Foundry Lever 0 must open linked Blast door");
+    assert!(runner.events.contains(&MoveEvent::LeverPulled { lever: 0, door: lv0.door }));
+
+    // 5. Dropping from 60 m into a real rooftop pool saves runner cleanly with zero fall damage!
+    let pool = city.features.pools[0];
+    let mut diver = reborn_sim(Vec3::new(pool.center.x, pool.center.y + 60.0, pool.center.z), 0.0);
+    diver.grounded = false;
+    diver.vel = Vec3::new(0.0, -34.0, 0.0);
+    let mut splashed = false;
+    for _ in 0..360 {
+        diver.step(&MoveInput::default(), &world, &city.features, &tune, SIM_DT);
+        if diver.events.contains(&MoveEvent::PoolSplash(diver.pos)) || diver.events.iter().any(|e| matches!(e, MoveEvent::PoolSplash(_))) {
+            splashed = true;
+            break;
+        }
+    }
+    assert!(splashed, "dropping into rooftop pool {:?} must emit PoolSplash", pool.center);
+    assert_eq!(diver.health, 100.0, "rooftop pool dive must cancel fall damage completely");
+}

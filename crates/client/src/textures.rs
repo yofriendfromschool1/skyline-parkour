@@ -12,14 +12,14 @@ use shared::rng::Rng;
 use std::path::{Path, PathBuf};
 
 /// Bump when any surface changes, so old cache files are ignored.
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 /// Windows per facade tile, and the tile's size in metres.
 pub const CELLS: usize = 8;
 pub const FACADE_M: Vec2 = Vec2::new(25.6, 28.0);
 
-/// Billboards in the sign atlas, two across.
-pub const SIGNS: usize = 8;
+/// Billboards in the sign atlas, four across by four down.
+pub const SIGNS: usize = 16;
 
 #[derive(Clone, Copy)]
 struct Texel {
@@ -905,14 +905,23 @@ const BRANDS: [(&str, &str, [f32; 3], [f32; 3], [f32; 3]); SIGNS] = [
     ("SOLVARI", "ROOFS THAT PAY RENT", [0.60, 0.26, 0.01], [1.0, 0.62, 0.08], [0.06, 0.05, 0.05]),
     ("PIXA TEA", "SMALL CUP BIG VIEW", [0.02, 0.16, 0.07], [0.20, 0.62, 0.24], [0.98, 0.98, 0.80]),
     ("RUN FREE", "THE CITY IS YOURS", [0.015, 0.015, 0.02], [0.10, 0.10, 0.13], [1.0, 0.16, 0.05]),
+    // City of Vera clean-room original brands (indices 8..16).
+    ("PRK TECH", "VERTIGO ENGINEERED", [0.02, 0.14, 0.42], [0.10, 0.62, 1.0], [0.96, 0.99, 1.0]),
+    ("SKYARC", "ELEVATE EVERY STEP", [0.46, 0.03, 0.08], [0.96, 0.16, 0.22], [1.0, 0.96, 0.92]),
+    ("REFLEX", "PURE FLOW VELOCITY", [0.02, 0.28, 0.36], [0.08, 0.86, 0.94], [0.03, 0.06, 0.10]),
+    ("VERA TRANSIT", "EXPRESS SKYLINE RAIL", [0.04, 0.08, 0.24], [0.18, 0.42, 0.92], [0.94, 0.98, 1.0]),
+    ("HELIOS", "SOLAR SPIRE NETWORK", [0.52, 0.18, 0.01], [1.0, 0.56, 0.08], [0.08, 0.04, 0.02]),
+    ("POLARIS", "HIGH ALTITUDE LIVING", [0.03, 0.06, 0.26], [0.12, 0.34, 0.86], [0.55, 0.96, 1.0]),
+    ("AEROFLOW", "ZERO DRAG KINETICS", [0.04, 0.22, 0.18], [0.12, 0.78, 0.56], [0.95, 1.0, 0.96]),
+    ("FOUNDRY", "CORE REACTOR SECTOR", [0.36, 0.09, 0.01], [0.95, 0.38, 0.04], [1.0, 0.90, 0.62]),
 ];
 
 fn sign(u: f32, v: f32) -> Texel {
-    let (i, j) = (((u * 2.0) as usize).min(1), ((v * 4.0) as usize).min(3));
-    let k = j * 2 + i;
+    let (i, j) = (((u * 4.0) as usize).min(3), ((v * 4.0) as usize).min(3));
+    let k = j * 4 + i;
     let (name, line, low, high, ink) = BRANDS[k];
     // Two units wide, one tall.
-    let (x, y) = ((u * 2.0 - i as f32) * 2.0, v * 4.0 - j as f32);
+    let (x, y) = ((u * 4.0 - i as f32) * 2.0, v * 4.0 - j as f32);
     let border = x.min(2.0 - x).min(y).min(1.0 - y);
     if border < 0.022 {
         return Texel { color: [0.05, 0.05, 0.055], rough: 0.4, metal: 0.5, height: 0.03, ..default() };
@@ -921,7 +930,7 @@ fn sign(u: f32, v: f32) -> Texel {
     // One bold emblem per brand, built from circles, stripes and wedges.
     let p = Vec2::new(x - 1.62, y - 0.36);
     let r = p.length();
-    let emblem = match k {
+    let emblem = match k % 8 {
         0 => r < 0.22 && (p - Vec2::new(0.10, -0.06)).length() > 0.19,
         1 => (0.10..0.26).contains(&r) && p.y > -0.02 && (r * 25.0).fract() < 0.62 || p.y.abs() < 0.02 && p.x.abs() < 0.28,
         2 => (p.y - 0.06 * (p.x * 16.0).sin()).abs() < 0.025 || (p.y - 0.12 - 0.06 * (p.x * 16.0).sin()).abs() < 0.025 && r < 0.4,
