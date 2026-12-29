@@ -769,18 +769,23 @@ pub fn hang_lights(mut commands: Commands) {
 
 /// Head and tail lights of the nearest cars on the road, on walls and on each other; and for
 /// rays the strips themselves, wherever they are just now.
+/// Uses persistent slot hysteresis + smooth 15 m distance fade + gain ramping so cars never
+/// pop off/on while walking slowly along a street.
+#[allow(clippy::too_many_arguments)]
 pub fn throw(
     (streets, fleet): (Option<Res<Streets>>, Option<Res<Fleet>>),
-    (room, skies, args): (Res<Room>, Res<Skies>, Res<Args>),
+    (room, skies, args, time): (Res<Room>, Res<Skies>, Res<Args>, Res<Time>),
     cam: Query<&GlobalTransform, With<MainCamera>>,
     traced: Query<(), With<crate::rays::Traced>>,
     mut moving: ResMut<crate::rays::Moving>,
     mut q: Query<(&Throw, &mut SpotLight, &mut Transform, &mut Visibility)>,
+    mut active_gain: Local<std::collections::HashMap<usize, f32>>,
 ) {
     let (Some(streets), Some(fleet)) = (streets, fleet) else { return };
     let eye = cam.single().map_or(Vec3::ZERO, |t| t.translation());
+    let dt = time.delta_secs().clamp(1.0 / 240.0, 0.1);
     let on = (skies.beams() / 0.24).clamp(0.0, 1.2);
-    let mut near: Vec<(f32, Transform, Model, bool)> = vec![];
+    let mut ranked: Vec<(f32, f32, usize, Transform, Model, bool)> = vec![];
     if on > 0.02 && eye.y < 90.0 {
         for (k, model) in fleet.models.iter().enumerate() {
             let mut p = streets.0.pose(k, room.clock);
@@ -788,32 +793,62 @@ pub fn throw(
                 p = Pose { pos: at, yaw: 0.0, speed: 0.0, braking: true, signs: 0, rolled: 0.0 };
             }
             let far = p.pos.distance(eye);
-            if far < 75.0 {
-                near.push((far, place(&p), *model, p.braking));
+            let prev = active_gain.get(&k).copied().unwrap_or(0.0);
+            let keep_limit = if prev > 0.01 { 87.0 } else { 75.0 };
+            if far < keep_limit {
+                // 12 m selection hysteresis prevents #7/#8 cars swapping every meter walked.
+                let score = far - if prev > 0.01 { 12.0 } else { 0.0 };
+                ranked.push((score, far, k, place(&p), *model, p.braking));
             }
         }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.truncate(THROWS);
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        ranked.truncate(THROWS);
     }
+    let selected: std::collections::HashSet<usize> = ranked.iter().map(|r| r.2).collect();
+    // Smoothly ramp active car gains in and unselected ones out (~0.28 s fade).
+    let ramp = dt * 3.5;
+    for (_, _, k, ..) in &ranked {
+        let g = active_gain.entry(*k).or_insert(0.0);
+        *g = (*g + ramp).min(1.0);
+    }
+    active_gain.retain(|k, g| {
+        if !selected.contains(k) {
+            *g = (*g - ramp).max(0.0);
+        }
+        *g > 0.005
+    });
+    // Sort selected cars deterministically by car ID so spotlight/GPU slots never scramble.
+    ranked.sort_by_key(|r| r.2);
+    let smooth_fade = |far: f32| {
+        let t = ((75.0 - far) / 15.0).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
     let rays = !traced.is_empty();
     moving.0.clear();
     if rays {
-        for (_, t, m, braking) in &near {
+        for (_, far, k, t, m, braking) in &ranked {
+            let gain = on * smooth_fade(*far) * active_gain.get(k).copied().unwrap_or(0.0);
+            if gain <= 0.002 {
+                continue;
+            }
             let (half, wide) = (m.length() * 0.5, m.girth().0 * 0.80);
             let y = if *m == Model::Bus { 0.72 } else { 0.64 };
             let side = t.rotation * Vec3::X * wide;
-            moving.0.push((t.transform_point(Vec3::new(0.0, y, -half - 0.10)), side, 0.05, Vec3::new(1.0, 0.95, 0.86) * 48.0 * on));
-            moving.0.push((t.transform_point(Vec3::new(0.0, y + 0.18, half + 0.10)), side, 0.03, Vec3::new(1.0, 0.045, 0.025) * if *braking { 34.0 } else { 15.0 } * on));
+            moving.0.push((t.transform_point(Vec3::new(0.0, y, -half - 0.10)), side, 0.05, Vec3::new(1.0, 0.95, 0.86) * 48.0 * gain));
+            moving.0.push((t.transform_point(Vec3::new(0.0, y + 0.18, half + 0.10)), side, 0.03, Vec3::new(1.0, 0.045, 0.025) * if *braking { 34.0 } else { 15.0 } * gain));
         }
     }
     for (th, mut l, mut t, mut v) in &mut q {
-        let Some((far, at, m, braking)) = near.get(th.rank).filter(|_| !rays) else {
+        let Some((_, far, k, at, m, braking)) = ranked.get(th.rank).filter(|_| !rays) else {
             v.set_if_neq(Visibility::Hidden);
             continue;
         };
+        let share = on * smooth_fade(*far) * active_gain.get(k).copied().unwrap_or(0.0);
+        if share <= 0.002 {
+            v.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         v.set_if_neq(Visibility::Inherited);
-        // The last in the row fades, so that nobody sees it handed on.
-        let share = on * (1.0 - ((far - 55.0) / 20.0).clamp(0.0, 1.0));
         let half = m.length() * 0.5;
         let (z, way) = if th.front { (-half - 0.05, Vec3::new(0.0, -0.115, -1.0)) } else { (half + 0.05, Vec3::new(0.0, -0.75, 1.0)) };
         l.intensity = if th.front { 520_000.0 } else if *braking { 95_000.0 } else { 42_000.0 } * share;

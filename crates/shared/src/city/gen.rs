@@ -1047,14 +1047,16 @@ pub fn generate(seed: u64) -> City {
     g.go_inside();
     g.courses.sort_by_key(|c| c.level);
     g.spawns.sort_by_key(|s| District::ALL.iter().position(|d| *d == s.district));
-    City {
+    let mut city = City {
         seed,
         mode: crate::GameMode::Legacy,
-        fans: g.fans,
+        is_lava_map: false,
+        lava_summit: None,
+        fans: g.fans.clone(),
         trams: Vec::new(),
         trees: g.trees,
         stashes: g.stashes,
-        features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors).with_trusses(g.trusses),
+        features: Features::new(g.pads, g.mats, g.zips).with_anchors(g.anchors).with_doors(g.way_doors).with_trusses(g.trusses).with_fans(g.fans),
         solids: g.solids,
         buildings: g.buildings,
         links: g.links,
@@ -1064,5 +1066,9 @@ pub fn generate(seed: u64) -> City {
         stages: g.stages,
         spawns: g.spawns,
         interiors: g.interiors,
-    }
+    };
+    let starter = city.spawn(District::Starter);
+    let check_world = city.world();
+    super::place_starter_glass(&mut city.solids, &mut city.features.doors, starter, &city.courses, &city.links, &check_world);
+    city
 }

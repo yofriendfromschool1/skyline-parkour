@@ -916,7 +916,7 @@ pub fn attire(
                     fit.put(Bone::Chest, &m.rod, &green, [0.0, y - 0.10, 0.225], [0.16, 0.008, 0.16]);
                 }
             }
-            BackGear::ZipPack | BackGear::Sword | BackGear::Deck | BackGear::Uncapper => {}
+            BackGear::ZipPack | BackGear::Sword | BackGear::Deck | BackGear::Uncapper | BackGear::RocketLauncher => {}
         }
         match l.back {
             BackGear::ZipPack => {
@@ -969,6 +969,13 @@ pub fn attire(
                 for x in [-0.085, 0.085] {
                     fit.put(Bone::Chest, &m.cube, &flame, [x, 0.110, 0.218], [0.010, 0.20, 0.006]);
                 }
+            }
+            BackGear::RocketLauncher => {
+                // Compact clean-room concussive propulsion tube stowed diagonally across the back.
+                let tilt = Transform::from_xyz(0.04, 0.10, 0.19).with_rotation(Quat::from_rotation_z(0.58));
+                fit.set(Bone::Chest, &m.rod, &dark, tilt.with_scale(Vec3::new(0.105, 0.72, 0.105)));
+                fit.set(Bone::Chest, &m.rod, &steel, tilt * Transform::from_xyz(0.0, 0.34, 0.0).with_scale(Vec3::new(0.125, 0.06, 0.125)));
+                fit.set(Bone::Chest, &m.rod, &flame, tilt * Transform::from_xyz(0.0, -0.22, 0.0).with_scale(Vec3::new(0.115, 0.04, 0.115)));
             }
             _ => {}
         }

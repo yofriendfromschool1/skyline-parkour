@@ -82,15 +82,27 @@ enum Glow {
 #[derive(Resource, Default)]
 pub struct Moving(pub Vec<(Vec3, Vec3, f32, Vec3)>);
 
-/// Every strip there is, found once for a city.
-#[derive(Resource, Default)]
-pub struct Strips(Vec<Strip>);
+/// Every strip there is, found once for a city, plus smoothing state so walking slowly
+/// never pops lights in/out or snaps indoor/outdoor brightness across a doorway.
+#[derive(Resource)]
+pub struct Strips {
+    all: Vec<Strip>,
+    weights: std::collections::HashMap<usize, f32>,
+    home_blend: f32,
+}
+
+impl Default for Strips {
+    fn default() -> Self {
+        Self { all: Vec::new(), weights: std::collections::HashMap::new(), home_blend: 0.0 }
+    }
+}
 
 impl Strips {
     fn of(city: &shared::city::City) -> Self {
-        let lamps = furniture();
-        Self(
-            city.solids
+        let lamps = if city.is_lava_map { Vec::new() } else { furniture() };
+        Self {
+            all: city
+                .solids
                 .iter()
                 .map(|s| (s, false))
                 .chain(lamps.iter().map(|s| (s, true)))
@@ -106,54 +118,105 @@ impl Strips {
                     Some(Strip { at: s.center, along: s.rot * along, broad: broad * 2.0, color: if lamp { LAMP } else { Vec3::new(c.red, c.green, c.blue) }, kind })
                 })
                 .collect(),
-        )
+            weights: std::collections::HashMap::new(),
+            home_blend: 0.0,
+        }
     }
 
-    /// Fill in the ones that matter most from here.
+    /// Fill in the ones that matter most from here, with smooth 15 m distance fade,
+    /// 12 m selection hysteresis, smooth per-strip gain ramping, deterministic index order,
+    /// and smoothed indoor/outdoor gain blending so walking slowly produces zero flicker.
     /// `home` is the house one is in; with `ceilings` only lamps of houses count.
-    fn nearest(&self, from: Vec3, [gain, lamps]: [f32; 2], home: Option<usize>, ceilings: bool, moving: &Moving, u: &mut RaysUniform) {
+    #[allow(clippy::too_many_arguments)]
+    fn nearest(&mut self, from: Vec3, [sign_gain, lamps]: [f32; 2], home: Option<usize>, ceilings: bool, moving: &Moving, dt: f32, u: &mut RaysUniform) {
+        let dt = dt.clamp(1.0 / 240.0, 0.1);
+        let target_home = if home.is_some() { 1.0 } else { 0.0 };
+        self.home_blend += (target_home - self.home_blend) * (dt * 1.2).min(1.0);
+        let hb = self.home_blend;
         let gain = |s: &Strip| match s.kind {
             Glow::Ceiling(_) => PANEL_LIGHT,
             _ if ceilings => 0.0,
             Glow::Street => lamps,
-            Glow::Sign => gain,
+            Glow::Sign => sign_gain,
         };
-        // Floors are in the way of all lamps but those of this storey, and walls of most.
+        // Smooth indoor/outdoor multiplier transition avoids 10x single-frame pop at doorways.
         let use_ = |s: &Strip| match (s.kind, home) {
-            (Glow::Ceiling(k), Some(h)) if k == h => if (-0.5..6.4).contains(&(s.at.y - from.y)) { 1.0 } else { 0.10 },
-            (Glow::Ceiling(_), Some(_)) => 0.02,
+            (Glow::Ceiling(k), Some(h)) if k == h => {
+                let indoor = if (-0.5..6.4).contains(&(s.at.y - from.y)) { 1.0 } else { 0.10 };
+                0.5 + (indoor - 0.5) * hb
+            }
+            (Glow::Ceiling(_), Some(_)) => 0.5 + (0.04 - 0.5) * hb,
             (Glow::Ceiling(_), None) => 0.5,
-            (_, Some(_)) => 0.1,
-            _ => 1.0,
+            (_, _) => 1.0 - 0.9 * hb,
         };
-        let mut best: Vec<(f32, &Strip)> = self
-            .0
+        let smooth_fade = |far: f32| {
+            let t = ((90.0 - far) / 15.0).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let mut best: Vec<(f32, f32, usize, &Strip)> = self
+            .all
             .iter()
-            .filter_map(|s| {
+            .enumerate()
+            .filter_map(|(idx, s)| {
+                let g = gain(s);
+                if g <= 0.0 {
+                    return None;
+                }
                 let along = s.along.length().max(0.01);
                 let k = ((from - s.at).dot(s.along) / (along * along)).clamp(-1.0, 1.0);
                 let far = from.distance(s.at + s.along * k);
-                (far < 90.0 && gain(s) > 0.0).then(|| (along * s.broad * gain(s) * use_(s) / (far * far + 4.0), s))
+                let prev = self.weights.get(&idx).copied().unwrap_or(0.0);
+                let cut = if prev > 0.01 { 102.0 } else { 90.0 };
+                if far >= cut {
+                    return None;
+                }
+                // 12 m hysteresis bonus for strips that were already active last frame.
+                let eff_far = (far - if prev > 0.01 { 12.0 } else { 0.0 }).max(0.5);
+                let score = along * s.broad * g * use_(s) / (eff_far * eff_far + 4.0);
+                Some((score, far, idx, s))
             })
             .collect();
-        let n = best.len().min(NEON);
-        if best.len() > NEON {
-            best.select_nth_unstable_by(NEON, |a, b| b.0.total_cmp(&a.0));
-        }
-        // Those of cars first, few as they are.
+        best.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
         let cars = if ceilings { 0 } else { moving.0.len().min(NEON / 4) };
+        let cap = NEON - cars;
+        let cutoff_score = if best.len() > cap { best[cap].0 } else { 0.0 };
+        if best.len() > cap {
+            best.truncate(cap);
+        }
+        let chosen: std::collections::HashSet<usize> = best.iter().map(|b| b.2).collect();
+        let ramp = dt * 3.0;
+        for &(_, _, idx, _) in &best {
+            let w = self.weights.entry(idx).or_insert(0.0);
+            *w = (*w + ramp).min(1.0);
+        }
+        self.weights.retain(|idx, w| {
+            if !chosen.contains(idx) {
+                *w = (*w - ramp).max(0.0);
+            }
+            *w > 0.005
+        });
+        // Deterministic ordering by stable strip index prevents reservoir scrambling while walking.
+        best.sort_by_key(|b| b.2);
+        // Those of cars first, few as they are.
         for (k, (at, along, broad, light)) in moving.0[..cars].iter().enumerate() {
             u.neon_at[k] = at.extend(*broad);
             u.neon_along[k] = along.extend(0.0);
             u.neon[k] = light.extend(0.0);
         }
-        let n = n.min(NEON - cars);
-        for (k, (_, s)) in best[..n].iter().enumerate().map(|(k, s)| (k + cars, s)) {
-            u.neon_at[k] = s.at.extend(s.broad);
-            u.neon_along[k] = s.along.extend(0.0);
-            u.neon[k] = (s.color * gain(s)).extend(0.0);
+        for (k, &(score, far, idx, s)) in best.iter().enumerate() {
+            let slot = k + cars;
+            let rank_fade = if cutoff_score > 0.0 {
+                let t = ((score - cutoff_score) / (cutoff_score * 0.45 + 1e-5)).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            } else {
+                1.0
+            };
+            let fade = smooth_fade(far) * rank_fade * self.weights.get(&idx).copied().unwrap_or(1.0) * use_(s);
+            u.neon_at[slot] = s.at.extend(s.broad);
+            u.neon_along[slot] = s.along.extend(0.0);
+            u.neon[slot] = (s.color * gain(s) * fade).extend(0.0);
         }
-        u.more.y = (n + cars) as f32;
+        u.more.y = (best.len() + cars) as f32;
     }
 }
 
@@ -480,7 +543,7 @@ pub fn switch(
     mut traced: Query<&mut Traced>,
     skies: Res<Skies>,
     (mut frame, mut last): (Local<u32>, Local<Option<(Lighting, usize)>>),
-    (city, mut strips, moving, from): (Res<CityRes>, ResMut<Strips>, Res<Moving>, Query<&GlobalTransform, With<MainCamera>>),
+    (city, mut strips, moving, from, time): (Res<CityRes>, ResMut<Strips>, Res<Moving>, Query<&GlobalTransform, With<MainCamera>>, Res<Time>),
     (mut curves, mut curve): (Option<ResMut<Assets<AutoExposureCompensationCurve>>>, Local<Option<Handle<AutoExposureCompensationCurve>>>),
     (lens, scale, mut bent): (Query<(Entity, Has<AutoExposure>), With<Lens>>, Res<Scale>, Local<Vec3>),
 ) {
@@ -512,7 +575,7 @@ pub fn switch(
         u.more.x = if full && !scale.0.rays { 2.0 } else { 1.0 };
         // The network of ray reconstruction wants a ray for every pixel.
         u.more.z = !scale.0.rays as u8 as f32;
-        if city.is_changed() || strips.0.is_empty() {
+        if city.is_changed() || strips.all.is_empty() {
             *strips = Strips::of(&city.city);
         }
         let eye = from.single().map_or(Vec3::ZERO, |t| t.translation());
@@ -523,7 +586,7 @@ pub fn switch(
         }
         // Include neon signs, street lamps, ceiling panels, AND moving car lights in BOTH
         // Ray Traced GI and Path Traced reflections so cars, lobbies, and signs shine vividly.
-        strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, false, &moving, &mut u);
+        strips.nearest(eye, [skies.neon() * GLOW, skies.lamps()], home, false, &moving, time.delta_secs(), &mut u);
         for (k, (at, l)) in flashes.iter().take(4).enumerate() {
             u.flash_at[k] = at.translation().extend(l.range);
             // Lumens into all directions.
@@ -959,5 +1022,65 @@ mod tests {
             assert_eq!(lighting(&s, &Args::default(), Able(false)), Lighting::Standard);
             assert_eq!(lighting(&s, &Args::default(), Able(true)), want);
         }
+    }
+
+    #[test]
+    fn walking_past_lit_street_and_lobby_has_bounded_luminance_delta() {
+        // Place > 80 overlapping streetlamps, neon signs, and lobby ceiling panels along a corridor.
+        let mut all = Vec::new();
+        for i in 0..90 {
+            let z = -i as f32 * 2.5;
+            let kind = if i % 5 == 0 {
+                Glow::Ceiling(1)
+            } else if i % 2 == 0 {
+                Glow::Street
+            } else {
+                Glow::Sign
+            };
+            let color = match kind {
+                Glow::Street => LAMP,
+                Glow::Ceiling(_) => Vec3::new(1.0, 0.96, 0.88),
+                Glow::Sign => Vec3::new(0.2, 0.8, 1.0),
+            };
+            all.push(Strip {
+                at: Vec3::new(if i % 2 == 0 { 4.5 } else { -4.5 }, 5.0, z),
+                along: Vec3::Z * 1.2,
+                broad: 0.4,
+                color,
+                kind,
+            });
+        }
+        let mut strips = Strips { all, ..default() };
+        let moving = Moving::default();
+        let mut u = RaysUniform::default();
+        let dt = 1.0 / 30.0;
+        let speed = 3.0; // 3 m/s slow walk
+        let mut prev_lum: Option<f32> = None;
+        let mut max_rel_delta = 0.0f32;
+        // Warm up 20 frames so cold-start strip weights reach steady state, then step 40 frames
+        // walking at 3.0 m/s along the lit street and through the lobby doorway.
+        for frame in 0..20 {
+            let _ = frame;
+            strips.nearest(Vec3::new(0.0, 1.7, 0.0), [2.5, 4.0], None, false, &moving, dt, &mut u);
+        }
+        for frame in 0..40 {
+            let z = -frame as f32 * speed * dt;
+            let pos = Vec3::new(0.0, 1.7, z);
+            let home = (frame >= 20).then_some(1);
+            strips.nearest(pos, [2.5, 4.0], home, false, &moving, dt, &mut u);
+            let count = u.more.y as usize;
+            let mut irradiance = 0.0f32;
+            for k in 0..count {
+                let d2 = (u.neon_at[k].truncate() - pos).length_squared().max(4.0);
+                let l = u.neon[k].truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722));
+                irradiance += l * u.neon_at[k].w * (u.neon_along[k].truncate().length() * 2.0) / d2;
+            }
+            if let Some(prev) = prev_lum {
+                let rel = (irradiance - prev).abs() / prev.max(0.25);
+                max_rel_delta = max_rel_delta.max(rel);
+            }
+            prev_lum = Some(irradiance);
+        }
+        assert!(max_rel_delta < 0.06, "walking light pop detected: max frame-to-frame luminance delta = {:.1}%", max_rel_delta * 100.0);
     }
 }

@@ -544,7 +544,7 @@ impl Gen {
                         let open = way.within(outer) && !shaft.grown(0.4).meets(way) && !stairs.iter().any(|t| t.grown(0.3).meets(way)) && !atrium.is_some_and(|a| a.grown(0.2).meets(way)) && !pits[k].is_some_and(|p| p.meets(way));
                         let out = Vec3::new(f.n.x, 0.0, f.n.y);
                         let air = [-0.9, 0.0, 0.9].iter().all(|d| world.cast_ray(f.at((s[0] + s[1]) * 0.5 + d, 0.05, w.0 + 1.0), out, 8.0).is_none());
-                        let door = k > 0 && open && air && (r.chance(0.16) || exits.is_empty() && k + 1 >= floors.len().min(3)) && exits.len() < 4;
+                        let door = k > 0 && open && air && (r.chance(0.28) || exits.is_empty() && k + 1 >= floors.len().min(3)) && exits.len() < 5;
                         if door {
                             let m = (s[0] + s[1]) * 0.5;
                             wall.push(Opening { s: [m - 1.25, m + 1.25], y: [w.0, w.0 + 2.8], fill: Fill::Pane });

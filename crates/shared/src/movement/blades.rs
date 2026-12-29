@@ -81,6 +81,14 @@ impl PlayerSim {
                 return true;
             }
         }
+        // Timed velocity-based Wall Parry: deflect high-speed wall impact into speed + lift!
+        if !self.grounded && self.speed() >= 12.0 {
+            let fwd = flat(self.vel).normalize_or(look_flat(self.yaw));
+            if world.cast_ray(self.pos + Vec3::Y * 0.9, fwd, 2.4).is_some() {
+                self.mark(T::WallParry);
+                return true;
+            }
+        }
         if self.back_cd > 0.0 {
             return false;
         }

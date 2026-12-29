@@ -348,7 +348,13 @@ impl PlayerSim {
         // Whatever it was worth, the next climb is open again.
         self.climb_ready = true;
         let grade = BoostGrade::of(held, tune);
-        let height = if grade == BoostGrade::Fail { tune.fail_height } else { boost_height(tune, held, self.pitch, self.perks.climb) };
+        let height = if grade == BoostGrade::Fail {
+            tune.fail_height
+        } else {
+            let h = boost_height(tune, held, self.pitch, self.perks.climb);
+            // Cyber Arm tradeoff: 2 wallruns on same arm, WCB height capped near SLJ height (~3.4 m).
+            if self.loadout.glove == crate::loadout::Glove::CyberArm { h.min(3.4) } else { h }
+        };
         let out = if grade == BoostGrade::Fail { tune.fail_out } else { tune.wcb_out };
         // The lift brought into the climb is added on top, not swallowed.
         self.vel = wall.normal * out + along * tune.wcb_steer + Vec3::Y * (2.0 * tune.gravity_up * height + self.climb_lift.powi(2)).sqrt();
@@ -508,9 +514,11 @@ impl PlayerSim {
         let facing = look_flat(self.yaw);
         let right = Vec3::new(-facing.z, 0.0, facing.x);
         for (side, dir) in [(1, right), (0, -right)] {
-            // Kicked off this wall a moment ago with the other arm: turning round
-            // is enough to catch it again, from further out and with speed intact.
-            let other = self.ago(T::LastRun) < 0.9 && self.run_side != side;
+            // Kicked off this wall a moment ago with the other arm (including after a Mag Dash!):
+            // turning round is enough to catch it again, from further out and with speed intact,
+            // regardless of held W/A/S/D strafe keys.
+            let mag_chain = self.ago(T::MagDash) < 0.9 && self.run_side != side;
+            let other = (self.ago(T::LastRun) < 0.9 || mag_chain) && self.run_side != side;
             // An arm with another run in it does not even need that: leaning back to
             // the wall is enough, or one more press.
             let same = self.perks.runs > 1
@@ -519,10 +527,13 @@ impl PlayerSim {
                 && self.ago(T::Kick) > 0.18
                 && (self.wish.dot(dir) > 0.3 || self.ago(T::JumpPress) + 0.05 < self.ago(T::Kick));
             let second = other || same;
+            let second_reach = if mag_chain { 2.6 } else { SECOND_REACH };
+            let back_ok = second || self.ago(T::Quickturn) < 0.8 || speed >= 3.5;
             let hit = self
                 .wall_ahead(world, dir, 0.42)
                 .or_else(|| self.wall_ahead(world, (dir + facing * 0.7).normalize(), 0.62))
-                .or_else(|| second.then(|| self.wall_ahead(world, dir, SECOND_REACH)).flatten())
+                .or_else(|| back_ok.then(|| self.wall_ahead(world, (dir - facing * 0.7).normalize(), 0.62)).flatten())
+                .or_else(|| second.then(|| self.wall_ahead(world, dir, second_reach)).flatten())
                 // Straight over an edge the chest is still above it. The hips do.
                 .or_else(|| {
                     let h = world.cast_ray(self.pos + Vec3::Y * 0.45, dir, self.cap.radius + 0.42).filter(|_| self.ago(T::Dropdown) < 2.0)?;
@@ -541,14 +552,22 @@ impl PlayerSim {
             if !double && self.wall_ahead(world, -wall.normal, 1.0f32.max(gap + 0.4)).or_else(beside).is_none() {
                 continue;
             }
-            // Looking along the wall, not into it or away from it.
-            let along = facing - wall.normal * facing.dot(wall.normal);
-            if along.length() < 0.55 {
+            // Align wallrun travel direction along incoming velocity (supports backwards wallrunning
+            // when facing opposite travel direction, e.g. after a 180° Quickturn or jumping with `S`!).
+            let facing_along = facing - wall.normal * facing.dot(wall.normal);
+            let v_along = flat(self.vel) - wall.normal * self.vel.dot(wall.normal);
+            let allow_back = v_along.length() >= 3.5 || mag_chain || double || self.ago(T::Quickturn) < 0.8;
+            let ahead = if allow_back && v_along.length() > 1.5 && (v_along.dot(facing_along) < 0.0 || mag_chain) {
+                v_along.normalize()
+            } else if facing_along.length() >= 0.55 {
+                facing_along.normalize()
+            } else if allow_back && v_along.length() > 1.5 {
+                v_along.normalize()
+            } else {
                 continue;
-            }
-            let ahead = along.normalize();
-            // The body has to be going that way too, unless it is turning back.
-            if !double && self.carry <= moving && (v.dot(ahead) < 0.5 || wall.normal.dot(v) < -0.8) {
+            };
+            // Only reject charging head-first into a wall when not chaining a double/Mag Dash.
+            if !double && self.carry <= moving && wall.normal.dot(v) < -0.85 {
                 continue;
             }
             // Needs air under the feet, otherwise it is just running next to a wall.
@@ -600,6 +619,7 @@ impl PlayerSim {
         self.run_fall = if self.dive.take().is_some() { 0.0 } else { self.honest_fall(-self.vel.y, tune).max(0.0) };
         self.fall_peak = 0.0;
         self.run_held = 0.0;
+        self.wallrun_corner_t = 0.0;
         self.run_double = false;
         // With the stim in, a run is faster than the legs brought.
         let speed = if self.overdrive > 0.0 { speed.max((speed * tune.overdrive_speed).min(tune.run_speed * tune.overdrive_speed)) } else { speed };
@@ -648,8 +668,9 @@ impl PlayerSim {
         let speed = along.length();
         let along = along.normalize_or_zero();
         let facing = look_flat(self.yaw);
-        let reversed = facing.dot(along) < -0.6;
-        if (input.quickturn || (reversed && input.jump)) && self.swap_arms(wall, along, speed, tune) {
+        let _reversed = facing.dot(along) < -0.6;
+        // Quickturn (`Q`) explicitly swaps arms on a wall; do NOT hijack Space during backwards wallrunning!
+        if input.quickturn && self.swap_arms(wall, along, speed, tune) {
             return;
         }
         // Pressed again, or with that setting on, let go of.
@@ -715,20 +736,21 @@ impl PlayerSim {
             (h.normal.y.abs() < 0.2 && h.dist > 0.0).then_some(h)
         });
         if let Some(h) = &attached {
-            // Follow gently curved or faceted walls.
+            // Follow gently curved or faceted walls and reset corner persistence.
+            self.wallrun_corner_t = 0.0;
             self.run_gap = (h.dist - self.cap.radius).max(0.0);
             let w = Wall::new(h);
             if w.normal.dot(wall.normal) > 0.8 {
                 self.wall = Some(w);
                 self.run_wall = Some(w);
             }
+        } else {
+            // Authentic 200 ms wallrun corner persistence for Cut Dashes & Wrap-Arounds!
+            self.wallrun_corner_t += dt;
         }
-        let forward = self.wish.dot(along);
+        let corner_lost = attached.is_none() && self.wallrun_corner_t >= 0.20;
         if self.state_t > time
-            || attached.is_none()
-            // Keys that point elsewhere first get the chance to aim a dash.
-            || (forward < -0.1 && self.state_t > 0.25)
-            || (forward < 0.2 && self.state_t > 0.25 && self.wish.length() > 0.1)
+            || corner_lost
             || (flat(self.vel).dot(along) < 3.5 && !(self.loadout.left == LeftGear::Clamp && self.powergrip && self.run_pace > 3.5))
             || self.wants_off(input)
         {
@@ -774,7 +796,12 @@ impl PlayerSim {
         // Going up or down the wall borrowed some of the pace; it comes back here.
         let speed = along.length().max(tune.wallrun_min * 0.8).max(if self.loadout.left == LeftGear::Clamp && self.powergrip { self.run_pace } else { 0.0 });
         let held = self.run_held + if self.state.is_wallrun() { 0.0 } else { self.ago(T::Wallrun) };
-        if (tune.wallrun_hold..=tune.dash_close).contains(&held) {
+        let incoming_ok = speed.max(self.run_entry).max(self.run_fall) >= 13.5
+            || self.ago(T::Charged) < 2.5
+            || self.ago(T::Hook) < 2.2
+            || self.ago(T::MagDash) < 1.2
+            || self.run_double;
+        if incoming_ok && (tune.wallrun_hold..=tune.dash_close).contains(&held) {
             self.wallrun_dash(wall.normal, speed, held, tune);
         } else {
             self.vel = self.off(wall.normal, speed + 0.6, tune) + Vec3::Y * tune.kick_vy;

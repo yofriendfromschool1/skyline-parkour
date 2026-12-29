@@ -696,6 +696,11 @@ pub fn react(
                 out(Sfx::Pad, 0.45, 1.5);
             }
             MoveEvent::Jets => out(Sfx::Boost, 0.8, 0.85),
+            MoveEvent::RocketBlast(_) => {
+                out(Sfx::Slam, 0.95, 0.55);
+                out(Sfx::Boost, 0.85, 0.62);
+            }
+            MoveEvent::Updraft => out(Sfx::Sweep, 0.35, 1.15),
             MoveEvent::Blink { .. } => {
                 out(Sfx::Zip, 0.8, 0.6);
                 out(Sfx::Clean, 0.45, 1.4);
@@ -857,6 +862,17 @@ pub fn react(
                 Trick::TrussCatch => {}
                 Trick::LedgeHang => out(Sfx::Grab, 0.65, vary),
                 Trick::RebornMagGrip | Trick::RebornSurge => {}
+                Trick::Pogo => {
+                    out(Sfx::Boost, 0.85, 1.18);
+                    out(Sfx::Clean, 0.6, 1.1);
+                }
+                Trick::PropDash => out(Sfx::Dash, 0.78, 1.15),
+                Trick::WallParry => {
+                    out(Sfx::Clean, 0.85, 1.25);
+                    out(Sfx::Boost, 0.75, 1.1);
+                }
+                Trick::RocketJump => out(Sfx::Slam, 0.85, 0.72),
+                Trick::Updraft => out(Sfx::Wing, 0.68, 1.18),
             },
         }
     }

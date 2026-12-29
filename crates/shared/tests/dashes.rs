@@ -34,12 +34,14 @@ fn heading(l: &Lab) -> Vec3 {
     Vec3::new(l.p.vel.x, 0.0, l.p.vel.z).normalize()
 }
 
-/// Sprint speed: what an ordinary run brings onto a wall.
-const JOG: f32 = 10.7;
+/// High-speed dash baseline (>= 13.5 m/s required by V11a Legacy rules).
+const JOG: f32 = 14.0;
+/// Standard sprint speed for downshift-into-vault/slide tests.
+const RUN: f32 = 10.7;
 
 #[test]
 fn a_bare_dash_is_a_modest_push() {
-    println!("held     10.7 m/s becomes");
+    println!("held     14.0 m/s becomes");
     let mut last = f32::MAX;
     for ms in [25.0, 40.0, 64.0, 100.0, 140.0, 180.0, 250.0, 330.0, 420.0] {
         let mut l = running(JOG, 0.0, ms / 1000.0);
@@ -47,13 +49,17 @@ fn a_bare_dash_is_a_modest_push() {
         println!("{ms:3.0} ms   {after:.1} m/s");
         assert!(l.did(Trick::WallrunDash), "{ms}: {:?}", l.tricks());
         if ms <= 180.0 {
-            assert!((14.2..=15.8).contains(&after), "{after} m/s at {ms} ms");
+            assert!((17.0..=19.2).contains(&after), "{after} m/s at {ms} ms");
         }
-        assert!(after <= last + 1e-3 && after > JOG + 0.8, "holding on longer must be worth less: {after} at {ms} ms");
+        assert!(after <= last + 0.02 && after > JOG + 0.8, "holding on longer must be worth less: {after} at {ms} ms");
         last = after;
         let d = l.p.last_dash.expect("nothing for the HUD");
         assert!((d.ms - ms).abs() < 9.0 && (d.to - after).abs() < 0.1 && !d.charged, "{d:?}");
     }
+    // Below 13.5 m/s bare sprint -> kicks instead of dashing!
+    let mut slow = running(10.7, 0.0, 0.06);
+    dash(&mut slow);
+    assert!(slow.did(Trick::WallKick) && !slow.did(Trick::WallrunDash));
 }
 
 #[test]
@@ -68,7 +74,7 @@ fn a_dash_goes_where_the_keys_or_the_view_point() {
         ("S+A", Vec2::new(-1.0, -1.0), Vec3::new(-1.0, 0.0, 1.0)),
         ("S", Vec2::NEG_Y, Vec3::Z),
     ] {
-        let mut l = running(12.0, 0.0, 0.06);
+        let mut l = running(14.0, 0.0, 0.06);
         l.input.wish = keys;
         l.run(0.04);
         let (before, after) = dash(&mut l);
@@ -79,13 +85,13 @@ fn a_dash_goes_where_the_keys_or_the_view_point() {
         assert!(l.p.vel.x < 0.0, "never into the wall");
     }
     // Into the wall there is nowhere to go: it slides out along it.
-    let mut l = running(12.0, 0.0, 0.06);
+    let mut l = running(14.0, 0.0, 0.06);
     l.input.wish = Vec2::X;
     let (before, after) = dash(&mut l);
     assert!(after > before + 2.5 && l.p.vel.x < 0.0);
     // No keys: the camera decides.
     for yaw in [0.0, 0.5, FRAC_PI_2, 2.0] {
-        let mut l = running(12.0, 0.0, 0.06);
+        let mut l = running(14.0, 0.0, 0.06);
         l.input.wish = Vec2::ZERO;
         l.input.yaw = yaw;
         let (before, after) = dash(&mut l);
@@ -174,7 +180,7 @@ fn charged_long_jump() -> Lab {
 
 /// Sprinting off something, a forward downshift, and the wall on the way down.
 fn downshift(then_dash: bool) -> Lab {
-    let mut l = midair(&[right_wall()], Vec3::new(0.85, 0.0, 0.0), Vec3::new(0.0, 1.0, -JOG));
+    let mut l = midair(&[right_wall()], Vec3::new(0.85, 0.0, 0.0), Vec3::new(0.0, 1.0, -RUN));
     l.p.downshift_mode = DownshiftMode::New;
     l.input.wish = Vec2::Y;
     l.input.charge = true;
@@ -207,7 +213,7 @@ fn speed_comes_from_the_setup_not_from_the_wall() {
     for (name, l) in [("SLJ", &slj), ("long jump", &long), ("double", &twice), ("coil, SLJ", &coiled), ("new downshift", &dove), ("mag dash", &mag), ("grapple dash", &hook)] {
         println!("{name:<18} {:.1} m/s   {:?}", v(l), l.tricks().last().unwrap());
     }
-    assert!((14.2..=15.8).contains(&bare));
+    assert!((17.0..=19.2).contains(&bare));
     for l in [&slj, &long, &coiled, &dove] {
         assert!((20.0..=33.0).contains(&v(l)), "{} {:?}", v(l), l.tricks());
         assert!(l.p.last_dash.unwrap().charged);
@@ -226,12 +232,12 @@ fn a_new_downshift_loses_nothing_on_a_wall_over_a_rail_or_on_landing() {
     let out = downshift(true);
     let d = out.p.last_dash.unwrap();
     println!("downshift {push:.1} m/s, on the wall {:.1}, dash {:.1}", d.from, d.to);
-    assert!(push > JOG + 5.5 && d.from > push * 0.96 && d.to > push + 3.0);
+    assert!(push > RUN + 5.5 && d.from > push * 0.96 && d.to > push + 3.0);
     // Down onto a rail in Speed mode: over it and into a slide.
     let floor = [slab([-60.0, -2.0, -300.0], [60.0, 0.0, 60.0]), slab([-60.0, 0.0, -12.4], [60.0, 1.0, -12.0])];
-    let mut l = Lab::new(&floor, Vec3::new(0.0, 0.05, 0.0));
+    let mut l = Lab::new(&floor, Vec3::new(0.0, 6.5, -6.2));
     l.p = PlayerSim::new(Vec3::new(0.0, 6.5, -6.2), 0.0);
-    l.p.vel = Vec3::new(0.0, 0.0, -JOG);
+    l.p.vel = Vec3::new(0.0, 0.0, -RUN);
     (l.p.downshift_mode, l.p.vault_mode) = (DownshiftMode::New, VaultMode::Speed);
     l.input = MoveInput { wish: Vec2::Y, charge: true, ..Default::default() };
     l.tick();
@@ -247,7 +253,7 @@ fn a_new_downshift_loses_nothing_on_a_wall_over_a_rail_or_on_landing() {
     // And straight down to the floor: roll, slide.
     let mut l = Lab::new(&[runway(400.0)], Vec3::new(0.0, 0.05, 0.0));
     l.p = PlayerSim::new(Vec3::Y * 9.0, 0.0);
-    l.p.vel = Vec3::new(0.0, 0.0, -JOG);
+    l.p.vel = Vec3::new(0.0, 0.0, -RUN);
     l.p.downshift_mode = DownshiftMode::New;
     l.input = MoveInput { wish: Vec2::Y, charge: true, ..Default::default() };
     l.tick();

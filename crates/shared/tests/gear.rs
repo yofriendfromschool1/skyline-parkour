@@ -660,12 +660,17 @@ fn the_clamp_runs_up_and_down_walls() {
     // Without the clamp the view changes nothing.
     let bare = |p: f32| grip_run(p, 0.8, LeftGear::None).1;
     assert!((bare(1.2) - bare(-1.2)).abs() < 1e-3);
-    // Going up costs pace only while going up: a dash still has all of it.
-    let (mut l, _) = grip_run(1.2, 0.2, LeftGear::Clamp);
-    assert!(l.p.speed() < 7.0, "{}", l.p.speed());
+    // Going up costs pace only while going up: a dash at >= 13.5 m/s still has all of it.
+    let wall = slab([1.6, -60.0, -90.0], [6.0, 60.0, 90.0]);
+    let mut l = midair(&[wall], Vec3::new(0.8, 0.0, 0.0), Vec3::new(0.0, 2.0, -14.2));
+    wearing(&mut l, LeftGear::Clamp);
+    assert!(reach_for(&mut l, 1.0, 0.0, 0.4));
+    l.input.pitch = 1.2;
+    l.run(0.2);
+    assert!(l.p.speed() < 9.5, "{}", l.p.speed());
     l.input.pitch = 0.0;
     l.tap_jump();
-    assert!(l.did(Trick::WallrunDash) && l.p.speed() > 13.0, "{:?} {}", l.tricks(), l.p.speed());
+    assert!(l.did(Trick::WallrunDash) && l.p.speed() > 16.0, "{:?} {}", l.tricks(), l.p.speed());
 }
 
 #[test]

@@ -82,6 +82,18 @@ impl Gen {
         self.fans.push(super::Fan { pos: fan + Vec3::Y * 1.165, radius: 0.54 });
     }
 
+    /// Industrial rooftop updraft turbine fan (real mechanical shroud + spinning steel blades,
+    /// NOT a glowing sci-fi pad!). Bigger radius = higher updraft lift column.
+    pub fn updraft_fan(&mut self, at: Vec3, radius: f32) {
+        let rim = radius + 0.28;
+        self.solids.push(Solid::cylinder(at + Vec3::Y * 0.42, rim, 0.42, Surface::Metal, Role::Prop).tinted(0.24));
+        self.solids.push(Solid::cylinder(at + Vec3::Y * 0.78, radius * 0.96, 0.08, Surface::RoofDark, Role::Decor));
+        self.solids.push(Solid::cylinder(at + Vec3::Y * 0.90, radius * 0.98, 0.02, Surface::Grate, Role::Decor));
+        // Subtle industrial safety yellow rim collar (mechanical, matte).
+        self.solids.push(Solid::cylinder(at + Vec3::Y * 0.85, rim + 0.04, 0.05, Surface::RunnerYellow, Role::Decor).tinted(0.75));
+        self.fans.push(super::Fan { pos: at + Vec3::Y * 0.92, radius });
+    }
+
     /// A corrugated tank on a steel truss, with a cone for a lid and a ladder.
     pub fn tank(&mut self, at: Vec3, r: &mut Rng) {
         let p = |x: f32, y: f32, z: f32| at + Vec3::new(x, y, z);
@@ -314,6 +326,33 @@ impl Gen {
                         out.push(s.block([0.0, 6.22, face * 0.55], [2.6, 0.035, 0.05], Surface::Skylight, Role::Decor));
                     }
                     self.solids.extend(out);
+                }
+            }
+        }
+        // Large rooftop industrial updraft turbines & billboards across Legacy roofs.
+        for b in 0..self.buildings.len() {
+            let bl = self.buildings[b].clone();
+            let mut r = self.rng(b as i64, 0, 97);
+            if bl.tower.is_some() || self.looks[b].surface == Surface::Crates || bl.roof < 15.0 || !matches!(bl.district, District::Starter | District::Downtown | District::Midtown | District::Industrial) {
+                continue;
+            }
+            if !r.chance(0.48) {
+                continue;
+            }
+            let radius = if bl.district == District::Starter { r.range(1.5, 2.1) } else { r.range(1.6, 2.4) };
+            let near: Vec<(Vec3, Vec3)> = self.solids.iter().filter(|s| s.collides()).map(Solid::aabb).filter(|(lo, hi)| hi.y > bl.roof + 0.05 && lo.y < bl.roof + 5.0 && lo.x < bl.max.x && hi.x > bl.min.x && lo.z < bl.max.y && hi.z > bl.min.y).collect();
+            if let Some(p) = self.clearing(b, &bl, &near, &[], radius + 1.5, &mut r) {
+                let keep_out = radius * 1.25 + 1.8;
+                let clear_links = self.links.iter().filter(|l| l.from == b || l.to == b).all(|l| {
+                    l.path.iter().all(|w| (w.pos.y - bl.roof).abs() > 5.0 || Vec2::new(w.pos.x, w.pos.z).distance(p) > keep_out)
+                });
+                let clear_zips = self.zips.iter().all(|z| {
+                    let a_ok = (z.a.y - bl.roof).abs() > 5.0 || Vec2::new(z.a.x, z.a.z).distance(p) > keep_out;
+                    let b_ok = (z.b.y - bl.roof).abs() > 5.0 || Vec2::new(z.b.x, z.b.z).distance(p) > keep_out;
+                    a_ok && b_ok
+                });
+                if clear_links && clear_zips {
+                    self.updraft_fan(Vec3::new(p.x, bl.roof, p.y), radius);
                 }
             }
         }

@@ -171,7 +171,7 @@ impl PlayerSim {
                     self.pos += delta.normalize() * h.dist + h.normal * GAP;
                     self.truss = None;
                     self.wall = None;
-                    self.truss_cd = 0.25;
+                    self.truss_cd = 0.75;
                     self.grounded = true;
                     self.ground_normal = h.normal;
                     self.vel = Vec3::ZERO;
@@ -220,7 +220,7 @@ impl PlayerSim {
         if vy < 0.0 && (self.pos.y <= truss.base.y + 0.05 || self.probe_ground(world, 0.08).is_some()) {
             self.truss = None;
             self.wall = None;
-            self.truss_cd = 0.30;
+            self.truss_cd = 0.75;
             self.grounded = true;
             self.ground_normal = Vec3::Y;
             self.vel = Vec3::ZERO;

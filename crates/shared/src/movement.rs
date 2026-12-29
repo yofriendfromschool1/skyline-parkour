@@ -220,6 +220,18 @@ pub enum MoveEvent {
     RebornMagGrip(bool),
     /// Reborn Adrenaline Surge burst activated.
     RebornSurge,
+    /// Impulse RPG concussive blast at world position.
+    RocketBlast(Vec3),
+    /// Lifted upward inside a Legacy rooftop updraft fan column.
+    Updraft,
+}
+
+/// Active concussive rocket projectile fired by the Impulse RPG (`BackGear::RocketLauncher`).
+#[derive(Clone, Copy, Debug)]
+pub struct Rocket {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub age: f32,
 }
 
 /// What can be done to a door.
@@ -699,7 +711,7 @@ impl Default for Tuning {
             dash_double: 3.2,
             dash_coil: 2.0,
             dash_hooked: 2.0,
-            dash_fresh: 0.06,
+            dash_fresh: 0.10,
             dash_crisp_time: 0.18,
             dash_crisp: 0.85,
             dash_close: 0.45,
@@ -1048,6 +1060,27 @@ pub struct PlayerSim {
     hip_cd_from: f32,
     /// Fastest this airtime.
     air_best: f32,
+    /// Peak stored total speed (H+V `vel.length()`) for Pulse Thrusters Momentum Capacitor.
+    pub thrust_cap: f32,
+    thrust_hold_t: f32,
+    /// Corner persistence timer (up to 0.20 s past a building corner for Cut Dashes / Wrap-Arounds).
+    wallrun_corner_t: f32,
+    /// Edge Jump coyote grace timer (~0.10 s after leaving a roof edge).
+    edge_coyote_t: f32,
+    /// Flat Slide-Stop / Roll-Cancel Jump window (~0.18 s).
+    slide_cancel_t: f32,
+    /// Pogo bounce window after a crisp Skydive roll.
+    pogo_t: f32,
+    pogo_speed: f32,
+    /// Grapple B-Hop counter (up to 3 chained ground hops keeping speed).
+    pub grapple_bhops: u8,
+    grapple_bhop_t: f32,
+    hook_on_prop: bool,
+    hook_on_zip: bool,
+    hook_hold_t: f32,
+    /// Active Impulse RPG projectile in Sandbox / Free-Roam.
+    pub rocket: Option<Rocket>,
+    fan_trick_t: f32,
     blink_aim: Option<Vec3>,
     counts: kit::Counts,
     /// Spring pads that are out: this player's, oldest first, and everyone else's.
@@ -1228,6 +1261,10 @@ enum T {
     Hook,
     /// The sword was swung at the ground.
     Parry,
+    /// The sword was swung near a wall at high speed.
+    WallParry,
+    /// The view just flipped 180 degrees via Quickturn.
+    Quickturn,
     /// Wanted to slide with no legs left for it.
     Tired,
     /// Ran or flew into something upright.
@@ -1390,6 +1427,20 @@ impl PlayerSim {
             hip_cd: 0.0,
             hip_cd_from: 1.0,
             air_best: 0.0,
+            thrust_cap: 0.0,
+            thrust_hold_t: 0.0,
+            wallrun_corner_t: 0.0,
+            edge_coyote_t: 0.0,
+            slide_cancel_t: 0.0,
+            pogo_t: 0.0,
+            pogo_speed: 0.0,
+            grapple_bhops: 0,
+            grapple_bhop_t: 0.0,
+            hook_on_prop: false,
+            hook_on_zip: false,
+            hook_hold_t: 0.0,
+            rocket: None,
+            fan_trick_t: 0.0,
             blink_aim: None,
             counts: kit::Counts::default(),
             springs: Vec::new(),
@@ -1491,6 +1542,102 @@ impl PlayerSim {
 
     pub fn capsule(&self) -> Capsule {
         self.cap
+    }
+
+    /// Fire the Sandbox / Free-Roam Impulse RPG (`BackGear::RocketLauncher`).
+    pub(super) fn fire_rocket(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
+        if self.back_cd > 0.0 || self.rocket.is_some() || self.state == MoveState::Dead {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        let eye = self.anchor() + Vec3::Y * self.eye_height();
+        let dir = look_dir(self.yaw, self.pitch);
+        self.wait_back(2.2);
+        self.counts.back = self.counts.back.wrapping_add(1);
+        // Immediate concussive rocket-jump blast if fired straight at nearby ground/wall!
+        if let Some(hit) = world.cast_ray(eye, dir, 2.6) {
+            self.detonate_rocket(hit.point, tune);
+        } else {
+            self.rocket = Some(Rocket { pos: eye + dir * 0.65, vel: dir * 42.0, age: 0.0 });
+        }
+    }
+
+    fn detonate_rocket(&mut self, blast: Vec3, tune: &Tuning) {
+        self.rocket = None;
+        let center = self.pos + Vec3::Y * 0.9;
+        let to = center - blast;
+        let dist = to.length();
+        if dist < 6.5 {
+            let falloff = (1.0 - dist / 6.5).clamp(0.25, 1.0);
+            let dir = if dist > 0.1 { to / dist } else { Vec3::Y };
+            let push = (19.0 + 5.0 * falloff) * falloff;
+            let boost = (dir * push + Vec3::Y * (7.5 * falloff)).clamp_length_max(self.top_speed(tune));
+            self.vel = if self.uncapped {
+                self.vel + boost
+            } else {
+                (self.vel + boost).clamp_length_max(tune.speed_cap.min(tune.speed_limit))
+            };
+            self.vel.y = self.vel.y.max(11.5 * falloff);
+            self.fall_over();
+            self.leave_ground();
+            self.trick(Trick::RocketJump);
+        }
+        self.events.push(MoveEvent::RocketBlast(blast));
+    }
+
+    fn step_rocket(&mut self, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
+        let Some(mut r) = self.rocket else { return };
+        r.age += dt;
+        let step = r.vel * dt;
+        let len = step.length();
+        if len > 1e-4
+            && let Some(hit) = world.cast_ray(r.pos, step / len, len)
+        {
+            self.detonate_rocket(hit.point, tune);
+            return;
+        }
+        r.pos += step;
+        if r.age > 3.5 {
+            self.rocket = None;
+        } else {
+            self.rocket = Some(r);
+        }
+    }
+
+    /// Legacy functional rooftop updraft fans & spinning turbines: bigger fan = higher lift!
+    /// Real mechanical updraft fans (NOT glowing sci-fi trampoline discs).
+    fn step_fans(&mut self, features: &Features, dt: f32) {
+        if self.is_reborn() || self.state == MoveState::Dead || self.path.is_some() || features.fans.is_empty() {
+            return;
+        }
+        for fan in &features.fans {
+            if fan.radius < 1.1 {
+                continue;
+            }
+            let dx = self.pos.x - fan.pos.x;
+            let dz = self.pos.z - fan.pos.z;
+            let horiz = (dx * dx + dz * dz).sqrt();
+            let dy = self.pos.y - fan.pos.y;
+            let reach_h = 8.0 + fan.radius * 9.0;
+            if horiz <= fan.radius * 1.25 && dy >= -0.35 && dy <= reach_h {
+                let falloff = (1.0 - (dy.max(0.0) / reach_h).powi(2)).clamp(0.2, 1.0);
+                let target_vy = (8.5 + fan.radius * 4.5) * falloff;
+                if self.vel.y < target_vy {
+                    self.vel.y = (self.vel.y + 60.0 * dt).min(target_vy);
+                }
+                if self.grounded {
+                    self.pos.y += 0.08;
+                    self.leave_ground();
+                }
+                self.fall_over();
+                if self.fan_trick_t <= 0.0 && fan.radius >= 1.2 {
+                    self.fan_trick_t = 1.6;
+                    self.events.push(MoveEvent::Updraft);
+                    self.trick(Trick::Updraft);
+                }
+                break;
+            }
+        }
     }
 
     /// Target eye height for the current stance; the camera eases toward it.
@@ -1662,7 +1809,7 @@ impl PlayerSim {
             self.spare_runs = self.spare_runs.map(|s| s.min(self.perks.runs - 1));
         }
         self.stow_kit();
-        for t in [&mut self.slide_cd, &mut self.long_cd, &mut self.truss_cd] {
+        for t in [&mut self.slide_cd, &mut self.long_cd, &mut self.truss_cd, &mut self.edge_coyote_t, &mut self.slide_cancel_t, &mut self.pogo_t, &mut self.grapple_bhop_t, &mut self.fan_trick_t] {
             *t = (*t - dt).max(0.0);
         }
         let jump_press = input.jump && !self.jump_was;
@@ -1675,6 +1822,9 @@ impl PlayerSim {
         }
         if input.crouch && !self.crouch_was {
             self.mark(T::CrouchPress);
+        }
+        if input.quickturn {
+            self.mark(T::Quickturn);
         }
         let charge_press = input.charge && !self.charge_was;
         if !self.is_reborn() {
@@ -1729,6 +1879,8 @@ impl PlayerSim {
 
         self.step_gear(input, world, features, tune, dt);
         self.step_thrust(dt);
+        self.step_rocket(world, tune, dt);
+        self.step_fans(features, dt);
         if self.state == MoveState::Dead {
             return;
         }
@@ -1765,6 +1917,7 @@ impl PlayerSim {
             MoveState::Skate if self.grounded => self.step_skate(input, world, tune, dt),
             _ if self.grounded => {
                 if !self.try_truss(input, features, tune) && !self.try_reborn_slide_vault(world, tune) {
+                    self.rush_doors(world, features, dt);
                     self.step_ground(input, wish, world, tune, dt);
                 }
             }
@@ -2104,10 +2257,21 @@ impl PlayerSim {
             MoveState::Roll if self.state_t > 0.42 => self.enter(MoveState::Run),
             MoveState::Stagger if self.state_t > 0.75 && self.pending.is_none() => self.enter(MoveState::Run),
             MoveState::Slide => {
-                // Let go, too slow, or no legs left for it: up on the feet.
-                let up = (!input.down && self.state_t > 0.22) || self.slide_fuel <= 0.0;
-                if (up && self.set_stance(world, false)) || speed < 3.4 {
-                    self.enter(if input.crouch { MoveState::Crouch } else { MoveState::Run });
+                // Pressing Charge during a slide roll-cancels it for a flat momentum-preserving jump.
+                if self.primed() && self.ago(T::Primed) < dt * 1.5 {
+                    self.slide_cancel_t = 0.18;
+                    if self.set_stance(world, false) {
+                        self.enter(MoveState::Run);
+                    }
+                } else {
+                    // Let go, too slow, or no legs left for it: up on the feet.
+                    let up = (!input.down && self.state_t > 0.22) || self.slide_fuel <= 0.0;
+                    if (up && self.set_stance(world, false)) || speed < 3.4 {
+                        if !input.down && speed >= 5.0 {
+                            self.slide_cancel_t = 0.18;
+                        }
+                        self.enter(if input.crouch { MoveState::Crouch } else { MoveState::Run });
+                    }
                 }
             }
             MoveState::Run | MoveState::Idle if input.down && speed > 5.2 && self.ago(T::DownPress) < 0.25 => self.start_slide(tune),
@@ -2314,6 +2478,8 @@ impl PlayerSim {
                 self.grounded = false;
                 self.ground_normal = Vec3::Y;
                 self.fall_peak = 0.0;
+                // Walking/running off a roof edge grants ~100 ms Edge Jump coyote frames!
+                self.edge_coyote_t = 0.10;
                 if self.state != MoveState::Roll {
                     self.set_stance(world, false);
                 }
@@ -2363,6 +2529,18 @@ impl PlayerSim {
         let coil_add = if coiled { 1.0 } else { 0.0 };
         let heading = if speed > 4.0 { rotate_toward(flat(self.vel) / speed, facing_wish, 0.5) } else { facing_wish };
         let primed = self.primed();
+        // Pogo bounce: Skydive -> Perfect Land -> Charge + Jump scales height & carry with impact speed.
+        if primed && self.pogo_t > 0.0 {
+            let pogo_v = self.pogo_speed.max(speed);
+            self.pogo_t = 0.0;
+            let up = (tune.high_vy + (pogo_v - 16.0).max(0.0) * 0.28).min(if self.uncapped { f32::INFINITY } else { 22.0 });
+            let fwd = speed.max((pogo_v * 0.65).min(if self.uncapped { f32::INFINITY } else { 32.0 }));
+            self.vel = heading * fwd + Vec3::Y * (up + ramp);
+            self.spend_charge(tune);
+            self.trick(Trick::Pogo);
+            self.leave_ground();
+            return true;
+        }
         if !primed && self.edge_jump(world, heading, tune) {
             return true;
         }
@@ -2395,6 +2573,19 @@ impl PlayerSim {
             let extra = ((speed - 5.0) * tune.slide_jump).max(0.6).min(if self.uncapped { f32::INFINITY } else { tune.slide_jump_max });
             self.vel.y = tune.jump_vy + ramp + extra;
             self.trick(Trick::SlideJump);
+        } else if self.slide_cancel_t > 0.0 {
+            // Flat Slide-Stop / Roll-Cancel Jump: stays low while preserving >= 96% horizontal speed.
+            self.slide_cancel_t = 0.0;
+            self.vel.x *= 0.98;
+            self.vel.z *= 0.98;
+            self.vel.y = tune.jump_vy + ramp;
+            self.events.push(MoveEvent::Jump);
+        } else if self.grapple_bhops > 0 && self.grapple_bhop_t > 0.0 {
+            // Grapple B-Hop: up to 3 chained ground hops keeping full horizontal momentum!
+            self.grapple_bhops -= 1;
+            self.grapple_bhop_t = 0.0;
+            self.vel.y = tune.jump_vy + ramp;
+            self.events.push(MoveEvent::Jump);
         } else {
             // Hopping along is running: it does not carry more than that either. What it
             // gives up is height.
@@ -2461,11 +2652,17 @@ impl PlayerSim {
         }
         // Coyote jump: ran off an edge a moment ago.
         if self.ago(T::JumpPress) < tune.buffer
-            && self.ago(T::Ground) < tune.coyote
+            && (self.ago(T::Ground) < tune.coyote || self.edge_coyote_t > 0.0)
             && self.pending.is_none()
-            && self.try_jump(input, wish, world, tune)
         {
-            return;
+            let heading = if wish.length() > 0.1 { wish.normalize() } else { look_flat(self.yaw) };
+            if self.edge_coyote_t > 0.0 && !self.primed() && self.edge_jump(world, heading, tune) {
+                self.edge_coyote_t = 0.0;
+                return;
+            }
+            if self.ago(T::Ground) < tune.coyote && self.try_jump(input, wish, world, tune) {
+                return;
+            }
         }
         if self.ago(T::JumpPress) < tune.buffer && self.late_wall_jump(world, tune) {
             return;
@@ -2482,7 +2679,8 @@ impl PlayerSim {
             if !input.down || self.diving || self.ago(T::Coil) > 0.9 {
                 self.uncoil(world);
             }
-        } else if !self.coil_spent && !self.diving && self.dive.is_none() && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
+        } else if !self.coil_spent && !self.diving && self.dive.is_none() && self.vel.y > 0.0 && self.ago(T::DownPress) < dt * 1.5 && self.ago(T::Jump) > 0.05 && !self.about_to_land(world) {
+            // Coil Dash rule: coil ONLY while rising (`vel.y > 0.0`), NEVER while falling!
             self.coil();
         }
         self.enter(if self.cap == COILED {
@@ -2530,11 +2728,12 @@ impl PlayerSim {
             let keep = (-2.6 * dt).exp();
             (self.vel.x, self.vel.z) = (self.vel.x * keep, self.vel.z * keep);
         }
-        // A dive goes where it was going; a forward one can be led a little.
+        // A dive goes where it was going; a forward one or Cyber Leg can be steered in midair.
         if let Some(d) = self.dive {
             let speed = self.speed();
-            if d.mode == DownshiftMode::New && speed > 1.0 && wish.length() > 0.1 {
-                let v = rotate_toward(flat(self.vel) / speed, wish.normalize(), 1.8 * dt) * speed;
+            if (d.mode == DownshiftMode::New || self.loadout.hip == HipGear::CyberLeg) && speed > 1.0 && wish.length() > 0.1 {
+                let rate = if self.loadout.hip == HipGear::CyberLeg { 3.2 } else { 1.8 };
+                let v = rotate_toward(flat(self.vel) / speed, wish.normalize(), rate * dt) * speed;
                 (self.vel.x, self.vel.z) = (v.x, v.z);
             }
             wish = Vec3::ZERO;
@@ -2562,8 +2761,17 @@ impl PlayerSim {
         if pressed && self.deck.is_none() && !owing && self.lip_at_hand(world, tune) && self.try_lip(world, tune) {
             return;
         }
-        if pressed && self.deck.is_none() && self.onward() && self.try_wallrun(world, tune) {
+        if pressed && self.deck.is_none() && self.try_wallrun(world, tune) {
             return;
+        }
+        // Skydive Speedvault: allow vaulting straight out of a skydive in Speed mode,
+        // cancelling fall damage and preserving forward momentum!
+        if self.state == MoveState::Skydive && self.vault_mode == VaultMode::Speed && self.deck.is_none() && !owing {
+            let way = flat(self.vel).normalize_or(facing);
+            if self.try_vault(way, world, tune) {
+                self.fall_over();
+                return;
+            }
         }
         // Over whatever is ahead, if Up was pressed for it. A hook also catches edges
         // the view is not on.
@@ -2635,11 +2843,26 @@ impl PlayerSim {
         let vy = if self.uncapped { self.vel.y - g * dt } else { (self.vel.y - g * dt).max(-top).min((self.vel.y + 30.0 * dt).max(-top)) };
         self.vel.y = (self.vel.y + vy) * 0.5;
         let fall_before = -vy;
+        // Pre-collision glass shatter sweep right before solid wall resolution so jumping,
+        // dashing, vaulting, wallkicking, or swinging into glass breaks it on the first tick!
+        self.rush_doors(world, features, dt);
         let applied = self.vel;
         let before = self.pos;
         let touched = self.slide_move(world, dt);
         let hit = touched.is_some();
         if let Some(h) = touched {
+            // Phase Sword timed Wall Parry: deflect high-speed wall impact into burst speed + lift!
+            if self.loadout.back == BackGear::Sword && self.ago(T::WallParry) < 0.22 && flat(applied).length() >= 12.0 {
+                let n = flat(h.normal).normalize_or(Vec3::Z);
+                let along = (flat(applied) - n * flat(applied).dot(n)).normalize_or(look_flat(self.yaw));
+                let boost = (flat(applied).length() * 1.08 + 3.0).min(self.top_speed(tune));
+                self.vel = (along * 0.78 + n * 0.62).normalize() * boost + Vec3::Y * 7.5;
+                self.fall_over();
+                self.forget(T::WallParry);
+                self.wait_back(tune.phase_cd * 0.6);
+                self.events.push(MoveEvent::Parry(h.point));
+                self.trick(Trick::WallParry);
+            }
             self.bumped(applied, tune);
             // Feet against the rim of something flat on top: that is scraping over it.
             let rim = || world.cast_ray(h.point - flat(h.normal).normalize_or_zero() * 0.1 + Vec3::Y * 0.4, Vec3::NEG_Y, 0.5).is_some_and(|r| r.dist > 0.0 && r.normal.y > WALKABLE);
@@ -2792,6 +3015,9 @@ impl PlayerSim {
         self.ground_normal = normal;
         self.mark(T::Ground);
         self.mark(T::Land);
+        if self.grapple_bhops > 0 {
+            self.grapple_bhop_t = 0.18;
+        }
         self.vel.y = 0.0;
         if self.ago(T::SpeedVault) > self.vault_slide_for {
             self.vault_slide = false;

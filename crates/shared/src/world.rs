@@ -372,6 +372,8 @@ pub struct Features {
     pub billboards: Vec<Billboard>,
     /// Climbable metal Trusses & Reborn vertical climb pipes.
     pub trusses: Vec<Truss>,
+    /// Functional Legacy rooftop updraft fans (bigger fan = higher updraft lift).
+    pub fans: Vec<crate::city::Fan>,
     pad_grid: HashMap<(i32, i32), Vec<u32>>,
     mat_grid: HashMap<(i32, i32), Vec<u32>>,
     zip_grid: HashMap<(i32, i32), Vec<u32>>,
@@ -407,6 +409,11 @@ impl Features {
 
     pub fn with_anchors(mut self, anchors: Vec<Vec3>) -> Self {
         self.anchors = anchors;
+        self
+    }
+
+    pub fn with_fans(mut self, fans: Vec<crate::city::Fan>) -> Self {
+        self.fans = fans;
         self
     }
 

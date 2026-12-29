@@ -17,8 +17,8 @@ pub struct Can {
 const HOLD: f32 = 0.18;
 /// Running at a door this fast is enough to go through it, whatever it is.
 pub const RUSH: f32 = 5.0;
-/// High-speed threshold required to shatter enterable-interior breakable glass panes (`>= 11.5 m/s`).
-pub const GLASS_SHATTER_SPEED: f32 = 11.5;
+/// High-speed threshold required to shatter enterable-interior breakable glass panes (`>= 10.5 m/s`).
+pub const GLASS_SHATTER_SPEED: f32 = 10.5;
 /// How far off a door can be reached for.
 const REACH: f32 = 2.8;
 
@@ -205,33 +205,69 @@ impl PlayerSim {
         self.events.push(MoveEvent::Door { index, act: if open { DoorAct::Shut } else { DoorAct::Open } });
     }
 
-    /// Whoever comes running goes through: red ones fly off their hinges, panes break, and
-    /// the others are pushed open. Before the body gets there, so that nothing is lost.
+    /// Swept pre-collision breakable-glass and rush-door detection.
+    /// Runs BEFORE solid wall resolution using the runner's incoming pre-impact speed
+    /// (`>= 10.5 m/s` for glass panes) and a forward lookahead sweep (`speed * dt + 0.55 m`)
+    /// so hitting glass while sprinting, dashing, vaulting, wallkicking, or swinging ALWAYS
+    /// shatters it cleanly on the first impact tick with ~95% horizontal momentum preserved.
     pub(super) fn rush_doors(&mut self, world: &impl CollisionWorld, features: &Features, dt: f32) {
-        let v = flat(self.vel);
-        let speed = v.length();
-        if speed < RUSH || self.state == MoveState::Dead {
+        if self.state == MoveState::Dead {
             return;
         }
+        let v = flat(self.vel);
+        let h_speed = v.length();
+        // Use horizontal speed or total pre-impact speed (catches dives/swings/wallkicks).
+        let incoming = h_speed.max(self.vel.length());
+        if incoming < RUSH {
+            return;
+        }
+        let fwd_dir = if h_speed > 0.25 { v / h_speed } else { look_flat(self.yaw) };
+        let lookahead = self.cap.radius + incoming * dt + 0.55;
         let near: Vec<(usize, Door)> = features.doors_by(self.pos).map(|(i, d)| (i, *d)).filter(|(i, _)| !world.door_open(*i)).collect();
         for (index, d) in near {
-            let need = if d.kind == DoorKind::Pane { GLASS_SHATTER_SPEED } else { RUSH };
-            if speed < need {
+            let is_pane = d.kind == DoorKind::Pane;
+            let need = if is_pane { GLASS_SHATTER_SPEED } else { RUSH };
+            if incoming < need {
                 continue;
             }
-            // Going at it, and there within two ticks.
             let to = self.pos - d.pos;
             let ahead = to.dot(d.normal);
             let toward = -v.dot(d.normal) * ahead.signum();
-            let side = (to - d.normal * ahead).dot(Vec3::new(-d.normal.z, 0.0, d.normal.x));
-            let tall = -self.cap.height < to.y && to.y < d.height;
-            if !tall || side.abs() > d.half_width + self.cap.radius * 0.6 || toward < need * 0.5 || ahead.abs() > self.cap.radius + 0.08 + toward * dt * 2.5 {
+            let tangent = Vec3::new(-d.normal.z, 0.0, d.normal.x);
+            let side = (to - d.normal * ahead).dot(tangent);
+            let tall = if is_pane {
+                self.pos.y + self.cap.height >= d.pos.y - 0.15 && self.pos.y <= d.pos.y + d.height + 0.25
+            } else {
+                -self.cap.height < to.y && to.y < d.height
+            };
+            if !tall {
+                continue;
+            }
+            let width_ok = side.abs() <= d.half_width + self.cap.radius * (if is_pane { 0.85 } else { 0.6 });
+            let hit = if is_pane {
+                // Swept segment intersection against the glass plane along `fwd_dir * lookahead`.
+                let approach = -fwd_dir.dot(d.normal) * ahead.signum();
+                let dist_hit = ahead.abs() <= lookahead && approach > 0.22 && width_ok;
+                let cross_hit = {
+                    let next_pos = self.pos + fwd_dir * lookahead;
+                    let next_ahead = (next_pos - d.pos).dot(d.normal);
+                    let crossed = ahead * next_ahead <= 0.0;
+                    let frac = if (ahead - next_ahead).abs() > 1e-4 { (ahead / (ahead - next_ahead)).clamp(0.0, 1.0) } else { 0.0 };
+                    let p_hit = self.pos.lerp(next_pos, frac);
+                    let s_hit = (p_hit - d.pos).dot(tangent);
+                    crossed && s_hit.abs() <= d.half_width + self.cap.radius * 0.85
+                };
+                dist_hit || cross_hit
+            } else {
+                width_ok && toward >= need * 0.5 && ahead.abs() <= self.cap.radius + 0.08 + toward * dt * 2.5
+            };
+            if !hit {
                 continue;
             }
             world.set_door(index, true);
             let act = if matches!(d.kind, DoorKind::Red | DoorKind::Pane) { DoorAct::Smash } else { DoorAct::Open };
-            if d.kind == DoorKind::Pane {
-                // Bursting through interior glass preserves ~95% horizontal momentum.
+            if is_pane {
+                // Shattering glass disables its collider immediately and preserves ~95% horizontal momentum.
                 self.vel.x *= 0.95;
                 self.vel.z *= 0.95;
             }

@@ -254,7 +254,12 @@ fn reproject_from(
 fn present(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let mode = fg.params.x;
     if mode < 0.5 {
-        // Even frame: present fresh real frame R_k IMMEDIATELY (zero extra lag!).
+        // Even frame: when Frame Warp is OFF (`camera_info.z > 0.5`), present R_{k-1} so
+        // presentation order is strictly monotonic (R_{k-1} -> I_{k-0.5} -> R_k) with zero
+        // backward camera stutter! When Frame Warp is ON, present R_k immediately.
+        if fg.camera_info.z > 0.5 {
+            return textureSampleLevel(prev_color, linear_sampler, in.uv, 0.0);
+        }
         return textureSampleLevel(curr_color, linear_sampler, in.uv, 0.0);
     }
     if mode > 1.5 {

@@ -44,18 +44,20 @@ fn edge_jump_scales_past_18_7_and_hits_legacy_ceiling_smoothly() {
     let tune = Tuning::default();
     assert!(tune.edge_cap >= 36.0 && tune.edge_cap <= 42.0, "edge_cap {}", tune.edge_cap);
 
-    // Normal run (~10.7 m/s): clean ~1.75x multiplier -> ~18.7 m/s.
+    // V11a 1:1 Legacy curve:
+    // - Plain run (~10.7 m/s) gives a modest bump (~1.22x-1.30x, ~13-14 m/s, NOT a rocket launch!).
     let run = off_roof(10.7, false, VaultMode::Monkey);
     assert!(run.did(Trick::EdgeJump));
-    assert!((run.p.speed() / 10.7 - 1.75).abs() < 0.03, "run edge jump {}", run.p.speed());
+    let run_mult = run.p.speed() / 10.7;
+    assert!((1.22..=1.30).contains(&run_mult), "run edge jump mult {run_mult:.3} ({:.2} m/s)", run.p.speed());
 
-    // Dash momentum (14, 18, 21 m/s) MUST NOT be clamped at 18.7 m/s!
+    // Dash momentum (14, 18, 21 m/s) scales smoothly up toward 1.75x and NEVER clamps at 18.7 m/s!
     let mut prev = run.p.speed();
-    for speed in [14.0f32, 18.0, 21.0] {
+    for (speed, min_mult) in [(14.0f32, 1.35), (18.0, 1.62), (21.0, 1.72)] {
         let l = off_roof(speed, false, VaultMode::Speed);
         assert!(l.did(Trick::EdgeJump), "{speed}: {:?}", l.tricks());
         let out = l.p.speed();
-        assert!((out / speed - 1.75).abs() < 0.03, "{speed} -> {out}");
+        assert!(out / speed >= min_mult && out / speed <= 1.78, "{speed} -> {out} ({:.3}x)", out / speed);
         assert!(out > prev + 4.0, "monotonically scaling: {prev} -> {out}");
         prev = out;
     }

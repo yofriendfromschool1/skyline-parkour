@@ -158,6 +158,17 @@ tricks! {
     // --- Climbable Metal Trusses ---
     TrussClimb, "TRUSS", 12.0, Basic;
     TrussCatch, "TRUSS CATCH", 38.0, Link;
+    // --- V11a Legacy Parity & Updated Gear ---
+    /// Skydive -> Perfect Land -> Charge + Jump velocity-scaled bounce.
+    Pogo, "POGO", 48.0, Dash;
+    /// Grapple pull/jump burst straight off a rooftop prop.
+    PropDash, "PROP DASH", 40.0, Gear;
+    /// Timed Phase Sword parry against a wall at high speed.
+    WallParry, "WALL PARRY", 46.0, Gear;
+    /// Concussive rocket-jump propulsion from the Impulse RPG.
+    RocketJump, "ROCKET JUMP", 38.0, Gear;
+    /// Lifted upward inside a Legacy rooftop turbine updraft fan column.
+    Updraft, "UPDRAFT", 20.0, Link;
 }
 
 pub const MAX_TIER: u8 = 5;

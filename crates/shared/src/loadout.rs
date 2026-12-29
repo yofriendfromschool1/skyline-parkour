@@ -91,6 +91,7 @@ slot! {
         Sword, "Phase Sword", 22, 60, "Just before the ground, turns the fall into speed. At a wall, goes straight through the building. Hold it to slip through props by yourself.";
         Deck, "Street Deck", 15, 30, "Ride the roofs. Pressed in midair, the next landing rolls on instead of hurting.";
         Uncapper, "Uncapper Module", 26, 100, "Takes the limit off speed, and off what every jump and dash adds. Switching it ends the combo.";
+        RocketLauncher, "Impulse RPG", 1, 100, "Sandbox concussive propulsion launcher for rocket-jumps and midair boosts. Banned from Ranked & Time Trials.";
     }
 }
 

@@ -99,7 +99,8 @@ fn a_glove_counts_from_the_next_moment_and_for_good() {
             }
             assert_eq!(l.p.powers(), want, "{g:?}, sandbox {sandbox}: after round {round}");
             let b = climb_boost(&mut l);
-            let height = boost_height(&tune, b.ms / 1000.0, 1.0, want.climb);
+            let raw_h = boost_height(&tune, b.ms / 1000.0, 1.0, want.climb);
+            let height = if g == Glove::CyberArm { raw_h.min(3.4) } else { raw_h };
             assert!((b.height - height).abs() < 0.02, "{g:?}, sandbox {sandbox}, round {round}: {} m, {height} by the glove", b.height);
             assert_eq!(l.p.wcb_charges, want.boosts - 1);
         }
@@ -231,7 +232,8 @@ fn a_charge_under_the_glider_is_level_bounded_and_has_its_wait() {
 #[test]
 fn a_downslam_can_be_switched_off() {
     let slam = |allowed: bool| {
-        let mut l = midair(&[], Vec3::ZERO, Vec3::new(0.0, 0.0, -12.0));
+        // Rising velocity required to coil in V11a Legacy rules.
+        let mut l = midair(&[], Vec3::ZERO, Vec3::new(0.0, 3.0, -12.0));
         l.p.allow_downslam = allowed;
         l.input.down = true;
         l.run(0.1);

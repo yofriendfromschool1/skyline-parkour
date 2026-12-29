@@ -94,6 +94,7 @@ pub struct FgRender {
     pub even: bool,
     pub reset: bool,
     pub split_qa: bool,
+    pub warp_on: bool,
     pub size: UVec2,
     pub source: Option<Handle<Image>>,
     pub odd_to_prev: Mat4,
@@ -109,6 +110,7 @@ impl Default for FgRender {
             even: true,
             reset: true,
             split_qa: false,
+            warp_on: false,
             size: UVec2::ONE,
             source: None,
             odd_to_prev: Mat4::IDENTITY,
@@ -289,6 +291,7 @@ pub fn fit(
         even,
         reset,
         split_qa: args.fg_split,
+        warp_on: settings.graphics.frame_warp,
         size,
         source: Some(source),
         odd_to_prev: render.odd_to_prev,
@@ -377,9 +380,18 @@ pub fn capture_camera(
             render.turn_rad = turn;
         }
     } else if let Some((cp, cr, cc)) = hist[1] {
-        // Odd frame: reproject R_k (and fallback R_{k-1}) forward to live odd pose P_{k+1}.
+        // Odd frame:
+        // - When Frame Warp is OFF: reproject to the EXACT midpoint pose (t = 0.5) between
+        //   rendered frames N-1 and N, paired with monotonic R_{N-1} -> I_{N-0.5} -> R_N display!
+        // - When Frame Warp is ON: preserve latest Frame Warp orientation (`live.1`) so
+        //   head-look stays instant while pacing lands smoothly at `T_base * 0.5`.
         let (pp, pr, pc) = hist[0].unwrap_or((cp, cr, cc));
-        let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, live.0, live.1, live.2);
+        let (target_pos, target_rot, target_clip) = if render.warp_on {
+            (live.0, live.1, live.2)
+        } else {
+            (pp.lerp(cp, 0.5), pr.slerp(cr, 0.5), cc)
+        };
+        let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, target_pos, target_rot, target_clip);
         render.odd_to_prev = o2p;
         render.odd_to_curr = o2c;
         render.curr_to_prev = c2p;
@@ -621,7 +633,7 @@ fn prepare(
         odd_to_prev: fg.odd_to_prev,
         odd_to_curr: fg.odd_to_curr,
         curr_to_prev: fg.curr_to_prev,
-        camera_info: Vec4::new(fg.turn_rad, 0.22, 0.0, 0.0),
+        camera_info: Vec4::new(fg.turn_rad, 0.22, if !fg.warp_on && !fg.split_qa && valid >= 2 { 1.0 } else { 0.0 }, 0.0),
     });
     kit.uniform.write_buffer(&device, &queue);
 

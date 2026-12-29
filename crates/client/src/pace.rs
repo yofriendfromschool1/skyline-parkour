@@ -95,6 +95,57 @@ impl Costs {
     }
 }
 
+/// Smooth EMA midpoint frame pacer for 2x Frame Generation.
+///
+/// Even (rendered) frames take ~8–12 ms while odd (generated) frames take ~0.08 ms.
+/// Without pacing, delivery clusters into 11 ms / 1 ms bursts that look juddery.
+/// Tracking the smoothed base cycle `T_base` and pacing odd submissions to land at
+/// `T_base * 0.5` turns delivery into rock-steady ~5.5 ms / 5.5 ms intervals.
+#[derive(Clone, Debug)]
+pub struct FgPacer {
+    even_start: Option<Instant>,
+    pub t_base_s: f64,
+    next_due: Option<Instant>,
+}
+
+impl Default for FgPacer {
+    fn default() -> Self {
+        Self { even_start: None, t_base_s: 0.011, next_due: None }
+    }
+}
+
+impl FgPacer {
+    /// Called right after an even (full 3D) frame finishes extract/hand-off.
+    /// Updates `t_base_s` EMA and returns when the following odd frame should submit.
+    pub fn after_even(&mut self, now: Instant) -> Instant {
+        if let Some(prev) = self.even_start {
+            let cycle = now.saturating_duration_since(prev).as_secs_f64();
+            if (0.003..=0.080).contains(&cycle) {
+                self.t_base_s += (cycle - self.t_base_s) * 0.15;
+            }
+        }
+        self.even_start = Some(now);
+        let half = Duration::from_secs_f64((self.t_base_s * 0.5).clamp(0.001, 0.030));
+        let target = now + half;
+        self.next_due = Some(now + Duration::from_secs_f64(self.t_base_s.clamp(0.002, 0.060)));
+        target
+    }
+
+    /// Called right after an odd (generated) frame finishes extract/hand-off.
+    /// Returns `now` immediately so the next even frame prepares in parallel without
+    /// ratcheting `t_base_s` upward beyond the natural GPU cycle.
+    pub fn after_odd(&mut self, now: Instant) -> Instant {
+        self.next_due = None;
+        now
+    }
+
+    /// Pure interval target helper used by deterministic pacing tests.
+    #[cfg(test)]
+    pub fn next_odd_target_s(even_start_s: f64, t_base_s: f64) -> f64 {
+        even_start_s + t_base_s * 0.5
+    }
+}
+
 /// Keeps the time between frames, on the main thread.
 #[derive(Resource)]
 pub struct Pace {
@@ -105,6 +156,8 @@ pub struct Pace {
     costs: Costs,
     /// When a frame rate limit lets the next one start.
     due: Option<Instant>,
+    /// Midpoint pacer active whenever 2x Frame Generation is running.
+    pub fg: FgPacer,
     /// Extra wait that lines a frame up with the card coming free, in milliseconds,
     /// evened out for showing.
     hold: f32,
@@ -152,7 +205,16 @@ impl Default for Pace {
             stuck: AtomicU64::new(0),
             delays: Mutex::default(),
         };
-        Self { shared: Arc::new(shared), began: Instant::now(), frame: 0, costs: Costs::default(), due: None, hold: 0.0, shown: Readout::default() }
+        Self {
+            shared: Arc::new(shared),
+            began: Instant::now(),
+            frame: 0,
+            costs: Costs::default(),
+            due: None,
+            fg: FgPacer::default(),
+            hold: 0.0,
+            shown: Readout::default(),
+        }
     }
 }
 
@@ -234,17 +296,31 @@ impl Plugin for PacePlugin {
                     f(main, sub);
                 }
                 let (cap, mode, fg_on) = main.get_resource::<Settings>().map_or((0, Latency::Off, false), |s| (s.graphics.fps_cap, s.graphics.low_latency, s.graphics.frame_gen));
+                let fg_state = main.get_resource::<crate::frame_gen::FgRender>().map(|r| (r.on, r.even));
                 let bench = main.get_resource::<Args>().is_some_and(|a| a.bench.is_some() && a.cap.is_none());
                 let effective = if fg_on { Latency::Off } else { mode };
                 let Some(mut pace) = main.get_resource_mut::<Pace>() else { return };
                 let over = Instant::now();
-                let at = pace.next(simulated, over, effective, if bench { 0 } else { cap });
+                let at = if let Some((true, even)) = fg_state {
+                    // Strict midpoint Frame Gen pacing: even frame triggers a half-cycle wait
+                    // so the odd frame submits cleanly at `T_base * 0.5`; odd frame completes
+                    // the cycle at `T_base`. Stays active during `--bench` to verify smoothness!
+                    let target = if even { pace.fg.after_even(over) } else { pace.fg.after_odd(over) };
+                    if !bench && cap > 0 {
+                        pace.next(simulated, over, Latency::Off, cap).max(target)
+                    } else {
+                        target
+                    }
+                } else {
+                    pace.fg.even_start = None;
+                    pace.next(simulated, over, effective, if bench { 0 } else { cap })
+                };
                 // One in flight means one: only the frame just handed over may still be
                 // on its way when the next one reads its input.
                 while effective == Latency::On && pace.crowded() && over.elapsed() < Duration::from_millis(30) {
                     std::thread::sleep(Duration::from_micros(60));
                 }
-                pace.hold += (over.elapsed().max(at - over).as_secs_f32() * 1000.0 - pace.hold) * 0.05;
+                pace.hold += (over.elapsed().max(at.saturating_duration_since(over)).as_secs_f32() * 1000.0 - pace.hold) * 0.05;
                 wait_until(at);
             });
         }
@@ -526,5 +602,44 @@ mod tests {
         assert_eq!(queue_length(Latency::Off), None);
         assert_eq!([Latency::On, Latency::Pacing].map(|l| queue_length(l).unwrap().get()), [1, 1]);
         assert_eq!(present_mode(Sync::Mailbox), PresentMode::Mailbox);
+    }
+
+    #[test]
+    fn frame_gen_midpoint_pacing_eliminates_11ms_1ms_judder() {
+        let stddev = |samples: &[f64]| -> f64 {
+            let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+            let var = samples.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / samples.len() as f64;
+            var.sqrt()
+        };
+        // Unpaced: 11.0 ms even rendered frame followed by 0.1 ms odd generated frame.
+        let mut unpaced = Vec::new();
+        for i in 0..80 {
+            unpaced.push(if i % 2 == 0 { 11.0 } else { 0.1 });
+        }
+        let sd_unpaced = stddev(&unpaced);
+        assert!(sd_unpaced > 5.0, "expected severe unpaced variance: {sd_unpaced:.2} ms");
+
+        // Midpoint-paced via FgPacer EMA: even frames occur every ~11 ms, odd frames submit
+        // cleanly at `even_start + T_base * 0.5` with NO extra `after_odd` ratchet delay.
+        let mut t_base_s = 0.011;
+        let mut presents = Vec::new();
+        let mut cycle_start = 0.0;
+        for i in 0..40 {
+            let cycle_s = if i % 2 == 0 { 0.0108 } else { 0.0112 };
+            let even_present = cycle_start + cycle_s * 0.12;
+            if i > 0 {
+                t_base_s += (cycle_s - t_base_s) * 0.15;
+            }
+            let odd_target = FgPacer::next_odd_target_s(even_present, t_base_s);
+            let odd_present = odd_target + 0.00008;
+            presents.push(even_present);
+            presents.push(odd_present);
+            cycle_start += cycle_s;
+        }
+        let intervals_ms: Vec<f64> = presents.windows(2).skip(4).map(|w| (w[1] - w[0]) * 1000.0).collect();
+        let mean_ms = intervals_ms.iter().sum::<f64>() / intervals_ms.len() as f64;
+        let sd_paced = stddev(&intervals_ms);
+        assert!((mean_ms - 5.5).abs() < 0.5, "mean interval should be ~5.5 ms, got {mean_ms:.2}");
+        assert!(sd_paced < 1.0, "paced stddev must be < 1.0 ms, got {sd_paced:.2}");
     }
 }

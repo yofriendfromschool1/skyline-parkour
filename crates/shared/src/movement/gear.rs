@@ -177,6 +177,7 @@ impl PlayerSim {
             BackGear::Sword => self.step_sword(input, back_press, world, tune, dt),
             BackGear::Deck if back_press => self.toggle_deck(),
             BackGear::Uncapper if back_press => self.toggle_cap(),
+            BackGear::RocketLauncher if back_press => self.fire_rocket(world, tune),
             _ => {}
         }
     }
@@ -326,6 +327,11 @@ impl PlayerSim {
         let out = near + (away.max(0.0) * speed - near).max(0.0) * turned * turned * (3.0 - 2.0 * turned);
         let along = (facing - wall.normal * away).normalize_or_zero();
         self.vel = along * (speed * speed - out * out).max(0.0).sqrt() + wall.normal * if along == Vec3::ZERO { speed } else { out } + Vec3::Y * 3.4;
+        // Record the wall & arm spent so Quickturn -> 2nd Wallrun Dash chains cleanly 100% of the time!
+        self.run_wall = Some(wall);
+        self.run_side = arm;
+        self.run_entry = speed;
+        self.mark(T::LastRun);
         self.forget(T::JumpPress);
         self.mark(T::MagDash);
         self.counts.left = self.counts.left.wrapping_add(1);
@@ -533,6 +539,24 @@ impl PlayerSim {
         self.let_loose();
         self.deck = None;
         self.hook = Some(Hook { anchor });
+        self.hook_hold_t = 0.0;
+        self.hook_on_zip = features.zips.iter().any(|z| {
+            let ab = z.b - z.a;
+            let t = ((anchor - z.a).dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0);
+            (z.a + ab * t).distance(anchor) < 0.75
+        });
+        let eye_h = self.anchor() + Vec3::Y * self.eye_height();
+        let to_a = anchor - eye_h;
+        self.hook_on_prop = !self.hook_on_zip && world.cast_ray(eye_h, to_a.normalize_or_zero(), to_a.length() + 0.6).is_some_and(|h| {
+            // Only treat small freestanding rooftop props (top <= 3.2 m above the surface it sits on)
+            // as Prop Dash anchors — NEVER tall walls or building facades!
+            if h.normal.y.abs() >= 0.95 || h.point.distance(anchor) >= 1.5 {
+                return false;
+            }
+            let inward = h.point - flat(h.normal).normalize_or_zero() * 0.35;
+            let roof_open = world.cast_ray(inward + Vec3::Y * 3.5, Vec3::NEG_Y, 3.6);
+            roof_open.is_some_and(|top| top.normal.y > 0.8 && top.point.y - h.point.y <= 3.2 && top.point.y - h.point.y >= -0.2)
+        });
         self.counts.left = self.counts.left.wrapping_add(1);
         self.climb_ready = true;
         self.grounded = false;
@@ -579,31 +603,53 @@ impl PlayerSim {
         }
         if timed {
             let ahead = flat(line).normalize_or(look_flat(self.yaw));
-            self.vel = ahead * self.kicked(tune, self.mag_from.0.max(8.5), tune.hook_dash) + Vec3::Y * (line.y * 7.0).clamp(2.6, 6.5);
-            self.unhook(Trick::GrappleDash);
+            let bonus = if self.hook_on_prop { 5.0 } else { 0.0 };
+            let trick = if self.hook_on_prop { Trick::PropDash } else { Trick::GrappleDash };
+            self.vel = ahead * self.kicked(tune, self.mag_from.0.max(8.5) + bonus, tune.hook_dash) + Vec3::Y * (line.y * 7.0).clamp(2.6, 6.5);
+            self.grapple_bhops = 3;
+            self.unhook(trick);
             return;
         }
-        // Straight along the line, whatever the body was doing. The winch leans into it:
-        // it takes up what speed there is and hauls, it does not teleport.
+        // Winch Grappler 1.999995: holding `E` at high velocity (>= 13.5 m/s) swings & redirects
+        // momentum tangentially; tapping `E` (or lower speed) keeps the classic straight-line pull!
+        if input.left {
+            self.hook_hold_t += dt;
+        } else {
+            self.hook_hold_t = 0.0;
+        }
+        let swing_mode = !owing && !crawl && !self.hook_on_zip && input.left && self.mag_from.0 >= 16.0 && line.y < 0.72 && self.hook_hold_t >= 0.06;
         let saving = owing && self.hook_turns;
-        let pace = tune.hook_speed.max(self.mag_from.0.min(tune.speed_limit) * 0.9);
-        // Out of a deadly fall there is no time to lose: harder, and at once.
-        let (pace, grab) = if saving { (pace.max(tune.save_speed), tune.save_pull) } else { (pace, tune.hook_pull) };
-        let pull = line * if crawl && !saving { tune.hook_crawl } else { pace };
-        let fall = self.vel.y - tune.gravity_down * dt;
-        self.vel += (pull - self.vel) * (1.0 - (-grab * dt).exp());
-        if owing && !self.hook_turns {
-            // Badly aimed, it only drags the body along: nothing turns the fall.
-            self.vel.y = fall.max(-tune.terminal);
-            self.fall_peak = self.fall_peak.max(-self.vel.y);
+        if swing_mode {
+            let speed = self.vel.length().max(self.mag_from.0).min(self.top_speed(tune));
+            let radial = self.vel.dot(line);
+            let mut tangent = self.vel - line * radial;
+            if tangent.length_squared() < 1.0 {
+                tangent = look_flat(self.yaw) - line * look_flat(self.yaw).dot(line);
+            }
+            let dir = (tangent.normalize_or(look_flat(self.yaw)) + self.wish * 0.45 * dt * 4.0).normalize_or(look_flat(self.yaw));
+            self.vel = dir * speed + Vec3::Y * (-tune.gravity_down * 0.25 * dt);
+        } else {
+            let pace = tune.hook_speed.max(self.mag_from.0.min(tune.speed_limit) * 0.9);
+            // Out of a deadly fall there is no time to lose: harder, and at once.
+            let (pace, grab) = if saving { (pace.max(tune.save_speed), tune.save_pull) } else { (pace, tune.hook_pull) };
+            let pull = line * if crawl && !saving { tune.hook_crawl } else { pace };
+            let fall = self.vel.y - tune.gravity_down * dt;
+            self.vel += (pull - self.vel) * (1.0 - (-grab * dt).exp());
+            if owing && !self.hook_turns {
+                // Badly aimed, it only drags the body along: nothing turns the fall.
+                self.vel.y = fall.max(-tune.terminal);
+                self.fall_peak = self.fall_peak.max(-self.vel.y);
+            }
         }
         let before = self.pos;
         self.slide_move(world, dt);
         let blocked = self.state_t > 0.1 && self.pos.distance(before) < self.vel.length().max(if crawl { 3.0 } else { 8.0 }) * dt * 0.3;
         // Creeping up to the anchor, it stays on the wall until the key is let go.
         let time = if crawl { tune.hook_crawl_time } else { tune.hook_time };
-        if self.try_zip(world, features, tune, ZIP_REACH) {
+        if self.try_zip(world, features, tune, if self.hook_on_zip { ZIP_GRAB } else { ZIP_REACH }) {
             self.hook = None;
+            self.hook_on_zip = false;
+            self.hook_on_prop = false;
             self.wait_left(0.7);
             self.events.push(MoveEvent::HookReleased);
             return;
@@ -686,6 +732,11 @@ impl PlayerSim {
         let level = flat(self.vel).clamp_length_max(most);
         let (peak, lift) = (self.fall_peak, if jump || self.hook_debt { 0.0 } else { 1.5 });
         self.vel = level + Vec3::Y * (self.vel.y + lift).min(most);
+        self.grapple_bhops = 3;
+        if self.hook_on_prop {
+            self.hook_on_prop = false;
+            self.trick(Trick::PropDash);
+        }
         self.events.push(MoveEvent::HookReleased);
         self.leave_ground();
         if self.hook_debt {

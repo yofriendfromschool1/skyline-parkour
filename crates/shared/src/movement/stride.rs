@@ -4,11 +4,16 @@
 use super::*;
 
 impl PlayerSim {
-    /// Pace off the edge of a roof from a run at `speed`: cleanly multiplies
-    /// horizontal speed up to the Legacy knee (`edge_cap`), then compresses smoothly
-    /// with diminishing returns — and completely uncapped with the Uncapper.
+    /// Pace off the edge of a roof from a run at `speed`:
+    /// Authentic *PARKOUR Legacy* speed-dependent Edge Jump curve:
+    /// - At plain run speed (~10.7 m/s): modest ~1.26x bump (~13.5 m/s, NOT a rocket launch!).
+    /// - At high dash/slide speed (>= 18–25+ m/s): scales smoothly up to `tune.edge_jump` (~1.75x),
+    ///   capped cleanly at the Legacy knee (`edge_cap`) unless Uncapper is active.
     pub(super) fn off_edge(&self, speed: f32, tune: &Tuning) -> f32 {
-        let more = speed * tune.edge_jump;
+        let t = ((speed - 11.0) / 9.0).clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        let mult = 1.26 + (tune.edge_jump - 1.26) * smooth;
+        let more = speed * mult;
         if self.uncapped {
             return more;
         }

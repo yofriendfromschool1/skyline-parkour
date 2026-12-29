@@ -182,6 +182,7 @@ fn stats(p: Pick, level: u32) -> String {
             BackGear::Sword => format!("Phase every {:.0} s", tune.phase_cd),
             BackGear::Deck => format!("Rides at {:.0} m/s", tune.deck_speed),
             BackGear::Uncapper => format!("{:.0} m/s or no limit", tune.speed_cap),
+            BackGear::RocketLauncher => "Sandbox · Rocket Jump".into(),
         },
         Pick::Leg(leg) => match leg {
             LegGear::None => "No extras".into(),

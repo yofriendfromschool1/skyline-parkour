@@ -79,11 +79,40 @@ impl PlayerSim {
         !self.jet_used
     }
 
+    /// Pulse Thrusters Momentum Capacitor readout: `(stored_speed_ms, fill_0_to_1, uncapped_overdrive)`.
+    /// Tracks recent peak TOTAL 3D speed (`vel.length()`), capturing BOTH horizontal AND vertical velocity!
+    pub fn thrust_capacitor(&self, tune: &Tuning) -> (f32, f32, bool) {
+        let cap = tune.speed_limit.min(tune.speed_cap);
+        let stored = self.thrust_cap.max(self.air_best);
+        let fill = (stored / cap.max(1.0)).clamp(0.0, 1.0);
+        let overdrive = self.uncapped && stored > cap;
+        (stored, fill, overdrive)
+    }
+
     pub(super) fn step_kit(&mut self, input: &MoveInput, world: &impl CollisionWorld, tune: &Tuning, dt: f32) {
         self.leg_cd = (self.leg_cd - dt).max(0.0);
         // Going down on purpose lets go of the speed there was.
-        let dropped = self.grounded || (input.down && self.ago(T::DownPress) < dt * 1.5);
+        let down_drop = input.down && self.ago(T::DownPress) < dt * 1.5;
+        let dropped = self.grounded || down_drop;
         self.air_best = if dropped { self.speed() } else { self.air_best.max(self.speed()) };
+        if self.loadout.leg == LegGear::Thrusters {
+            let total = self.vel.length();
+            if down_drop {
+                self.thrust_cap = self.speed();
+                self.thrust_hold_t = 0.0;
+            } else if !self.grounded {
+                self.thrust_cap = self.thrust_cap.max(total);
+                self.thrust_hold_t = 0.35;
+            } else if self.thrust_hold_t > 0.0 {
+                self.thrust_hold_t = (self.thrust_hold_t - dt).max(0.0);
+            } else {
+                // Gentle decay on ground (~1.5 s) back toward current speed.
+                self.thrust_cap += (total - self.thrust_cap) * (dt * 2.2).min(1.0);
+            }
+        } else {
+            self.thrust_cap = 0.0;
+            self.thrust_hold_t = 0.0;
+        }
         self.step_pulse(tune, dt);
         let leg_press = input.leg && !self.leg_was;
         let leg_release = !input.leg && self.leg_was;
@@ -366,7 +395,9 @@ impl PlayerSim {
 
     // --- thrusters -------------------------------------------------------------------
 
-    /// A second jump, with the best speed of this airtime given back.
+    /// Pulse Thrusters (`Thrust Capacitor`): converts stored peak H+V velocity into a huge
+    /// horizontal forward burst + upward lift while completely absorbing fall damage.
+    /// Capped at Legacy's standard speed ceiling normally; **100% UNCAPPED** with Uncapper!
     fn jet_jump(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         if self.jet_used || self.grounded || self.path.is_some() || !(self.state.is_air() || self.flying()) || self.ago(T::Jump) < 0.08 {
             return;
@@ -375,8 +406,20 @@ impl PlayerSim {
             self.uncoil(world);
         }
         let dir = self.wish.try_normalize().or(flat(self.vel).try_normalize()).unwrap_or(look_flat(self.yaw));
-        let speed = self.speed().max(self.air_best);
-        self.vel = dir * speed + Vec3::Y * tune.jet_vy;
+        let raw_stored = self.thrust_cap.max(self.vel.length()).max(self.air_best);
+        let speed = if self.uncapped {
+            raw_stored
+        } else {
+            raw_stored.min(tune.speed_cap.min(tune.speed_limit))
+        };
+        // Standard mode preserves safe fall-absorb lift height (`jet_vy`); Uncapper adds lift scaling!
+        let extra_vy = if self.uncapped {
+            ((speed - 15.0).max(0.0) * 0.14).min(24.0)
+        } else {
+            0.0
+        };
+        self.vel = dir * speed + Vec3::Y * (tune.jet_vy + extra_vy);
+        self.thrust_cap = 0.0;
         self.jet_used = true;
         // From however high it came, the fall ends here.
         self.fall_over();

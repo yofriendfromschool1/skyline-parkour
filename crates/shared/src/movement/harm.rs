@@ -94,6 +94,11 @@ impl PlayerSim {
         let worth = Self::roll_worth(tune, lead);
         let damage = self.fall_damage(impact, worth, tune);
         let grade = if lead < 0.0 { RollGrade::Late } else if lead <= tune.roll_crisp { RollGrade::Crisp } else { RollGrade::Early };
+        // Pogo / Bouncing: Skydive -> Perfect Land (crisp roll from high fall) arms a bounce!
+        if grade == RollGrade::Crisp && impact >= 18.0 {
+            self.pogo_t = 0.45;
+            self.pogo_speed = impact;
+        }
         let time = RollTime { lead, grade, worth, damage };
         self.last_roll = Some(time);
         self.events.push(MoveEvent::Rolled(time));

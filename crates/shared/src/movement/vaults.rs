@@ -357,10 +357,16 @@ impl PlayerSim {
             return false;
         }
         // Hands on the top, legs through between them, and up.
+        // At high dash speed, holding Space in Monkey mode transfers horizontal momentum upward!
         self.path = None;
         self.set_stance(world, false);
+        let extra_vy = if high && v.entry > 13.5 {
+            ((v.entry - 13.5) * 0.42).min(if self.uncapped { 24.0 } else { 11.0 })
+        } else {
+            0.0
+        };
         let on = (v.entry + self.gain(v.entry, tune.monkey_bump)).max(5.0);
-        self.vel = v.heading * on + Vec3::Y * if high { tune.monkey_vy } else { tune.monkey_tap };
+        self.vel = v.heading * on + Vec3::Y * (if high { tune.monkey_vy + extra_vy } else { tune.monkey_tap });
         self.climb_ready = true;
         self.leave_ground();
         self.mark(T::Kick);

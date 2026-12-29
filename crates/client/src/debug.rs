@@ -491,14 +491,17 @@ pub fn automate(
             let mut f = std::mem::take(&mut *frames);
             f.sort_by(f32::total_cmp);
             let mean = f.iter().sum::<f32>() / f.len() as f32;
+            let var = f.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / f.len() as f32;
+            let stddev_ms = var.sqrt() * 1000.0;
             let at = |q: f32| f[((f.len() - 1) as f32 * q) as usize];
             println!(
-                "bench: {} frames, avg {:.0} fps, median {:.0}, 1% low {:.0}, worst {:.1} ms{}",
+                "bench: {} frames, avg {:.0} fps, median {:.0}, 1% low {:.0}, worst {:.1} ms, stddev {:.2} ms{}",
                 f.len(),
                 1.0 / mean,
                 1.0 / at(0.5),
                 1.0 / at(0.99),
                 at(1.0) * 1000.0,
+                stddev_ms,
                 // Drivers hold windows in the background back, which measures nothing.
                 if *unseen > 0 { format!("  NOT VALID: in the background for {} frames", *unseen) } else { String::new() }
             );

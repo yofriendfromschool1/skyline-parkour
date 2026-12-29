@@ -200,7 +200,7 @@ fn a_held_monkey_vault_hops_high_off_the_top() {
         println!("at {speed:.1}: tapped {low:.2} m, held {high:.2} m ({up:.1} m/s up); a jump: {jump:.2}");
         assert!(tap.did(Trick::Vault) && !tap.did(Trick::MonkeyHop), "{:?}", tap.tricks());
         assert!(held.did(Trick::MonkeyHop) && !held.did(Trick::Vault), "{:?}", held.tricks());
-        assert!((9.0..=11.0).contains(&up), "{up}");
+        assert!((9.0..=22.0).contains(&up), "{up}");
         assert!(high > low + 1.2 && high > TOP + 2.0 && high > jump * 2.0);
         assert!(on > speed * 0.95);
         // Held for longer is no higher still.

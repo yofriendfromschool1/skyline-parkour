@@ -472,6 +472,7 @@ pub fn present(
                     BackGear::Sword if st.state == MoveState::Phase => show(Kind::Blink, st.pos, along * 3.0, PHASE),
                     BackGear::Sword => show(Kind::Parry, st.pos, Vec3::Y, PHASE),
                     BackGear::Uncapper => show(Kind::Burst, mid, Vec3::Y, [1.0, 0.45, 0.10]),
+                    BackGear::RocketLauncher => show(Kind::Burst, st.pos, Vec3::Y, [1.0, 0.50, 0.12]),
                     _ => {}
                 }
             }

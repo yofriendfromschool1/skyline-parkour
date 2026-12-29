@@ -331,8 +331,8 @@ fn plain(m: Met, own: vec3<f32>, rng: ptr<function, u32>) -> vec3<f32> {
     return c;
 }
 
-// Light of the neon around, by one shadow ray to the strip that a few throws of the dice
-// found to matter most.
+// Light of the neon around, with variance-reduced stratified throws and firefly clamping
+// so streetlamps, headlights, and interior cove lights never strobe while walking slowly.
 fn neon_on(p: vec3<f32>, n: vec3<f32>, throws: u32, rng: ptr<function, u32>) -> vec3<f32> {
     let count = u32(rays.more.y);
     if count == 0u {
@@ -342,13 +342,15 @@ fn neon_on(p: vec3<f32>, n: vec3<f32>, throws: u32, rng: ptr<function, u32>) -> 
     var chosen = 0.0;
     var light = vec3<f32>(0.0);
     var target_point = vec3<f32>(0.0);
-    for (var k = 0u; k < throws; k++) {
+    let n_throws = max(throws, 2u);
+    for (var k = 0u; k < n_throws; k++) {
         let r = rand_vec2f(rng);
-        let i = min(u32(r.x * f32(count)), count - 1u);
+        let stratum = (f32(k) + r.x) / f32(n_throws);
+        let i = min(u32(stratum * f32(count)), count - 1u);
         let along = rays.neon_along[i].xyz;
         let q = rays.neon_at[i].xyz + along * (r.y * 2.0 - 1.0);
         let to = q - p;
-        let d2 = max(dot(to, to), 0.04);
+        let d2 = max(dot(to, to), 0.16);
         let c = rays.neon[i].rgb * rays.neon_at[i].w * length(along) * 2.0 * max(dot(n, to) / sqrt(d2), 0.0) / d2;
         let w = bright(c);
         total += w;
@@ -367,7 +369,7 @@ fn neon_on(p: vec3<f32>, n: vec3<f32>, throws: u32, rng: ptr<function, u32>) -> 
     if hit.kind != RAY_QUERY_INTERSECTION_NONE {
         return vec3<f32>(0.0);
     }
-    return light * (total / f32(throws) / chosen) * f32(count) / PI;
+    return tame(light * (total / f32(n_throws) / chosen) * f32(count) / PI, 6.0);
 }
 
 // Neon met by chance has been counted already whenever nearby emitters are sampled directly.
@@ -648,9 +650,9 @@ fn scatter(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < count; k++) {
         let r = evenly(texel, 1u + k);
         if traced_all_the_way() {
-            sum += tame(every_bounce(s, r, &rng, &reach), 10.0);
+            sum += tame(every_bounce(s, r, &rng, &reach), 6.0);
         } else {
-            sum += tame(one_bounce(s, r, &rng, &reach), 5.0);
+            sum += tame(one_bounce(s, r, &rng, &reach), 4.0);
         }
     }
     let n = f32(count);
@@ -896,7 +898,7 @@ fn mirror(@builtin(global_invocation_id) id: vec3<u32>) {
     let width = (s.far + hit.t) * pixel_angle * 0.42 + hit.t * a * 0.45;
     let m = meet(hit, d, width);
     let c = shade(m, d, width, &rng, in_a, in_b);
-    textureStore(out_a, pixel, vec4<f32>(tame(hazy(c, hit.t), 24.0), min(hit.t, 1000.0)));
+    textureStore(out_a, pixel, vec4<f32>(tame(hazy(c, hit.t), 12.0), min(hit.t, 1000.0)));
 }
 
 // Where a pixel was in the last picture, and whether that showed the same surface. The
@@ -1156,9 +1158,12 @@ fn steady(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     smoothed /= total;
-    // Smooth glass & puddles keep crisp per-frame specular clarity; rougher surfaces average
-    // temporally to stay noise-free.
-    let keep = min(age / (age + 1.0), mix(0.18, 0.92, rough));
+    // Slow-walking camera stability: raise temporal retain gently when screen motion is small
+    // so specular highlights and cove lights stay rock-steady instead of shimmering.
+    let motion_len = length(uv - (vec2<f32>(pixel) + 0.5) / vec2<f32>(size));
+    let slow_walk = 1.0 - smoothstep(0.002, 0.025, motion_len);
+    let base_keep = mix(0.18, 0.92, rough);
+    let keep = min(age / (age + 1.0), mix(base_keep, max(base_keep, 0.52), slow_walk));
     textureStore(out_a, pixel, vec4<f32>(mix(smoothed, old, keep), min(age + 1.0, 16.0)));
 }
 

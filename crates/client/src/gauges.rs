@@ -11,7 +11,7 @@ use crate::settings::Settings;
 use crate::glass::{self, Glass};
 use crate::ui::{AMBER, CYAN, DIM, GREEN, ONE_LINE, PALE, RED, fill, groove, micro, panel};
 use bevy::prelude::*;
-use shared::loadout::BackGear;
+use shared::loadout::{BackGear, LegGear};
 use shared::movement::{Denied, MoveState};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,10 +26,12 @@ pub enum Gauge {
     /// Arms left to hang on a wall by.
     Drop,
     Charge,
+    /// Pulse Thrusters Momentum Capacitor bar (captures H+V peak speed, uncapped with Uncapper).
+    Thrust,
 }
 
 impl Gauge {
-    pub const ALL: [Self; 7] = [Self::Fall, Self::Health, Self::Flight, Self::Stim, Self::Slide, Self::Drop, Self::Charge];
+    pub const ALL: [Self; 8] = [Self::Fall, Self::Health, Self::Flight, Self::Stim, Self::Slide, Self::Drop, Self::Charge, Self::Thrust];
 }
 
 /// How much of a gauge can be seen, and for how long it has had nothing to say.
@@ -174,6 +176,32 @@ fn read(g: Gauge, player: &Player, settings: &Settings, feed: &Feed, clock: f32)
             (on || back < 0.999).then(|| {
                 let mut r = plain(if on { left } else { back }, &format!("CHARGE  [{}]", key(Action::Charge)), if on { "CHARGED".into() } else { format!("{:.1} s", tune.charge_cooldown * (1.0 - back)) }, if on { GREEN } else { AMBER });
                 r.ring = if on { GREEN } else if early { RED } else { Color::NONE };
+                r
+            })
+        }
+        Gauge::Thrust => {
+            if p.is_reborn() || player.loadout.leg != LegGear::Thrusters {
+                return None;
+            }
+            let (stored, fill, overdrive) = p.thrust_capacitor(tune);
+            (stored > 11.5 || !p.grounded).then(|| {
+                let ready = p.jet_ready();
+                let c = if overdrive {
+                    Color::srgb(1.0, 0.78, 0.18)
+                } else if ready {
+                    CYAN
+                } else {
+                    DIM
+                };
+                let label = if overdrive {
+                    "THRUST CAP · UNCAPPED"
+                } else if ready {
+                    "THRUST CAPACITOR"
+                } else {
+                    "THRUST SPENT"
+                };
+                let mut r = plain(fill, label, format!("{stored:.0} m/s"), c);
+                r.ring = if overdrive { c.with_alpha(0.75 + 0.25 * blink) } else { Color::NONE };
                 r
             })
         }

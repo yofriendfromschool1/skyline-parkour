@@ -1361,9 +1361,11 @@ pub fn generate(seed: u64) -> City {
         .with_billboards(g.billboards)
         .with_trusses(g.trusses);
 
-    City {
+    let mut city = City {
         seed,
         mode: GameMode::Reborn,
+        is_lava_map: false,
+        lava_summit: None,
         fans: g.fans,
         trams: g.trams,
         trees: g.trees,
@@ -1378,5 +1380,9 @@ pub fn generate(seed: u64) -> City {
         stages: Vec::new(),
         spawns: g.spawns,
         interiors: g.interiors,
-    }
+    };
+    let starter = city.spawn(District::Starter);
+    let check_world = city.world();
+    super::place_starter_glass(&mut city.solids, &mut city.features.doors, starter, &city.courses, &city.links, &check_world);
+    city
 }

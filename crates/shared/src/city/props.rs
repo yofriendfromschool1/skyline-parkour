@@ -155,6 +155,22 @@ impl Gen {
                 h += 14.0;
             }
         }
+        // Massive rooftop & facade billboards (clean procedural brands, climbable steel frame)
+        // using an independent RNG so existing neon signage & prop streams remain identical.
+        let mut br = self.rng(b as i64, 0, 67);
+        if bl.roof > 15.0 && matches!(bl.district, District::Starter | District::Downtown | District::Midtown) && br.chance(0.55) {
+            let f = Face::of(c, half, br.below(4));
+            let bw = br.range(7.0, 14.0).min(f.half * 1.6);
+            let bh = br.range(4.2, 7.2).min((bl.roof - 8.0).max(4.5));
+            let s = br.range(-(f.half - bw * 0.5 - 0.8).max(0.0), (f.half - bw * 0.5 - 0.8).max(0.0));
+            let top = bl.roof - br.range(1.6, 4.2);
+            if top - bh > 6.5 {
+                let plate = (br.below(8) as f32 + 0.5) / 8.0;
+                // Climbable/wallrunnable dark steel frame (Role::Decor so wallrunners never snag!) + original procedural brand plate.
+                self.solids.push(f.block([s - bw * 0.5 - 0.14, s + bw * 0.5 + 0.14], [0.0, 0.24], [top - bh - 0.14, top + 0.14], Surface::Metal, Role::Decor).tinted(0.18));
+                self.solids.push(f.block([s - bw * 0.5, s + bw * 0.5], [0.24, 0.30], [top - bh, top], Surface::Plate, Role::Decor).tinted(plate));
+            }
+        }
         // Neon signage on some faces.
         if r.chance(0.4) {
             let f = Face::of(c, half, r.below(4));

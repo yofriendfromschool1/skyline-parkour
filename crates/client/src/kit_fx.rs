@@ -161,6 +161,8 @@ fn own(player: &Player) -> Vec<Show> {
             MoveEvent::Through { from, to } => (Kind::Blink, *from, (*to - *from).clamp_length_max(6.0), PHASE),
             MoveEvent::Upshift => (Kind::Upshift, player.sim.pos, Vec3::Y, [1.0, 0.45, 0.10]),
             MoveEvent::Uncapped(_) => (Kind::Burst, at, Vec3::Y, [1.0, 0.45, 0.10]),
+            MoveEvent::RocketBlast(p) => (Kind::Burst, *p, Vec3::Y, [1.0, 0.48, 0.10]),
+            MoveEvent::Updraft => (Kind::Pulse, player.sim.pos + Vec3::Y * 0.4, Vec3::Y, AIR),
             _ => continue,
         };
         out.push(Show { kind, at, dir, color });

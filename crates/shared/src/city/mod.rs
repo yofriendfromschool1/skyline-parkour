@@ -24,8 +24,8 @@ use crate::bot::Waypoint;
 use crate::lessons::Stage;
 use crate::missions::Mission;
 use crate::loadout::{BackGear, Item, LeftGear, Loadout};
-use crate::world::{BoxWorld, Door, Features, Role, Solid, Tag};
-use glam::{Vec2, Vec3};
+use crate::world::{BoxWorld, CollisionWorld, Door, Features, Role, Solid, Tag};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
 /// Blocks per side, and their spacing: a 1.8 km square (Legacy).
@@ -342,6 +342,8 @@ impl MagTram {
 pub struct City {
     pub seed: u64,
     pub mode: GameMode,
+    pub is_lava_map: bool,
+    pub lava_summit: Option<Vec3>,
     pub fans: Vec<Fan>,
     pub trams: Vec<MagTram>,
     pub trees: Vec<Tree>,
@@ -424,5 +426,120 @@ impl City {
             }
         }
         h
+    }
+}
+
+/// Place a clean, framed breakable glass vestibule pane near Starter Plaza (clear of all
+/// course/link lanes!) so runners can smash straight through glass within seconds of spawning
+/// in both Legacy and Reborn.
+pub(crate) fn place_starter_glass(
+    solids: &mut Vec<Solid>,
+    doors: &mut Vec<Door>,
+    spawn: Spawn,
+    courses: &[Course],
+    links: &[Link],
+    world_check: &BoxWorld,
+) {
+    let raw_fwd = Vec3::new(-spawn.yaw.sin(), 0.0, -spawn.yaw.cos()).normalize_or(Vec3::NEG_Z);
+    // Snap to nearest cardinal axis so `Door::leaf()` (axis-aligned glass pane) and its steel
+    // frame align seamlessly without diagonal overlap!
+    let fwd = if raw_fwd.x.abs() >= raw_fwd.z.abs() {
+        Vec3::new(raw_fwd.x.signum(), 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, raw_fwd.z.signum())
+    };
+    let right = Vec3::new(fwd.z, 0.0, -fwd.x);
+    let (hw, h) = (1.35, 2.75);
+    let seg_clear = |base: Vec3| -> bool {
+        let p = base.xz();
+        let away = |wp: Vec3| (wp.y - base.y).abs() > 4.0 || wp.xz().distance(p) > 5.0;
+        let line_clear = |wps: &[Waypoint]| {
+            wps.iter().all(|w| away(w.pos))
+                && wps.windows(2).all(|w| {
+                    if (w[0].pos.y - base.y).abs() > 4.0 && (w[1].pos.y - base.y).abs() > 4.0 {
+                        return true;
+                    }
+                    let (a, b) = (w[0].pos.xz(), w[1].pos.xz());
+                    let ab = b - a;
+                    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0);
+                    (a + ab * t).distance(p) > 4.8
+                })
+        };
+        courses.iter().all(|c| line_clear(&c.path)) && links.iter().all(|l| line_clear(&l.path))
+    };
+    // Try candidate spots beside/ahead of spawn on flat solid ground, strictly clear of routes.
+    let offsets = [
+        right * 8.0,
+        -right * 8.0,
+        fwd * 6.0 + right * 8.5,
+        fwd * 6.0 - right * 8.5,
+        fwd * 10.0 + right * 8.0,
+        fwd * 10.0 - right * 8.0,
+        -fwd * 6.0 + right * 7.5,
+        -fwd * 6.0 - right * 7.5,
+        right * 11.5,
+        -right * 11.5,
+        -fwd * 9.0,
+        fwd * 14.0 + right * 9.0,
+        fwd * 14.0 - right * 9.0,
+        fwd * 18.0 + right * 6.0,
+        fwd * 18.0 - right * 6.0,
+    ];
+    for off in offsets {
+        let probe = spawn.pos + off + Vec3::Y * 2.5;
+        let Some(floor) = world_check.cast_ray(probe, Vec3::NEG_Y, 6.0) else { continue };
+        if floor.normal.y < 0.9 || (floor.point.y - spawn.pos.y).abs() > 1.5 {
+            continue;
+        }
+        let base = floor.point;
+        if !seg_clear(base) {
+            continue;
+        }
+        let stand = crate::world::Capsule { radius: 0.45, height: 1.9 };
+        let clear_both_sides = [-1.8f32, -0.9, 0.0, 0.9, 1.8].iter().all(|k| {
+            let p = base + fwd * *k + Vec3::Y * 0.05;
+            !world_check.overlaps(stand, p)
+                && world_check.cast_ray(p + Vec3::Y * 0.3, Vec3::NEG_Y, 0.6).is_some_and(|r| r.normal.y > 0.85)
+        });
+        let clear_posts = [-1.0f32, 1.0].iter().all(|s| {
+            let p = base + right * (*s * (hw + 0.14)) + Vec3::Y * 0.05;
+            !world_check.overlaps(stand, p)
+                && world_check.cast_ray(p + Vec3::Y * 0.3, Vec3::NEG_Y, 0.6).is_some_and(|r| r.normal.y > 0.85)
+        });
+        if !clear_both_sides || !clear_posts {
+            continue;
+        }
+        let rot = glam::Quat::from_rotation_y(f32::atan2(fwd.x, fwd.z));
+        // Slim dark steel frame flanking the breakable glass pane.
+        for s in [-1.0f32, 1.0] {
+            solids.push(
+                Solid::block(
+                    base + right * s * (hw + 0.14) + Vec3::Y * (h * 0.5),
+                    Vec3::new(0.14, h * 0.5 + 0.08, 0.16),
+                    crate::world::Surface::Metal,
+                    Role::Prop,
+                )
+                .rotated(rot)
+                .tinted(0.18),
+            );
+        }
+        solids.push(
+            Solid::block(
+                base + Vec3::Y * (h + 0.12),
+                Vec3::new(hw + 0.28, 0.12, 0.18),
+                crate::world::Surface::Metal,
+                Role::Prop,
+            )
+            .rotated(rot)
+            .tinted(0.18),
+        );
+        doors.push(Door {
+            pos: base,
+            normal: fwd,
+            half_width: hw,
+            height: h,
+            kind: crate::world::DoorKind::Pane,
+        });
+        return;
     }
 }

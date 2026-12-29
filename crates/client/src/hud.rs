@@ -978,7 +978,10 @@ pub fn update(
                         Tele::Speed => (format!("{:.1} / {:+.1} m/s", p.speed(), p.vel.y), PALE),
                         Tele::Boosts => (format!("{}/{}", p.wcb_charges, p.powers().boosts), [RED, AMBER, GREEN][p.wcb_charges.min(2) as usize]),
                         Tele::LastBoost => p.last_boost.map_or(("-".into(), DIM), |b| (format!("{:.0} ms  {}  {:.1} m", b.ms, b.grade.label(), b.height), boost_color(b.grade))),
-                        Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), if d.charged { GREEN } else { ORANGE })),
+                        Tele::LastDash => p.last_dash.map_or(("-".into(), DIM), |d| {
+                            // Authentic PARKOUR Legacy pink Dash MS readout!
+                            (format!("{:.0} ms  +{:.1}  {:.1} m/s", d.ms, d.to - d.from, d.to), Color::srgb(1.0, 0.38, 0.80))
+                        }),
                         Tele::LastRoll => p.last_roll.map_or(("-".into(), DIM), |r| (format!("{:.0} ms  {}  -{:.0}", r.lead * 1000.0, r.grade.label(), r.damage), roll_color(r.grade))),
                         Tele::Power => {
                             let k = p.powers();
@@ -1252,6 +1255,7 @@ pub fn update(
                         BackGear::Sword if p.auto_phase => format!("{}  Sword  AUTO", key(Action::UseBackGear)),
                         BackGear::Deck if p.deck_armed => format!("{}  Deck  READY", key(Action::UseBackGear)),
                         BackGear::Uncapper => format!("{}  {}", key(Action::UseBackGear), if p.uncapped { "UNCAPPED" } else { "Cap 75 m/s" }),
+            BackGear::RocketLauncher => format!("{}  Impulse RPG", key(Action::UseBackGear)),
                         BackGear::Springs => format!("{}  Springs {}", key(Action::UseBackGear), out(p.springs.len(), shared::protocol::MAX_SPRINGS)),
                         g => format!("{}  {}", key(Action::UseBackGear), g.name()),
                     },

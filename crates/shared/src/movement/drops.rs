@@ -318,7 +318,7 @@ impl PlayerSim {
         let from = self.dived_from.take().unwrap_or((self.pos.y, self.vel.y));
         self.diving = false;
         self.dive = Some(Dive { mode, from, boots });
-        // A cyber leg turns all of the speed with the keys.
+        // A cyber leg turns all of the speed with the keys during both New and Legacy Downshifts.
         let level = match self.wish.try_normalize() {
             Some(dir) if self.loadout.hip == HipGear::CyberLeg => dir * self.speed(),
             _ => flat(self.vel),

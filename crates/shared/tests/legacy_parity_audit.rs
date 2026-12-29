@@ -567,7 +567,7 @@ fn the_sandbox_opens_every_single_item() {
     assert!(all::<Glove>(&p) && all::<LeftGear>(&p) && all::<BackGear>(&p) && all::<LegGear>(&p) && all::<HipGear>(&p));
     let top = Progress { xp: u64::MAX / 2, ..Default::default() };
     assert!(all::<Glove>(&top) && all::<BackGear>(&top), "and so does playing long enough");
-    assert_eq!((Glove::ALL.len(), LeftGear::ALL.len(), BackGear::ALL.len(), LegGear::ALL.len(), HipGear::ALL.len()), (18, 8, 10, 6, 3));
+    assert_eq!((Glove::ALL.len(), LeftGear::ALL.len(), BackGear::ALL.len(), LegGear::ALL.len(), HipGear::ALL.len()), (18, 8, 11, 6, 3));
 }
 
 /// The body fits where it is after everything that moves it by force.

@@ -164,6 +164,12 @@ impl Bot {
         let lead = 0.3 + p.speed() * 0.045;
         let at_edge = p.grounded && world.cast_ray(p.pos + ahead * lead + Vec3::Y * 0.5, Vec3::NEG_Y, 1.5).is_none();
         let mut jump = false;
+        if p.state == MoveState::Truss && wp.leg != Leg::Truss {
+            input.wish.y = -1.0;
+            input.down = p.state_t > 0.21;
+            input.yaw = self.yaw;
+            return input;
+        }
         match wp.leg {
             Leg::Land if p.state == MoveState::Glide => {
                 // Down on the near half of it, for there is a lot of pace to lose.
@@ -355,6 +361,7 @@ impl Bot {
                         input.wish.y = 0.0;
                     }
                     jump = at_edge && !foot;
+                    input.charge = at_edge && !foot;
                     let up = !p.grounded && p.vel.y < 2.5;
                     if line.length() < reach && (foot && p.speed() < 5.0 || up) && p.hook.is_none() {
                         input.left = !self.tap;
@@ -378,6 +385,8 @@ impl Bot {
             Leg::Hook(_) => {}
             Leg::Glide if p.state == MoveState::Glide => self.fly_at(wp.pos, p, &mut input),
             Leg::Glide => {
+                // Classic Long Jump into Glide off tall launch edges.
+                input.charge = at_edge;
                 jump = at_edge;
                 if !p.grounded && p.vel.y < 1.0 && p.loadout.back == BackGear::Glider {
                     input.back = !self.tap;
