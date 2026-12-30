@@ -38,6 +38,8 @@ pub enum Leg {
     SwingBar,
     /// Climb a vertical steel lattice Truss or yellow pipe to the roof.
     Truss,
+    /// Step into a mechanical updraft turbine column and ride it up to the landing roof.
+    Updraft,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,6 +350,25 @@ impl Bot {
                     jump = wp.pos.y > p.pos.y + 1.5 && dist < 1.5 && !self.held;
                 }
             }
+            Leg::Updraft => {
+                let rise_left = wp.pos.y - p.pos.y;
+                if rise_left > 0.3 {
+                    // Stay centered inside the turbine column until above the target roofline!
+                    let to_fan = flat(self.from - p.pos);
+                    if to_fan.length() > 0.65 {
+                        self.yaw = yaw_of(to_fan);
+                        input.wish.y = (to_fan.length() * 0.45).clamp(0.25, 0.85);
+                    } else {
+                        self.yaw = yaw_of(to);
+                        input.wish.y = 0.0;
+                    }
+                } else {
+                    // Cleared the lip: sprint cleanly onto the landing deck!
+                    self.yaw = yaw_of(to);
+                    input.wish.y = 1.0;
+                }
+                jump = false;
+            }
             Leg::Hook(hold) if p.loadout.left == LeftGear::Grappler => {
                 let eye = p.anchor() + Vec3::Y * p.eye_height();
                 let line = hold - eye;
@@ -492,9 +513,14 @@ impl Bot {
     }
 
     fn arrive(&mut self, p: &PlayerSim) {
-        // Onto the pad sooner than planned: up it goes all the same.
+        // Onto the pad or updraft turbine sooner than planned: up it goes all the same.
         if p.vel.y > 9.0 && self.path[self.next..].iter().take(2).map(|w| w.leg).eq([Leg::Run, Leg::Pad]) {
             self.next += 1;
+        }
+        if !p.grounded && (p.vel.y > 3.5 || p.pos.y > self.path[self.next].pos.y + 3.0) && self.path[self.next..].iter().take(2).map(|w| w.leg).eq([Leg::Run, Leg::Updraft]) {
+            self.from = p.pos;
+            self.next += 1;
+            self.leg_t = 0.0;
         }
         let Some(wp) = self.path.get(self.next) else { return };
         let d = wp.pos - p.pos;
@@ -505,6 +531,7 @@ impl Bot {
         let reached = match wp.leg {
             Leg::Zip => p.state == MoveState::Zipline,
             Leg::Truss => p.grounded && level && near < 4.0,
+            Leg::Updraft => p.grounded && d.y.abs() < 1.4 && (near < 4.5 || passed),
             Leg::SwingBar => p.grounded && level && self.airborne && (near < 3.5 || passed),
             Leg::Pad => p.vel.y > 9.0,
             Leg::Glide => p.state == MoveState::Glide && (d.length() < 2.0 || flat(d).dot(flat(p.vel)) < 0.0),

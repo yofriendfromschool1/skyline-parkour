@@ -363,12 +363,23 @@ fn tick_modes(
                         let start = sp.pos + off;
                         let mut sim = PlayerSim::new(start, sp.yaw);
                         sim.mode = mode;
+                        if mode == GameMode::Reborn {
+                            sim.reborn_loadout = shared::loadout::RebornLoadout::default();
+                        }
                         let bot = Bot::new(path.clone(), start);
                         active.lava_bots.push((id, name.clone(), bot, sim));
                         if let Some(rm) = rig_meshes.as_ref() {
                             let c = rig::accent((i as u8 + 1) * 3);
                             let root = rig::spawn(&mut commands, rm, &mut std_mats, Skin::Solid(c));
-                            commands.entity(root).insert((ModeBotRig(id), BotVisualYaw(sp.yaw), CityPart, rig::Dress::default()));
+                            commands.entity(root).insert((
+                                ModeBotRig(id),
+                                BotVisualYaw(sp.yaw),
+                                CityPart,
+                                rig::Dress {
+                                    reborn: (mode == GameMode::Reborn).then(shared::loadout::RebornLoadout::default),
+                                    ..default()
+                                },
+                            ));
                             active.bot_entities.push(root);
                         }
                         roster.push((id, name, start));
