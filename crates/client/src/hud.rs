@@ -169,6 +169,16 @@ pub enum Item {
 #[derive(Resource, Default)]
 pub struct Sensed(pub Senses);
 
+/// World-projected Reborn grapple target-lock reticle bracket & distance chip (`XX m  [E]`).
+#[derive(Component)]
+pub struct GrappleLockRoot;
+
+#[derive(Component)]
+pub struct GrappleLockBracket;
+
+#[derive(Component)]
+pub struct GrappleLockText;
+
 /// Lines of the telemetry panel (Legacy labels; Reborn mode swaps/hides rows cleanly).
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct TeleRow(Tele);
@@ -500,6 +510,46 @@ pub fn setup(mut commands: Commands, icons: Res<Icons>) {
                     p.spawn((Item::Lock, Node { width: px(34), height: px(34), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(8)), ..abs() }, BorderColor::all(Color::NONE)));
                     p.spawn((Item::Cue, Node { border: UiRect::all(px(3)), border_radius: BorderRadius::MAX, ..abs() }, BorderColor::all(Color::NONE)));
                 });
+            // World-projected Reborn grapple target-lock reticle bracket + distance readout.
+            p.spawn((
+                GrappleLockRoot,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(4),
+                    ..default()
+                },
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            ))
+            .with_children(|r| {
+                r.spawn((
+                    GrappleLockBracket,
+                    Node {
+                        width: px(32),
+                        height: px(32),
+                        border: UiRect::all(px(2.5)),
+                        border_radius: BorderRadius::all(px(4)),
+                        ..default()
+                    },
+                    BorderColor::all(CYAN),
+                    BackgroundColor(Color::srgba(0.06, 0.85, 1.0, 0.12)),
+                    Pickable::IGNORE,
+                ));
+                r.spawn((
+                    Node {
+                        padding: UiRect::axes(px(7), px(2)),
+                        border_radius: BorderRadius::all(px(4)),
+                        ..default()
+                    },
+                    BackgroundColor(SLATE),
+                    Pickable::IGNORE,
+                ))
+                .with_child((GrappleLockText, Text::default(), ONE_LINE, text(12.5, 700, CYAN), Pickable::IGNORE));
+            });
             // Move feed: compact translucent strip in the bottom-left, debug telemetry only.
             p.spawn((
                 Item::MoveFeed,
@@ -1763,6 +1813,57 @@ pub fn door(
         at.y = room.y * 0.5 + half.y + 26.0;
     }
     n.set_if_neq(UiTransform::from_translation(Val2::px((at.x - half.x).round(), (at.y - half.y).round())));
+}
+
+/// World-projected target-lock reticle bracket right on the aimed Reborn grapple point.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn grapple_lock(
+    (sensed, player, menu): (Res<Sensed>, Res<Player>, Res<crate::menu::Menu>),
+    camera: Query<(&Camera, &Transform), With<MainCamera>>,
+    ui: Res<UiScale>,
+    windows: Query<&Window>,
+    mut root: Query<(&mut UiTransform, &mut Visibility, &ComputedNode), With<GrappleLockRoot>>,
+    mut bracket: Query<(&mut BorderColor, &mut BackgroundColor), With<GrappleLockBracket>>,
+    mut label: Query<(&mut Text, &mut TextColor), With<GrappleLockText>>,
+) {
+    let (Ok((cam, tf)), Ok((mut n, mut vis, size))) = (camera.single(), root.single_mut()) else { return };
+    let show_ok = player.sim.is_reborn()
+        && player.bot.is_none()
+        && menu.page == crate::menu::Page::Closed
+        && player.showroom.is_none()
+        && player.sim.cable().is_none();
+    let Some(pt) = sensed.0.lock_point.filter(|_| show_ok) else {
+        vis.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let Ok(vp) = cam.world_to_viewport(&GlobalTransform::from(*tf), pt) else {
+        vis.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let whole = windows.single().map_or(Vec2::ONE, |w| w.size());
+    let enlarged = cam.logical_viewport_size().map_or(Vec2::ONE, |s| whole / s.max(Vec2::ONE));
+    let half = size.size * size.inverse_scale_factor * 0.5;
+    let room = whole / ui.0;
+    let at = (vp * enlarged / ui.0).clamp(half + 12.0, (room - half - 12.0).max(half + 12.0));
+    let dist = sensed.0.target.unwrap_or_else(|| pt.distance(tf.translation));
+    let accent = match player.sim.reborn_loadout.primary {
+        shared::loadout::RebornPrimary::SwingGrappler => Color::srgb(1.0, 0.42, 0.16),
+        shared::loadout::RebornPrimary::YankGrappler if player.sim.reborn_loadout.yank_tier >= 3 => Color::srgb(1.0, 0.78, 0.22),
+        _ => Color::srgb(0.18, 0.96, 0.78),
+    };
+    if let Ok((mut bc, mut bg)) = bracket.single_mut() {
+        bc.set_if_neq(BorderColor::all(accent));
+        bg.set_if_neq(BackgroundColor(accent.with_alpha(0.14)));
+    }
+    if let Ok((mut txt, mut tc)) = label.single_mut() {
+        let s = format!("{dist:.0} m  [E]");
+        if txt.0 != s {
+            txt.0 = s;
+        }
+        tc.set_if_neq(TextColor(accent));
+    }
+    vis.set_if_neq(Visibility::Inherited);
+    n.set_if_neq(UiTransform::from_translation(Val2::px((at.x - half.x).round(), (at.y - 16.0).round())));
 }
 
 /// Move a label up until it is clear of those already placed.

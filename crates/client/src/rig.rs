@@ -659,6 +659,8 @@ pub struct Dress {
     pub loadout: Loadout,
     /// Gear that grows goes by it.
     pub level: u32,
+    /// When `Some`, mounts Reborn Beta left-forearm gear (Yank/Swing I–III, Launch Rail, Spring Hook).
+    pub reborn: Option<shared::loadout::RebornLoadout>,
 }
 
 /// Entities added by the last [`Dress`].
@@ -842,16 +844,51 @@ pub fn attire(
                 }
             }
         }
-        for p in models::left_tool(l.left).into_iter().chain(models::left_at_rest(l.left)) {
-            let paint = match p.paint {
-                Paint::Base => &base,
-                Paint::Trim => &trim,
-                Paint::Glow | Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &glow,
-                Paint::Dark => &dark,
-                Paint::Steel => &steel,
+        if let Some(rl) = dress.reborn {
+            use shared::loadout::RebornPrimary;
+            let (rb_c, rt_c, rg_c) = match rl.primary {
+                RebornPrimary::YankGrappler if rl.yank_tier >= 3 => ([0.14, 0.16, 0.19], [0.46, 0.50, 0.56], [1.0, 0.72, 0.16]),
+                RebornPrimary::YankGrappler => ([0.14, 0.16, 0.19], [0.46, 0.50, 0.56], [0.08, 0.86, 1.0]),
+                RebornPrimary::SwingGrappler => ([0.08, 0.09, 0.11], [0.88, 0.24, 0.12], [1.0, 0.34, 0.14]),
+                RebornPrimary::LaunchRail => ([0.12, 0.14, 0.18], [0.58, 0.64, 0.72], [0.06, 0.90, 1.0]),
+                RebornPrimary::SpringHook => ([0.10, 0.15, 0.26], [0.44, 0.52, 0.64], [0.22, 0.64, 1.0]),
             };
-            let (bone, tf) = models::on_forearm(&p, -1.0, false);
-            fit.set(bone, m.form(p.form), paint, tf);
+            let mk = |mats: &mut Assets<StandardMaterial>, v: [f32; 3], rough: f32, metal: f32, glow: f32| {
+                mats.add(StandardMaterial {
+                    base_color: c(v),
+                    perceptual_roughness: rough,
+                    metallic: metal,
+                    emissive: LinearRgba::rgb(v[0], v[1], v[2]) * glow,
+                    ..default()
+                })
+            };
+            let (rb, rt, rg) = (mk(&mut mats, rb_c, 0.32, 0.62, 0.03), mk(&mut mats, rt_c, 0.28, 0.80, 0.0), mk(&mut mats, rg_c, 0.3, 0.0, 5.5));
+            for p in models::reborn_left_tool(rl.primary, rl.primary_tier())
+                .into_iter()
+                .chain(models::reborn_left_at_rest(rl.primary, rl.primary_tier()))
+            {
+                let paint = match p.paint {
+                    Paint::Base => &rb,
+                    Paint::Trim => &rt,
+                    Paint::Glow | Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &rg,
+                    Paint::Dark => &dark,
+                    Paint::Steel => &steel,
+                };
+                let (bone, tf) = models::on_forearm(&p, -1.0, false);
+                fit.set(bone, m.form(p.form), paint, tf);
+            }
+        } else {
+            for p in models::left_tool(l.left).into_iter().chain(models::left_at_rest(l.left)) {
+                let paint = match p.paint {
+                    Paint::Base => &base,
+                    Paint::Trim => &trim,
+                    Paint::Glow | Paint::Pip(_) | Paint::Lock | Paint::Coil(_) => &glow,
+                    Paint::Dark => &dark,
+                    Paint::Steel => &steel,
+                };
+                let (bone, tf) = models::on_forearm(&p, -1.0, false);
+                fit.set(bone, m.form(p.form), paint, tf);
+            }
         }
         // A sling bag when there is nothing technical on the back, or the straps of what is.
         match l.back {

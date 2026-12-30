@@ -202,3 +202,63 @@ fn ai_bot_facing_yaw_matches_travel_direction_and_truss_normal_within_10_deg() {
     let err = angle_diff(vis_yaw, want_truss);
     assert!(err <= max_err, "climbing bot yaw {:.1} deg vs truss inward yaw {:.1} deg", vis_yaw.to_degrees(), want_truss.to_degrees());
 }
+
+#[test]
+fn all_reborn_swing_bars_are_physically_anchored_to_solid_architecture() {
+    use shared::city::City;
+    use shared::world::Role;
+
+    let city = City::generate_mode(shared::DEFAULT_SEED, GameMode::Reborn);
+    assert!(!city.features.bars.is_empty(), "Reborn city must contain Swing Bars");
+
+    let arch_solids: Vec<&Solid> = city
+        .solids
+        .iter()
+        .filter(|s| matches!(s.role, Role::Building | Role::Route))
+        .collect();
+    let metal_solids: Vec<&Solid> = city
+        .solids
+        .iter()
+        .filter(|s| s.role == Role::Decor && s.surface == Surface::Metal)
+        .collect();
+
+    let point_dist_to_solid = |p: Vec3, s: &Solid| -> f32 {
+        let local = s.rot.inverse() * (p - s.center);
+        let q = local.abs() - s.half;
+        q.max(Vec3::ZERO).length()
+    };
+
+    for (i, bar) in city.features.bars.iter().enumerate() {
+        for (mi, &mount) in bar.mounts.iter().enumerate() {
+            let min_arch_dist = arch_solids
+                .iter()
+                .map(|s| point_dist_to_solid(mount, s))
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                min_arch_dist <= 0.35,
+                "SwingBar #{i} mount[{mi}] at {mount:?} (bar pos={:?}) is FLOATING ({min_arch_dist:.3} m from nearest Building/Route solid!)",
+                bar.pos
+            );
+            let min_bracket_dist = metal_solids
+                .iter()
+                .map(|s| point_dist_to_solid(mount, s))
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                min_bracket_dist <= 0.35,
+                "SwingBar #{i} mount[{mi}] at {mount:?} lacks a bolted steel baseplate/bracket (nearest metal={min_bracket_dist:.3} m)"
+            );
+        }
+        // Check both ends of the horizontal crimson bar meet real metal clamp/hanger hardware.
+        for s in [-1.0f32, 1.0] {
+            let end = bar.pos + bar.axis * (s * (bar.half_len + 0.18));
+            let min_end_metal = metal_solids
+                .iter()
+                .map(|ms| point_dist_to_solid(end, ms))
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                min_end_metal <= 0.30,
+                "SwingBar #{i} end {end:?} is detached from steel bracket/hanger ({min_end_metal:.3} m)"
+            );
+        }
+    }
+}

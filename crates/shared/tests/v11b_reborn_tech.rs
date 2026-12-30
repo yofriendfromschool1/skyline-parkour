@@ -159,8 +159,9 @@ fn wumpy_gumpy_god_gumpy_and_boing_capy_zigzag() {
     assert!(s.events.contains(&MoveEvent::Trick(Trick::Wumpy)), "Space with forward wish while rising after Boing must trigger Wumpy");
     assert!(s.vel.y > vy_before + 3.0 && s.speed() >= 16.0, "Wumpy must add upward + horizontal velocity: vy={:.2} spd={:.2}", s.vel.y, s.speed());
 
-    // 2. Gumpy & God Gumpy via Tier III grappler chain (down -> up -> Gumpy)!
+    // 2. Gumpy & God Gumpy via Tier III Yank Grappler chain (down -> up -> Gumpy)!
     let mut g = reborn_sim(Vec3::new(0.0, 4.0, 0.0), 0.0);
+    g.reborn_loadout.primary = shared::loadout::RebornPrimary::YankGrappler;
     g.reborn_loadout.yank_tier = 3;
     g.reborn_loadout.swing_tier = 3;
     g.grounded = false;
@@ -170,9 +171,8 @@ fn wumpy_gumpy_god_gumpy_and_boing_capy_zigzag() {
         Solid::from_min_max(Vec3::new(-40.0, -2.0, -40.0), Vec3::new(40.0, 0.0, 40.0), Surface::White, Role::Ground),
         Solid::from_min_max(Vec3::new(-6.0, 0.0, -18.0), Vec3::new(6.0, 22.0, -14.0), Surface::White, Role::Building),
     ]);
-    // Trigger downward grapple then upward grapple via look pitch.
+    // Trigger downward grapple then wait out cooldown while keeping runner airborne!
     g.step(&MoveInput { wish: Vec2::Y, left: true, pitch: -0.6, yaw: 0.0, ..Default::default() }, &anchor_world, &features, &tune, SIM_DT);
-    // Wait out grapple cooldown while keeping runner airborne!
     for _ in 0..180 {
         g.grounded = false;
         g.vel = Vec3::new(0.0, 4.0, 0.0);
@@ -182,8 +182,12 @@ fn wumpy_gumpy_god_gumpy_and_boing_capy_zigzag() {
     g.grounded = false;
     g.vel = Vec3::new(0.0, 4.0, -14.0);
     g.step(&MoveInput { wish: Vec2::Y, left: true, pitch: 0.35, yaw: 0.0, ..Default::default() }, &anchor_world, &features, &tune, SIM_DT);
-    g.grounded = false;
-    g.vel = Vec3::new(0.0, 5.0, -15.0);
+    for _ in 0..6 {
+        g.step(&MoveInput { wish: Vec2::Y, pitch: 0.35, yaw: 0.0, ..Default::default() }, &anchor_world, &features, &tune, SIM_DT);
+    }
+    // Release cable into upward carry, release Space briefly, then Space + W triggers God Gumpy / Gumpy!
+    g.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: 0.0, ..Default::default() }, &anchor_world, &features, &tune, SIM_DT);
+    g.step(&MoveInput { wish: Vec2::Y, jump: false, yaw: 0.0, ..Default::default() }, &anchor_world, &features, &tune, SIM_DT);
     g.step(&MoveInput { wish: Vec2::Y, jump: true, yaw: 0.0, ..Default::default() }, &anchor_world, &features, &tune, SIM_DT);
     assert!(
         g.events.contains(&MoveEvent::Trick(Trick::GodGumpy)) || g.events.contains(&MoveEvent::Trick(Trick::Gumpy)),

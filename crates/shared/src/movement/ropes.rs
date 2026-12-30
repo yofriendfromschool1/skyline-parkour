@@ -17,7 +17,7 @@ pub struct Rope {
     pub length: f32,
     pub kind: RopeKind,
     /// What the length is brought down to, so that the swing clears the ground.
-    goal: f32,
+    pub(super) goal: f32,
     /// Out of the wall, for an axe, and how far the body has moved along and down it.
     normal: Vec3,
     shift: Vec2,
@@ -30,7 +30,7 @@ impl Rope {
 }
 
 /// Where a rope is tied to the body, above the feet.
-const CHEST: Vec3 = Vec3::new(0.0, 1.2, 0.0);
+pub(super) const CHEST: Vec3 = Vec3::new(0.0, 1.2, 0.0);
 /// Feet below an axe that is being hung from.
 const HANG: f32 = 1.55;
 

@@ -190,18 +190,21 @@ impl PlayerSim {
             self.glide_fuel = (self.glide_fuel + 0.35 * dt).min(1.0);
         }
 
-        // Swing Kick: holding E (grappler) while wallrunning/wall-kicking redirects velocity + huge speed burst!
-        // Evaluate before `use_reborn_primary` so pressing E on a wallrun doesn't rip the runner onto an anchor.
+        // Swing Kick: holding E (grappler) while wallrunning OR right beside a wall and jumping
+        // redirects velocity along the view with a strong burst of speed!
+        let swing_wall_near = self.state.is_wallrun() || (!self.grounded && self.grip_wall(world, 1.1).is_some());
         let swing_kick_ready = self.reborn_loadout.primary == crate::loadout::RebornPrimary::SwingGrappler
             && input.left
-            && self.state.is_wallrun();
+            && swing_wall_near;
         if swing_kick_ready && self.ago(T::JumpPress) < tune.buffer {
             let redir = look_flat(self.yaw);
-            let spd = (self.speed() + 7.5).clamp(18.5, AFTERBOOST_CAP);
-            self.vel = redir * spd + Vec3::Y * 7.8;
+            let spd = (self.speed() + 8.0).clamp(19.5, AFTERBOOST_CAP);
+            self.vel = redir * spd + Vec3::Y * 8.2;
             self.wall = None;
             self.run_wall = None;
+            self.rope = None;
             self.reborn_flow = (self.reborn_flow + 0.30).min(1.0);
+            self.reborn_upward_boost_t = 0.50;
             self.forget(T::JumpPress);
             self.leave_ground();
             self.open_afterboost(AfterboostSource::SwingKick);
@@ -215,11 +218,11 @@ impl PlayerSim {
         if self.reborn_loadout.primary == crate::loadout::RebornPrimary::SwingGrappler
             && self.state == MoveState::Tether
             && input.wish.length() > 0.2
-            && self.speed() >= 14.5
+            && self.speed() >= 13.0
         {
             let tangent = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
-            self.vel += tangent * (10.5 * dt);
-            if self.state_t > 0.35 && self.state_t < 0.35 + dt * 1.5 {
+            self.vel += tangent * (11.5 * dt);
+            if self.state_t > 0.30 && self.state_t < 0.30 + dt * 1.5 {
                 self.reborn_flow = (self.reborn_flow + 0.25).min(1.0);
                 self.trick(Trick::Windmill);
             }
@@ -316,39 +319,133 @@ impl PlayerSim {
         }
     }
 
-    fn use_reborn_yank(&mut self, _input: &MoveInput, world: &impl CollisionWorld, features: &Features) {
-        if self.left_cd > 0.0 || self.path.is_some() || self.state == MoveState::Dead {
-            return;
-        }
-        let max_charges = self.reborn_loadout.yank_tier.clamp(1, 3);
-        // Coyote-jump triple-grapple allows spending an air charge even on coyote ground exit!
-        let can_charge = self.grounded || self.reborn_air_grapples < max_charges || (max_charges >= 3 && self.reborn_coyote_grapple_ok);
-        if !can_charge {
-            self.events.push(MoveEvent::GearDenied);
-            return;
-        }
+    /// Forgiving target finder for Reborn Yank Grappler (I–III):
+    /// anchors within aim cone, direct + 8-ray cone hit, and automatic roof-lip snap (`+1.8 m`).
+    pub(super) fn aim_reborn_yank(&self, world: &impl CollisionWorld, features: &Features) -> Option<Vec3> {
+        let tier = self.reborn_loadout.yank_tier.clamp(1, 3);
+        let range = crate::loadout::RebornPrimary::YankGrappler.tier_range_m(tier);
         let eye = self.anchor() + Vec3::Y * self.eye_height();
         let aim = look_dir(self.yaw, self.pitch);
-        let anchor_hit = features
+
+        if let Some(anchor) = features
             .anchors
             .iter()
             .copied()
             .filter(|a| {
                 let to = *a - eye;
                 let d = to.length();
-                d > 2.5 && d <= 34.0 && to.normalize_or_zero().dot(aim) > 0.35
+                d > 2.5 && d <= range && to.normalize_or_zero().dot(aim) > 0.42
             })
             .min_by(|a, b| {
                 let da = (*a - eye).normalize_or_zero().dot(aim);
                 let db = (*b - eye).normalize_or_zero().dot(aim);
                 db.total_cmp(&da)
-            });
-        let target = anchor_hit.or_else(|| world.cast_ray(eye, aim, 32.0).filter(|h| h.dist >= 2.5).map(|h| h.point));
-        let Some(point) = target else {
+            })
+        {
+            return Some(anchor);
+        }
+
+        let side = aim.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(aim).normalize_or(Vec3::Y);
+        let cast = |d: Vec3| world.cast_ray(eye, d, range).filter(|h| h.dist >= 2.5);
+        let hit = cast(aim).or_else(|| {
+            (0..8)
+                .filter_map(|k| {
+                    let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    let d = (aim + (side * c + up * s) * 0.14).normalize_or(aim);
+                    cast(d).map(|h| (h, d.dot(aim)))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(h, _)| h)
+        })?;
+
+        // Ledge-lip snap: if aiming at the upper face of a wall, snap cleanly onto the roof lip!
+        if hit.normal.y.abs() < 0.4 {
+            let n = flat(hit.normal).normalize_or(-aim);
+            let inward = hit.point - n * 0.35;
+            if let Some(top) = world.cast_ray(inward + Vec3::Y * 2.45, Vec3::NEG_Y, 2.5)
+                && top.normal.y > 0.7
+                && (top.point.y - hit.point.y) <= 2.45
+                && (top.point.y - hit.point.y) >= -0.05
+            {
+                return Some(Vec3::new(hit.point.x, top.point.y, hit.point.z));
+            }
+        }
+        Some(hit.point)
+    }
+
+    /// Target finder for Reborn Swing Grappler (I–III):
+    /// overhead anchors, upper building/overhang faces, plus upward canyon auto-snap fan.
+    pub(super) fn aim_reborn_swing(&self, world: &impl CollisionWorld, features: &Features) -> Option<Vec3> {
+        let tier = self.reborn_loadout.swing_tier.clamp(1, 3);
+        let range = crate::loadout::RebornPrimary::SwingGrappler.tier_range_m(tier);
+        let eye = self.anchor() + Vec3::Y * self.eye_height();
+        let aim = look_dir(self.yaw, self.pitch);
+
+        // 1. Prefer overhead anchor points inside the cone.
+        if let Some(spot) = features
+            .anchors
+            .iter()
+            .copied()
+            .filter(|a| {
+                let to = *a - eye;
+                let d = to.length();
+                d > 3.5 && d <= range && a.y > self.pos.y + 1.0 && to.normalize_or_zero().dot(aim) > 0.35
+            })
+            .min_by(|a, b| {
+                let da = (*a - eye).normalize_or_zero().dot(aim);
+                let db = (*b - eye).normalize_or_zero().dot(aim);
+                db.total_cmp(&da)
+            })
+        {
+            return Some(spot);
+        }
+
+        // 2. Direct ray onto any upper building facade, overhang, skybridge, or billboard.
+        if let Some(hit) = world.cast_ray(eye, aim, range)
+            && hit.dist >= 3.0
+            && hit.point.y > self.pos.y + 1.0
+        {
+            return Some(hit.point);
+        }
+
+        // 3. Upward canyon auto-snap: aiming slightly low across a glass canyon grabs the upper facade!
+        let mut best: Option<(f32, Vec3)> = None;
+        for dp in [0.16f32, 0.28, 0.40, 0.48] {
+            let p = (self.pitch + dp).clamp(-0.6, 1.35);
+            for dy in [0.0f32, -0.16, 0.16, -0.30, 0.30] {
+                let d = look_dir(self.yaw + dy, p);
+                if let Some(hit) = world.cast_ray(eye, d, range)
+                    && hit.dist >= 4.0
+                    && hit.point.y > self.pos.y + 1.5
+                {
+                    let score = d.dot(aim) - hit.dist / (range * 4.0);
+                    if best.is_none_or(|(b, _)| score > b) {
+                        best = Some((score, hit.point));
+                    }
+                }
+            }
+        }
+        best.map(|(_, pt)| pt)
+    }
+
+    fn use_reborn_yank(&mut self, _input: &MoveInput, world: &impl CollisionWorld, features: &Features) {
+        if self.left_cd > 0.0 || self.path.is_some() || self.state == MoveState::Dead {
+            return;
+        }
+        let max_charges = self.reborn_loadout.yank_tier.clamp(1, 3);
+        let coyote = self.grounded || self.ago(T::Ground) < 0.14;
+        let can_charge = coyote || self.reborn_air_grapples < max_charges || (max_charges >= 3 && self.reborn_coyote_grapple_ok);
+        if !can_charge {
+            self.events.push(MoveEvent::GearDenied);
+            return;
+        }
+        let aim = look_dir(self.yaw, self.pitch);
+        let Some(point) = self.aim_reborn_yank(world, features) else {
             self.events.push(MoveEvent::GearDenied);
             return;
         };
-        if !self.grounded {
+        if !coyote {
             if self.reborn_air_grapples >= max_charges {
                 self.reborn_coyote_grapple_ok = false;
             } else {
@@ -358,24 +455,86 @@ impl PlayerSim {
         self.reborn_on_grapple_aim(aim);
         self.let_loose();
         self.fall_over();
-        let to = (point - self.pos).normalize_or(aim);
-        let pull_spd = (self.speed() + 8.5 + max_charges as f32 * 1.4).clamp(16.5, 29.0);
-        // Downward yank near floor triggers **Wave Dash** burst!
-        if aim.y < -0.25 && self.pos.y - point.y < 8.0 {
+        let pull_spd = (self.speed() + 7.5 + max_charges as f32 * 1.6).clamp(18.0, 31.0);
+        // Downward yank near floor triggers **Wave Dash** burst immediately!
+        if aim.y < -0.25 && self.pos.y - point.y < 8.5 {
             let fwd = look_flat(self.yaw);
-            self.vel = fwd * (pull_spd + 4.0).min(AFTERBOOST_CAP) + Vec3::Y * 4.2;
+            self.vel = fwd * (pull_spd + 4.5).min(AFTERBOOST_CAP) + Vec3::Y * 4.2;
+            self.grounded = false;
+            self.grounded_time = 0.0;
+            self.left_cd = 0.20;
+            self.left_cd_from = 0.20;
+            self.reborn_flow = (self.reborn_flow + 0.22).min(1.0);
+            self.events.push(MoveEvent::HookFired(point));
             self.trick(Trick::WaveDash);
-        } else {
-            self.vel = to * pull_spd + Vec3::Y * 5.6;
-            self.trick(Trick::RebornGrapple);
+            self.enter(MoveState::Air);
+            return;
         }
+        // Standard Yank: active cable pull in `MoveState::Swing` (so `cable()` renders the 3D hook + cable!).
+        self.mag_from.0 = self.speed();
+        self.hook = Some(Hook { anchor: point });
         self.grounded = false;
         self.grounded_time = 0.0;
-        self.left_cd = 0.22;
-        self.left_cd_from = 0.22;
+        self.left_cd = 0.20;
+        self.left_cd_from = 0.20;
         self.reborn_flow = (self.reborn_flow + 0.20).min(1.0);
+        self.mark(T::Hook);
         self.events.push(MoveEvent::HookFired(point));
-        self.enter(MoveState::Air);
+        self.trick(Trick::RebornGrapple);
+        self.enter(MoveState::Swing);
+    }
+
+    /// Active Reborn Yank Grappler cable pull: snappy high-energy line pull that preserves
+    /// momentum and cleanly pops up/over ledges or into Wumpy / Gumpy / God Gumpy on release!
+    pub(super) fn step_reborn_yank(
+        &mut self,
+        input: &MoveInput,
+        world: &impl CollisionWorld,
+        _features: &Features,
+        tune: &Tuning,
+        dt: f32,
+    ) {
+        let Some(hook) = self.hook else {
+            self.enter(MoveState::Air);
+            return;
+        };
+        let tier = self.reborn_loadout.yank_tier.clamp(1, 3);
+        let to = hook.anchor - (self.pos + Vec3::Y * 1.2);
+        let dist = to.length().max(0.01);
+        let line = to / dist;
+        let pull_spd = (self.mag_from.0 + 7.5 + tier as f32 * 1.6).clamp(18.0, 31.0);
+        let want_vel = line * pull_spd + Vec3::Y * (if line.y > -0.1 { 2.2 } else { 0.0 });
+        self.vel = self.vel.lerp(want_vel, (18.0 * dt).min(1.0));
+        self.fall_peak = 0.0;
+
+        let before = self.pos;
+        self.slide_move(world, dt);
+        let blocked = self.state_t > 0.08 && self.pos.distance(before) < self.vel.length().max(8.0) * dt * 0.28;
+        let jump_release = self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.03;
+        let arrived = dist < 2.8 || blocked || self.state_t > 0.42;
+
+        if jump_release || arrived {
+            let _ = input;
+            self.hook = None;
+            let fwd_flat = flat(line).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+            let keep = self.speed().max(self.mag_from.0 + 4.0).clamp(15.0, AFTERBOOST_CAP);
+            let boost_up = if hook.anchor.y >= self.pos.y - 0.5 || line.y > -0.1 {
+                self.vel.y.clamp(7.2, 13.5)
+            } else {
+                self.vel.y.max(4.5)
+            };
+            self.vel = fwd_flat * keep + Vec3::Y * boost_up;
+            self.reborn_upward_boost_t = 0.50;
+            self.reborn_grapple_up_seen = true;
+            self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);
+            self.reborn_flow = (self.reborn_flow + 0.16).min(1.0);
+            if jump_release {
+                self.forget(T::JumpPress);
+                self.open_afterboost(AfterboostSource::Wumpy);
+            }
+            self.events.push(MoveEvent::HookReleased);
+            self.enter(MoveState::Air);
+        }
     }
 
     fn use_reborn_launch_rail(&mut self, world: &impl CollisionWorld) {
@@ -451,81 +610,154 @@ impl PlayerSim {
             return;
         }
         if self.state == MoveState::Tether {
-            self.rope = None;
-            let boost = look_flat(self.yaw) * 4.5 + Vec3::Y * 4.0;
-            self.vel += boost;
-            self.left_cd = 0.85;
-            self.left_cd_from = 0.85;
-            self.enter(MoveState::Air);
+            self.reborn_swing_release(false, tune);
             return;
         }
-        let eye = self.anchor() + Vec3::Y * self.eye_height();
-        let aim = look_dir(self.yaw, self.pitch);
-
-        // 1. Prefer real physical pendulum swing off overhead anchor points (up to 38 m).
-        let anchor = features
-            .anchors
-            .iter()
-            .copied()
-            .filter(|a| {
-                let to = *a - eye;
-                let d = to.length();
-                d > 3.5 && d <= 38.0 && a.y > self.pos.y + 1.5 && to.normalize_or_zero().dot(aim) > 0.35
-            })
-            .min_by(|a, b| {
-                let da = (*a - eye).normalize_or_zero().dot(aim);
-                let db = (*b - eye).normalize_or_zero().dot(aim);
-                db.total_cmp(&da)
-            });
-
         let max_charges = self.reborn_loadout.swing_tier.clamp(1, 3);
-        if !self.grounded && self.reborn_air_grapples >= max_charges && self.state != MoveState::Tether {
+        let coyote = self.grounded || self.ago(T::Ground) < 0.14;
+        if !coyote && self.reborn_air_grapples >= max_charges {
             self.events.push(MoveEvent::GearDenied);
             return;
         }
-        if let Some(spot) = anchor {
-            if !self.grounded {
-                self.reborn_air_grapples = self.reborn_air_grapples.saturating_add(1);
-            }
-            let len = (spot - self.pos).length().clamp(4.0, 32.0);
-            self.reborn_on_grapple_aim(aim);
-            self.let_loose();
-            self.fall_over();
-            self.rope = Some(Rope::anchor(spot, len));
-            self.left_cd = 0.35;
-            self.left_cd_from = 0.35;
-            self.reborn_flow = (self.reborn_flow + 0.22).min(1.0);
-            self.events.push(MoveEvent::Roped(spot));
-            self.enter(MoveState::Tether);
-            self.trick(Trick::RebornGrapple);
+        let aim = look_dir(self.yaw, self.pitch);
+        let Some(spot) = self.aim_reborn_swing(world, features) else {
+            self.events.push(MoveEvent::GearDenied);
             return;
+        };
+        if !coyote {
+            self.reborn_air_grapples = self.reborn_air_grapples.saturating_add(1);
         }
-
-        // 2. Fallback: controlled Reborn grapple pull-launch onto a distant roof ledge/wall (up to 28 m).
-        if let Some(hit) = world.cast_ray(eye, aim, 28.0)
-            && hit.dist >= 3.0
-        {
-            if !self.grounded {
-                self.reborn_air_grapples = self.reborn_air_grapples.saturating_add(1);
-            }
-            self.reborn_on_grapple_aim(aim);
-            self.let_loose();
-            self.fall_over();
-            let to = (hit.point - self.pos).normalize_or(aim);
-            let pull_spd = (self.speed() + 6.5).clamp(14.5, 22.0);
-            self.vel = to * pull_spd + Vec3::Y * 5.2;
-            self.grounded = false;
-            self.grounded_time = 0.0;
-            self.left_cd = 0.85;
-            self.left_cd_from = 0.85;
-            self.reborn_flow = (self.reborn_flow + 0.18).min(1.0);
-            self.events.push(MoveEvent::HookFired(hit.point));
-            self.enter(MoveState::Air);
-            self.trick(Trick::RebornGrapple);
+        let range = crate::loadout::RebornPrimary::SwingGrappler.tier_range_m(max_charges);
+        let body = self.pos + super::ropes::CHEST;
+        let len = (spot - body).length().clamp(4.0, range);
+        self.reborn_on_grapple_aim(aim);
+        self.let_loose();
+        self.fall_over();
+        // Give a crisp tangential entry impulse if starting nearly stationary.
+        let line = (spot - body).normalize_or(Vec3::Y);
+        let around = self.vel - line * self.vel.dot(line);
+        let look = look_flat(self.yaw);
+        let way = if around.length() > 1.5 {
+            around.normalize()
         } else {
-            let _ = tune;
-            self.events.push(MoveEvent::GearDenied);
+            (look - line * look.dot(line)).normalize_or(look)
+        };
+        self.vel = way * self.vel.length().clamp(11.0, AFTERBOOST_CAP);
+        if self.grounded {
+            self.pos.y += 0.04;
+            self.leave_ground();
         }
+        self.rope = Some(Rope::anchor(spot, len));
+        self.left_cd = 0.28;
+        self.left_cd_from = 0.28;
+        self.reborn_flow = (self.reborn_flow + 0.22).min(1.0);
+        self.events.push(MoveEvent::Roped(spot));
+        self.enter(MoveState::Tether);
+        self.trick(Trick::RebornGrapple);
+    }
+
+    /// True pendulum physics for Reborn Swing Grappler (I–III):
+    /// converts drop into tangential swing speed, smooth WASD pump/steer, Windmill whip,
+    /// and massive upswing release launch + Swing Gumpy arming!
+    pub(super) fn step_reborn_swing(
+        &mut self,
+        input: &MoveInput,
+        world: &impl CollisionWorld,
+        tune: &Tuning,
+        dt: f32,
+    ) {
+        let Some(mut rope) = self.rope else {
+            self.enter(MoveState::Air);
+            return;
+        };
+        self.fall_peak = 0.0;
+        self.legs_down(world);
+        if self.ago(T::JumpPress) < tune.buffer && self.state_t > 0.08 {
+            self.reborn_swing_release(true, tune);
+            return;
+        }
+        let body = self.pos + super::ropes::CHEST;
+        let line = (rope.anchor - body).normalize_or(Vec3::Y);
+        // Stronger pendulum gravity accelerates smoothly through the bottom of the arc!
+        let mut v = self.vel - Vec3::Y * (tune.gravity_down * 1.15 * dt);
+        let push = self.wish - line * self.wish.dot(line);
+        v += push * (14.0 * dt);
+        if input.wish.y > 0.1 {
+            let fwd = look_flat(self.yaw);
+            v += (fwd - line * fwd.dot(line)).normalize_or(fwd) * (9.0 * dt);
+        }
+        if input.down {
+            rope.length = (rope.length + 5.0 * dt).min(crate::loadout::RebornPrimary::SwingGrappler.tier_range_m(self.reborn_loadout.swing_tier));
+            rope.goal = rope.length;
+        } else {
+            // Gently reel up only if near ground to avoid scraping rooftops.
+            let clearance = world.cast_ray(body, Vec3::NEG_Y, 3.0).map_or(99.0, |h| h.dist);
+            if clearance < 1.8 {
+                rope.length = (rope.length - 4.5 * dt).max(4.0);
+            }
+        }
+        let next = body + v * dt;
+        let out = next - rope.anchor;
+        let mut to = next;
+        if out.length() > rope.length {
+            let n = out.normalize_or(Vec3::NEG_Y);
+            to = rope.anchor + n * rope.length;
+            // Remove outward radial velocity cleanly — keeps 100% of tangential speed!
+            v -= n * v.dot(n).max(0.0);
+        }
+        v = v.clamp_length_max(AFTERBOOST_CAP);
+        let step = (to - body) / dt.max(1e-4);
+        self.vel = step;
+        self.slide_move(world, dt);
+        if (self.vel - step).length() < 1e-3 {
+            self.vel = v;
+        }
+        self.rope = Some(rope);
+        if self.vel.y <= 0.5
+            && let Some((d, n)) = self.probe_ground(world, 0.04)
+        {
+            self.pos.y -= d - GAP;
+            self.rope = None;
+            self.grounded = true;
+            self.ground_normal = n;
+            self.vel.y = 0.0;
+            self.enter(MoveState::Run);
+        }
+    }
+
+    fn reborn_swing_release(&mut self, jumped: bool, _tune: &Tuning) {
+        self.rope = None;
+        self.forget(T::JumpPress);
+        let fwd = flat(self.vel).try_normalize().unwrap_or_else(|| look_flat(self.yaw));
+        let spd = self.speed();
+        let upswing = self.vel.y >= -1.0 && spd >= 14.0;
+        let bonus_h = if upswing { 6.5 } else if jumped { 4.2 } else { 2.5 };
+        let up_v = if upswing {
+            self.vel.y.max(0.0) + 7.2
+        } else if jumped {
+            self.vel.y.max(0.0) + 5.0
+        } else {
+            self.vel.y.max(2.0)
+        };
+        let launch_spd = (spd + bonus_h).clamp(14.0, AFTERBOOST_CAP);
+        self.vel = fwd * launch_spd + Vec3::Y * up_v.clamp(2.0, 16.5);
+        self.left_cd = 0.28;
+        self.left_cd_from = 0.28;
+        self.reborn_flow = (self.reborn_flow + 0.24).min(1.0);
+        // Arm Swing Gumpy chain & Afterboost timing window!
+        self.reborn_upward_boost_t = 0.55;
+        self.reborn_grapple_up_seen = true;
+        self.reborn_wumpy_chain = self.reborn_wumpy_chain.max(1);
+        self.open_afterboost(AfterboostSource::SwingBar);
+        if jumped && upswing {
+            self.trick(Trick::Gumpy);
+        } else if launch_spd >= 16.0 {
+            self.trick(Trick::TetherLaunch);
+        }
+        self.mark(T::Kick);
+        self.leave_ground();
+        self.events.push(MoveEvent::HookReleased);
+        self.enter(MoveState::Air);
     }
 
     /// Grab a roof edge/balcony cleanly into Reborn Ledge Hang (hang, shimmy A/D, drop Ctrl/Shift, climb-up Space/W).
@@ -870,21 +1102,6 @@ impl PlayerSim {
         self.vel = dir * (spd + (target - spd) * (4.0 * dt).min(1.0)) + Vec3::Y * vy;
         if self.state_t < dt * 2.0 {
             self.trick(Trick::Paraglide);
-        }
-    }
-
-    /// Reborn Grappler Swing: active forward yank boost while swinging on a canyon anchor.
-    pub(super) fn reborn_tether_yank(&mut self, input: &MoveInput, dt: f32) {
-        if !self.is_reborn() || self.state != MoveState::Tether {
-            return;
-        }
-        if input.wish.y > 0.1 {
-            let fwd = look_flat(self.yaw);
-            self.vel += fwd * (11.0 * dt);
-        }
-        if self.state_t < dt * 2.0 {
-            self.reborn_flow = (self.reborn_flow + 0.20).min(1.0);
-            self.trick(Trick::RebornGrapple);
         }
     }
 

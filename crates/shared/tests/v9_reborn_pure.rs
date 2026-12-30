@@ -119,7 +119,12 @@ fn reborn_ledge_hang_shimmy_climb_up_and_swing_bar_grappler() {
     let world = BoxWorld::new(&solids);
     let features = Features::new(vec![], vec![], vec![])
         .with_anchors(vec![Vec3::new(0.0, 22.0, -14.0)])
-        .with_bars(vec![SwingBar { pos: Vec3::new(0.0, 14.0, 10.0), axis: Vec3::X, half_len: 3.0 }])
+        .with_bars(vec![SwingBar {
+            pos: Vec3::new(0.0, 14.0, 10.0),
+            axis: Vec3::X,
+            half_len: 3.0,
+            mounts: [Vec3::new(-3.18, 12.0, 0.0), Vec3::new(3.18, 12.0, 0.0)],
+        }])
         .with_billboards(vec![Billboard { pos: Vec3::new(0.0, 14.0, 0.05), normal: Vec3::Z, half_width: 6.0, half_height: 3.0 }]);
 
     // 1. Ledge Hang -> Shimmy right -> Climb up onto roof!

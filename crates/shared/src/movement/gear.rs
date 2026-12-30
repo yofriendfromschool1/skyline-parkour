@@ -25,6 +25,8 @@ pub struct Senses {
     pub grip: bool,
     /// An anchor spot a rope would reach.
     pub anchor: Option<Vec3>,
+    /// World-space grapple target point for the 3D-projected Reborn target-lock reticle.
+    pub lock_point: Option<Vec3>,
     /// A cable the arm key would take hold of.
     pub line: bool,
     /// The door at hand, and whether it stands open.
@@ -272,6 +274,33 @@ impl PlayerSim {
             }
         }
         s.ledge = self.probe_ledge(world, f, 1.1, 2.3).is_some_and(|l| l.top - self.pos.y > 0.4);
+        if self.is_reborn() {
+            let (left_charges, _) = self.reborn_air_charges_left();
+            let eye = self.anchor() + Vec3::Y * self.eye_height();
+            let has_charge = self.grounded || self.ago(T::Ground) < 0.14 || left_charges > 0;
+            match self.reborn_loadout.primary {
+                crate::loadout::RebornPrimary::YankGrappler if has_charge && self.hook.is_none() => {
+                    if let Some(pt) = self.aim_reborn_yank(world, features) {
+                        s.target = Some(pt.distance(eye));
+                        s.lock_point = Some(pt);
+                    }
+                }
+                crate::loadout::RebornPrimary::SwingGrappler if has_charge && self.rope.is_none() => {
+                    if let Some(pt) = self.aim_reborn_swing(world, features) {
+                        s.target = Some(pt.distance(eye));
+                        s.anchor = Some(pt);
+                        s.lock_point = Some(pt);
+                    }
+                }
+                crate::loadout::RebornPrimary::LaunchRail => {
+                    s.grip = self.state.is_wallrun() || self.wall_ahead(world, f, 2.2).is_some();
+                }
+                _ => {}
+            }
+            s.line = !self.grounded && (self.state.is_air() || self.flying()) && self.ago(T::Zip) >= 0.7 && self.line_near(features, ZIP_GRAB).is_some();
+            s.door = self.door_at_hand(world, features);
+            return s;
+        }
         match self.loadout.left {
             LeftGear::Grappler if self.grounded || self.grapple_air_ammo > 0 => {
                 s.target = self.aim_hook(world, features, tune).map(|p| p.distance(self.anchor() + Vec3::Y * self.eye_height()));

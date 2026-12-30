@@ -120,6 +120,7 @@ fn reborn_swing_bar_clears_wide_canyon_cleanly() {
         pos: Vec3::new(0.0, 43.0, 3.0),
         axis: Vec3::X,
         half_len: 3.4,
+        mounts: [Vec3::new(-3.58, 40.0, 8.8), Vec3::new(3.58, 40.0, 8.8)],
     }]);
     let tune = Tuning::default();
     let mut s = reborn_sim(Vec3::new(0.0, 40.05, 22.0), 0.0);

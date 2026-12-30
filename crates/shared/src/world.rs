@@ -332,6 +332,9 @@ pub struct SwingBar {
     /// Unit horizontal axis along the bar's length.
     pub axis: Vec3,
     pub half_len: f32,
+    /// Two world-space architectural anchor points where the bar's steel brackets/posts
+    /// bolt solidly into adjacent walls or roof decks (zero floating poles!).
+    pub mounts: [Vec3; 2],
 }
 
 /// Angled or vertical Runner's Vision wallrun billboard hung off skyscraper facades.

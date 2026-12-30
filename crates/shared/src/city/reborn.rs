@@ -528,17 +528,165 @@ impl GlassGen {
         }
     }
 
-    /// Horizontal crimson Swing Bar suspended across a canyon gap.
-    fn add_swing_bar(&mut self, pos: Vec3, axis: Vec3, half_len: f32) {
+    /// Steel strut connecting two 3D points cleanly (`Role::Decor` so runners never snag).
+    fn add_steel_strut(&mut self, a: Vec3, b: Vec3, radius: f32, tint: f32) {
+        let d = b - a;
+        let len = d.length();
+        if len < 0.02 {
+            return;
+        }
+        let rot = Quat::from_rotation_arc(Vec3::Y, d / len);
+        self.solids.push(
+            Solid::cylinder((a + b) * 0.5, radius, len * 0.5, Surface::Metal, Role::Decor)
+                .rotated(rot)
+                .tinted(tint),
+        );
+    }
+
+    /// Rooftop cantilevered steel gantry Swing Bar bolted solidly into an adjacent roof deck.
+    /// Zero floating bars: twin vertical posts penetrate `0.4 m` into the roof with bolted
+    /// baseplates, outrigger booms, and 45° diagonal gusset struts clear of the swing lane.
+    fn add_cantilever_swing_bar(
+        &mut self,
+        pos: Vec3,
+        axis: Vec3,
+        half_len: f32,
+        anchor_dir: Vec3,
+        edge_dist: f32,
+        roof_y: f32,
+    ) {
         let axis = Vec3::new(axis.x, 0.0, axis.z).normalize_or(Vec3::X);
-        self.bars.push(SwingBar { pos, axis, half_len });
+        let anchor_dir = Vec3::new(anchor_dir.x, 0.0, anchor_dir.z).normalize_or(Vec3::Z);
+        let leg_off = half_len + 0.18;
+        let bar_ends = [pos - axis * leg_off, pos + axis * leg_off];
+        let mounts = [
+            Vec3::new(bar_ends[0].x, roof_y, bar_ends[0].z) + anchor_dir * edge_dist,
+            Vec3::new(bar_ends[1].x, roof_y, bar_ends[1].z) + anchor_dir * edge_dist,
+        ];
+        self.bars.push(SwingBar { pos, axis, half_len, mounts });
+        let rot = Quat::from_rotation_arc(Vec3::Y, axis);
+        // Crimson horizontal swing bar cylinder.
+        self.solids.push(
+            Solid::cylinder(pos, 0.068, half_len, Surface::RunnerRed, Role::Decor).rotated(rot),
+        );
+        for (end, base) in bar_ends.into_iter().zip(mounts) {
+            let post_top = Vec3::new(base.x, end.y + 0.35, base.z);
+            let post_bot = base - Vec3::Y * 0.40;
+            // Bolted dark-steel baseplate flush on the roof deck.
+            self.solids.push(
+                Solid::block(base + Vec3::Y * 0.05, Vec3::new(0.24, 0.06, 0.24), Surface::Metal, Role::Decor)
+                    .tinted(0.18),
+            );
+            // Vertical steel anchor post rooted into the roof slab.
+            self.add_steel_strut(post_bot, post_top, 0.075, 0.22);
+            // Overhead horizontal outrigger boom carrying the bar end.
+            let boom_tip = end + Vec3::Y * 0.35;
+            self.add_steel_strut(post_top, boom_tip, 0.062, 0.22);
+            // Diagonal 45° gusset brace for unmistakable cantilevered strength.
+            let brace_base = Vec3::new(base.x, (roof_y + 0.45).min(end.y - 0.15), base.z);
+            let brace_tip = post_top.lerp(boom_tip, 0.68);
+            self.add_steel_strut(brace_base, brace_tip, 0.045, 0.20);
+            // Vertical hanger + clamp collar holding the crimson bar end.
+            self.add_steel_strut(boom_tip, end, 0.048, 0.24);
+            self.solids.push(
+                Solid::block(end, Vec3::splat(0.12), Surface::Metal, Role::Decor).tinted(0.18),
+            );
+        }
+        // Subtle overhead steel tie beam linking the two post tops for crisp silhouette.
+        let top_a = Vec3::new(mounts[0].x, pos.y + 0.35, mounts[0].z);
+        let top_b = Vec3::new(mounts[1].x, pos.y + 0.35, mounts[1].z);
+        self.add_steel_strut(top_a, top_b, 0.048, 0.20);
+    }
+
+    /// Overhead steel bridge-arch Swing Bar spanning between TWO rooftops with bolted piers on both sides.
+    fn add_bridge_arch_swing_bar(
+        &mut self,
+        pos: Vec3,
+        axis: Vec3,
+        half_len: f32,
+        span_dir: Vec3,
+        half_span: f32,
+        roof_y: f32,
+    ) {
+        let axis = Vec3::new(axis.x, 0.0, axis.z).normalize_or(Vec3::Z);
+        let span_dir = Vec3::new(span_dir.x, 0.0, span_dir.z).normalize_or(Vec3::X);
+        let leg_off = half_len + 0.18;
+        let girder_y = pos.y + 1.35;
+        let mounts = [
+            Vec3::new(pos.x, roof_y, pos.z) - span_dir * half_span,
+            Vec3::new(pos.x, roof_y, pos.z) + span_dir * half_span,
+        ];
+        self.bars.push(SwingBar { pos, axis, half_len, mounts });
         let rot = Quat::from_rotation_arc(Vec3::Y, axis);
         self.solids.push(
-            Solid::cylinder(pos, 0.065, half_len, Surface::RunnerRed, Role::Decor).rotated(rot),
+            Solid::cylinder(pos, 0.072, half_len, Surface::RunnerRed, Role::Decor).rotated(rot),
         );
+        // Twin steel truss girders spanning roof-to-roof above the swing lane.
         for s in [-1.0f32, 1.0] {
-            let end = pos + axis * s * (half_len + 0.08);
-            self.solids.push(Solid::cylinder(end + Vec3::Y * 1.8, 0.045, 1.8, Surface::White, Role::Decor));
+            let side = axis * (s * leg_off);
+            let pier_a = mounts[0] + side;
+            let pier_b = mounts[1] + side;
+            let top_a = Vec3::new(pier_a.x, girder_y, pier_a.z);
+            let top_b = Vec3::new(pier_b.x, girder_y, pier_b.z);
+            let end = pos + side;
+            for p in [pier_a, pier_b] {
+                self.solids.push(
+                    Solid::block(p + Vec3::Y * 0.06, Vec3::new(0.28, 0.07, 0.28), Surface::Metal, Role::Decor)
+                        .tinted(0.18),
+                );
+                self.add_steel_strut(p - Vec3::Y * 0.40, Vec3::new(p.x, girder_y, p.z), 0.085, 0.22);
+            }
+            // Main overhead span girder + diagonal bracing struts.
+            self.add_steel_strut(top_a, top_b, 0.075, 0.22);
+            self.add_steel_strut(pier_a + Vec3::Y * 0.55, top_a.lerp(top_b, 0.16), 0.048, 0.20);
+            self.add_steel_strut(pier_b + Vec3::Y * 0.55, top_b.lerp(top_a, 0.16), 0.048, 0.20);
+            // Vertical hanger + clamp collar down to the crimson swing bar end.
+            self.add_steel_strut(Vec3::new(end.x, girder_y, end.z), end, 0.052, 0.24);
+            self.solids.push(
+                Solid::block(end, Vec3::splat(0.13), Surface::Metal, Role::Decor).tinted(0.18),
+            );
+        }
+        // Overhead cross ties at both ends and center, plus bolted base sill beams on both roofs.
+        for t in [-half_span, 0.0, half_span] {
+            let c = Vec3::new(pos.x, girder_y, pos.z) + span_dir * t;
+            self.add_steel_strut(c - axis * leg_off, c + axis * leg_off, 0.052, 0.20);
+        }
+        for m in mounts {
+            self.add_steel_strut(m - axis * leg_off + Vec3::Y * 0.06, m + axis * leg_off + Vec3::Y * 0.06, 0.065, 0.18);
+        }
+    }
+
+    /// Wall-bracketed cantilevered Swing Bar bolted flush into a vertical building facade.
+    #[allow(dead_code)]
+    fn add_wall_bracket_swing_bar(
+        &mut self,
+        pos: Vec3,
+        axis: Vec3,
+        half_len: f32,
+        wall_dir: Vec3,
+        wall_dist: f32,
+    ) {
+        let axis = Vec3::new(axis.x, 0.0, axis.z).normalize_or(Vec3::X);
+        let wall_dir = Vec3::new(wall_dir.x, 0.0, wall_dir.z).normalize_or(Vec3::Z);
+        let leg_off = half_len + 0.18;
+        let bar_ends = [pos - axis * leg_off, pos + axis * leg_off];
+        let mounts = [bar_ends[0] + wall_dir * wall_dist, bar_ends[1] + wall_dir * wall_dist];
+        self.bars.push(SwingBar { pos, axis, half_len, mounts });
+        let rot = Quat::from_rotation_arc(Vec3::Y, axis);
+        self.solids.push(
+            Solid::cylinder(pos, 0.068, half_len, Surface::RunnerRed, Role::Decor).rotated(rot),
+        );
+        for (end, plate) in bar_ends.into_iter().zip(mounts) {
+            self.solids.push(
+                Solid::block(plate, Vec3::new(0.24, 0.42, 0.10), Surface::Metal, Role::Decor)
+                    .rotated(Quat::from_rotation_arc(Vec3::Z, -wall_dir))
+                    .tinted(0.18),
+            );
+            self.add_steel_strut(plate, end, 0.058, 0.22);
+            self.add_steel_strut(plate - Vec3::Y * 0.85, plate.lerp(end, 0.72), 0.044, 0.20);
+            self.solids.push(
+                Solid::block(end, Vec3::splat(0.12), Surface::Metal, Role::Decor).tinted(0.18),
+            );
         }
     }
 
@@ -1335,7 +1483,7 @@ impl GlassGen {
         self.runner_jump_board(Vec3::new(17.4, 22.0, 340.0), Vec3::X);
         self.glass_skybridge(Vec3::new(40.0, 23.0, 326.0), Vec3::new(40.0, 23.0, 318.0), 2.4);
         self.runner_jump_board(Vec3::new(26.6, 23.0, 304.0), Vec3::NEG_X);
-        self.add_swing_bar(Vec3::new(-14.0, 26.5, 304.0), Vec3::Z, 2.8);
+        self.add_cantilever_swing_bar(Vec3::new(-14.0, 26.5, 304.0), Vec3::Z, 2.8, Vec3::X, 4.8, 24.0);
         self.vera_billboard(Vec3::new(-14.0, 25.0, 325.0), Vec3::Z, 6.2, 2.6, 8);
         self.vera_billboard(Vec3::new(40.0, 18.0, 354.3), Vec3::Z, 7.2, 3.2, 9);
         self.add_truss(Vec3::new(-32.0, 0.2, 354.15), 22.2, Vec3::Z, 0.56, false);
@@ -1440,7 +1588,7 @@ impl GlassGen {
         let s3 = self.sculpted_tower((11, 7), District::Downtown, Vec2::new(305.0, -92.0), Vec2::new(15.0, 14.0), 48.0, false, 0.0, &mut self.rng(3, 4, 703));
         for z_bar in [18.0f32, -26.0, -70.0] {
             self.runner_jump_board(Vec3::new(305.0, 48.0, z_bar + 8.6), Vec3::NEG_Z);
-            self.add_swing_bar(Vec3::new(305.0, 51.0, z_bar + 3.0), Vec3::X, 3.4);
+            self.add_cantilever_swing_bar(Vec3::new(305.0, 51.0, z_bar + 3.0), Vec3::X, 3.4, Vec3::Z, 5.8, 48.0);
         }
         self.vera_billboard(Vec3::new(289.7, 36.0, -4.0), Vec3::NEG_X, 9.0, 3.8, 13);
         let swing_path = vec![
@@ -1506,7 +1654,7 @@ impl GlassGen {
         let t2 = self.sculpted_tower((5, 6), District::Industrial, Vec2::new(-320.0, -184.0), Vec2::new(15.0, 15.0), 34.0, false, 0.0, &mut self.rng(5, 3, 705));
         let t3 = self.sculpted_tower((5, 5), District::Construction, Vec2::new(-320.0, -240.0), Vec2::new(16.0, 16.0), 50.0, true, 0.0, &mut self.rng(5, 4, 705));
         self.add_zipline(Vec3::new(-320.0, 49.1, -56.0), Vec3::new(-320.0, 37.1, -128.0));
-        self.add_swing_bar(Vec3::new(-320.0, 37.0, -159.0), Vec3::X, 3.4);
+        self.add_cantilever_swing_bar(Vec3::new(-320.0, 37.0, -159.0), Vec3::X, 3.4, Vec3::Z, 4.8, 34.0);
         self.glass_skybridge(Vec3::new(-320.0, 34.0, -198.0), Vec3::new(-320.0, 34.0, -224.0), 2.5);
         self.add_truss(Vec3::new(-320.0, 34.0, -223.95), 16.15, Vec3::Z, 0.56, true);
         let transit_path = vec![
@@ -1538,7 +1686,7 @@ impl GlassGen {
         self.glass_skybridge(Vec3::new(96.0, 42.0, -520.0), Vec3::new(110.0, 42.0, -520.0), 2.4);
         self.glass_skybridge(Vec3::new(142.0, 42.0, -520.0), Vec3::new(162.0, 42.0, -520.0), 2.4);
         self.add_truss(Vec3::new(161.95, 42.0, -520.0), 16.15, Vec3::NEG_X, 0.62, false);
-        self.add_swing_bar(Vec3::new(207.0, 61.0, -520.0), Vec3::Z, 3.4);
+        self.add_bridge_arch_swing_bar(Vec3::new(207.0, 61.0, -520.0), Vec3::Z, 3.4, Vec3::X, 14.0, 58.0);
         self.runner_jump_board(Vec3::new(193.0, 58.0, -520.0), Vec3::X);
         let helios_path = vec![
             Waypoint::new(Vec3::new(72.0, 42.0, -520.0), Leg::Run),
@@ -1785,8 +1933,8 @@ impl GlassGen {
                 if self.trusses.len() < 90 && roof <= 85.0 && r.chance(0.22) {
                     self.add_truss(Vec3::new(pos.x, 0.2, pos.y + half.y + 0.05), (roof + 0.1).min(52.0), Vec3::Z, 0.54, r.chance(0.4));
                 }
-                if self.bars.len() < 28 && roof <= 72.0 && r.chance(0.18) {
-                    self.add_swing_bar(Vec3::new(pos.x + half.x + 4.8, roof + 2.6, pos.y), Vec3::Z, 3.0);
+                if self.bars.len() < 28 && crown < 1.0 && half.y >= 4.2 && roof <= 72.0 && r.chance(0.18) {
+                    self.add_cantilever_swing_bar(Vec3::new(pos.x + half.x + 3.0, roof + 2.6, pos.y), Vec3::Z, 3.0, Vec3::NEG_X, 4.0, roof);
                 }
                 if self.trees.len() < 160 && r.chance(0.32) {
                     let t_size = r.range(0.9, 1.3);

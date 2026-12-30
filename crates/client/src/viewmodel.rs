@@ -172,22 +172,36 @@ pub fn dress(
     arms: Query<(Entity, &Arm)>,
     old: Query<Entity, With<Dressing>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut worn: Local<Option<Loadout>>,
+    mut worn: Local<Option<(Loadout, shared::GameMode, shared::loadout::RebornLoadout)>>,
 ) {
     // What is really worn: a trial may have taken some of it off, or lent something.
     let l = player.loadout;
+    let reborn = player.sim.is_reborn();
+    let rl = player.sim.reborn_loadout;
     let level = profile.data.gear_level();
-    if *worn == Some(l) || arms.is_empty() {
+    let key = (l, player.sim.mode, rl);
+    if *worn == Some(key) || arms.is_empty() {
         return;
     }
-    *worn = Some(l);
+    *worn = Some(key);
     for e in &old {
         // Those in a frame of tools go with it.
         commands.entity(e).try_despawn();
     }
     let ls = skin(l.left_skin);
+    let (r_base, r_trim, r_glow) = if reborn {
+        use shared::loadout::RebornPrimary;
+        match rl.primary {
+            RebornPrimary::YankGrappler => ([0.14, 0.16, 0.19], [0.46, 0.50, 0.56], [0.08, 0.86, 1.0]),
+            RebornPrimary::SwingGrappler => ([0.08, 0.09, 0.11], [0.88, 0.24, 0.12], [1.0, 0.34, 0.14]),
+            RebornPrimary::LaunchRail => ([0.12, 0.14, 0.18], [0.58, 0.64, 0.72], [0.06, 0.90, 1.0]),
+            RebornPrimary::SpringHook => ([0.10, 0.15, 0.26], [0.44, 0.52, 0.64], [0.22, 0.64, 1.0]),
+        }
+    } else {
+        (ls.base, ls.trim, ls.glow)
+    };
     if let Some(mut g) = mats.get_mut(&parts.glow) {
-        *g = StandardMaterial { base_color: paint(ls.glow), emissive: LinearRgba::rgb(ls.glow[0], ls.glow[1], ls.glow[2]) * 3.0, ..default() };
+        *g = StandardMaterial { base_color: paint(r_glow), emissive: LinearRgba::rgb(r_glow[0], r_glow[1], r_glow[2]) * 3.0, ..default() };
     }
     let mut mat = |c: Color, rough: f32, metal: f32| {
         mats.add(StandardMaterial { base_color: c, perceptual_roughness: rough, metallic: metal, reflectance: 0.45, ..default() })
@@ -199,8 +213,8 @@ pub fn dress(
     let look = models::finish(&l);
     let fabric = mat(paint(look.base), look.rough, look.metal);
     let trim = mat(paint(look.trim), 0.38, 0.35);
-    let rail_base = mat(paint(ls.base), 0.34, 0.55);
-    let rail_trim = mat(paint(ls.trim), 0.30, 0.8);
+    let rail_base = mat(paint(r_base), 0.32, 0.62);
+    let rail_trim = mat(paint(r_trim), 0.28, 0.80);
     let shine = LinearRgba::rgb(look.glow[0], look.glow[1], look.glow[2]);
     let lit = mats.add(StandardMaterial { base_color: paint(look.glow), emissive: shine * look.light, ..default() });
     if let Some(mut m) = mats.get_mut(&fabric) {
@@ -296,8 +310,13 @@ pub fn dress(
         let tools = commands.spawn((Dressing, snug, Visibility::default())).id();
         commands.entity(arm).add_child(tools);
         if s < 0.0 {
-            // Left-arm gear on top of the forearm.
-            for Piece { form, paint, tf } in models::left_tool(l.left) {
+            // Left-arm gear on top of the forearm (distinct Reborn vs Legacy hardware!).
+            let pieces = if reborn {
+                models::reborn_left_tool(rl.primary, rl.primary_tier())
+            } else {
+                models::left_tool(l.left)
+            };
+            for Piece { form, paint, tf } in pieces {
                 let m = match paint {
                     Paint::Base => &rail_base,
                     Paint::Trim => &rail_trim,
@@ -310,7 +329,7 @@ pub fn dress(
                 };
                 let e = commands.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays)).id();
                 // Everything of the axe but its straps goes with it.
-                if l.left == LeftGear::IceAxe && paint != Paint::Dark {
+                if !reborn && l.left == LeftGear::IceAxe && paint != Paint::Dark {
                     commands.entity(e).insert(Moving::Strapped);
                 }
                 commands.entity(tools).add_child(e);
@@ -352,22 +371,38 @@ pub fn dress(
             continue;
         }
         // Moving parts are their own entities with pivots.
-        commands.entity(tools).with_children(|p| match l.left {
-            LeftGear::Grappler => {
-                p.spawn((Dressing, Moving::HookTip, Transform::from_xyz(0.0, 0.172, 0.082), Visibility::default())).with_children(|p| {
-                    p.spawn((Mesh3d(parts.cone.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.020, 0.0).with_scale(Vec3::new(0.022, 0.046, 0.022)), NotShadowCaster, NotForRays));
-                    for k in 0..3 {
-                        let a = k as f32 / 3.0 * TAU;
-                        let t = Transform::from_xyz(a.cos() * 0.014, 0.012, a.sin() * 0.014)
-                            .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(-0.7))
-                            .with_scale(Vec3::new(0.006, 0.034, 0.008));
-                        p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(rail_trim.clone()), t, NotShadowCaster, NotForRays));
+        let want_reborn_grappler = reborn && matches!(rl.primary, shared::loadout::RebornPrimary::YankGrappler | shared::loadout::RebornPrimary::SwingGrappler);
+        let want_swing_head = reborn && rl.primary == shared::loadout::RebornPrimary::SwingGrappler;
+        commands.entity(tools).with_children(|p| {
+            if want_reborn_grappler || (!reborn && l.left == LeftGear::Grappler) {
+                let tip_y = if want_swing_head { 0.184 } else { 0.174 };
+                let tip_z = if want_swing_head { 0.098 } else { 0.082 };
+                p.spawn((Dressing, Moving::HookTip, Transform::from_xyz(0.0, tip_y, tip_z), Visibility::default())).with_children(|p| {
+                    p.spawn((Mesh3d(parts.cone.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.022, 0.0).with_scale(Vec3::new(0.024, 0.050, 0.024)), NotShadowCaster, NotForRays));
+                    if want_swing_head {
+                        for x in [-1.0f32, 1.0] {
+                            let t = Transform::from_xyz(x * 0.020, 0.018, 0.0)
+                                .with_rotation(Quat::from_rotation_z(-x * 0.58))
+                                .with_scale(Vec3::new(0.008, 0.054, 0.010));
+                            p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(rail_trim.clone()), t, NotShadowCaster, NotForRays));
+                            let barb = Transform::from_xyz(x * 0.028, 0.038, 0.002)
+                                .with_rotation(Quat::from_rotation_z(-x * 1.08))
+                                .with_scale(Vec3::new(0.005, 0.032, 0.007));
+                            p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(glow.clone()), barb, NotShadowCaster, NotForRays));
+                        }
+                    } else {
+                        for k in 0..3 {
+                            let a = k as f32 / 3.0 * TAU;
+                            let t = Transform::from_xyz(a.cos() * 0.015, 0.012, a.sin() * 0.015)
+                                .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(-0.72))
+                                .with_scale(Vec3::new(0.007, 0.038, 0.009));
+                            p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(rail_trim.clone()), t, NotShadowCaster, NotForRays));
+                        }
                     }
                 });
                 p.spawn((Dressing, Moving::Drum, Transform::from_xyz(0.0, -0.074, 0.090), Visibility::default())).with_children(|p| {
                     let across = |x: f32, w: f32, d: f32| Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)).with_scale(Vec3::new(d, w, d));
                     p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(steel.clone()), across(0.0, 0.052, 0.046), NotShadowCaster, NotForRays));
-                    // The rope, layer on layer.
                     for k in 0..7 {
                         p.spawn((Mesh3d(parts.rod.clone()), MeshMaterial3d(tape.clone()), across(-0.0198 + k as f32 * 0.0066, 0.0060, if k % 2 == 0 { 0.064 } else { 0.061 }), NotShadowCaster, NotForRays));
                     }
@@ -377,8 +412,7 @@ pub fn dress(
                         p.spawn((Mesh3d(parts.cube.clone()), MeshMaterial3d(dark.clone()), t, NotShadowCaster, NotForRays));
                     }
                 });
-            }
-            LeftGear::Clamp => {
+            } else if !reborn && l.left == LeftGear::Clamp {
                 for (x, rest) in [(-0.036, 0.0), (0.0, 0.06), (0.036, 0.0)] {
                     p.spawn((Dressing, Moving::Jaw(rest), Transform::from_xyz(x, 0.108, 0.046), Visibility::default())).with_children(|p| {
                         let mut bit = |m: &Handle<StandardMaterial>, y: f32, z: f32, r: f32, sc: Vec3| {
@@ -391,7 +425,6 @@ pub fn dress(
                     });
                 }
             }
-            _ => {}
         });
     }
 }
@@ -421,7 +454,11 @@ fn hand_pose(p: &PlayerSim, loadout: &Loadout, side: f32, phase: f32, wall: Opti
         // Ready stance: gear stays in view without blocking it.
         MoveState::Idle => {
             let breathe = (t * 1.7).sin() * 0.006;
-            if side < 0.0 && loadout.left != LeftGear::None { (v(0.255, -0.262 + breathe, -0.52), 7.0) } else { (v(0.295, -0.325 + breathe, -0.52), 7.0) }
+            if side < 0.0 && (p.is_reborn() || loadout.left != LeftGear::None) {
+                (v(0.248, -0.250 + breathe, -0.50), 8.0)
+            } else {
+                (v(0.295, -0.325 + breathe, -0.52), 7.0)
+            }
         }
         MoveState::Crouch => (v(0.30, -0.36, -0.48), 8.0),
         MoveState::Coil => (v(0.24, -0.36, -0.44), 16.0),
@@ -564,11 +601,22 @@ pub fn animate(
     }
     *flash *= (-7.0 * dt).exp();
     let holding = matches!(p.state, MoveState::MagHang | MoveState::WallSlide);
+    let hue = if p.is_reborn() {
+        use shared::loadout::RebornPrimary;
+        match p.reborn_loadout.primary {
+            RebornPrimary::YankGrappler if p.reborn_loadout.yank_tier >= 3 => [1.0, 0.72, 0.16],
+            RebornPrimary::YankGrappler => [0.08, 0.88, 1.0],
+            RebornPrimary::SwingGrappler => [1.0, 0.34, 0.14],
+            RebornPrimary::LaunchRail => [0.06, 0.90, 1.0],
+            RebornPrimary::SpringHook => [0.22, 0.64, 1.0],
+        }
+    } else {
+        skin(player.loadout.left_skin).glow
+    };
     if let Some(mut m) = mats.get_mut(&parts.glow) {
-        let g = skin(player.loadout.left_skin).glow;
         // Idle hum, brighter while gripping, white-hot on discharge.
         let k = 2.2 + (time.elapsed_secs() * 3.0).sin() * 0.3 + if holding { 3.0 } else { 0.0 } + *flash * 22.0 - p.left_cooldown() * 1.6;
-        m.emissive = LinearRgba::rgb(g[0] + *flash * 0.4, g[1] + *flash * 0.4, g[2] + *flash * 0.4) * k.max(0.3);
+        m.emissive = LinearRgba::rgb(hue[0] + *flash * 0.4, hue[1] + *flash * 0.4, hue[2] + *flash * 0.4) * k.max(0.3);
     }
     // Charges, a target, coils: on the tools themselves.
     let mut light = |h: &Handle<StandardMaterial>, c: [f32; 3], k: f32| {
@@ -580,18 +628,21 @@ pub fn animate(
             (m.emissive, m.base_color) = (e, b);
         }
     };
-    let hue = skin(player.loadout.left_skin).glow;
-    let left = match player.loadout.left {
-        LeftGear::Grappler => p.grapple_air_ammo,
-        LeftGear::Pulse => p.pulse_charges(&player.tune).0,
-        LeftGear::IceAxe => p.axe_ammo,
-        LeftGear::Redirector => p.pierce_ready as u8,
-        _ => 0,
+    let left = if p.is_reborn() {
+        p.reborn_air_charges_left().0
+    } else {
+        match player.loadout.left {
+            LeftGear::Grappler => p.grapple_air_ammo,
+            LeftGear::Pulse => p.pulse_charges(&player.tune).0,
+            LeftGear::IceAxe => p.axe_ammo,
+            LeftGear::Redirector => p.pierce_ready as u8,
+            _ => 0,
+        }
     };
     for (k, h) in parts.pips.iter().enumerate() {
-        light(h, hue, if (k as u8) < left { 5.5 + *flash * 8.0 } else { 0.0 });
+        light(h, hue, if (k as u8) < left { 6.0 + *flash * 8.0 } else { 0.0 });
     }
-    let seen = near.as_ref().is_some_and(|n| n.0.target.is_some());
+    let seen = near.as_ref().is_some_and(|n| n.0.target.is_some() || n.0.anchor.is_some());
     light(&parts.lock, if seen { [0.15, 1.0, 0.35] } else { [1.0, 0.12, 0.05] }, if seen { 9.0 + (time.elapsed_secs() * 14.0).sin() * 2.5 } else { 1.6 });
     let full = 1.0 - p.left_cooldown();
     for (k, h) in parts.coils.iter().enumerate() {
@@ -668,12 +719,12 @@ pub fn animate(
         match m {
             Moving::Jaw(rest) => t.rotation = Quat::from_rotation_x(0.32 + rest - *grab * 0.62),
             Moving::Drum => {
-                if p.hook.is_some() {
+                if p.cable().is_some() {
                     t.rotate_local_x(dt * 26.0);
                 }
             }
             Moving::HookTip => {
-                vis.set_if_neq(if p.hook.is_some() { Visibility::Hidden } else { Visibility::Inherited });
+                vis.set_if_neq(if p.cable().is_some() { Visibility::Hidden } else { Visibility::Inherited });
             }
             Moving::Strapped => {
                 vis.set_if_neq(if p.state == MoveState::AxeHang { Visibility::Hidden } else { Visibility::Inherited });
@@ -758,8 +809,9 @@ pub fn body(
         };
         d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: if outside { player.pitch } else { 0.0 }, since: p.state_t, spin: p.spin(), riding: p.deck.is_some(), vault: p.vault_pose(), show: held_out };
         let level = profile.data.gear_level();
-        if dress.loadout != player.loadout || dress.level != level {
-            (dress.loadout, dress.level) = (player.loadout, level);
+        let want_reborn = p.is_reborn().then_some(p.reborn_loadout);
+        if dress.loadout != player.loadout || dress.level != level || dress.reborn != want_reborn {
+            (dress.loadout, dress.level, dress.reborn) = (player.loadout, level, want_reborn);
         }
         let there = outside || (v.first_person_body && v.body_transparency < 0.995);
         ids.0.iter().for_each(|e| show(e, there && !hidden && p.state != MoveState::Dead));

@@ -439,7 +439,7 @@ pub fn present(
         let o = Outfit::unpack(st.outfit);
         if o != r.outfit {
             if o.loadout != r.outfit.loadout {
-                commands.entity(r.root).insert(rig::Dress { loadout: o.loadout, level: o.level as u32 });
+                commands.entity(r.root).insert(rig::Dress { loadout: o.loadout, level: o.level as u32, reborn: None });
             }
             // Whatever they just did with their gear, seen from outside.
             let (a, b, l) = (o.active, r.outfit.active, o.loadout);

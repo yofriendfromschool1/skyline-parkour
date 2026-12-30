@@ -1986,7 +1986,13 @@ impl PlayerSim {
             MoveState::LedgeHang => self.step_ledge_hang(input, world, tune, dt),
             MoveState::SwingBar => self.step_swing_bar(input, world, tune, dt),
             MoveState::Zipline => self.step_zip(world, tune, dt),
-            MoveState::Swing => self.step_yank(input, world, features, tune, dt),
+            MoveState::Swing => {
+                if self.is_reborn() {
+                    self.step_reborn_yank(input, world, features, tune, dt);
+                } else {
+                    self.step_yank(input, world, features, tune, dt);
+                }
+            }
             MoveState::WallClimb => self.step_climb(input, world, tune, dt),
             MoveState::WallrunL | MoveState::WallrunR => {
                 self.step_wallrun(input, world, tune, dt);
@@ -1999,8 +2005,11 @@ impl PlayerSim {
             }
             MoveState::Wingsuit => self.step_wingsuit(input, wish, world, features, tune, dt),
             MoveState::Tether => {
-                self.step_tether(input, world, tune, dt);
-                self.reborn_tether_yank(input, dt);
+                if self.is_reborn() {
+                    self.step_reborn_swing(input, world, tune, dt);
+                } else {
+                    self.step_tether(input, world, tune, dt);
+                }
             }
             MoveState::AxeHang => self.step_axe(input, world, tune, dt),
             MoveState::Skate if self.grounded => self.step_skate(input, world, tune, dt),

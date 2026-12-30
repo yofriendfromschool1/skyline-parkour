@@ -8,7 +8,7 @@ use crate::bones::{self, Bone};
 use crate::flesh::{Part, Person};
 use crate::sculpt::{joined, sweep};
 use bevy::prelude::*;
-use shared::loadout::{ACCENTS, Glove, Item, LeftGear, Loadout, skin};
+use shared::loadout::{ACCENTS, Glove, Item, LeftGear, Loadout, RebornPrimary, skin};
 use shared::progress::MAX_LEVEL;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -480,6 +480,180 @@ pub fn left_at_rest(g: LeftGear) -> Vec<Piece> {
     }
 }
 
+/// Sleek futuristic left-forearm hardware models for Reborn Beta mobility gear:
+/// Yank Grappler (I–III), Swing Grappler (I–III), Launch Rail, and Spring Hook.
+/// Charge LEDs (`Paint::Pip(0..tier)`) reflect exact tier capacity and live charges!
+pub fn reborn_left_tool(primary: RebornPrimary, tier: u8) -> Vec<Piece> {
+    use Form::*;
+    use Paint::*;
+    let tier = tier.clamp(1, 3);
+    let mut v = Vec::new();
+    match primary {
+        RebornPrimary::YankGrappler => {
+            // Matte titanium/carbon motorized winch chassis with dual-flange spool cheeks & top LED spine.
+            for y in [-0.122, 0.072] {
+                v.push(at(Rod, Dark, [0.0, y, 0.0], [0.109, 0.026, 0.103]));
+                v.push(at(Rod, Steel, [0.0, y + 0.011, 0.0], [0.111, 0.005, 0.105]));
+            }
+            // Main armored housing along the dorsal forearm.
+            v.push(at(Cube, Base, [0.0, -0.006, 0.056], [0.056, 0.180, 0.026]));
+            v.push(at(Cube, Dark, [0.0, 0.026, 0.068], [0.044, 0.128, 0.020]));
+            // Dual-flange side spool frame & bolts.
+            for x in [-1.0f32, 1.0] {
+                v.push(at(Cube, Base, [x * 0.032, -0.074, 0.080], [0.009, 0.094, 0.066]));
+                v.push(turned(Rod, Trim, [x * 0.038, -0.074, 0.090], Quat::from_rotation_z(FRAC_PI_2), [0.046, 0.004, 0.046]));
+                v.push(turned(Rod, Steel, [x * 0.041, -0.074, 0.090], Quat::from_rotation_z(FRAC_PI_2), [0.018, 0.006, 0.018]));
+                v.push(at(Rod, Steel, [x * 0.022, 0.088, 0.072], [0.008, 0.136, 0.008]));
+            }
+            // Heavy motorized barrel & glowing muzzle collar.
+            v.push(at(Rod, Steel, [0.0, 0.088, 0.082], [0.032, 0.158, 0.032]));
+            v.push(at(Rod, Dark, [0.0, 0.156, 0.082], [0.042, 0.020, 0.042]));
+            v.push(at(Ring, Glow, [0.0, 0.140, 0.082], [0.046, 0.032, 0.046]));
+            // Top optic sight rail + live Target-Lock LED.
+            v.push(at(Cube, Dark, [0.0, 0.068, 0.100], [0.020, 0.042, 0.012]));
+            v.push(at(Ball, Lock, [0.0, 0.082, 0.107], [0.012, 0.012, 0.008]));
+            // Live tier charge LED pips (1 / 2 / 3) down the visible dorsal rail.
+            for k in 0..tier {
+                let y = -0.012 + k as f32 * 0.028;
+                v.push(at(Cube, Dark, [0.0, y, 0.094], [0.022, 0.016, 0.008]));
+                v.push(at(Cube, Pip(k), [0.0, y, 0.099], [0.016, 0.011, 0.005]));
+            }
+            // Tier II+: lateral titanium stabilizer fins & auxiliary power cell.
+            if tier >= 2 {
+                for x in [-1.0f32, 1.0] {
+                    v.push(turned(Cube, Trim, [x * 0.038, 0.062, 0.072], Quat::from_rotation_y(x * 0.35), [0.008, 0.118, 0.024]));
+                    v.push(at(Cube, Glow, [x * 0.041, 0.062, 0.078], [0.003, 0.092, 0.006]));
+                }
+            }
+            // Tier III: extended triple-capacitor housing & glowing dorsal energy rail.
+            if tier >= 3 {
+                for k in 0..3 {
+                    let y = -0.145 - k as f32 * 0.022;
+                    v.push(turned(Rod, Steel, [0.0, y, 0.066], Quat::from_rotation_z(FRAC_PI_2), [0.024, 0.078, 0.024]));
+                    v.push(turned(Rod, Glow, [0.0, y, 0.066], Quat::from_rotation_z(FRAC_PI_2), [0.026, 0.008, 0.026]));
+                }
+                for x in [-0.026f32, 0.026] {
+                    v.push(at(Cube, Steel, [x, 0.128, 0.088], [0.008, 0.098, 0.010]));
+                    v.push(at(Cube, Glow, [x * 1.12, 0.128, 0.093], [0.003, 0.086, 0.004]));
+                }
+            }
+        }
+        RebornPrimary::SwingGrappler => {
+            // Sleek curved pendulum launcher gauntlet with articulated twin-prong magnetic grapple head.
+            for y in [-0.118, 0.074] {
+                v.push(at(Rod, Dark, [0.0, y, 0.0], [0.110, 0.026, 0.104]));
+                v.push(at(Ring, Trim, [0.0, y, 0.004], [0.114, 0.032, 0.108]));
+            }
+            // Curved dorsal chassis arch bridging the wrist.
+            v.push(at(Pill, Base, [0.0, -0.012, 0.056], [0.062, 0.165, 0.034]));
+            v.push(turned(Cube, Dark, [0.0, 0.054, 0.078], Quat::from_rotation_x(-0.14), [0.046, 0.130, 0.022]));
+            // Twin side spool cheeks.
+            for x in [-1.0f32, 1.0] {
+                v.push(turned(Cube, Base, [x * 0.034, -0.074, 0.082], Quat::from_rotation_z(x * 0.10), [0.009, 0.090, 0.064]));
+                v.push(turned(Ring, Glow, [x * 0.040, -0.074, 0.090], Quat::from_rotation_z(FRAC_PI_2), [0.046, 0.026, 0.046]));
+                // Swept aerodynamic twin side rails arching toward the muzzle.
+                v.push(turned(Cube, Trim, [x * 0.028, 0.098, 0.078], Quat::from_rotation_x(-0.10), [0.009, 0.148, 0.016]));
+            }
+            // High-tensile curved launcher barrel & magnetic emitter ring.
+            v.push(turned(Rod, Steel, [0.0, 0.096, 0.088], Quat::from_rotation_x(-0.12), [0.028, 0.146, 0.028]));
+            v.push(turned(Ring, Glow, [0.0, 0.152, 0.096], Quat::from_rotation_x(-0.12), [0.052, 0.034, 0.052]));
+            // Lock beacon on nose bridge.
+            v.push(at(Ball, Lock, [0.0, 0.102, 0.112], [0.012, 0.012, 0.008]));
+            // Live tier charge LED pips (1 / 2 / 3) along the curved crest.
+            for k in 0..tier {
+                let y = -0.004 + k as f32 * 0.029;
+                let z = 0.096 + k as f32 * 0.004;
+                v.push(at(Cube, Dark, [0.0, y, z], [0.024, 0.017, 0.008]));
+                v.push(at(Cube, Pip(k), [0.0, y, z + 0.005], [0.017, 0.012, 0.005]));
+            }
+            // Tier II+: twin magnetic tension rings & swept fins.
+            if tier >= 2 {
+                for (y, z) in [(0.052f32, 0.084f32), (0.116, 0.092)] {
+                    v.push(turned(Ring, Steel, [0.0, y, z], Quat::from_rotation_x(-0.12), [0.064, 0.028, 0.042]));
+                }
+            }
+            // Tier III: widened vermilion/cyan pendulum wing shroud & rear capacitor arc.
+            if tier >= 3 {
+                for x in [-1.0f32, 1.0] {
+                    v.push(turned(Cube, Steel, [x * 0.044, 0.082, 0.082], Quat::from_rotation_z(-x * 0.22), [0.008, 0.155, 0.024]));
+                    v.push(turned(Cube, Glow, [x * 0.049, 0.082, 0.090], Quat::from_rotation_z(-x * 0.22), [0.003, 0.122, 0.005]));
+                }
+                v.push(turned(Ring, Glow, [0.0, -0.148, 0.068], Quat::from_rotation_x(0.25), [0.072, 0.032, 0.072]));
+            }
+        }
+        RebornPrimary::LaunchRail => {
+            // Twin parallel dark-metal magnetic prongs with 3 glowing cyan pips.
+            for y in [-0.124, 0.076] {
+                v.push(at(Rod, Dark, [0.0, y, 0.0], [0.108, 0.026, 0.102]));
+                v.push(at(Rod, Steel, [0.0, y + 0.010, 0.0], [0.110, 0.005, 0.104]));
+            }
+            v.push(at(Cube, Dark, [0.0, -0.010, 0.056], [0.054, 0.210, 0.018]));
+            for x in [-0.022f32, 0.022] {
+                v.push(at(Cube, Base, [x, 0.048, 0.076], [0.014, 0.340, 0.022]));
+                v.push(at(Cube, Steel, [x, 0.058, 0.088], [0.008, 0.340, 0.006]));
+                v.push(at(Cube, Glow, [x * 0.58, 0.048, 0.078], [0.003, 0.300, 0.008]));
+            }
+            for k in 0..3u8 {
+                let y = -0.030 + k as f32 * 0.048;
+                v.push(at(Cube, Pip(k), [0.0, y, 0.080], [0.024, 0.012, 0.008]));
+            }
+            v.push(at(Ball, Lock, [0.0, 0.128, 0.082], [0.012, 0.012, 0.008]));
+        }
+        RebornPrimary::SpringHook => {
+            // Compact vertical dark/blue chassis with circular core & underside spring-loaded prong latch.
+            for y in [-0.112, 0.070] {
+                v.push(at(Rod, Dark, [0.0, y, 0.0], [0.108, 0.024, 0.102]));
+            }
+            v.push(at(Cube, Base, [0.0, -0.012, 0.058], [0.056, 0.165, 0.030]));
+            v.push(turned(Ring, Steel, [0.0, 0.002, 0.078], Quat::from_rotation_x(FRAC_PI_2), [0.058, 0.058, 0.052]));
+            v.push(turned(Rod, Glow, [0.0, 0.002, 0.080], Quat::from_rotation_x(FRAC_PI_2), [0.034, 0.020, 0.034]));
+            v.push(at(Cube, Pip(0), [0.0, 0.056, 0.080], [0.026, 0.010, 0.008]));
+            for x in [-0.020f32, 0.020] {
+                v.push(turned(Cube, Steel, [x, 0.148, 0.068], Quat::from_rotation_x(-0.18), [0.012, 0.112, 0.014]));
+                v.push(turned(Cube, Trim, [x, 0.214, 0.042], Quat::from_rotation_x(-1.15), [0.010, 0.058, 0.012]));
+            }
+        }
+    }
+    cinched(v)
+}
+
+/// Static hook head + spool drum rendered on 3rd-person rigs & `Tab` Reborn Showroom.
+pub fn reborn_left_at_rest(primary: RebornPrimary, _tier: u8) -> Vec<Piece> {
+    use Form::*;
+    use Paint::*;
+    match primary {
+        RebornPrimary::YankGrappler => {
+            let mut v = vec![
+                at(Cone, Steel, [0.0, 0.200, 0.082], [0.024, 0.052, 0.024]),
+                turned(Rod, Steel, [0.0, -0.074, 0.090], Quat::from_rotation_z(FRAC_PI_2), [0.060, 0.052, 0.060]),
+            ];
+            v.extend((0..3).map(|k| {
+                let a = k as f32 / 3.0 * TAU;
+                turned(
+                    Cube,
+                    Trim,
+                    [a.cos() * 0.016, 0.190, 0.082 + a.sin() * 0.016],
+                    Quat::from_rotation_y(-a) * Quat::from_rotation_z(-0.72),
+                    [0.007, 0.040, 0.009],
+                )
+            }));
+            v
+        }
+        RebornPrimary::SwingGrappler => {
+            let mut v = vec![
+                at(Cone, Steel, [0.0, 0.206, 0.100], [0.024, 0.050, 0.024]),
+                turned(Rod, Steel, [0.0, -0.074, 0.090], Quat::from_rotation_z(FRAC_PI_2), [0.060, 0.052, 0.060]),
+            ];
+            for x in [-1.0f32, 1.0] {
+                v.push(turned(Cube, Trim, [x * 0.020, 0.202, 0.100], Quat::from_rotation_z(-x * 0.58), [0.008, 0.054, 0.010]));
+                v.push(turned(Cube, Glow, [x * 0.028, 0.222, 0.102], Quat::from_rotation_z(-x * 1.08), [0.005, 0.032, 0.007]));
+            }
+            v
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// A canopy: two skins that belly between their ribs, and the frame they are stretched
 /// on. Nose toward -Z, two metres and a bit to either side.
 pub fn canopy() -> (Mesh, Mesh) {
@@ -589,6 +763,27 @@ pub fn on_forearm(p: &Piece, side: f32, hand: bool) -> (Bone, Transform) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_reborn_primary_and_tier_has_distinct_strapped_geometry() {
+        let mut prints = Vec::new();
+        for primary in [RebornPrimary::YankGrappler, RebornPrimary::SwingGrappler, RebornPrimary::LaunchRail, RebornPrimary::SpringHook] {
+            let tiers: &[u8] = if primary.has_tiers() { &[1, 2, 3] } else { &[1] };
+            for &tier in tiers {
+                let tool = reborn_left_tool(primary, tier);
+                assert!(tool.len() > 8, "{primary:?} T{tier} too sparse: {}", tool.len());
+                for over in tool.iter().filter_map(clearance) {
+                    assert!((0.0008..0.02).contains(&over), "{primary:?} T{tier}: {:.1} mm", over * 1000.0);
+                }
+                prints.push((primary, tier, format!("{:?}", tool.iter().map(|p| (p.form, p.paint, p.tf.translation)).collect::<Vec<_>>())));
+            }
+        }
+        for i in 0..prints.len() {
+            for j in (i + 1)..prints.len() {
+                assert_ne!(prints[i].2, prints[j].2, "{:?} T{} matches {:?} T{}", prints[i].0, prints[i].1, prints[j].0, prints[j].1);
+            }
+        }
+    }
 
     #[test]
     fn every_glove_and_tool_looks_like_nothing_else() {

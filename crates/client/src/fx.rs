@@ -60,6 +60,10 @@ pub struct OwnShadow;
 #[derive(Component)]
 pub struct OwnRope;
 
+/// 3D metallic firing grapple claw anchored right at the live cable hit point.
+#[derive(Component)]
+pub struct OwnHookHead;
+
 #[derive(Resource)]
 pub struct FxAssets {
     lines: Handle<StandardMaterial>,
@@ -154,9 +158,44 @@ pub fn setup(
     });
 }
 
-pub fn rope(mut commands: Commands, assets: Res<RemoteAssets>) {
+pub fn rope(
+    mut commands: Commands,
+    assets: Res<RemoteAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
     let rope = assets.spawn_rope(&mut commands);
     commands.entity(rope).insert(OwnRope);
+    let steel = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.46, 0.50, 0.56),
+        perceptual_roughness: 0.28,
+        metallic: 0.92,
+        ..default()
+    });
+    let glow = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.15, 0.92, 1.0),
+        emissive: LinearRgba::rgb(0.08, 0.85, 1.0) * 6.0,
+        ..default()
+    });
+    let tip = meshes.add(Cone { radius: 0.055, height: 0.16 }.mesh().resolution(12));
+    let prong = meshes.add(Cuboid::new(0.022, 0.13, 0.028));
+    let ring = meshes.add(Torus { minor_radius: 0.015, major_radius: 0.058 }.mesh().minor_resolution(8).major_resolution(16));
+    commands
+        .spawn((OwnHookHead, Transform::default(), Visibility::Hidden, NotShadowCaster))
+        .with_children(|p| {
+            p.spawn((Mesh3d(tip), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.04, 0.0), NotShadowCaster));
+            p.spawn((Mesh3d(ring), MeshMaterial3d(glow), Transform::from_xyz(0.0, -0.02, 0.0), NotShadowCaster));
+            for k in 0..3 {
+                let a = k as f32 / 3.0 * TAU;
+                p.spawn((
+                    Mesh3d(prong.clone()),
+                    MeshMaterial3d(steel.clone()),
+                    Transform::from_xyz(a.cos() * 0.055, -0.02, a.sin() * 0.055)
+                        .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(-0.85)),
+                    NotShadowCaster,
+                ));
+            }
+        });
 }
 
 pub fn speed_lines(
@@ -350,13 +389,16 @@ pub fn puffs(mut commands: Commands, mut q: Query<(Entity, &mut Puff, &mut Trans
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn own_body(
     player: Res<Player>,
     session: Res<Session>,
     fixed: Res<Time<Fixed>>,
     mut shadow: Query<(&mut Transform, &mut Drive), With<OwnShadow>>,
-    mut rope: Query<(&mut Transform, &mut Visibility), (With<OwnRope>, Without<OwnShadow>, Without<MainCamera>)>,
-    cam: Query<&Transform, (With<MainCamera>, Without<OwnShadow>)>,
+    mut rope: Query<(&mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), (With<OwnRope>, Without<OwnShadow>, Without<OwnHookHead>, Without<MainCamera>)>,
+    mut head: Query<(&mut Transform, &mut Visibility), (With<OwnHookHead>, Without<OwnRope>, Without<OwnShadow>, Without<MainCamera>)>,
+    cam: Query<&Transform, (With<MainCamera>, Without<OwnShadow>, Without<OwnHookHead>)>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let _ = &session;
     let p = &player.sim;
@@ -365,16 +407,53 @@ pub fn own_body(
         t.translation = feet;
         d.0 = RigInput { state: p.state, vel: p.vel, yaw: player.yaw, pitch: player.pitch, since: p.state_t, spin: p.spin(), riding: p.deck.is_some(), vault: p.vault_pose(), show: 0.0 };
     }
-    if let (Ok((mut t, mut v)), Ok(cam)) = (rope.single_mut(), cam.single()) {
-        // From wherever the hand is: ahead on the winch, overhead on a rope.
+    if let (Ok((mut t, mut v, rope_mat)), Ok(cam)) = (rope.single_mut(), cam.single()) {
+        // Anchor cable straight from the left-forearm launcher muzzle.
         let hand = match p.state {
-            MoveState::Tether => Vec3::new(-0.02, 0.42, -0.40),
+            MoveState::Tether => Vec3::new(-0.18, 0.22, -0.44),
             MoveState::AxeHang => Vec3::new(-0.10, 0.30, -0.46),
+            MoveState::Swing if p.is_reborn() => Vec3::new(-0.20, -0.10, -0.56),
             _ => Vec3::new(-0.16, -0.12, -0.55),
         };
         // An axe that has been reeled in needs no line any more.
         let near = p.rope.is_some_and(|r| r.kind == RopeKind::Axe && r.length < 2.4);
-        *v = place_rope(&mut t, cam.transform_point(hand), p.cable().filter(|_| !near));
+        let origin = cam.transform_point(hand);
+        let target = p.cable().filter(|_| !near);
+        *v = place_rope(&mut t, origin, target);
+        if let Some(mut m) = mats.get_mut(&rope_mat.0) {
+            let (base, em) = if p.is_reborn() {
+                match p.reborn_loadout.primary {
+                    shared::loadout::RebornPrimary::SwingGrappler => (
+                        Color::srgb(1.0, 0.38, 0.14),
+                        LinearRgba::rgb(1.0, 0.28, 0.08) * 7.5,
+                    ),
+                    shared::loadout::RebornPrimary::YankGrappler if p.reborn_loadout.yank_tier >= 3 => (
+                        Color::srgb(1.0, 0.78, 0.20),
+                        LinearRgba::rgb(1.0, 0.65, 0.10) * 7.5,
+                    ),
+                    _ => (
+                        Color::srgb(0.10, 0.92, 1.0),
+                        LinearRgba::rgb(0.06, 0.85, 1.0) * 7.0,
+                    ),
+                }
+            } else {
+                (Color::srgb(0.1, 0.9, 1.0), LinearRgba::rgb(0.05, 0.8, 1.0) * 6.0)
+            };
+            if m.base_color != base {
+                m.base_color = base;
+                m.emissive = em;
+            }
+        }
+        if let Ok((mut ht, mut hv)) = head.single_mut() {
+            if let Some(end) = target {
+                let d = (end - origin).normalize_or(Vec3::Y);
+                ht.translation = end;
+                ht.rotation = Quat::from_rotation_arc(Vec3::Y, d);
+                hv.set_if_neq(Visibility::Inherited);
+            } else {
+                hv.set_if_neq(Visibility::Hidden);
+            }
+        }
     }
 }
 
@@ -435,20 +514,23 @@ pub fn hook(mut commands: Commands, player: Res<Player>, mut fx: ResMut<FxAssets
     let fx = &mut *fx;
     let mat = fx.spark.clone();
     for e in &player.events {
-        if let MoveEvent::HookFired(at) = e {
-            fly(&mut commands, fx, *at, &mat, 26, 7.0);
-            commands.spawn((
-                Flash { life: 0.18, max: 0.18, power: 500_000.0 },
-                PointLight { color: Color::srgb(0.3, 0.85, 1.0), intensity: 500_000.0, range: 12.0, ..default() },
-                Transform::from_translation(*at),
-            ));
+        match e {
+            MoveEvent::HookFired(at) | MoveEvent::Roped(at) => {
+                fly(&mut commands, fx, *at, &mat, 26, 7.0);
+                commands.spawn((
+                    Flash { life: 0.18, max: 0.18, power: 500_000.0 },
+                    PointLight { color: Color::srgb(0.3, 0.85, 1.0), intensity: 500_000.0, range: 12.0, ..default() },
+                    Transform::from_translation(*at),
+                ));
+            }
+            _ => {}
         }
     }
-    let Some(h) = &player.sim.hook else { return };
+    let Some(anchor) = player.sim.cable() else { return };
     *due -= time.delta_secs();
     if *due <= 0.0 {
         *due = 0.035;
-        fly(&mut commands, fx, h.anchor, &mat, 2, 4.5);
+        fly(&mut commands, fx, anchor, &mat, 2, 4.5);
     }
 }
 
