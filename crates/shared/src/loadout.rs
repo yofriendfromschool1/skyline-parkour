@@ -100,7 +100,7 @@ slot! {
     LegGear = None {
         None, "Nothing", 1, 0, "Just shoes.";
         Impact, "Impact Boots", 3, 20, "Take nine metres off every fall, and slam down with the leg key.";
-        Thrusters, "Pulse Thrusters", 12, 35, "A second jump in midair that ends any fall, with the best speed you had since you left the ground.";
+        Thrusters, "Pulse Thrusters", 12, 35, "A second jump in midair releasing your best stored speed. Does not cancel fall damage — land with a Roll, Safety Mat, or fall-cancel.";
         Phase, "Phase Boots", 16, 45, "Hold the leg key to aim, let go to be there: up to nineteen metres away, and the fall stays behind.";
         Scope, "Range Scope", 2, 0, "A closer look at towers, routes and stash bags. The wheel zooms. You walk while it is up.";
         Radio, "Pocket Radio", 2, 0, "Music for the run. Each press is the next station.";
@@ -392,6 +392,19 @@ impl RebornPrimary {
             1 => 1,
             2 => 6,
             _ => 12,
+        }
+    }
+
+    pub fn tier_range_m(self, tier: u8) -> f32 {
+        match (self, tier.clamp(1, 3)) {
+            (Self::YankGrappler, 1) => 24.0,
+            (Self::YankGrappler, 2) => 30.0,
+            (Self::YankGrappler, _) => 38.0,
+            (Self::SwingGrappler, 1) => 30.0,
+            (Self::SwingGrappler, 2) => 38.0,
+            (Self::SwingGrappler, _) => 48.0,
+            (Self::LaunchRail, _) => 2.4,
+            (Self::SpringHook, _) => 2.5,
         }
     }
 

@@ -95,6 +95,42 @@ impl Costs {
     }
 }
 
+/// RAII guard requesting 1 ms Windows multimedia timer resolution so frame pacing sleeps
+/// hit exact half-cycle Frame Gen targets without 15.6 ms OS timer overshoot.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod timer_res {
+    use bevy::prelude::Resource;
+
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn timeBeginPeriod(uPeriod: u32) -> u32;
+        fn timeEndPeriod(uPeriod: u32) -> u32;
+    }
+
+    #[derive(Resource)]
+    pub struct TimerGuard(u32);
+
+    impl TimerGuard {
+        pub fn acquire(ms: u32) -> Self {
+            // SAFETY: balanced winmm period request paired with `timeEndPeriod` on Drop.
+            unsafe {
+                timeBeginPeriod(ms);
+            }
+            Self(ms)
+        }
+    }
+
+    impl Drop for TimerGuard {
+        fn drop(&mut self) {
+            // SAFETY: matches the `timeBeginPeriod` call in `acquire`.
+            unsafe {
+                timeEndPeriod(self.0);
+            }
+        }
+    }
+}
+
 /// Smooth EMA midpoint frame pacer for 2x Frame Generation.
 ///
 /// Even (rendered) frames take ~8–12 ms while odd (generated) frames take ~0.08 ms.
@@ -105,12 +141,13 @@ impl Costs {
 pub struct FgPacer {
     even_start: Option<Instant>,
     pub t_base_s: f64,
+    work_ema_s: f64,
     next_due: Option<Instant>,
 }
 
 impl Default for FgPacer {
     fn default() -> Self {
-        Self { even_start: None, t_base_s: 0.011, next_due: None }
+        Self { even_start: None, t_base_s: 0.011, work_ema_s: 0.001, next_due: None }
     }
 }
 
@@ -132,11 +169,24 @@ impl FgPacer {
     }
 
     /// Called right after an odd (generated) frame finishes extract/hand-off.
-    /// Returns `now` immediately so the next even frame prepares in parallel without
-    /// ratcheting `t_base_s` upward beyond the natural GPU cycle.
+    /// Aligns the following even frame symmetrically inside `T_base` without ratcheting
+    /// `t_base_s` upward beyond the natural GPU cycle.
     pub fn after_odd(&mut self, now: Instant) -> Instant {
+        let Some(even_start) = self.even_start else {
+            self.next_due = None;
+            return now;
+        };
+        let target_offset = (self.t_base_s - self.work_ema_s - 0.0005)
+            .clamp(self.t_base_s * 0.55, self.t_base_s * 0.96);
         self.next_due = None;
-        now
+        (even_start + Duration::from_secs_f64(target_offset)).max(now)
+    }
+
+    /// Track main-thread CPU work duration so `after_odd` avoids oversleeping.
+    pub fn note_work(&mut self, work_s: f64) {
+        if (0.0001..=0.020).contains(&work_s) {
+            self.work_ema_s += (work_s - self.work_ema_s) * 0.12;
+        }
     }
 
     /// Pure interval target helper used by deterministic pacing tests.
@@ -271,8 +321,8 @@ impl Pace {
 /// Sleep for most of it, spin for the rest: the system timer alone is too coarse.
 fn wait_until(at: Instant) {
     let left = at.saturating_duration_since(Instant::now());
-    if left > Duration::from_micros(1500) {
-        std::thread::sleep(left - Duration::from_micros(1200));
+    if left > Duration::from_micros(2200) {
+        std::thread::sleep(left - Duration::from_micros(1800));
     }
     while Instant::now() < at {
         std::hint::spin_loop();
@@ -283,6 +333,8 @@ pub struct PacePlugin;
 
 impl Plugin for PacePlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(windows)]
+        app.insert_resource(timer_res::TimerGuard::acquire(1));
         let pace = Pace::default();
         let link = Link(pace.shared.clone());
         app.insert_resource(pace).add_systems(First, begin.before(bevy::ecs::message::MessageUpdateSystems)).add_systems(Update, readout);
@@ -304,7 +356,9 @@ impl Plugin for PacePlugin {
                 let at = if let Some((true, even)) = fg_state {
                     // Strict midpoint Frame Gen pacing: even frame triggers a half-cycle wait
                     // so the odd frame submits cleanly at `T_base * 0.5`; odd frame completes
-                    // the cycle at `T_base`. Stays active during `--bench` to verify smoothness!
+                    // the cycle symmetrically at `T_base`. Stays active during `--bench`!
+                    let work_s = simulated.saturating_duration_since(pace.began).as_secs_f64();
+                    pace.fg.note_work(work_s);
                     let target = if even { pace.fg.after_even(over) } else { pace.fg.after_odd(over) };
                     if !bench && cap > 0 {
                         pace.next(simulated, over, Latency::Off, cap).max(target)
@@ -411,7 +465,7 @@ fn sent(link: Res<Link>, began: Res<Began>, queue: Res<RenderQueue>) {
 /// Numbers for the telemetry panel, and what the window should be doing.
 fn readout(mut pace: ResMut<Pace>, warped: Option<Res<crate::frame_warp::Reports>>, settings: Res<Settings>, args: Res<Args>, time: Res<Time<Real>>, monitors: Query<&Monitor>, mut since: Local<f32>) {
     let shown = settings.gameplay.telemetry || settings.visuals.show_fps;
-    pace.shared.measure.store(shown || args.bench.is_some() || settings.graphics.low_latency != Latency::Off, Relaxed);
+    pace.shared.measure.store(shown || args.bench.is_some() || settings.graphics.low_latency != Latency::Off || settings.graphics.frame_gen, Relaxed);
     *since += time.delta_secs();
     if !shown && args.bench.is_none() {
         pace.take();

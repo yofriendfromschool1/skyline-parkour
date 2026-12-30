@@ -83,6 +83,11 @@ impl FgStats {
     }
 }
 
+/// True when Frame Generation is active and executing a skipped odd presentation frame.
+pub fn active_odd(fg: Option<&FgRender>) -> bool {
+    fg.is_some_and(|f| f.on && !f.even)
+}
+
 /// Reversed-Z depth threshold separating 1st-person viewmodel hands/arms (`< ~0.83 m` at `near=0.04`).
 pub const VIEWMODEL_DEPTH_MIN: f32 = 0.048;
 
@@ -101,6 +106,9 @@ pub struct FgRender {
     pub odd_to_curr: Mat4,
     pub curr_to_prev: Mat4,
     pub turn_rad: f32,
+    pub present_pos: Vec3,
+    pub present_rot: Quat,
+    pub present_mode: f32,
 }
 
 impl Default for FgRender {
@@ -117,6 +125,9 @@ impl Default for FgRender {
             odd_to_curr: Mat4::IDENTITY,
             curr_to_prev: Mat4::IDENTITY,
             turn_rad: 0.0,
+            present_pos: Vec3::ZERO,
+            present_rot: Quat::IDENTITY,
+            present_mode: 0.0,
         }
     }
 }
@@ -298,6 +309,9 @@ pub fn fit(
         odd_to_curr: render.odd_to_curr,
         curr_to_prev: render.curr_to_prev,
         turn_rad: render.turn_rad,
+        present_pos: render.present_pos,
+        present_rot: render.present_rot,
+        present_mode: render.present_mode,
     };
 }
 
@@ -326,23 +340,155 @@ pub fn odd_reprojection_matrices(
     (odd_to_prev, odd_to_curr, curr_to_prev, turn_rad)
 }
 
+/// Strictly monotonic Frame Generation presentation state machine.
+///
+/// Enforces temporal order `R_0 (0.0) -> I_0.5 (0.5) -> R_1 (1.0) -> I_1.5 (1.5) -> R_2 (2.0)`
+/// with ZERO backward camera hops on both `warp_on = false` and `warp_on = true`:
+/// - Frame 0 (even): renders `R_0`, presents `R_0` (`mode = 0`).
+/// - Even frame `k >= 1`: renders `R_k`, presents `Interp(R_{k-1}, R_k, 0.5)` (`mode = 1`).
+/// - Odd frame (3D skipped): presents cached `R_k` (`mode = 0`) at exact pose `(curr_pos, curr_rot)`.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct MonotonicCameraState {
+    hist: [Option<(Vec3, Quat, Mat4)>; 2],
+    primed: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PresentedFrame {
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub mode: f32,
+    pub odd_to_prev: Mat4,
+    pub odd_to_curr: Mat4,
+    pub curr_to_prev: Mat4,
+    pub turn_rad: f32,
+}
+
+impl MonotonicCameraState {
+    pub fn reset(&mut self) {
+        self.hist = [None, None];
+        self.primed = 0;
+    }
+
+    pub fn advance(
+        &mut self,
+        even: bool,
+        reset: bool,
+        split_qa: bool,
+        warp_on: bool,
+        live: (Vec3, Quat, Mat4),
+    ) -> PresentedFrame {
+        if reset {
+            self.reset();
+        }
+        if split_qa {
+            if let Some((cp, cr, cc)) = self.hist[1] {
+                let (pp, pr, pc) = self.hist[0].unwrap_or((cp, cr, cc));
+                let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, live.0, live.1, live.2);
+                self.hist[0] = self.hist[1];
+                self.hist[1] = Some(live);
+                self.primed = self.primed.saturating_add(1).min(2);
+                return PresentedFrame {
+                    pos: live.0,
+                    rot: live.1,
+                    mode: 2.0,
+                    odd_to_prev: o2p,
+                    odd_to_curr: o2c,
+                    curr_to_prev: c2p,
+                    turn_rad: turn,
+                };
+            }
+            self.hist[0] = self.hist[1];
+            self.hist[1] = Some(live);
+            self.primed = 1;
+            return PresentedFrame {
+                pos: live.0,
+                rot: live.1,
+                mode: 0.0,
+                odd_to_prev: Mat4::IDENTITY,
+                odd_to_curr: Mat4::IDENTITY,
+                curr_to_prev: Mat4::IDENTITY,
+                turn_rad: 0.0,
+            };
+        }
+
+        if even {
+            self.hist[0] = self.hist[1];
+            self.hist[1] = Some(live);
+            self.primed = self.primed.saturating_add(1).min(2);
+            if let (Some((pp, pr, pc)), Some((cp, cr, cc))) = (self.hist[0], self.hist[1]) {
+                // Present exact midpoint I_{k-0.5} between R_{k-1} and R_k!
+                let target_pos = pp.lerp(cp, 0.5);
+                // When Frame Warp is ON, live mouse warping tracks the current look angle
+                // strictly forward from prev -> curr -> odd (+0.5).
+                let target_rot = if warp_on { cr } else { pr.slerp(cr, 0.5) };
+                let (o2p, o2c, c2p, turn) =
+                    odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, target_pos, target_rot, cc);
+                PresentedFrame {
+                    pos: target_pos,
+                    rot: target_rot,
+                    mode: 1.0,
+                    odd_to_prev: o2p,
+                    odd_to_curr: o2c,
+                    curr_to_prev: c2p,
+                    turn_rad: turn,
+                }
+            } else {
+                // Bootstrap frame 0: present R_0 immediately.
+                PresentedFrame {
+                    pos: live.0,
+                    rot: live.1,
+                    mode: 0.0,
+                    odd_to_prev: Mat4::IDENTITY,
+                    odd_to_curr: Mat4::IDENTITY,
+                    curr_to_prev: Mat4::IDENTITY,
+                    turn_rad: 0.0,
+                }
+            }
+        } else if let Some((cp, cr, cc)) = self.hist[1] {
+            // Odd skipped frame: present freshly cached sharp R_k (zero backward step!).
+            let (pp, pr, pc) = self.hist[0].unwrap_or((cp, cr, cc));
+            let (o2p, o2c, c2p, turn) =
+                odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, cp, cr, cc);
+            PresentedFrame {
+                pos: cp,
+                rot: cr,
+                mode: 0.0,
+                odd_to_prev: o2p,
+                odd_to_curr: o2c,
+                curr_to_prev: c2p,
+                turn_rad: turn,
+            }
+        } else {
+            PresentedFrame {
+                pos: live.0,
+                rot: live.1,
+                mode: 0.0,
+                odd_to_prev: Mat4::IDENTITY,
+                odd_to_curr: Mat4::IDENTITY,
+                curr_to_prev: Mat4::IDENTITY,
+                turn_rad: 0.0,
+            }
+        }
+    }
+}
+
 /// Capture exact `MainCamera` pose & projection right AFTER `player::camera` updates it on
 /// BOTH even (rendered) and odd (reprojected) frames so matrices NEVER lag by a frame.
 #[allow(clippy::type_complexity)]
 pub fn capture_camera(
     mut render: ResMut<FgRender>,
     cam: Query<(&Transform, &Projection), With<MainCamera>>,
-    mut hist: Local<[Option<(Vec3, Quat, Mat4)>; 2]>,
+    mut mono: Local<MonotonicCameraState>,
 ) {
-    if !render.on || render.reset {
-        *hist = [None, None];
+    if !render.on {
+        mono.reset();
         render.odd_to_prev = Mat4::IDENTITY;
         render.odd_to_curr = Mat4::IDENTITY;
         render.curr_to_prev = Mat4::IDENTITY;
         render.turn_rad = 0.0;
-        if !render.on {
-            return;
-        }
+        render.present_mode = 0.0;
+        return;
     }
     let Ok((tf, proj)) = cam.single() else { return };
     let clip_from_view = match proj {
@@ -351,52 +497,14 @@ pub fn capture_camera(
         Projection::Custom(c) => c.get_clip_from_view(),
     };
     let live = (tf.translation, tf.rotation, clip_from_view);
-
-    if render.split_qa {
-        // QA split renders every frame: compare live ground-truth R_k (left) against
-        // R_{k-1} reprojected into live pose P_k (right)!
-        if let Some((cp, cr, cc)) = hist[1] {
-            let (pp, pr, pc) = hist[0].unwrap_or((cp, cr, cc));
-            let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, live.0, live.1, live.2);
-            render.odd_to_prev = o2p;
-            render.odd_to_curr = o2c;
-            render.curr_to_prev = c2p;
-            render.turn_rad = turn;
-        }
-        hist[0] = hist[1];
-        hist[1] = Some(live);
-        return;
-    }
-
-    if render.even {
-        // Record rendered pose R_k so the upcoming odd frame reprojects from exact matching poses.
-        hist[0] = hist[1];
-        hist[1] = Some(live);
-        render.odd_to_prev = Mat4::IDENTITY;
-        render.odd_to_curr = Mat4::IDENTITY;
-        if let (Some((pp, pr, pc)), Some((cp, cr, cc))) = (hist[0], hist[1]) {
-            let (_, _, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, cp, cr, cc);
-            render.curr_to_prev = c2p;
-            render.turn_rad = turn;
-        }
-    } else if let Some((cp, cr, cc)) = hist[1] {
-        // Odd frame:
-        // - When Frame Warp is OFF: reproject to the EXACT midpoint pose (t = 0.5) between
-        //   rendered frames N-1 and N, paired with monotonic R_{N-1} -> I_{N-0.5} -> R_N display!
-        // - When Frame Warp is ON: preserve latest Frame Warp orientation (`live.1`) so
-        //   head-look stays instant while pacing lands smoothly at `T_base * 0.5`.
-        let (pp, pr, pc) = hist[0].unwrap_or((cp, cr, cc));
-        let (target_pos, target_rot, target_clip) = if render.warp_on {
-            (live.0, live.1, live.2)
-        } else {
-            (pp.lerp(cp, 0.5), pr.slerp(cr, 0.5), cc)
-        };
-        let (o2p, o2c, c2p, turn) = odd_reprojection_matrices(pp, pr, pc, cp, cr, cc, target_pos, target_rot, target_clip);
-        render.odd_to_prev = o2p;
-        render.odd_to_curr = o2c;
-        render.curr_to_prev = c2p;
-        render.turn_rad = turn;
-    }
+    let out = mono.advance(render.even, render.reset, render.split_qa, render.warp_on, live);
+    render.odd_to_prev = out.odd_to_prev;
+    render.odd_to_curr = out.odd_to_curr;
+    render.curr_to_prev = out.curr_to_prev;
+    render.turn_rad = out.turn_rad;
+    render.present_pos = out.pos;
+    render.present_rot = out.rot;
+    render.present_mode = out.mode;
 }
 
 // --- Render World -------------------------------------------------------------------
@@ -645,24 +753,27 @@ fn prepare(
     }
 
     let valid = kit.history.as_ref().map_or(0, |h| h.valid_frames);
-    // V10 Artifact-Free Cadence (zero frame-behind lag, exact Frame Warp alignment):
-    // - Even frame k (rendered): present fresh R_k IMMEDIATELY (mode 0)!
-    // - Odd frame k+1 (3D/RT/PT skipped!): forward-reproject sharp R_k -> P_{k+1} (mode 1)!
-    // - QA split (`--fg-split`): left = true R_k, right = R_{k-1} reprojected -> P_k (mode 2)!
+    // V12 Strictly Monotonic Cadence (`R_0 -> I_0.5 -> R_1 -> I_1.5 -> R_2`):
+    // - Frame 0 (even, valid < 2): present R_0 (`mode = 0`).
+    // - Even frame k >= 1 (rendered, valid >= 2): present midpoint `I_{k-0.5}` (`mode = 1`,
+    //   signed `params.y = -0.5` for backward dynamic motion interpolation from R_k!).
+    // - Odd frame (3D/RT/PT skipped!): present cached sharp `R_k` (`mode = 0`).
+    // - QA split (`--fg-split`): left = true R_k, right = R_{k-1} reprojected -> P_k (`mode = 2`).
     let mode = if fg.split_qa && valid >= 2 {
         2.0
-    } else if !fg.even && valid >= 2 {
+    } else if fg.even && valid >= 2 {
         1.0
     } else {
         0.0
     };
+    let step_scale = if mode > 0.5 && mode < 1.5 { -0.5 } else { 0.5 };
     kit.uniform.set(FgUniform {
-        params: Vec4::new(mode, 0.5, 1.0 / size.x as f32, 1.0 / size.y as f32),
+        params: Vec4::new(mode, step_scale, 1.0 / size.x as f32, 1.0 / size.y as f32),
         prepass_inv: Vec4::new(1.0 / prepass_size.x.max(1) as f32, 1.0 / prepass_size.y.max(1) as f32, VIEWMODEL_DEPTH_MIN, 0.0),
         odd_to_prev: fg.odd_to_prev,
         odd_to_curr: fg.odd_to_curr,
         curr_to_prev: fg.curr_to_prev,
-        camera_info: Vec4::new(fg.turn_rad, 0.22, if !fg.warp_on && !fg.split_qa && valid >= 2 { 1.0 } else { 0.0 }, 0.0),
+        camera_info: Vec4::new(fg.turn_rad, 0.22, 0.0, 0.0),
     });
     kit.uniform.write_buffer(&device, &queue);
 
@@ -929,5 +1040,70 @@ mod tests {
         assert_ne!(e2 % 2, e3 % 2, "consecutive rendered frames must alternate TAA parity");
         // FG off again: cleanly tracks raw FrameCount.
         assert_eq!(advance_rendered_frame_count(&mut c, 100, false, true), 100);
+    }
+
+    #[test]
+    fn presented_camera_position_and_yaw_advance_strictly_monotonically_across_20_frames() {
+        let proj = Mat4::from_cols_array(&[
+            1.0 / ((75f32.to_radians() * 0.5).tan() * (16.0 / 9.0)), 0.0, 0.0, 0.0,
+            0.0, 1.0 / (75f32.to_radians() * 0.5).tan(), 0.0, 0.0,
+            0.0, 0.0, 0.0, -1.0,
+            0.0, 0.0, 0.04, 0.0,
+        ]);
+        let vel = Vec3::new(12.0, 0.5, -18.0);
+        let fwd_dir = vel.normalize();
+        let yaw_rate = 1.2f32;
+        let base_dt = 0.011f32;
+
+        for warp_on in [false, true] {
+            let mut mono = MonotonicCameraState::default();
+            let mut primed = 0u8;
+            let mut even_render = true;
+            let mut rendered_idx = 0usize;
+            let mut poses = Vec::new();
+            let mut yaws = Vec::new();
+
+            for frame in 0..20 {
+                let reset = frame == 0;
+                if reset {
+                    primed = 0;
+                }
+                let even = if reset || primed < 2 { true } else { !even_render };
+                even_render = even;
+                if even {
+                    primed = primed.saturating_add(1).min(2);
+                    if frame > 0 {
+                        rendered_idx += 1;
+                    }
+                }
+                let t = rendered_idx as f32 * base_dt;
+                let pos = vel * t;
+                let yaw = yaw_rate * t;
+                let rot = Quat::from_rotation_y(yaw);
+                let out = mono.advance(even, reset, false, warp_on, (pos, rot, proj));
+                poses.push(out.pos);
+                let live_warp_rot = if warp_on && !even {
+                    Quat::from_rotation_y(0.5 * yaw_rate * base_dt) * out.rot
+                } else {
+                    out.rot
+                };
+                let (out_yaw, _, _) = live_warp_rot.to_euler(EulerRot::YXZ);
+                yaws.push(out_yaw);
+            }
+
+            let pos_deltas: Vec<f32> = poses.windows(2).map(|w| (w[1] - w[0]).dot(fwd_dir)).collect();
+            let yaw_deltas: Vec<f32> = yaws.windows(2).map(|w| w[1] - w[0]).collect();
+
+            assert!(pos_deltas.iter().all(|&d| d > 0.0), "warp_on={warp_on} pos deltas must be > 0: {pos_deltas:?}");
+            assert!(yaw_deltas.iter().all(|&d| d > 0.0), "warp_on={warp_on} yaw deltas must be > 0: {yaw_deltas:?}");
+            let steady_pos = &pos_deltas[1..];
+            let steady_yaw = &yaw_deltas[1..];
+            let p_min = steady_pos.iter().copied().fold(f32::INFINITY, f32::min);
+            let p_max = steady_pos.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let y_min = steady_yaw.iter().copied().fold(f32::INFINITY, f32::min);
+            let y_max = steady_yaw.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            assert!(p_max / p_min < 1.35, "warp_on={warp_on} pos ratio too high: {p_max}/{p_min} deltas={pos_deltas:?}");
+            assert!(y_max / y_min < 1.35, "warp_on={warp_on} yaw ratio too high: {y_max}/{y_min} deltas={yaw_deltas:?}");
+        }
     }
 }

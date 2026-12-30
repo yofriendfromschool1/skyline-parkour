@@ -5,6 +5,7 @@
 /config
 /cache
 /build
+/refs
 
 # Vendor SDKs and proprietary runtime libraries: never in git
 /vendor_sdk

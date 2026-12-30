@@ -99,10 +99,10 @@ fn learn(lead: f32, came: Vec2, pace: Vec2) -> f32 {
 }
 
 /// Before the camera and the hands find their places: look where the mouse will be.
-pub fn foresee(mut hand: ResMut<Hand>, mut player: ResMut<Player>, settings: Res<Settings>, focus: Res<Focus>, mut kept: ResMut<Kept>, state: Res<State<crate::session::Screen>>) {
+pub fn foresee(mut hand: ResMut<Hand>, mut player: ResMut<Player>, settings: Res<Settings>, focus: Res<Focus>, mut kept: ResMut<Kept>, state: Res<State<crate::session::Screen>>, fg: Option<Res<crate::frame_gen::FgRender>>) {
     kept.0 = None;
     hand.ahead = IVec2::ZERO;
-    if !settings.graphics.frame_warp || !hand::listening() || !turns(&player, &focus, &state) {
+    if !settings.graphics.frame_warp || !hand::listening() || !turns(&player, &focus, &state) || crate::frame_gen::active_odd(fg.as_deref()) {
         return;
     }
     let ahead = hand.after(f32::from_bits(LEAD.load(Acquire)));
@@ -186,7 +186,7 @@ fn taken_apart(look: Quat) -> (Mat4, Mat4, Mat4) {
 /// After the camera and the hands have found their places.
 pub fn aim(
     mut aim: ResMut<Aim>,
-    (settings, focus, player, hand): (Res<Settings>, Res<Focus>, Res<Player>, Res<Hand>),
+    (settings, focus, player, hand, fg): (Res<Settings>, Res<Focus>, Res<Player>, Res<Hand>, Option<Res<crate::frame_gen::FgRender>>),
     cam: Query<(&Transform, &Projection), With<MainCamera>>,
     arms: Query<(&Arm, &InheritedVisibility)>,
     body: Query<&InheritedVisibility, With<OwnBody>>,
@@ -196,6 +196,11 @@ pub fn aim(
     let on = settings.graphics.frame_warp;
     if aim.on != on {
         aim.on = on;
+    }
+    if crate::frame_gen::active_odd(fg.as_deref()) {
+        // Keep the even rendered frame's exact base pose & `hand.seen` so Frame Warp
+        // rotates cached R_k strictly forward to the newest mouse input without double-stepping.
+        return;
     }
     let (Ok((at, Projection::Perspective(lens))), Ok(window)) = (cam.single(), windows.single()) else { return };
     if !on {

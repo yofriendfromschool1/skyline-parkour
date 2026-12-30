@@ -396,8 +396,9 @@ impl PlayerSim {
     // --- thrusters -------------------------------------------------------------------
 
     /// Pulse Thrusters (`Thrust Capacitor`): converts stored peak H+V velocity into a huge
-    /// horizontal forward burst + upward lift while completely absorbing fall damage.
-    /// Capped at Legacy's standard speed ceiling normally; **100% UNCAPPED** with Uncapper!
+    /// horizontal forward burst + upward lift while **preserving accumulated fall damage risk**!
+    /// Runners must still execute a timed Landing Roll, hit a Safety Mat, or use a proper
+    /// fall-cancel move to survive a high drop.
     fn jet_jump(&mut self, world: &impl CollisionWorld, tune: &Tuning) {
         if self.jet_used || self.grounded || self.path.is_some() || !(self.state.is_air() || self.flying()) || self.ago(T::Jump) < 0.08 {
             return;
@@ -405,6 +406,8 @@ impl PlayerSim {
         if self.cap == COILED {
             self.uncoil(world);
         }
+        self.shed_dive(tune);
+        let prior_fall = self.fall_peak.max(self.honest_fall(-self.vel.y, tune)).max(0.0);
         let dir = self.wish.try_normalize().or(flat(self.vel).try_normalize()).unwrap_or(look_flat(self.yaw));
         let raw_stored = self.thrust_cap.max(self.vel.length()).max(self.air_best);
         let speed = if self.uncapped {
@@ -412,7 +415,7 @@ impl PlayerSim {
         } else {
             raw_stored.min(tune.speed_cap.min(tune.speed_limit))
         };
-        // Standard mode preserves safe fall-absorb lift height (`jet_vy`); Uncapper adds lift scaling!
+        // Standard mode preserves burst lift (`jet_vy`); Uncapper adds lift scaling!
         let extra_vy = if self.uncapped {
             ((speed - 15.0).max(0.0) * 0.14).min(24.0)
         } else {
@@ -421,9 +424,13 @@ impl PlayerSim {
         self.vel = dir * speed + Vec3::Y * (tune.jet_vy + extra_vy);
         self.thrust_cap = 0.0;
         self.jet_used = true;
-        // From however high it came, the fall ends here.
-        self.fall_over();
+        // Preserve fall distance / landing risk — Thrust Jump does NOT grant fall immunity!
+        self.save_open = None;
+        self.dive = None;
+        self.pending = None;
         self.let_loose();
+        self.fall_peak = prior_fall;
+        self.thrust_fall_debt = prior_fall > tune.safe_impact;
         // The same press is not a dive as well.
         self.crouch_spent = true;
         (self.diving, self.dived_from) = (false, None);

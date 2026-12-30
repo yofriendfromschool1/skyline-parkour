@@ -110,11 +110,11 @@ impl PlayerSim {
         self.take_blow(damage);
     }
 
-    /// How fast this is still a fall: the speed down, or what a winch that turned it has
-    /// yet to be paid back.
+    /// How fast this is still a fall: the speed down, or what a winch or thrust jump that
+    /// redirected it has yet to be paid back.
     pub(super) fn falling(&self, tune: &Tuning) -> f32 {
         let v = self.honest_fall(-self.vel.y, tune);
-        if self.hook_debt { self.fall_peak.max(v) } else { v }
+        if self.hook_debt || self.thrust_fall_debt { self.fall_peak.max(v) } else { v }
     }
 
     /// On the ground, low, and with something to mend: how a runner gets well quickly.

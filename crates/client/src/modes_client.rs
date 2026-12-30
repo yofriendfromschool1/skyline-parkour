@@ -30,6 +30,10 @@ use shared::movement::{MoveState, PlayerSim, Tuning};
 #[derive(Component)]
 pub struct ModeBotRig(pub u16);
 
+/// Smoothed visual facing yaw for an AI bot rig (always oriented along travel or climb normal).
+#[derive(Component, Default)]
+pub struct BotVisualYaw(pub f32);
+
 #[derive(Component)]
 struct ModePill;
 
@@ -141,7 +145,7 @@ impl ActiveMode {
             self.bots.push(ModeBot::new(id, name.clone(), pos, hide, city.city.mode));
             let c = rig::accent((i as u8 + 2) * 2);
             let root = rig::spawn(commands, meshes, mats, Skin::Solid(c));
-            commands.entity(root).insert((ModeBotRig(id), CityPart, rig::Dress::default()));
+            commands.entity(root).insert((ModeBotRig(id), BotVisualYaw(player.sim.yaw), CityPart, rig::Dress::default()));
             self.bot_entities.push(root);
             roster.push((id, name, pos));
         }
@@ -189,7 +193,7 @@ impl ActiveMode {
             self.bots.push(ModeBot::new(id, name.clone(), pos, hide, city.city.mode));
             let c = rig::accent((i as u8 + 4) * 2);
             let root = rig::spawn(commands, meshes, mats, Skin::Solid(c));
-            commands.entity(root).insert((ModeBotRig(id), CityPart, rig::Dress::default()));
+            commands.entity(root).insert((ModeBotRig(id), BotVisualYaw(player.sim.yaw), CityPart, rig::Dress::default()));
             self.bot_entities.push(root);
             roster.push((id, name, pos));
         }
@@ -215,7 +219,7 @@ impl Plugin for ModesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveMode>()
             .add_systems(Startup, spawn_hud)
-            .add_systems(Update, (tick_modes, enforce_ranked_fair_play, update_hud));
+            .add_systems(Update, (tick_modes.before(rig::animate), enforce_ranked_fair_play, update_hud));
     }
 }
 
@@ -300,7 +304,7 @@ fn tick_modes(
         ResMut<Assets<StandardMaterial>>,
     ),
     city_parts: Query<Entity, (With<CityPart>, Without<ModeBotRig>)>,
-    mut bot_tfs: Query<(&ModeBotRig, &mut Transform)>,
+    mut bot_tfs: Query<(&ModeBotRig, &mut Transform, &mut rig::Drive, &mut BotVisualYaw)>,
 ) {
     if let Some(req) = active.pending.take() {
         match req {
@@ -364,7 +368,7 @@ fn tick_modes(
                         if let Some(rm) = rig_meshes.as_ref() {
                             let c = rig::accent((i as u8 + 1) * 3);
                             let root = rig::spawn(&mut commands, rm, &mut std_mats, Skin::Solid(c));
-                            commands.entity(root).insert((ModeBotRig(id), CityPart, rig::Dress::default()));
+                            commands.entity(root).insert((ModeBotRig(id), BotVisualYaw(sp.yaw), CityPart, rig::Dress::default()));
                             active.bot_entities.push(root);
                         }
                         roster.push((id, name, start));
@@ -572,14 +576,29 @@ fn tick_modes(
         }
     }
 
-    // Update spawned AI bot rig transforms.
-    for (rig_id, mut tf) in &mut bot_tfs {
-        if let Some(bot) = active.bots.iter().find(|b| b.id == rig_id.0) {
-            tf.translation = bot.sim.pos;
-            tf.rotation = Quat::from_rotation_y(bot.sim.yaw);
-        } else if let Some((_, _, _, sim)) = active.lava_bots.iter().find(|(id, _, _, _)| *id == rig_id.0) {
-            tf.translation = sim.pos;
-            tf.rotation = Quat::from_rotation_y(sim.yaw);
+    // Update spawned AI bot rig transforms, facing yaw, and full articulated runner animations!
+    for (rig_id, mut tf, mut drive, mut vis_yaw) in &mut bot_tfs {
+        let sim_opt = active
+            .bots
+            .iter()
+            .find(|b| b.id == rig_id.0)
+            .map(|b| &b.sim)
+            .or_else(|| active.lava_bots.iter().find(|(id, _, _, _)| *id == rig_id.0).map(|(_, _, _, s)| s));
+        if let Some(sim) = sim_opt {
+            vis_yaw.0 = shared::modes::bot_facing_yaw(sim, vis_yaw.0, dt);
+            tf.translation = sim.anchor();
+            tf.rotation = Quat::from_rotation_y(vis_yaw.0 + sim.spin());
+            drive.0 = rig::RigInput {
+                state: sim.state,
+                vel: sim.vel,
+                yaw: vis_yaw.0,
+                pitch: sim.pitch,
+                since: sim.state_t,
+                spin: sim.spin(),
+                riding: sim.deck.is_some(),
+                vault: sim.vault_pose(),
+                show: 0.0,
+            };
         }
     }
 }
@@ -687,5 +706,61 @@ fn update_hud(
         for mut tc in &mut pill_c {
             tc.set_if_neq(TextColor(c));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bones::Bone;
+    use crate::pose;
+
+    #[test]
+    fn bot_rig_joints_actively_animate_across_run_air_wallrun_slide_and_truss() {
+        let idle = pose::target(&rig::RigInput::default(), 0.0, 0.0);
+        let run_a = pose::target(
+            &rig::RigInput { state: MoveState::Run, vel: Vec3::new(0.0, 0.0, -10.5), since: 0.2, ..Default::default() },
+            0.3,
+            0.0,
+        );
+        let run_b = pose::target(
+            &rig::RigInput { state: MoveState::Run, vel: Vec3::new(0.0, 0.0, -10.5), since: 0.5, ..Default::default() },
+            2.4,
+            0.0,
+        );
+        let air = pose::target(
+            &rig::RigInput { state: MoveState::Air, vel: Vec3::new(0.0, 5.0, -12.0), since: 0.2, ..Default::default() },
+            0.5,
+            0.0,
+        );
+        let wr = pose::target(
+            &rig::RigInput { state: MoveState::WallrunR, vel: Vec3::new(0.0, 2.0, -13.0), since: 0.3, ..Default::default() },
+            1.1,
+            0.15,
+        );
+        let slide = pose::target(
+            &rig::RigInput { state: MoveState::Slide, vel: Vec3::new(0.0, 0.0, -15.0), since: 0.2, ..Default::default() },
+            0.0,
+            0.0,
+        );
+        let truss = pose::target(
+            &rig::RigInput { state: MoveState::Truss, vel: Vec3::new(0.0, 6.8, 0.0), since: 0.4, ..Default::default() },
+            1.6,
+            0.0,
+        );
+
+        let diff = |a: &crate::bones::Pose, b: &crate::bones::Pose| -> f32 {
+            [Bone::ThighL, Bone::ThighR, Bone::ShinL, Bone::ShinR, Bone::ArmL, Bone::ArmR, Bone::ForeL, Bone::ForeR]
+                .into_iter()
+                .map(|j| a.of(j).angle_between(b.of(j)))
+                .sum()
+        };
+
+        assert!(diff(&run_a, &run_b) > 0.8, "running gait must actively swing limbs");
+        assert!(diff(&idle, &run_a) > 0.5, "run pose must differ from idle");
+        assert!(diff(&idle, &air) > 0.5, "air pose must differ from idle");
+        assert!(diff(&idle, &wr) > 0.5, "wallrun pose must differ from idle");
+        assert!(diff(&idle, &slide) > 0.5, "slide pose must differ from idle");
+        assert!(diff(&idle, &truss) > 0.5, "truss climb pose must differ from idle");
     }
 }

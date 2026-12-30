@@ -395,13 +395,11 @@ fn every_way_out_of_a_deadly_fall() {
             l.until(4.0, |p| p.vel.y < -26.8);
             l.input.down = true;
         }),
-        ("thrusters", true, Loadout { leg: LegGear::Thrusters, ..Default::default() }, vec![floor], none(), |l| {
+        ("thrusters (no immunity)", false, Loadout { leg: LegGear::Thrusters, ..Default::default() }, vec![floor], none(), |l| {
             l.until(2.0, |p| p.pos.y - UP < 4.0);
             l.input.crouch = true;
             l.tap_jump();
             l.input.crouch = false;
-            l.until(4.0, |p| p.vel.y < -12.0);
-            l.input.down = true;
         }),
         ("a blink", true, Loadout { leg: LegGear::Phase, ..Default::default() }, vec![floor], none(), |l| {
             l.input.pitch = -1.2;

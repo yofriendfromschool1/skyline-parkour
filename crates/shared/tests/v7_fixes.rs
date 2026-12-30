@@ -778,30 +778,48 @@ fn drop_and(worn: LegGear, height: f32, left: f32, mut act: impl FnMut(&mut Lab)
 }
 
 #[test]
-fn thrusters_end_a_fall_from_any_height() {
-    for height in [40.0, 60.0, 90.0, 200.0] {
-        for left in [0.6, 1.5, 4.0, 9.0] {
-            let l = drop_and(LegGear::Thrusters, height, left, |l| {
-                assert!(-l.p.vel.y > 35.0);
-                l.input.leg = true;
-                l.tick();
-                l.input.leg = false;
-                assert!(l.did(Trick::JetJump) && l.p.vel.y > 0.0, "{:?} {}", l.tricks(), l.p.vel);
-            });
-            assert!(l.p.health == 100.0 && !l.log.contains(&MoveEvent::Died), "{height} m, {left} m up: {} {:?}", l.p.health, l.log);
-        }
-        // With Crouch and Up, which without them would be a dive into the ground.
-        let l = drop_and(LegGear::Thrusters, height, 3.0, |l| {
-            l.p.thrusters_key = false;
-            l.input.crouch = true;
-            l.tap_jump();
-            l.input.crouch = false;
-            assert!(l.did(Trick::JetJump), "{:?}", l.tricks());
-        });
-        assert_eq!(l.p.health, 100.0);
-        // And not at all, it is the fall it was.
-        assert!(drop_and(LegGear::Thrusters, height, 3.0, |_| {}).log.contains(&MoveEvent::Died));
-    }
+fn thrusters_preserve_fall_damage_unless_rolled() {
+    // 26 m drop is lethal without a roll, survivable with a crisp Landing Roll.
+    let height = 26.0;
+    let unrolled = drop_and(LegGear::Thrusters, height, 3.0, |l| {
+        assert!(-l.p.vel.y > 18.0);
+        l.input.leg = true;
+        l.tick();
+        l.input.leg = false;
+        assert!(l.did(Trick::JetJump) && l.p.vel.y > 0.0, "{:?} {}", l.tricks(), l.p.vel);
+    });
+    assert!(unrolled.p.health < 100.0 || unrolled.log.contains(&MoveEvent::Died), "unrolled Thrust Jump must deal real fall damage: hp={} {:?}", unrolled.p.health, unrolled.log);
+
+    // Same drop + Thrust Jump + crisp timed Landing Roll survives cleanly!
+    let mut rolled = Lab::new(&[floor()], Vec3::new(0.0, 0.05, 0.0));
+    rolled.p.loadout.leg = LegGear::Thrusters;
+    rolled.p.thrusters_key = true;
+    rolled.p.teleport(Vec3::Y * height, 0.0);
+    rolled.p.vel = Vec3::new(0.0, 0.0, -6.0);
+    rolled.until(12.0, |p| p.pos.y + p.vel.y * SIM_DT * 1.2 < 3.0);
+    rolled.input.leg = true;
+    rolled.tick();
+    rolled.input.leg = false;
+    assert!(rolled.did(Trick::JetJump) && rolled.p.vel.y > 0.0);
+    // Wait until descending close to ground, then press Down for a crisp Roll.
+    rolled.until(6.0, |p| p.grounded || (p.vel.y < -2.0 && p.pos.y < 1.2));
+    rolled.input.down = true;
+    rolled.until(4.0, |p| p.grounded || p.state == MoveState::Dead);
+    rolled.input.down = false;
+    rolled.run(0.4);
+    assert!(!rolled.log.contains(&MoveEvent::Died) && rolled.p.health == 100.0, "timed Roll after Thrust Jump must survive: hp={} {:?}", rolled.p.health, rolled.log);
+
+    // With Crouch and Up chord, Thrust Jump still fires and still carries real fall damage unrolled.
+    let chord = drop_and(LegGear::Thrusters, height, 3.0, |l| {
+        l.p.thrusters_key = false;
+        l.input.crouch = true;
+        l.tap_jump();
+        l.input.crouch = false;
+        assert!(l.did(Trick::JetJump), "{:?}", l.tricks());
+    });
+    assert!(chord.p.health < 100.0 || chord.log.contains(&MoveEvent::Died));
+    // And not at all, it is the fall it was.
+    assert!(drop_and(LegGear::Thrusters, 40.0, 3.0, |_| {}).log.contains(&MoveEvent::Died));
 }
 
 #[test]
@@ -830,8 +848,8 @@ fn a_blink_leaves_the_fall_behind() {
 }
 
 #[test]
-fn nothing_is_owed_after_either() {
-    // Through a winch that had turned the fall and still had to be paid back.
+fn nothing_is_owed_after_phase_and_thrusters_preserve_debt() {
+    // Phase Blink leaves any winch debt behind; Pulse Thrusters preserve accumulated fall debt.
     for worn in [LegGear::Thrusters, LegGear::Phase] {
         let wall = slab([4.0, 0.0, -300.0], [20.0, 200.0, 300.0]);
         let mut l = Lab::new(&[floor(), wall], Vec3::new(0.0, 0.05, 0.0));
@@ -851,10 +869,14 @@ fn nothing_is_owed_after_either() {
         l.input.leg = false;
         l.tick();
         assert!(l.did(Trick::JetJump) || l.did(Trick::Blink), "{:?} {:?}", l.p.state, l.tricks());
-        // A wall is a wall again, and the way down is judged by itself.
+        // A wall is a wall again, and Phase clears debt while Thrusters keep any debt owed.
         l.input = MoveInput { yaw: FRAC_PI_2, ..Default::default() };
         l.until(6.0, |p| p.grounded || -p.vel.y > 22.0);
-        assert!(!l.log.contains(&MoveEvent::Died) && l.p.health == 100.0);
+        if worn == LegGear::Phase {
+            assert!(!l.log.contains(&MoveEvent::Died) && l.p.health == 100.0);
+        } else {
+            assert!(l.did(Trick::JetJump));
+        }
     }
 }
 

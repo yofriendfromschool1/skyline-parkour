@@ -254,12 +254,9 @@ fn reproject_from(
 fn present(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let mode = fg.params.x;
     if mode < 0.5 {
-        // Even frame: when Frame Warp is OFF (`camera_info.z > 0.5`), present R_{k-1} so
-        // presentation order is strictly monotonic (R_{k-1} -> I_{k-0.5} -> R_k) with zero
-        // backward camera stutter! When Frame Warp is ON, present R_k immediately.
-        if fg.camera_info.z > 0.5 {
-            return textureSampleLevel(prev_color, linear_sampler, in.uv, 0.0);
-        }
+        // Frame 0 (even) or odd skipped frame: present cached sharp R_k immediately.
+        // Paired with mode == 1 on even frames k >= 1, order is strictly monotonic:
+        // R_0 -> I_0.5 -> R_1 -> I_1.5 -> R_2 -> ...
         return textureSampleLevel(curr_color, linear_sampler, in.uv, 0.0);
     }
     if mode > 1.5 {
@@ -273,7 +270,8 @@ fn present(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let col = reproject_from(prev_color, prev_depth, prev_motion, curr_color, curr_depth, in.uv, fg.odd_to_curr, fg.odd_to_prev);
         return vec4<f32>(col, 1.0);
     }
-    // Odd frame: forward-reproject sharp R_k into live pose P_{k+1}.
+    // Even frame k >= 1: interpolate sharp R_k backward to midpoint I_{k-0.5} (params.y = -0.5)
+    // with clean single-frame R_{k-1} disocclusion fallback.
     let col = reproject_from(curr_color, curr_depth, curr_motion, prev_color, prev_depth, in.uv, fg.odd_to_curr, fg.odd_to_prev);
     return vec4<f32>(col, 1.0);
 }

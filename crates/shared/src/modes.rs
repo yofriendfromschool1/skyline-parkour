@@ -6,7 +6,7 @@
 //! authoritatively over UDP multiplayer (`PROTOCOL = 15`).
 
 use crate::GameMode;
-use crate::movement::{MoveInput, PlayerSim, Tuning, yaw_of};
+use crate::movement::{MoveInput, MoveState, PlayerSim, Tuning, look_flat, yaw_of};
 use crate::world::{CollisionWorld, Features};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -676,7 +676,7 @@ impl ModeBot {
         let wish = if hold_hide && dist < 2.2 { Vec2::ZERO } else { Vec2::Y };
 
         let blocked = world
-            .cast_ray(self.sim.pos + Vec3::Y * 0.85, Vec3::new(yaw.sin(), 0.0, -yaw.cos()), 1.5)
+            .cast_ray(self.sim.pos + Vec3::Y * 0.85, look_flat(yaw), 1.5)
             .is_some();
         if blocked && dist > 1.5 {
             self.stuck_t += dt;
@@ -696,6 +696,28 @@ impl ModeBot {
             ..Default::default()
         };
         self.sim.step(&input, world, features, tune, dt);
+    }
+}
+
+/// Visual facing yaw for an AI bot rig: strictly follows wall/truss normal while climbing,
+/// horizontal travel direction while moving, or simulation yaw when standing still.
+pub fn bot_facing_yaw(sim: &PlayerSim, prev_yaw: f32, dt: f32) -> f32 {
+    let target = if matches!(sim.state, MoveState::Truss | MoveState::WallClimb | MoveState::LedgeHang)
+        && let Some(n) = sim.wall_normal()
+    {
+        yaw_of(-n)
+    } else {
+        let flat_vel = Vec3::new(sim.vel.x, 0.0, sim.vel.z);
+        if flat_vel.length_squared() > 0.35 * 0.35 {
+            yaw_of(flat_vel)
+        } else {
+            sim.yaw
+        }
+    };
+    if dt <= 0.0 {
+        target
+    } else {
+        crate::interp::lerp_angle(prev_yaw, target, (14.0 * dt).clamp(0.0, 1.0))
     }
 }
 

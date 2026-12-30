@@ -1001,6 +1001,8 @@ pub struct PlayerSim {
     adrift: f32,
     /// A winch turned a fall that kills: until a wallrun has taken it, it still does.
     hook_debt: bool,
+    /// Preserved fall-danger debt after firing Legacy Pulse Thrusters midair.
+    pub(super) thrust_fall_debt: bool,
     /// Whether that shot was aimed well enough to turn it at all, the wall it leads to, and
     /// how long ago the feet came within reach of that wall.
     hook_turns: bool,
@@ -1424,6 +1426,7 @@ impl PlayerSim {
             turned: 0.0,
             adrift: 0.0,
             hook_debt: false,
+            thrust_fall_debt: false,
             hook_turns: false,
             hook_wall: None,
             save_open: None,
@@ -1798,6 +1801,7 @@ impl PlayerSim {
     fn fall_over(&mut self) {
         self.fall_peak = 0.0;
         self.hook_debt = false;
+        self.thrust_fall_debt = false;
         self.save_open = None;
         self.dive = None;
         self.pending = None;
@@ -3125,12 +3129,15 @@ impl PlayerSim {
     /// Falling onto something within the next moment: Down now means a roll, not
     /// a coil.
     fn about_to_land(&self, world: &impl CollisionWorld) -> bool {
-        self.vel.y < -ROLL_FROM && world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, 0.3 - self.vel.y * 0.2).is_some()
+        let debt = (self.thrust_fall_debt || self.hook_debt) && self.vel.y < -0.5;
+        let reach = 0.3 + (-self.vel.y).max(if debt { 12.0 } else { 0.0 }) * 0.25;
+        (self.vel.y < -ROLL_FROM || debt) && world.cast_ray(self.pos + Vec3::Y * 0.3, Vec3::NEG_Y, reach).is_some()
     }
 
     fn land(&mut self, normal: Vec3, features: &Features, input: &MoveInput, tune: &Tuning, world: &impl CollisionWorld) {
         let raw = self.fall_peak;
         self.hook_debt = false;
+        self.thrust_fall_debt = false;
         let impact = self.judged(self.pos.y, raw, tune);
         self.fall_peak = 0.0;
         self.grounded = true;

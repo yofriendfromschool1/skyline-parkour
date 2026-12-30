@@ -102,9 +102,9 @@ impl Slot {
 impl Pick {
     fn slot(self) -> Option<Slot> {
         Some(match self {
-            Self::Glove(_) | Self::GloveSkin(_) | Self::Accent(_) | Self::Glowing | Self::Cycle => Slot::RightArm,
-            Self::Left(_) | Self::LeftSkin(_) => Slot::LeftArm,
-            Self::Back(_) => Slot::Back,
+            Self::Glove(_) | Self::GloveSkin(_) | Self::Accent(_) | Self::Glowing | Self::Cycle | Self::RebornGlove(_) => Slot::RightArm,
+            Self::Left(_) | Self::LeftSkin(_) | Self::RebornPrimary(_) | Self::RebornTier(..) => Slot::LeftArm,
+            Self::Back(_) | Self::RebornCable(_) => Slot::Back,
             Self::Leg(_) => Slot::RightLeg,
             Self::Hip(_) => Slot::LeftLeg,
             _ => return None,
@@ -829,7 +829,7 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                                 c.spawn((Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|top| {
                                     top.spawn((Text::new(pr.name()), ONE_LINE, text(17.5, 700, if on { PALE } else if unlocked { DIM } else { FAINT }), Pickable::IGNORE));
                                     if pr.has_tiers() {
-                                        top.spawn(Node { column_gap: px(4), ..default() }).with_children(|tiers| {
+                                        top.spawn((Node { column_gap: px(5), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|tiers| {
                                             for t in 1..=3u8 {
                                                 let t_on = cur_tier == t;
                                                 let t_ok = p.has_reborn_tier(t);
@@ -837,22 +837,39 @@ fn build_reborn(commands: &mut Commands, p: &shared::progress::Progress, icons: 
                                                 tiers.spawn((
                                                     Pick::RebornTier(pr, t),
                                                     Hovered(false),
+                                                    Worn(t_on),
+                                                    Pickable::default(),
                                                     Node {
-                                                        padding: UiRect::axes(px(7), px(2)),
-                                                        border: UiRect::all(px(1)),
+                                                        padding: UiRect::axes(px(10), px(4)),
+                                                        border: UiRect::all(px(1.5)),
                                                         border_radius: BorderRadius::all(px(3)),
                                                         ..default()
                                                     },
-                                                    BackgroundColor(if t_on { rcyan.with_alpha(0.28) } else { Color::NONE }),
-                                                    BorderColor::all(if t_on { rcyan } else if t_ok { crate::ui::REBORN_HAIR } else { HAIR.with_alpha(0.18) }),
+                                                    Glide::at(
+                                                        if t_on { rcyan.with_alpha(0.32) } else { Color::srgba(0.05, 0.08, 0.12, 0.65) },
+                                                        if t_on { rcyan } else if t_ok { crate::ui::REBORN_HAIR } else { HAIR.with_alpha(0.22) },
+                                                    ),
                                                 ))
-                                                .with_child((Text::new(lbl), micro(10.5, if t_on { PALE } else if t_ok { DIM } else { FAINT })));
+                                                .with_child((Text::new(lbl), micro(11.0, if t_on { PALE } else if t_ok { DIM } else { FAINT })));
                                             }
                                         });
                                     } else if !unlocked {
                                         top.spawn((Text::new(format!("LV {}", pr.level())), micro(10.5, FAINT)));
                                     }
                                 });
+                                if pr.has_tiers() {
+                                    let t_lbl = match cur_tier { 1 => "I", 2 => "II", _ => "III" };
+                                    let range_m = pr.tier_range_m(cur_tier);
+                                    let lock_note = if p.has_reborn_tier(cur_tier) {
+                                        String::new()
+                                    } else {
+                                        format!("  ·  LV {}", RebornPrimary::tier_level(cur_tier))
+                                    };
+                                    c.spawn((
+                                        Text::new(format!("TIER {t_lbl}  ·  {cur_tier} CHARGES  ·  {range_m:.0} m{lock_note}")),
+                                        micro(10.5, if on { rcyan } else if p.has_reborn_tier(cur_tier) { DIM } else { FAINT }),
+                                    ));
+                                }
                                 c.spawn((Text::new(pr.text()), text(12.0, 400, if on { PALE.with_alpha(0.84) } else { DIM }), Pickable::IGNORE));
                             });
                         }
@@ -1073,7 +1090,13 @@ pub fn input(
         }
         return;
     }
-    let over = picks.iter().find(|(_, h)| h.0).map(|(p, _)| *p);
+    // Child tier buttons (`I` / `II` / `III`) sit inside primary cards, so prefer them
+    // over the parent card when both report hovered.
+    let over = picks
+        .iter()
+        .filter(|(_, h)| h.0)
+        .max_by_key(|(p, _)| if matches!(p, Pick::RebornTier(..)) { 2u8 } else { 1u8 })
+        .map(|(p, _)| *p);
     if screen.over != over {
         screen.over = over;
     }
@@ -1404,5 +1427,45 @@ mod tests {
         g.tap(KeyCode::Tab);
         g.frames(2);
         assert!(g.sees("Type to search") && g.sees("Radiant Glove"));
+    }
+
+    #[test]
+    fn reborn_sandbox_unlocks_and_equips_yank_and_swing_tiers_ii_and_iii() {
+        let mut g = Game::playing();
+        {
+            let city = shared::city::City::generate_mode(shared::DEFAULT_SEED, GameMode::Reborn);
+            g.app.insert_resource(crate::city_view::CityRes::new(city));
+            g.app.world_mut().resource_mut::<Settings>().gameplay.mode = GameMode::Reborn;
+        }
+        g.frames(2);
+        g.tap(KeyCode::Tab);
+        g.frames(3);
+        assert!(g.sees("REBORN KIT"));
+        assert!(g.sees("SANDBOX: OFF"));
+        g.click("SANDBOX: OFF");
+        g.frames(2);
+        assert!(g.sees("SANDBOX: ON"));
+
+        let click_pick = |g: &mut Game, want: Pick| {
+            let e = g.app.world_mut().query::<(Entity, &Pick)>().iter(g.app.world()).find(|p| *p.1 == want).unwrap().0;
+            let at = g.place(e).unwrap().center();
+            g.click_at(at, MouseButton::Left);
+            g.frames(2);
+        };
+        for (primary, tier) in [
+            (RebornPrimary::YankGrappler, 2u8),
+            (RebornPrimary::YankGrappler, 3u8),
+            (RebornPrimary::SwingGrappler, 2u8),
+            (RebornPrimary::SwingGrappler, 3u8),
+        ] {
+            click_pick(&mut g, Pick::RebornTier(primary, tier));
+            let rl = g.app.world().resource::<Profile>().data.reborn_loadout;
+            assert_eq!(rl.primary, primary);
+            assert_eq!(rl.primary_tier(), tier);
+            assert_eq!(rl.max_air_charges(), tier);
+            assert_eq!(g.player().sim.reborn_loadout.primary, primary);
+            assert_eq!(g.player().sim.reborn_loadout.primary_tier(), tier);
+            assert_eq!(g.player().sim.reborn_air_charges_left(), (tier, tier));
+        }
     }
 }
