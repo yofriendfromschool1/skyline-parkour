@@ -99,10 +99,10 @@ fn learn(lead: f32, came: Vec2, pace: Vec2) -> f32 {
 }
 
 /// Before the camera and the hands find their places: look where the mouse will be.
-pub fn foresee(mut hand: ResMut<Hand>, mut player: ResMut<Player>, settings: Res<Settings>, focus: Res<Focus>, mut kept: ResMut<Kept>, state: Res<State<crate::session::Screen>>, fg: Option<Res<crate::frame_gen::FgRender>>) {
+pub fn foresee(mut hand: ResMut<Hand>, mut player: ResMut<Player>, settings: Res<Settings>, focus: Res<Focus>, mut kept: ResMut<Kept>, state: Res<State<crate::session::Screen>>) {
     kept.0 = None;
     hand.ahead = IVec2::ZERO;
-    if !settings.graphics.frame_warp || !hand::listening() || !turns(&player, &focus, &state) || crate::frame_gen::active_odd(fg.as_deref()) {
+    if !settings.graphics.frame_warp || !hand::listening() || !turns(&player, &focus, &state) {
         return;
     }
     let ahead = hand.after(f32::from_bits(LEAD.load(Acquire)));
@@ -186,7 +186,7 @@ fn taken_apart(look: Quat) -> (Mat4, Mat4, Mat4) {
 /// After the camera and the hands have found their places.
 pub fn aim(
     mut aim: ResMut<Aim>,
-    (settings, focus, player, hand, fg): (Res<Settings>, Res<Focus>, Res<Player>, Res<Hand>, Option<Res<crate::frame_gen::FgRender>>),
+    (settings, focus, player, hand): (Res<Settings>, Res<Focus>, Res<Player>, Res<Hand>),
     cam: Query<(&Transform, &Projection), With<MainCamera>>,
     arms: Query<(&Arm, &InheritedVisibility)>,
     body: Query<&InheritedVisibility, With<OwnBody>>,
@@ -196,11 +196,6 @@ pub fn aim(
     let on = settings.graphics.frame_warp;
     if aim.on != on {
         aim.on = on;
-    }
-    if crate::frame_gen::active_odd(fg.as_deref()) {
-        // Keep the even rendered frame's exact base pose & `hand.seen` so Frame Warp
-        // rotates cached R_k strictly forward to the newest mouse input without double-stepping.
-        return;
     }
     let (Ok((at, Projection::Perspective(lens))), Ok(window)) = (cam.single(), windows.single()) else { return };
     if !on {
@@ -449,22 +444,13 @@ fn on_window(c: &ExtractedCamera) -> bool {
     matches!(c.target, Some(NormalizedRenderTarget::Window(_)))
 }
 
-fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthStencilTexture, With<Overlooks>>, (kit, fg_kit, fg_render, aim, cache, queue): (Option<Res<Kit>>, Option<Res<crate::frame_gen::FgKit>>, Option<Res<crate::frame_gen::FgRender>>, Res<Aim>, Res<PipelineCache>, Res<RenderQueue>), mut ctx: RenderContext) {
+fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthStencilTexture, With<Overlooks>>, (kit, aim, cache, queue): (Option<Res<Kit>>, Res<Aim>, Res<PipelineCache>, Res<RenderQueue>), mut ctx: RenderContext) {
     let (target, camera) = view.into_inner();
-    let Some(kit) = kit else { return };
+    let (Some(kit), Ok(deep)) = (kit, eye.single()) else { return };
     if !aim.on || !on_window(camera) {
         return;
     }
-    let fg_odd = fg_render.as_ref().is_some_and(|f| f.on && !f.even);
-    let Some((many, deep)) = (if fg_odd {
-        fg_kit.as_ref().and_then(|k| k.cached_depth_view()).map(|v| (false, v))
-    } else if let Ok(deep) = eye.single() {
-        Some((deep.texture().sample_count() > 1, deep.texture().create_view(&TextureViewDescriptor { aspect: TextureAspect::DepthOnly, ..default() })))
-    } else {
-        fg_kit.as_ref().and_then(|k| k.cached_depth_view()).map(|v| (false, v))
-    }) else {
-        return;
-    };
+    let many = deep.texture().sample_count() > 1;
     let ids = kit.pipes.lock().unwrap().get(&(target.main_texture_format(), many)).copied();
     let (Some([warp, remember]), Some((_, past)), Some(turn), Some(latch)) = (ids, &kit.past, kit.turn.binding(), cache.get_compute_pipeline(kit.latch)) else { return };
     let (Some(warp), Some(remember)) = (cache.get_render_pipeline(warp), cache.get_render_pipeline(remember)) else { return };
@@ -476,6 +462,7 @@ fn warp(view: ViewQuery<(&ViewTarget, &ExtractedCamera)>, eye: Query<&ViewDepthS
     let device = ctx.render_device().clone();
     let timing = ctx.diagnostic_recorder();
     let timing = timing.as_deref();
+    let deep = deep.texture().create_view(&TextureViewDescriptor { aspect: TextureAspect::DepthOnly, ..default() });
     let first = cache.get_bind_group_layout(&kit.first);
     let step = target.post_process_write();
     let group = device.create_bind_group("frame warp", &first, &BindGroupEntries::sequential((turn.clone(), step.source)));

@@ -53,8 +53,6 @@ USAGE: client [OPTIONS]            (no options: main menu)
   --latency <off|on|pacing>, --sync <immediate|mailbox|fifo>, --cap <fps>
                           For --bench and --shot, in place of the settings
   --warp <on|off>         The same for Frame Warp
-  --frame-gen <on|off>    Enable or disable Native GPU 2x Frame Generation
-  --fg-split              Side-by-side QA split (left: real frame, right: GPU interpolated)
   --flick <x[,y[,n]]>     A steady hand turns the mouse by this many counts a second, or
                           swings it to and fro n times a second
   --help";
@@ -115,10 +113,6 @@ pub struct Args {
     pub latency: Option<Latency>,
     /// Turn finished pictures or not, in place of the setting.
     pub warp: Option<bool>,
-    /// Native GPU 2x Frame Generation override for benchmarks & QA.
-    pub frame_gen: Option<bool>,
-    /// Side-by-side QA split comparing real rendered frame vs GPU-interpolated frame.
-    pub fg_split: bool,
     /// A steady hand on the mouse: counts a second, right and down.
     pub flick: Option<Vec3>,
     pub sync: Option<Sync>,
@@ -216,12 +210,6 @@ pub fn parse() -> Args {
                 "off" => false,
                 _ => fail("--warp wants on or off"),
             }),
-            "--frame-gen" => a.frame_gen = Some(match value().as_str() {
-                "on" => true,
-                "off" => false,
-                _ => fail("--frame-gen wants on or off"),
-            }),
-            "--fg-split" => a.fg_split = true,
             "--flick" => {
                 let v: Vec<f32> = value().split(',').map(|v| num(&flag, v)).collect();
                 a.flick = Some(Vec3::from_array([0, 1, 2].map(|k| v.get(k).copied().unwrap_or(0.0))));

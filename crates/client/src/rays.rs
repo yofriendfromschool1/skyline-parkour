@@ -816,10 +816,7 @@ pub struct Guides {
     guide: TextureView,
 }
 
-fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut buffer: ResMut<RaysBuffer>, maps: Res<Maps>, fg: Option<Res<crate::frame_gen::FgRender>>, mut views: Query<(Entity, &Traced, &Overcast, &ExtractedCamera, Option<&mut Canvas>)>) {
-    if fg.as_ref().is_some_and(|f| f.on && !f.even) {
-        return;
-    }
+fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut buffer: ResMut<RaysBuffer>, maps: Res<Maps>, mut views: Query<(Entity, &Traced, &Overcast, &ExtractedCamera, Option<&mut Canvas>)>) {
     for (e, traced, overcast, camera, canvas) in &mut views {
         let Some(size) = camera.physical_viewport_size else { continue };
         let mut uniform = traced.uniform;

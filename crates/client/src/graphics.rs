@@ -132,11 +132,10 @@ pub fn apply(
     sun: Query<Entity, With<Sun>>,
     (mut plain, mut facades): (ResMut<Assets<StandardMaterial>>, ResMut<Assets<FacadeMaterial>>),
     (able, scale): (Res<Able>, Res<Scale>),
-    mut was: Local<Option<(bool, Want, bool)>>,
+    mut was: Local<Option<(bool, Want)>>,
 ) {
     let mode = lighting(&settings, &args, *able);
     let traced = mode != Lighting::Standard;
-    let fg = crate::frame_gen::wanted(&settings, &args);
     let mut q = Quality::of(wanted(&settings, &args));
     if traced {
         // Rays find reflections and the shade in corners by themselves.
@@ -144,7 +143,7 @@ pub fn apply(
         // And who is in the sun. Only the haze still asks the shadow maps, and it is soft.
         (q.shadow_map, q.cascades) = (q.shadow_map / 2, 2);
     }
-    if *quality == q && fresh.is_empty() && *was == Some((traced, scale.0, fg)) {
+    if *quality == q && fresh.is_empty() && *was == Some((traced, scale.0)) {
         return;
     }
     let deferred = q.ssr.is_some() || traced;
@@ -154,7 +153,7 @@ pub fn apply(
         plain.iter_mut().for_each(|_| ());
         facades.iter_mut().for_each(|_| ());
     }
-    *was = Some((traced, scale.0, fg));
+    *was = Some((traced, scale.0));
     // DLSS smooths edges by itself, from pictures shifted by parts of a pixel.
     let dlss = scale.0.kind == Upscaling::Dlss;
     *quality = q;
@@ -181,8 +180,8 @@ pub fn apply(
         c.try_remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings, TemporalJitter, MipBias)>();
         // Whoever needs these brings them along again.
         c.try_remove::<(DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
-        // Both screen-space passes and Frame Generation prepasses need single-sample buffers.
-        c.try_insert(if dlss || fg || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
+        // Both screen-space passes need single-sample buffers.
+        c.try_insert(if dlss || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if dlss {
             // As fine as the large picture needs its textures.
             c.try_insert((TemporalJitter::default(), MipBias(scale.0.share.log2()), DepthPrepass, MotionVectorPrepass));
@@ -198,11 +197,8 @@ pub fn apply(
         } else if q.preset == Preset::Low {
             c.try_insert(Smaa { preset: SmaaPreset::Low });
         }
-        if traced || fg {
-            c.try_insert((DepthPrepass, MotionVectorPrepass));
-        }
         if traced {
-            c.try_insert(DeferredPrepass);
+            c.try_insert((DeferredPrepass, DepthPrepass, MotionVectorPrepass));
         }
         if let Some(steps) = q.ssr {
             c.try_insert(ScreenSpaceReflections {

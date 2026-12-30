@@ -15,7 +15,6 @@ mod dlss;
 mod doors;
 mod flesh;
 mod fonts;
-mod frame_gen;
 mod fx;
 mod frame_warp;
 mod gauges;
@@ -105,7 +104,6 @@ fn main() {
         *g = default();
         (g.sync, g.low_latency, g.fps_cap) = (args.sync.unwrap_or_default(), args.latency.unwrap_or_default(), args.cap.unwrap_or(0));
         g.frame_warp = args.warp.unwrap_or(true);
-        g.frame_gen = args.frame_gen.unwrap_or(false);
         settings.visuals = settings::Visuals { third_person: args.third, body_transparency: args.fade.first().copied().unwrap_or(0.0), arms_transparency: args.fade.get(1).copied().unwrap_or(0.0), ..default() };
     }
     if let Some(m) = args.mode {
@@ -124,7 +122,7 @@ fn main() {
         mode: if windowed.is_some() { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
         resolution: windowed.map_or_else(WindowResolution::default, |s| WindowResolution::new(s.x, s.y).with_scale_factor_override(1.0)),
         present_mode: pace::present_mode(settings.graphics.sync),
-        desired_maximum_frame_latency: if settings.graphics.frame_gen { std::num::NonZero::new(3) } else { pace::queue_length(settings.graphics.low_latency) },
+        desired_maximum_frame_latency: pace::queue_length(settings.graphics.low_latency),
         // Pictures for checks are nobody's business: they come from beside the desktop, and
         // take nothing from whoever is working on it.
         position: if aside { WindowPosition::At(IVec2::new(-12_000, 200)) } else { WindowPosition::Automatic },
@@ -163,7 +161,7 @@ fn main() {
 fn game(app: &mut App) {
     app
         .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_gen::FrameGenPlugin, frame_warp::FrameWarpPlugin))
+        .add_plugins((pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_warp::FrameWarpPlugin))
         .add_plugins((audio::AudioFx, laps::LapsPlugin, lava::LavaPlugin, city_view::CityMaterialsPlugin, modes_client::ModesPlugin, interface))
         .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(GlobalAmbientLight::NONE)
@@ -183,9 +181,9 @@ fn game(app: &mut App) {
         .add_systems(
             Update,
             (
-                (session::receive, session::sync_city_mode, modes_client::tick_modes, room::tick, live_weather::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
+                (session::receive, session::sync_city_mode, modes_client::tick_modes, room::tick, live_weather::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
                 (
-                    (frame_warp::foresee, player::camera, frame_gen::capture_camera).chain().run_if(in_state(Screen::Playing)),
+                    (frame_warp::foresee, player::camera).chain().run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
                 )
                     .in_set(Phase::Camera),

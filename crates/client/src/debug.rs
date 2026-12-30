@@ -306,7 +306,7 @@ pub fn automate(
         Option<ResMut<crate::hud::Feed>>,
     ),
     (mut keys, mut mouse, mut settings): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<Settings>),
-    (mut pace, diag, curtain, warped, mut fg): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>, Option<Res<crate::frame_warp::Reports>>, Option<ResMut<crate::frame_gen::FgStats>>),
+    (mut pace, diag, curtain, warped): (Option<ResMut<crate::pace::Pace>>, Res<DiagnosticsStore>, Option<Res<Curtain>>, Option<Res<crate::frame_warp::Reports>>),
 ) {
     if args.shot.is_none() && args.bench.is_none() && args.bot.is_none() {
         return;
@@ -743,9 +743,6 @@ pub fn automate(
                 if let Some(w) = &warped {
                     w.take();
                 }
-                if let Some(f) = &mut fg {
-                    f.reset_counters();
-                }
             }
             frames.push(time.delta_secs());
             *unseen += windows.iter().any(|w| !w.focused) as u32;
@@ -768,17 +765,6 @@ pub fn automate(
                 // Drivers hold windows in the background back, which measures nothing.
                 if *unseen > 0 { format!("  NOT VALID: in the background for {} frames", *unseen) } else { String::new() }
             );
-            if let Some(fstats) = fg.as_ref().filter(|x| x.active) {
-                let total = (fstats.rendered_frames + fstats.generated_frames).max(1) as f32;
-                let base_fps = (1.0 / mean) * (fstats.rendered_frames as f32 / total);
-                println!(
-                    "frame gen: 2x GPU active, displayed {:.0} fps, base rendered {:.0} fps ({} real + {} generated frames)",
-                    1.0 / mean,
-                    base_fps,
-                    fstats.rendered_frames,
-                    fstats.generated_frames
-                );
-            }
             println!("ms per frame, mean/worst: {}", laps.report());
             // What the graphics card spent on each part of the picture.
             // Only the last second, as milliseconds in each of its frames: work done once

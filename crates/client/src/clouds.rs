@@ -400,10 +400,7 @@ fn picture(device: &RenderDevice, name: &'static str, size: Extent3d, dimension:
     t.create_view(&TextureViewDescriptor::default())
 }
 
-pub fn prepare(device: Res<RenderDevice>, queue: Res<RenderQueue>, cache: Res<PipelineCache>, pipes: Option<Res<Pipes>>, fg: Option<Res<crate::frame_gen::FgRender>>, mut m: ResMut<Maps>, views: Query<&Overcast, With<ExtractedCamera>>) {
-    if fg.as_ref().is_some_and(|f| f.on && !f.even) {
-        return;
-    }
+pub fn prepare(device: Res<RenderDevice>, queue: Res<RenderQueue>, cache: Res<PipelineCache>, pipes: Option<Res<Pipes>>, mut m: ResMut<Maps>, views: Query<&Overcast, With<ExtractedCamera>>) {
     let (Ok(o), Some(pipes)) = (views.single(), pipes) else { return };
     let m = &mut *m;
     if m.noise.is_empty() {

@@ -396,8 +396,6 @@ pub struct Graphics {
     pub low_latency: Latency,
     /// Turn the finished picture to where the mouse is by then.
     pub frame_warp: bool,
-    /// Native GPU 2x motion-vector optical-flow frame generation.
-    pub frame_gen: bool,
     /// Older files said only yes or no.
     #[serde(skip_serializing)]
     vsync: Option<bool>,
@@ -496,7 +494,7 @@ impl Default for Audio {
 }
 impl Default for Graphics {
     fn default() -> Self {
-        Self { preset: Preset::Ultra, lighting: Lighting::default(), upscaling: Upscaling::default(), upscale_quality: UpscaleQuality::default(), dlss_quality: DlssQuality::default(), ray_reconstruction: true, window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), frame_warp: true, frame_gen: false, vsync: None, fps_cap: 0 }
+        Self { preset: Preset::Ultra, lighting: Lighting::default(), upscaling: Upscaling::default(), upscale_quality: UpscaleQuality::default(), dlss_quality: DlssQuality::default(), ray_reconstruction: true, window: WindowKind::Borderless, resolution: [1920, 1080], sync: Sync::Immediate, low_latency: Latency::default(), frame_warp: true, vsync: None, fps_cap: 0 }
     }
 }
 impl Default for Settings {
@@ -664,6 +662,15 @@ impl Settings {
 mod tests {
     use super::*;
     use crate::binds::{Action, Bind};
+
+    #[test]
+    fn a_file_from_the_days_of_frame_generation_still_reads() {
+        let mut s = Settings::default();
+        s.graphics.frame_warp = false;
+        let old = s.to_toml().replace("[graphics]\n", "[graphics]\nframe_gen = true\n");
+        assert!(old.contains("frame_gen = true"));
+        assert_eq!(Settings::parse(&old).unwrap(), s);
+    }
 
     #[test]
     fn everything_survives_a_round_trip() {

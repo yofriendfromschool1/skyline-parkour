@@ -135,7 +135,6 @@ pub fn run(
         _ => {
             (g.preset, g.lighting, g.upscaling) = ROUND[k];
             g.frame_warp = k.is_multiple_of(2);
-            g.frame_gen = k.is_multiple_of(3);
             // Exercise live Legacy <-> Reborn AND Free Roam <-> Floor Is Lava <-> Tag <-> Hide & Seek swaps
             // while returning cleanly to Free Roam Legacy for each apples-to-apples lap check.
             if let Some(a) = active.as_deref_mut() {
