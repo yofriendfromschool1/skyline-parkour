@@ -69,6 +69,8 @@ pub struct Gen {
     pub anchors: Vec<Vec3>,
     pub way_doors: Vec<Door>,
     pub trusses: Vec<crate::world::Truss>,
+    /// Swing Bars bolted to what has been built.
+    pub bars: Vec<crate::world::SwingBar>,
     /// Which of the solids each building's block is.
     pub hulls: Vec<usize>,
     /// Houses that are to be gone into, and where their stairhead is to stand: its middle, and
@@ -128,6 +130,44 @@ fn grab_height(gap: f32) -> f32 {
 }
 
 impl Gen {
+    /// Nothing built yet.
+    pub fn empty(seed: u64) -> Self {
+        Self {
+            seed,
+            solids: Vec::new(),
+            pads: Vec::new(),
+            mats: Vec::new(),
+            zips: Vec::new(),
+            buildings: Vec::new(),
+            looks: Vec::new(),
+            lanes: Vec::new(),
+            doors: Vec::new(),
+            rail_spots: Vec::new(),
+            links: Vec::new(),
+            courses: Vec::new(),
+            races: Vec::new(),
+            missions: Vec::new(),
+            stages: Vec::new(),
+            spawns: Vec::new(),
+            reserved: Vec::new(),
+            high_points: Vec::new(),
+            spire: 0,
+            site: 0,
+            spire_climbs: Vec::new(),
+            tower_stages: Vec::new(),
+            fans: Vec::new(),
+            trees: Vec::new(),
+            stashes: Vec::new(),
+            anchors: Vec::new(),
+            way_doors: Vec::new(),
+            trusses: Vec::new(),
+            bars: Vec::new(),
+            hulls: Vec::new(),
+            heads: Vec::new(),
+            interiors: Vec::new(),
+        }
+    }
+
     pub fn rng(&self, a: i64, b: i64, salt: u64) -> Rng {
         Rng::fork(self.seed, a, b, salt)
     }
@@ -983,39 +1023,7 @@ impl Gen {
 }
 
 pub fn generate(seed: u64) -> City {
-    let mut g = Gen {
-        seed,
-        solids: Vec::new(),
-        pads: Vec::new(),
-        mats: Vec::new(),
-        zips: Vec::new(),
-        buildings: Vec::new(),
-        looks: Vec::new(),
-        lanes: Vec::new(),
-        doors: Vec::new(),
-        rail_spots: Vec::new(),
-        links: Vec::new(),
-        courses: Vec::new(),
-        races: Vec::new(),
-        missions: Vec::new(),
-        stages: Vec::new(),
-        spawns: Vec::new(),
-        reserved: Vec::new(),
-        high_points: Vec::new(),
-        spire: 0,
-        site: 0,
-        spire_climbs: Vec::new(),
-        tower_stages: Vec::new(),
-        fans: Vec::new(),
-        trees: Vec::new(),
-        stashes: Vec::new(),
-        anchors: Vec::new(),
-        way_doors: Vec::new(),
-        trusses: Vec::new(),
-        hulls: Vec::new(),
-        heads: Vec::new(),
-        interiors: Vec::new(),
-    };
+    let mut g = Gen::empty(seed);
     g.blocks();
     g.alley();
     g.reserve_sets();

@@ -1,4 +1,4 @@
-//! V12 Floor Is Lava integration & parkour bot-climb verification tests (Legacy + Reborn).
+//! Floor Is Lava: that the tower is parkour alone, and that a runner can climb it in time.
 
 use shared::GameMode;
 use shared::bot::{Bot, Leg};
@@ -10,44 +10,33 @@ use shared::progress::Progress;
 use shared::world::{Role, Solid, Surface};
 
 #[test]
-fn lava_map_has_zero_bounce_pads_less_than_15pct_trusses_and_anchored_swing_bars() {
+fn lava_map_is_parkour_and_nothing_else_with_anchored_swing_bars() {
     for mode in [GameMode::Legacy, GameMode::Reborn] {
         let city = City::generate_lava(shared::DEFAULT_SEED, mode);
         assert!(city.is_lava_map, "{mode:?} must set is_lava_map");
-        assert!(city.features.pads.is_empty(), "{mode:?} lava map must have ZERO world bounce pads");
-        assert!(city.features.mats.is_empty(), "{mode:?} lava map must have ZERO landing mats");
+        assert!(city.fans.is_empty() && city.features.fans.is_empty(), "{mode:?}: no fans");
+        assert!(city.features.pads.is_empty(), "{mode:?}: no bounce pads");
+        assert!(city.features.mats.is_empty(), "{mode:?}: no landing mats");
+        assert!(city.features.trusses.is_empty(), "{mode:?}: no ladders or pipes");
+        assert!(city.features.zips.is_empty() && city.trams.is_empty(), "{mode:?}: no cables to ride");
+        assert!(city.features.anchors.is_empty(), "{mode:?}: nothing to swing to on a grappler");
         let summit = city.lava_summit.expect("lava summit beacon must exist");
         assert!(summit.y >= 285.0, "{mode:?} summit must be >= 285m, got {}", summit.y);
-        assert!(!city.courses.is_empty(), "{mode:?} lava map must expose primary climb course");
-        assert!(!city.fans.is_empty(), "{mode:?} lava map must include updraft turbines");
-        assert!(!city.features.zips.is_empty(), "{mode:?} lava map must include a zipline");
 
-        // Hard rule: < 15% of vertical elevation gain from trusses/pipes!
         let course = &city.courses[0];
-        let mut static_truss_gain = 0.0f32;
-        for w in course.path.windows(2) {
-            if w[1].leg == Leg::Truss {
-                static_truss_gain += (w[1].pos.y - w[0].pos.y).max(0.0);
-            }
+        for w in &course.path {
+            assert!(!matches!(w.leg, Leg::Truss | Leg::Pad | Leg::Updraft | Leg::Zip | Leg::Glide | Leg::Hook(_)), "{mode:?}: {w:?} is not parkour");
         }
-        let pct = static_truss_gain / 285.0 * 100.0;
-        assert!(
-            pct < 15.0,
-            "{mode:?} Floor Is Lava static truss gain MUST be < 15%, got {static_truss_gain:.1} m ({pct:.1}%)"
-        );
-
-        // Real parkour diversity assertions.
-        assert!(course.path.iter().any(|w| matches!(w.leg, Leg::Wallrun(_))), "{mode:?} must include wallrun alleys");
-        assert!(course.path.iter().any(|w| w.leg == Leg::Updraft), "{mode:?} must include updraft turbines");
-        assert!(course.path.iter().any(|w| w.leg == Leg::Zip), "{mode:?} must include zipline");
+        assert!(course.path.iter().any(|w| matches!(w.leg, Leg::Wallrun(_))), "{mode:?} must include billboard wallruns");
+        assert!(course.path.iter().any(|w| matches!(w.leg, Leg::Corridor(_))), "{mode:?} must include a wallrun canyon");
+        assert!(course.path.iter().any(|w| w.leg == Leg::Chimney), "{mode:?} must include wall-climb shafts");
+        assert!(course.path.iter().filter(|w| w.leg == Leg::Ledge).count() > 20, "{mode:?} must include ledge climbing");
+        assert!(city.features.doors.len() >= 5, "{mode:?} must include breakable glass corridors");
 
         if mode == GameMode::Reborn {
-            assert!(city.features.trusses.iter().all(|t| t.pipe), "Reborn lava map must use vertical climb pipes");
-            assert!(!city.features.doors.is_empty(), "Reborn lava map must include breakable glass atria");
             assert!(city.features.bars.len() >= 2, "Reborn lava map must include anchored Swing Bars");
             assert!(course.path.iter().any(|w| w.leg == Leg::SwingBar), "Reborn lava route must swing bars");
-
-            // Every single Swing Bar in Reborn Floor Is Lava must be physically anchored!
+            // Every bar hangs from something: its mounts are on a building, with metal there.
             let arch: Vec<&Solid> = city.solids.iter().filter(|s| matches!(s.role, Role::Building | Role::Route)).collect();
             let metal: Vec<&Solid> = city.solids.iter().filter(|s| s.role == Role::Decor && s.surface == Surface::Metal).collect();
             let dist = |p: Vec3, s: &Solid| (s.rot.inverse() * (p - s.center)).abs().max(s.half).distance(s.half);
@@ -66,6 +55,7 @@ fn lava_map_has_zero_bounce_pads_less_than_15pct_trusses_and_anchored_swing_bars
 fn bot_climbs_floor_is_lava_street_to_summit_before_lava_in_legacy_and_reborn() {
     let dt = 1.0 / 120.0;
     let tune = Tuning::default();
+    let mut failed = Vec::new();
     for mode in [GameMode::Legacy, GameMode::Reborn] {
         let city = City::generate_lava(shared::DEFAULT_SEED, mode);
         let world = city.world();
@@ -77,74 +67,35 @@ fn bot_climbs_floor_is_lava_street_to_summit_before_lava_in_legacy_and_reborn() 
         let mut bot = Bot::new(course.path.clone(), start);
         let mut match_state = LavaMatch::new(summit, vec![(0, "Climber".into(), start)]);
 
-        let mut max_y = 0.0f32;
-        let mut reached = false;
-        let mut live_truss_gain = 0.0f32;
-        let mut saw_wallrun = false;
-        let mut saw_zip = false;
-        let mut saw_swing_bar = false;
-        let max_steps = 120 * 140; // up to 140 s
-        for _ in 0..max_steps {
-            let y_prev = p.pos.y;
+        let (mut reached, mut wallrun, mut bar, mut climbed, mut vaulted) = (false, false, false, false, false);
+        for _ in 0..120 * 240 {
             let input = bot.think(&p, &world, dt);
             p.step(&input, &world, &city.features, &tune, dt);
-            if p.state == MoveState::Truss && p.pos.y > y_prev {
-                live_truss_gain += p.pos.y - y_prev;
-            }
-            if p.state.is_wallrun() {
-                saw_wallrun = true;
-            }
-            if p.state == MoveState::Zipline {
-                saw_zip = true;
-            }
-            if p.state == MoveState::SwingBar {
-                saw_swing_bar = true;
-            }
-            max_y = max_y.max(p.pos.y);
+            assert!(p.state != MoveState::Truss, "{mode:?}: nothing here is a ladder");
+            wallrun |= p.state.is_wallrun();
+            bar |= p.state == MoveState::SwingBar;
+            climbed |= p.state == MoveState::WallClimb;
+            vaulted |= p.state == MoveState::Vault;
             match_state.update_pos(0, p.pos);
             let (elim, won) = match_state.step(dt);
-            assert!(
-                elim.is_empty(),
-                "{mode:?} bot was caught by lava at y={:.1} (lava_y={:.1}, leg {}/{}, t={:.1}s, state={:?})",
-                p.pos.y,
-                match_state.lava_y,
-                bot.next,
-                bot.path.len(),
-                match_state.elapsed_s,
-                p.state,
-            );
-            if won == Some(0) || p.pos.distance(summit) <= 4.2 {
-                reached = true;
+            if !elim.is_empty() {
                 break;
             }
-            if bot.done() && p.pos.y >= summit.y - 2.5 {
+            if won == Some(0) {
                 reached = true;
                 break;
             }
         }
-        assert!(
-            reached,
-            "{mode:?} bot failed to reach summit before lava: max_y={max_y:.1}, pos={:?}, lava_y={:.1}, leg {}/{}, t={:.1}s, wallrun={saw_wallrun}, zip={saw_zip}, bar={saw_swing_bar}",
-            p.pos,
-            match_state.lava_y,
-            bot.next,
-            bot.path.len(),
-            match_state.elapsed_s,
+        let report = format!(
+            "{mode:?}: y={:.1}, lava {:.1}, leg {}/{}, t={:.1}s, state {:?}, wallrun={wallrun} climb={climbed} vault={vaulted} bar={bar}",
+            p.pos.y, match_state.lava_y, bot.next, bot.path.len(), match_state.elapsed_s, p.state
         );
-        let pct = live_truss_gain / 285.0 * 100.0;
-        assert!(pct < 15.0, "{mode:?} live truss climb MUST be < 15%, got {live_truss_gain:.1} m ({pct:.1}%)");
-        assert!(saw_wallrun, "{mode:?} bot must actually wallrun!");
-        assert!(saw_zip, "{mode:?} bot must actually ride the zipline!");
-        if mode == GameMode::Reborn {
-            assert!(saw_swing_bar, "Reborn bot must actually swing on anchored Swing Bars!");
+        println!("Floor Is Lava {report}");
+        if !(reached && wallrun && climbed && vaulted && (bar || mode == GameMode::Legacy)) {
+            failed.push(report);
         }
-        println!(
-            "Floor Is Lava [{mode:?}] PASSED: y={:.1}m in {:.1}s (lava={:.1}m, truss={live_truss_gain:.1}m / {pct:.1}%, wallrun={saw_wallrun}, zip={saw_zip}, bar={saw_swing_bar})",
-            p.pos.y,
-            match_state.elapsed_s,
-            match_state.lava_y,
-        );
     }
+    assert!(failed.is_empty(), "the bot did not make it:\n{}", failed.join("\n"));
 }
 
 #[test]

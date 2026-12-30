@@ -630,6 +630,13 @@ impl Loadout {
     }
 
     /// What a gearless time trial allows: a glove, whichever, and nothing beyond it.
+    /// What may be worn up the Floor Is Lava tower: a glove that is not a tool, and
+    /// nothing that would carry anyone past a climb.
+    pub fn climbers(self) -> Self {
+        let glove = if self.glove.is_tool() { Glove::Runner } else { self.glove };
+        Self { glove, left: LeftGear::None, back: BackGear::None, leg: LegGear::None, hip: HipGear::None, ..self }
+    }
+
     pub fn trial_legal(&self) -> bool {
         !self.glove.is_tool() && self.left == LeftGear::None && self.back == BackGear::None && self.leg == LegGear::None && self.hip == HipGear::None
     }
@@ -751,6 +758,20 @@ impl Outfit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_that_skips_a_climb_goes_up_the_lava_tower() {
+        for &left in LeftGear::ALL {
+            for &back in BackGear::ALL {
+                let own = Loadout { glove: Glove::AnchorHook, left, back, leg: LegGear::Phase, hip: HipGear::CyberLeg, ..Default::default() };
+                let worn = own.climbers();
+                assert!(worn.trial_legal(), "{worn:?}");
+                assert_eq!(worn.glove, Glove::Runner);
+            }
+        }
+        let gloved = Loadout { glove: Glove::Mastery, back: BackGear::Uncapper, ..Default::default() };
+        assert_eq!(gloved.climbers().glove, Glove::Mastery, "a glove of one's own stays on");
+    }
 
     #[test]
     fn outfits_survive_packing() {

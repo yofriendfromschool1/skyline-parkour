@@ -687,7 +687,7 @@ fn update_hud(
     } else if let Some(lava) = &active.lava {
         let alive = lava.alive_count();
         let (msg, col) = match lava.phase {
-            LavaPhase::Countdown => (format!("FLOOR IS LAVA  |  HEAD START {:.0}s  |  {alive} alive", lava.countdown_left.ceil()), AMBER),
+            LavaPhase::Countdown => (format!("FLOOR IS LAVA  |  HEAD START {:.0}s  |  {alive} alive  |  gear stowed", lava.countdown_left.ceil()), AMBER),
             LavaPhase::Rising => {
                 let col = if !lava.is_alive(0) { RED } else { AMBER };
                 let tag = if !lava.is_alive(0) { "ELIMINATED — SPECTATING" } else { "CLIMB TO SUMMIT!" };

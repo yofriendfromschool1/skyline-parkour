@@ -61,6 +61,9 @@ fn lava(g: &mut Game) {
     pause(g, "Floor Is Lava");
     g.until("the lava city", |w| city(w).is_lava_map && w.resource::<ActiveMode>().lava.is_some());
     g.frames(90);
+    let worn = g.app.world().resource::<Player>().sim.loadout;
+    // Reborn's look carries no perks of its own; in Legacy the glove may be anything but a tool.
+    assert!(worn.trial_legal(), "gear that skips a climb went up the tower: {worn:?}");
 }
 
 fn play_mode(g: &mut Game, row: &str, started: impl Fn(&ActiveMode) -> bool) {

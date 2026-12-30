@@ -26,7 +26,9 @@ pub const ARENA_RADIUS: f32 = 220.0;
 
 pub const LAVA_COUNTDOWN: f32 = 8.0;
 pub const LAVA_START_Y: f32 = -2.0;
-pub const LAVA_RISE_RATE: f32 = 2.05;
+/// Slow enough to reach the summit some 220 s after the start: half as long again as the
+/// bot takes to climb there.
+pub const LAVA_RISE_RATE: f32 = 1.35;
 pub const LAVA_SUMMIT_RADIUS: f32 = 4.2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

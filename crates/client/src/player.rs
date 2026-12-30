@@ -360,14 +360,25 @@ pub fn simulate(
     let own = profile.data.loadout;
     p.sim.mode = city.city.mode;
     p.sim.reborn_loadout = profile.data.reborn_loadout;
+    let lava = city.city.is_lava_map;
+    if lava {
+        // Skill alone up the tower: no gear key does anything, in either city.
+        (input.left, input.right, input.back, input.leg, input.hip, input.rmb) = (false, false, false, false, false, false);
+        p.sim.reborn_loadout.primary = shared::loadout::RebornPrimary::SwingGrappler;
+        p.sim.reborn_loadout.surge = false;
+    }
     if city.city.mode == shared::GameMode::Reborn {
         // Pure Reborn mode: neutral visual-only appearance struct, ZERO Legacy perks/gear!
         let vis = profile.data.reborn_loadout.visual_only();
+        let vis = if lava { vis.climbers() } else { vis };
         p.loadout = vis;
         p.sim.loadout = vis;
         p.sim.vault_control = VaultControl::Auto;
     } else {
         p.loadout = p.lent.map_or(own, |l| l.lent_to(&own));
+        if lava {
+            p.loadout = p.loadout.climbers();
+        }
         p.sim.loadout = p.loadout;
         p.sim.vault_control = settings.gameplay.vault_control;
     }

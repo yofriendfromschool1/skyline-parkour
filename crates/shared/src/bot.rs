@@ -1,6 +1,7 @@
 //! A simple runner that follows waypoints with the real controller. Tests use it
 //! to prove links and courses are possible; the client uses it for `--bot`.
 
+use crate::GameMode;
 use crate::loadout::{BackGear, LeftGear};
 use crate::movement::{MoveInput, MoveState, PlayerSim, Tuning, VaultMode, look_flat, yaw_of};
 use crate::traffic::Traffic;
@@ -77,6 +78,8 @@ pub struct Bot {
     cornered: bool,
     /// The vault key is down.
     swapping: bool,
+    /// Square to the last wall climbed: which way a shaft's walls face each other.
+    shaft: Vec3,
 }
 
 fn flat(v: Vec3) -> Vec3 {
@@ -85,7 +88,7 @@ fn flat(v: Vec3) -> Vec3 {
 
 impl Bot {
     pub fn new(path: Vec<Waypoint>, start: Vec3) -> Self {
-        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: 0.0, held: false, backing: false, cornered: false, swapping: false }
+        Self { path, next: 0, leg_t: 0.0, from: start, yaw: 0.0, tap: false, airborne: false, slide_t: 0.0, kicked: 0.0, held: false, backing: false, cornered: false, swapping: false, shaft: Vec3::ZERO }
     }
 
     pub fn done(&self) -> bool {
@@ -242,6 +245,14 @@ impl Bot {
                 // into a springboard off the edge.
                 jump = p.state == MoveState::WallClimb || wp.pos.y - p.pos.y > if p.vel.dot(to) > 0.0 { 1.5 } else { 0.0 };
                 match p.wall_normal() {
+                    // Reborn kicks off any climb, whichever way it looks: late, for the
+                    // height of the climb first, and straight across.
+                    Some(n) if p.state == MoveState::WallClimb && p.mode == GameMode::Reborn => {
+                        self.yaw = yaw_of(-n);
+                        self.shaft = n;
+                        let topping = wp.pos.y - p.pos.y < 5.0 && to.dot(-n) > 0.0;
+                        jump = topping || !(0.3..0.42).contains(&p.state_t);
+                    }
                     Some(n) if p.state == MoveState::WallClimb => {
                         self.yaw = yaw_of(-n);
                         // In reach of the exit: just finish the climb.
@@ -255,9 +266,17 @@ impl Bot {
                     }
                     _ if !p.grounded && wp.pos.y > p.pos.y + 0.2 => {
                         // Keep flying at the opposite wall.
-                        let v = flat(p.vel);
+                        let mut v = flat(p.vel);
+                        // In Reborn, square to the walls: a kick at a slant drifts out of the shaft.
+                        if p.mode == GameMode::Reborn {
+                            v = self.shaft * v.dot(self.shaft);
+                        }
                         if v.length() > 1.0 {
                             self.yaw = yaw_of(v);
+                        }
+                        // In Reborn the far wall wants a press of its own, as it is reached.
+                        if p.mode == GameMode::Reborn && world.cast_ray(p.pos + Vec3::Y * 1.15, look_flat(self.yaw), 0.75).is_some() {
+                            jump = !self.held;
                         }
                     }
                     // Over the exit: drop onto it, no more steering about.
@@ -279,6 +298,12 @@ impl Bot {
                         self.yaw = yaw_of(to);
                         jump = self.tap;
                         self.tap = !self.tap;
+                        self.kicked = side;
+                    }
+                    // Run clean past the landing: let go of the wall, down onto the floor.
+                    if left < -0.5 {
+                        input.down = true;
+                        jump = false;
                         self.kicked = side;
                     }
                 } else if p.grounded {
@@ -308,9 +333,12 @@ impl Bot {
                         jump = self.tap;
                         self.tap = !self.tap;
                     }
-                } else if p.grounded {
+                } else if p.grounded && left > 0.0 {
                     self.yaw = yaw_of(line) - side * 0.12;
                     jump = at_edge;
+                } else if p.grounded {
+                    // Landed past the mark: walk back to it.
+                    self.yaw = yaw_of(to);
                 } else if self.airborne && p.vel.y > -11.0 && left > 7.0 {
                     // Off one wall, over to the other.
                     let lean = if self.kicked != 0.0 { -self.kicked * 0.4 } else { side * 0.2 };
@@ -333,7 +361,10 @@ impl Bot {
                     // Wait until forward swing momentum builds, then launch cleanly across the canyon!
                     jump = p.state_t > 0.16 && !self.held;
                 } else if p.grounded {
-                    jump = at_edge || dist < 3.0;
+                    // Swung past the mark: walk back, without another leap.
+                    let past = to.dot(flat(wp.pos - self.from)) < 0.0;
+                    // A press, not a hold: whatever was held on the way would not count.
+                    jump = !past && (at_edge || dist < 3.0) && !self.held;
                 } else {
                     jump = false;
                 }

@@ -626,44 +626,42 @@ pub fn automate(
     }
     if *stage >= 1 && matches!(args.ui.as_deref(), Some("lava" | "v12_lava_parkour")) && stage_.city.city.is_lava_map && *unseen == 0 {
         *unseen = 1;
-        let lava_y = 44.0f32;
+        // The first billboard wallrun of the climb, with the others on it and behind.
+        let path = stage_.city.city.courses[0].path.clone();
+        let run = path.iter().position(|w| matches!(w.leg, shared::bot::Leg::Wallrun(_))).unwrap_or(1).max(1);
+        let (from, to) = (path[run - 1].pos, path[run].pos);
+        let along = (to - from).with_y(0.0).normalize_or(Vec3::NEG_X);
+        let yaw = shared::movement::yaw_of(along);
         if let Some(a) = active_mode.as_deref_mut() {
             a.ranked_banner = None;
             if let Some(l) = &mut a.lava {
                 l.phase = shared::modes::LavaPhase::Rising;
                 l.countdown_left = 0.0;
-                l.lava_y = lava_y;
+                l.lava_y = 5.0;
                 l.winner.clear();
                 l.winner_id = None;
                 for p in &mut l.players {
                     p.alive = true;
                 }
-                // Place animated bots squarely on the visible T1->T2 parkour crossing & T2 roof!
-                let bot_spots = [
-                    (Vec3::new(38.0, 62.05, 68.0), Vec3::new(0.0, 0.0, -9.5), shared::movement::MoveState::Run),
-                    (Vec3::new(38.0, 62.05, 45.0), Vec3::new(0.0, 0.0, -10.5), shared::movement::MoveState::Run),
-                    (Vec3::new(38.0, 94.05, 4.0), Vec3::new(0.0, 0.0, -9.8), shared::movement::MoveState::Run),
-                ];
-                for ((id, _, _, sim), (spot, vel, st)) in a.lava_bots.iter_mut().zip(bot_spots) {
+                use shared::movement::MoveState;
+                // The runner too, or the lava takes them where they started.
+                l.update_pos(0, from - along);
+                let bot_spots = [(from + along, MoveState::Run), (from + along * 2.5, MoveState::Run), (from + along * 3.8, MoveState::Run)];
+                for ((id, _, bot, sim), (spot, st)) in a.lava_bots.iter_mut().zip(bot_spots) {
+                    // Each takes the climb up from here.
+                    *bot = Bot::new(path[run..].to_vec(), spot);
                     sim.pos = spot;
-                    sim.vel = vel;
-                    sim.yaw = shared::movement::yaw_of(vel);
+                    sim.vel = along * 10.0;
+                    sim.yaw = yaw;
                     sim.state = st;
-                    sim.grounded = true;
+                    sim.grounded = st == MoveState::Run;
                     l.update_pos(*id, spot);
                 }
             }
         }
-        // Stand SOLIDLY on T1 rooftop (x in [26,50], z in [64.5,88.5], y=62.0) looking NNW across
-        // T1->T2 (anchored Swing Bar in Reborn / Billboard Wallrun in Legacy), rising magma below,
-        // running forward-facing bots, and the 285 m Apex Summit Tower & Dot!
-        let pos = Vec3::new(47.2, 62.05, 83.5);
-        let look = Vec3::new(28.0, 74.0, 34.0);
-        let yaw = shared::movement::yaw_of(Vec3::new(look.x - pos.x, 0.0, look.z - pos.z));
-        let pitch = ((look.y - (pos.y + 1.65)) / ((look.x - pos.x).hypot(look.z - pos.z))).atan();
-        stage_.player.teleport(pos, yaw);
-        stage_.player.pitch = pitch;
-        stage_.player.sim.pitch = pitch;
+        stage_.player.teleport(from - along, yaw);
+        stage_.player.pitch = 0.12;
+        stage_.player.sim.pitch = 0.12;
         stage_.player.sim.grounded = true;
     }
     let player = &mut *stage_.player;
