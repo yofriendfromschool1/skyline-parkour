@@ -979,21 +979,28 @@ pub fn attire(
                 worn.sometimes.push((fit.group(rig.joints[Bone::HandR as usize], held, &[(&m.rod, &dark, [0.0, -0.02, 0.0], [0.030, 0.17, 0.030]), (&m.cube, &trim, [0.0, 0.075, 0.0], [0.095, 0.018, 0.030]), (&m.blade[0], &violet, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), (&m.blade[1], &cyan, [0.0, 0.0, 0.0], [1.6, 1.0, 1.6])]), When::Cutting));
             }
             BackGear::Deck => {
+                // Round at nose and tail, both turned up.
                 let board = [
-                    (&m.cube, &base, [0.0, 0.0, 0.0], [0.21, 0.018, 0.62]),
-                    (&m.cube, &dark, [0.0, 0.010, 0.0], [0.20, 0.006, 0.60]),
-                    (&m.cube, &base, [0.0, 0.028, -0.355], [0.20, 0.016, 0.12]),
-                    (&m.cube, &base, [0.0, 0.028, 0.355], [0.20, 0.016, 0.12]),
+                    (&m.cube, &base, [0.0, 0.0, 0.0], [0.21, 0.016, 0.50]),
+                    (&m.cube, &dark, [0.0, 0.010, 0.0], [0.19, 0.005, 0.48]),
+                    (&m.cube, &base, [0.0, 0.012, -0.275], [0.21, 0.015, 0.07]),
+                    (&m.cube, &base, [0.0, 0.012, 0.275], [0.21, 0.015, 0.07]),
+                    (&m.rod, &base, [0.0, 0.024, -0.305], [0.21, 0.015, 0.17]),
+                    (&m.rod, &base, [0.0, 0.024, 0.305], [0.21, 0.015, 0.17]),
+                    // The printed underside: two bands in the runner's colour.
+                    (&m.cube, &trim, [0.0, -0.009, -0.11], [0.212, 0.003, 0.045]),
+                    (&m.cube, &trim, [0.0, -0.009, 0.11], [0.212, 0.003, 0.045]),
                     (&m.cube, &steel, [0.0, -0.032, -0.22], [0.17, 0.022, 0.030]),
                     (&m.cube, &steel, [0.0, -0.032, 0.22], [0.17, 0.022, 0.030]),
                     (&m.ball, &trim, [-0.088, -0.050, -0.22], [0.030, 0.056, 0.056]),
                     (&m.ball, &trim, [0.088, -0.050, -0.22], [0.030, 0.056, 0.056]),
                     (&m.ball, &trim, [-0.088, -0.050, 0.22], [0.030, 0.056, 0.056]),
                     (&m.ball, &trim, [0.088, -0.050, 0.22], [0.030, 0.056, 0.056]),
-                    (&m.cube, &glow, [0.0, -0.011, 0.0], [0.04, 0.004, 0.50]),
+                    (&m.cube, &glow, [0.0, -0.011, 0.0], [0.022, 0.004, 0.34]),
                 ];
                 worn.sometimes.push((fit.group(root, Transform::from_xyz(0.0, 0.082, 0.0), &board), When::Riding));
-                let stowed = Transform::from_xyz(0.0, 0.06, 0.190).with_rotation(Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_y(0.0));
+                // Wheels and print outwards: from behind it has to read as a board.
+                let stowed = Transform::from_xyz(0.0, 0.05, 0.188).with_rotation(Quat::from_rotation_x(-FRAC_PI_2));
                 worn.sometimes.push((fit.group(rig.joints[Bone::Chest as usize], stowed, &board), When::Walking));
             }
             BackGear::Uncapper => {

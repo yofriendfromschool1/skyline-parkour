@@ -285,7 +285,8 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     if through > 0.01 && clear > 0.0 {
         let t = up_to(d.y, 7600.0);
-        let ice = threads(sky.eye.xy + d.xz * t) * 0.42 * (1.0 - closed_sky());
+        // Faint: drawn strongly they read as paint strokes across the sky.
+        let ice = threads(sky.eye.xy + d.xz * t) * 0.26 * (1.0 - closed_sky());
         if ice > 0.0 {
             let c = dot(d, sky.sun.xyz);
             let part = through * ice;

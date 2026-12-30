@@ -556,6 +556,15 @@ fn emblem(act: Act) -> Option<Icon> {
         Act::Leave => Icon::Door,
         Act::Back => Icon::Back,
         Act::Tab(t) => t.icon(),
+        // Every row of these two lists has one, or the labels do not stand in line.
+        Act::Open(Page::Modes) => Icon::Medal,
+        Act::StartFloorIsLava => Icon::Flame,
+        Act::LeaveActivityMode => Icon::Back,
+        Act::StartTagClassic | Act::StartTagInfection => Icon::Hand,
+        Act::StartHideSeekHider => Icon::Ghost,
+        Act::StartHideSeekSeeker => Icon::Eye,
+        Act::StartRankedTrial => Icon::Watch,
+        Act::StartRankedTag => Icon::Medal,
         Act::Open(Page::Settings) => Icon::Cog,
         Act::Open(Page::Keybinds) | Act::ResetBinds => Icon::Keys,
         Act::Open(Page::Loadout) => Icon::Glove,
@@ -651,7 +660,7 @@ pub fn build(
         Page::Sound => ("SOUND", "Changes apply straight away"),
         Page::Environment => ("ENVIRONMENT", "One sky for everybody in the room"),
         Page::LiveWeatherConsent => ("LIVE WEATHER SYNC", "Local clock offline + optional HTTPS Open-Meteo weather (zero requests if declined)"),
-        Page::Modes => ("PLAY MODES", "Tag, Hide & Seek, and Ranked (Solo AI bots + UDP Multiplayer)"),
+        Page::Modes => ("PLAY MODES", "Floor Is Lava, Tag, Hide & Seek and Ranked, against bots or friends"),
         Page::SavedPositions => ("SAVED POSITIONS", "5 slots per mode & seed (stand grounded 0.5 s to save)"),
         Page::Keybinds => ("KEYBINDS", "Click a slot, then press a key or mouse button. Right click clears it"),
         Page::Closed | Page::Loadout | Page::Board => ("", ""),
@@ -691,6 +700,8 @@ pub fn build(
                     Page::Main => if settings.gameplay.mode == GameMode::Reborn { "REBORN  //  GLASS CITY".to_string() } else { "FREE RUNNING".to_string() },
                     Page::Pause => session.label.to_uppercase(),
                     Page::Settings => "OPTIONS".into(),
+                    Page::Modes => "PLAY".into(),
+                    Page::SavedPositions => "PRACTICE".into(),
                     _ => "OPTIONS  /  SETTINGS".into(),
                 };
                 p.spawn((Text::new(over), micro(14.0, accent_alt)));

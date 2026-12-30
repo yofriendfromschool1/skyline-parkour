@@ -412,7 +412,8 @@ fn update_summit_dot_hud(
             size * 0.5 + dir * (size.min_element() * 0.42)
         }
     };
-    let clamped = screen.clamp(Vec2::splat(36.0), size - Vec2::splat(52.0));
+    // The match banner has the top of the screen: the dot stays under it.
+    let clamped = screen.clamp(Vec2::new(36.0, 112.0), size - Vec2::splat(52.0));
 
     for (mut v, mut n) in &mut dot_q {
         v.set_if_neq(Visibility::Inherited);

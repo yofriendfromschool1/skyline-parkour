@@ -379,7 +379,7 @@ fn crown(kind: u64, fine: bool) -> (Mesh, Mesh) {
     let middle = Vec3::Y * 3.6;
     let hue = [Vec3::new(0.060, 0.130, 0.028), Vec3::new(0.085, 0.145, 0.030), Vec3::new(0.045, 0.110, 0.035), Vec3::new(0.075, 0.120, 0.022)][kind as usize % 4];
     for (c, radius) in &clumps {
-        let (many, large) = if fine { (150.0, 1.0) } else { (46.0, 1.75) };
+        let (many, large) = if fine { (178.0, 0.82) } else { (58.0, 1.45) };
         for _ in 0..(many * radius) as usize {
             let d = Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)).normalize_or(Vec3::Y);
             let p = *c + d * Vec3::new(1.0, 0.82, 1.0) * radius * r.range(0.55, 1.0);
@@ -391,7 +391,8 @@ fn crown(kind: u64, fine: bool) -> (Mesh, Mesh) {
             let (u, v) = (u * l, v.normalize_or(Vec3::Z) * w);
             // Darker inside and below.
             let open = ((p - middle).length() / 1.5).clamp(0.35, 1.0) * (0.72 + 0.28 * d.y);
-            b.quad([p - u, p + v, p + u, p - v], n, (u.normalize(), v.normalize()), [Vec2::ZERO; 4], hue * open * r.range(0.75, 1.35));
+            // Widest near the stalk and drawn out to a tip, not a square stood on its corner.
+            b.quad([p - u, p + v - u * 0.3, p + u * 1.35, p - v - u * 0.3], n, (u.normalize(), v.normalize()), [Vec2::ZERO; 4], hue * open * r.range(0.75, 1.35));
         }
     }
     (b.mesh(), joined(wood))
