@@ -515,6 +515,70 @@ pub fn automate(
                 stage_.player.sim.pitch = 0.10;
             }
             Some("settings") => menu.open(Page::Settings),
+            Some("v12_yank_lock") => {
+                stage_.profile.data.sandbox = true;
+                let mut rl = shared::loadout::RebornLoadout {
+                    primary: shared::loadout::RebornPrimary::YankGrappler,
+                    yank_tier: 3,
+                    ..Default::default()
+                };
+                rl.set_tier(shared::loadout::RebornPrimary::YankGrappler, 3);
+                stage_.profile.data.reborn_loadout = rl;
+                stage_.player.sim.reborn_loadout = rl;
+                // Crystal Plaza rooftop aiming straight at adjacent tower roof lip (~18 m away).
+                let spot = Vec3::new(-32.0, 22.05, 340.0);
+                let target = Vec3::new(-10.0, 22.0, 340.0);
+                let yaw = shared::movement::yaw_of(target - spot);
+                stage_.player.teleport(spot, yaw);
+                stage_.player.pitch = 0.04;
+                stage_.player.sim.pitch = 0.04;
+            }
+            Some("v12_swing_active") => {
+                stage_.profile.data.sandbox = true;
+                let rl = shared::loadout::RebornLoadout {
+                    primary: shared::loadout::RebornPrimary::SwingGrappler,
+                    swing_tier: 3,
+                    ..Default::default()
+                };
+                stage_.profile.data.reborn_loadout = rl;
+                stage_.player.sim.reborn_loadout = rl;
+                // Directly over Swing Canyon gap facing s1 glass facade so Swing III latches a live 3D cable!
+                let spot = Vec3::new(305.0, 52.0, 12.0);
+                stage_.player.teleport(spot, 0.0);
+                stage_.player.pitch = 0.22;
+                stage_.player.sim.pitch = 0.22;
+                stage_.player.sim.grounded = false;
+                stage_.player.sim.vel = Vec3::new(0.0, 0.0, -12.0);
+            }
+            Some("v12_reborn_kit_sandbox") => {
+                stage_.profile.data.sandbox = true;
+                let rl = shared::loadout::RebornLoadout {
+                    primary: shared::loadout::RebornPrimary::SwingGrappler,
+                    swing_tier: 3,
+                    yank_tier: 3,
+                    ..Default::default()
+                };
+                stage_.profile.data.reborn_loadout = rl;
+                stage_.player.sim.reborn_loadout = rl;
+                menu.open(Page::Loadout);
+            }
+            Some("v12_swingbars") => {
+                // Solid footing on s0 rooftop (x in [290,320], z in [26,54], y=48) framing the anchored
+                // crimson Swing Bar, steel baseplates, vertical posts, booms & 45-deg gussets cleanly!
+                let spot = Vec3::new(313.8, 48.05, 31.0);
+                let look = Vec3::new(305.0, 49.8, 22.8);
+                let yaw = shared::movement::yaw_of(Vec3::new(look.x - spot.x, 0.0, look.z - spot.z));
+                let pitch = ((look.y - (spot.y + 1.65)) / ((look.x - spot.x).hypot(look.z - spot.z))).atan();
+                stage_.player.teleport(spot, yaw);
+                stage_.player.pitch = pitch;
+                stage_.player.sim.pitch = pitch;
+                stage_.player.sim.grounded = true;
+            }
+            Some("v12_lava_parkour") => {
+                if let Some(a) = active_mode.as_deref_mut() {
+                    a.pending = Some(crate::modes_client::PendingMode::FloorIsLava);
+                }
+            }
             Some("gameplay") => menu.open(Page::Gameplay),
             Some("visuals") => menu.open(Page::Visuals),
             Some("loadout" | "loadoutarm" | "loadoutback" | "loadoutglove" | "loadoutleg") => menu.open(Page::Loadout),
@@ -540,9 +604,29 @@ pub fn automate(
         stage_.player.sim.yaw = -1.22;
         stage_.player.sim.pitch = 0.08;
     }
-    if *stage >= 1 && args.ui.as_deref() == Some("lava") && stage_.city.city.is_lava_map && *unseen == 0 {
+    if *stage >= 1 && args.ui.as_deref() == Some("v12_swing_active") {
+        let spot = Vec3::new(305.0, 52.0, 12.0);
+        if *unseen == 0 {
+            *unseen = 1;
+            stage_.player.teleport(spot, 0.0);
+            stage_.player.pitch = 0.20;
+            stage_.player.sim.pitch = 0.20;
+            stage_.player.sim.grounded = false;
+            stage_.player.sim.vel = Vec3::new(0.0, 0.0, -12.0);
+            let inp = shared::movement::MoveInput { left: true, yaw: 0.0, pitch: 0.20, ..Default::default() };
+            let tune = stage_.player.tune;
+            stage_.player.sim.step(&inp, &stage_.city.world, &stage_.city.city.features, &tune, shared::SIM_DT);
+        } else if stage_.player.sim.cable().is_none() {
+            stage_.player.teleport(spot, 0.0);
+            stage_.player.sim.grounded = false;
+            let inp = shared::movement::MoveInput { left: true, yaw: 0.0, pitch: 0.20, ..Default::default() };
+            let tune = stage_.player.tune;
+            stage_.player.sim.step(&inp, &stage_.city.world, &stage_.city.city.features, &tune, shared::SIM_DT);
+        }
+    }
+    if *stage >= 1 && matches!(args.ui.as_deref(), Some("lava" | "v12_lava_parkour")) && stage_.city.city.is_lava_map && *unseen == 0 {
         *unseen = 1;
-        let lava_y = 78.0f32;
+        let lava_y = 44.0f32;
         if let Some(a) = active_mode.as_deref_mut() {
             a.ranked_banner = None;
             if let Some(l) = &mut a.lava {
@@ -554,56 +638,33 @@ pub fn automate(
                 for p in &mut l.players {
                     p.alive = true;
                 }
+                // Place animated bots squarely on the visible T1->T2 parkour crossing & T2 roof!
                 let bot_spots = [
-                    Vec3::new(42.0, 100.05, -56.0),
-                    Vec3::new(-18.0, 122.05, -64.0),
-                    Vec3::new(-64.0, 146.05, -18.0),
+                    (Vec3::new(38.0, 62.05, 68.0), Vec3::new(0.0, 0.0, -9.5), shared::movement::MoveState::Run),
+                    (Vec3::new(38.0, 62.05, 45.0), Vec3::new(0.0, 0.0, -10.5), shared::movement::MoveState::Run),
+                    (Vec3::new(38.0, 94.05, 4.0), Vec3::new(0.0, 0.0, -9.8), shared::movement::MoveState::Run),
                 ];
-                for ((id, _, _, sim), spot) in a.lava_bots.iter_mut().zip(bot_spots) {
+                for ((id, _, _, sim), (spot, vel, st)) in a.lava_bots.iter_mut().zip(bot_spots) {
                     sim.pos = spot;
-                    sim.vel = Vec3::ZERO;
+                    sim.vel = vel;
+                    sim.yaw = shared::movement::yaw_of(vel);
+                    sim.state = st;
                     sim.grounded = true;
                     l.update_pos(*id, spot);
                 }
             }
         }
-        // Choose an outer Ring 3 tower roof with clear sightlines to both the glowing magma
-        // canyon below (y=82) and the 285 m Apex Summit Tower & Beacon (y=270).
-        let mut chosen: Option<Vec3> = None;
-        let mut fallback: Option<(f32, Vec3)> = None;
-        for b in &stage_.city.city.buildings {
-            let c = b.center();
-            let dist = c.length();
-            if !(175.0..=285.0).contains(&dist) || !(135.0..=215.0).contains(&b.roof) {
-                continue;
-            }
-            let half = (b.max - b.min) * 0.5;
-            let to_origin = (-c).normalize_or(Vec2::Y);
-            let edge_t = ((half.x - 2.0) / to_origin.x.abs().max(1e-4)).min((half.y - 2.0) / to_origin.y.abs().max(1e-4));
-            let stand_xz = c + to_origin * edge_t.max(0.0);
-            let stand = Vec3::new(stand_xz.x, b.roof + 0.05, stand_xz.y);
-            if fallback.is_none_or(|(h, _)| b.roof > h) {
-                fallback = Some((b.roof, stand));
-            }
-            let eye = stand + Vec3::Y * 1.65;
-            let clear_top = {
-                let d = Vec3::new(0.0, 270.0, 0.0) - eye;
-                stage_.city.world.cast_ray(eye, d.normalize_or(Vec3::Y), (d.length() - 25.0).max(5.0)).is_none()
-            };
-            let clear_lava = {
-                let d = Vec3::new(0.0, 82.0, 0.0) - eye;
-                stage_.city.world.cast_ray(eye, d.normalize_or(Vec3::Y), (d.length() - 28.0).max(5.0)).is_none()
-            };
-            if clear_top && clear_lava {
-                chosen = Some(stand);
-                break;
-            }
-        }
-        let pos = chosen.or_else(|| fallback.map(|(_, p)| p)).unwrap_or(Vec3::new(-18.0, 122.05, -64.0));
-        let yaw = shared::movement::yaw_of(Vec3::new(-pos.x, 0.0, -pos.z));
+        // Stand SOLIDLY on T1 rooftop (x in [26,50], z in [64.5,88.5], y=62.0) looking NNW across
+        // T1->T2 (anchored Swing Bar in Reborn / Billboard Wallrun in Legacy), rising magma below,
+        // running forward-facing bots, and the 285 m Apex Summit Tower & Dot!
+        let pos = Vec3::new(47.2, 62.05, 83.5);
+        let look = Vec3::new(28.0, 74.0, 34.0);
+        let yaw = shared::movement::yaw_of(Vec3::new(look.x - pos.x, 0.0, look.z - pos.z));
+        let pitch = ((look.y - (pos.y + 1.65)) / ((look.x - pos.x).hypot(look.z - pos.z))).atan();
         stage_.player.teleport(pos, yaw);
-        stage_.player.pitch = -0.05;
-        stage_.player.sim.pitch = -0.05;
+        stage_.player.pitch = pitch;
+        stage_.player.sim.pitch = pitch;
+        stage_.player.sim.grounded = true;
     }
     let player = &mut *stage_.player;
     if let Some("race") = args.ui.as_deref()
