@@ -274,7 +274,7 @@ pub struct Ghost(usize);
 pub fn setup(mut commands: Commands, mut mats: ResMut<Assets<StandardMaterial>>, rig_meshes: Res<RigMeshes>) {
     for k in 0..GHOSTS {
         let ghost = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Ghost);
-        commands.entity(ghost).insert((Ghost(k), Visibility::Hidden));
+        commands.entity(ghost).try_insert((Ghost(k), Visibility::Hidden));
     }
 }
 

@@ -343,9 +343,9 @@ pub fn prune(
             l.near = near;
             mesh.0 = if near { &kinds.near } else { &kinds.far }[l.kind].clone();
             if near {
-                commands.entity(e).remove::<NotShadowCaster>();
+                commands.entity(e).try_remove::<NotShadowCaster>();
             } else {
-                commands.entity(e).insert(NotShadowCaster);
+                commands.entity(e).try_insert(NotShadowCaster);
             }
         }
     }

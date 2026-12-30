@@ -413,6 +413,7 @@ pub fn update(
     room: Res<Room>,
     time: Res<Time>,
     mut fx: ResMut<WeatherFx>,
+    mut last_gen: Local<u64>,
     mut print_q: Query<(&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (With<FootprintDecal>, Without<SplashDroplet>, Without<PuddleRipple>, Without<SplashMist>)>,
     mut drop_q: Query<(&mut SplashDroplet, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<PuddleRipple>, Without<SplashMist>)>,
     mut rip_q: Query<(&mut PuddleRipple, &mut MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (Without<FootprintDecal>, Without<SplashDroplet>, Without<SplashMist>)>,
@@ -420,6 +421,25 @@ pub fn update(
 ) {
     let dt = time.delta_secs().min(0.05);
     let fx = &mut *fx;
+    if *last_gen != city.generation {
+        *last_gen = city.generation;
+        fx.pool.clear();
+        for (_, _, _, mut v) in &mut print_q {
+            v.set_if_neq(Visibility::Hidden);
+        }
+        for (mut d, _, mut v) in &mut drop_q {
+            d.life = 0.0;
+            v.set_if_neq(Visibility::Hidden);
+        }
+        for (mut r, _, _, mut v) in &mut rip_q {
+            r.life = 0.0;
+            v.set_if_neq(Visibility::Hidden);
+        }
+        for (mut m, _, _, mut v) in &mut mist_q {
+            m.life = 0.0;
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
     let p = &player.sim;
     let outdoors = city.city.house_at(p.pos).is_none();
     let wetness = room.air.wet.max(room.air.rain);

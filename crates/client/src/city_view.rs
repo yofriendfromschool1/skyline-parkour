@@ -19,11 +19,20 @@ use std::f32::consts::TAU;
 pub struct CityRes {
     pub city: City,
     pub world: BoxWorld,
+    /// Monotonically incremented every time the city is rebuilt so every cached
+    /// system resets atomically — even if `(seed, mode, is_lava_map)` matches.
+    pub generation: u64,
 }
 
 impl CityRes {
     pub fn new(city: City) -> Self {
-        Self { world: city.world(), city }
+        Self { world: city.world(), city, generation: 1 }
+    }
+
+    pub fn replace(&mut self, city: City) {
+        self.world = city.world();
+        self.city = city;
+        self.generation = self.generation.wrapping_add(1).max(1);
     }
 }
 
@@ -1325,14 +1334,14 @@ pub fn spawn_city(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Cit
     for ((cx, cz, layer, look), b) in batches {
         let mut e = commands.spawn((CityPart, Mesh3d(meshes.add(b.mesh())), Transform::IDENTITY, NotShadowCaster));
         if look.special() {
-            e.insert(MeshMaterial3d(mats.facades[&look].clone()));
+            e.try_insert(MeshMaterial3d(mats.facades[&look].clone()));
         } else if let Some(m) = mats.outdoor.get(&look) {
-            e.insert(MeshMaterial3d(m.clone()));
+            e.try_insert(MeshMaterial3d(m.clone()));
         } else {
-            e.insert(MeshMaterial3d(mats.plain[&look].clone()));
+            e.try_insert(MeshMaterial3d(mats.plain[&look].clone()));
         }
         if layer == Layer::Detail {
-            e.insert(Detail(Vec2::new(cx as f32 + 0.5, cz as f32 + 0.5) * chunk(layer)));
+            e.try_insert(Detail(Vec2::new(cx as f32 + 0.5, cz as f32 + 0.5) * chunk(layer)));
         }
     }
     info!("city drawn up in {:.0} ms", began.elapsed().as_secs_f32() * 1000.0);

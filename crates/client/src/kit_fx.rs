@@ -275,7 +275,7 @@ pub fn show(mut commands: Commands, player: Res<Player>, mut heard: MessageReade
     for (at, run, k) in echoes {
         let glass = mats.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Add, fog_enabled: false, ..default() });
         let e = rig::echo(&mut commands, &rig_meshes, &mut mats, &glass);
-        commands.entity(e).insert((
+        commands.entity(e).try_insert((
             Echo { age: 0.0, delay: k * 0.05, life: 0.24 + 0.30 * k, alpha: 0.10 + 0.16 * k, glass: glass.clone() },
             Drive(run),
             Transform::from_translation(at),
@@ -289,7 +289,7 @@ pub fn echoes(mut commands: Commands, mut q: Query<(Entity, &mut Echo)>, mut mat
         x.age += time.delta_secs();
         let k = (x.age - x.delay) / x.life;
         if k >= 1.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
             continue;
         }
         let a = if k < 0.0 { 0.0 } else { x.alpha * (1.0 - k).powi(2) };
@@ -307,7 +307,7 @@ pub fn fade(mut commands: Commands, mut q: Query<(Entity, &mut Wave, &mut Transf
         w.age += dt;
         let k = (w.age - w.delay) / w.life;
         if k >= 1.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
             continue;
         }
         if k < 0.0 {
@@ -349,7 +349,7 @@ pub fn pads(
         return;
     }
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     for at in &all {
         commands.spawn((Pad, Transform::from_translation(*at), Visibility::default())).with_children(|p| {

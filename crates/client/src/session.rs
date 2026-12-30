@@ -264,7 +264,7 @@ pub fn receive(
                     for e in &parts {
                         commands.entity(e).try_despawn();
                     }
-                    *city = CityRes::new(City::generate_mode(seed, mode));
+                    city.replace(City::generate_mode(seed, mode));
                     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
                 }
                 player.sim.mode = mode;
@@ -294,7 +294,7 @@ pub fn receive(
                 s.retry = 2.0;
                 for (_, r) in s.remotes.drain() {
                     for e in [r.root, r.ribbon, r.rope] {
-                        commands.entity(e).despawn();
+                        commands.entity(e).try_despawn();
                     }
                 }
                 s.say("Connection lost - still running locally, retrying", NOTICE);
@@ -307,7 +307,7 @@ pub fn receive(
                 let c = rig::accent(color);
                 s.feed.push(Line { text: format!("{name} joined"), color: Color::LinearRgba(c), age: 0.0 });
                 let root = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Solid(c));
-                commands.entity(root).insert((Visibility::Hidden, rig::Dress::default()));
+                commands.entity(root).try_insert((Visibility::Hidden, rig::Dress::default()));
                 let ribbon = commands
                     .spawn((
                         Mesh3d(meshes.add(empty_ribbon())),
@@ -339,14 +339,14 @@ pub fn receive(
                 };
                 if let Some(old) = s.remotes.insert(id, r) {
                     for e in [old.root, old.ribbon, old.rope] {
-                        commands.entity(e).despawn();
+                        commands.entity(e).try_despawn();
                     }
                 }
             }
             NetEvent::Left { id, name } => {
                 if let Some(r) = s.remotes.remove(&id) {
                     for e in [r.root, r.ribbon, r.rope] {
-                        commands.entity(e).despawn();
+                        commands.entity(e).try_despawn();
                     }
                     s.feed.push(Line { text: format!("{name} left"), color: Color::srgb(0.65, 0.7, 0.75), age: 0.0 });
                 }
@@ -439,7 +439,7 @@ pub fn present(
         let o = Outfit::unpack(st.outfit);
         if o != r.outfit {
             if o.loadout != r.outfit.loadout {
-                commands.entity(r.root).insert(rig::Dress { loadout: o.loadout, level: o.level as u32, reborn: None });
+                commands.entity(r.root).try_insert(rig::Dress { loadout: o.loadout, level: o.level as u32, reborn: None });
             }
             // Whatever they just did with their gear, seen from outside.
             let (a, b, l) = (o.active, r.outfit.active, o.loadout);
@@ -578,7 +578,7 @@ pub fn fill_ribbon(mesh: &mut Mesh, points: &[Vec3], eye: Vec3, c: LinearRgba, w
 pub fn leave(mut commands: Commands, mut session: ResMut<Session>) {
     for (_, r) in session.remotes.drain() {
         for e in [r.root, r.ribbon, r.rope] {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         }
     }
     session.remote_address = None;
@@ -607,7 +607,7 @@ pub fn sync_city_mode(
     for e in &parts {
         commands.entity(e).try_despawn();
     }
-    *city = CityRes::new(if is_lava { City::generate_lava(seed, want) } else { City::generate_mode(seed, want) });
+    city.replace(if is_lava { City::generate_lava(seed, want) } else { City::generate_mode(seed, want) });
     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
     player.sim.mode = want;
     let sp = city.city.spawn(District::Starter);

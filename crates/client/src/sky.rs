@@ -791,9 +791,9 @@ pub fn apply(
         for e in &camera {
             let mut c = commands.entity(e);
             if let Some(steps) = quality.shafts {
-                c.insert(VolumetricFog { step_count: steps, ambient_color: color(t.mist.0), ambient_intensity: 0.035, jitter: 0.6 });
+                c.try_insert(VolumetricFog { step_count: steps, ambient_color: color(t.mist.0), ambient_intensity: 0.035, jitter: 0.6 });
             }
-            c.insert((
+            c.try_insert((
                 Skybox { image: Some(skies.seen.clone()), brightness: 0.001, ..default() },
                 GeneratedEnvironmentMapLight { environment_map: skies.light.clone(), intensity: t.env, ..default() },
                 DistanceFog { color: color(t.fog), directional_light_exponent: 24.0, falloff: FogFalloff::from_visibility_squared(t.haze), ..default() },
@@ -801,7 +801,7 @@ pub fn apply(
         }
     }
     for e in &lens {
-        commands.entity(e).insert((
+        commands.entity(e).try_insert((
             Bloom { intensity: t.bloom, ..Bloom::NATURAL },
             ColorGrading {
                 global: ColorGradingGlobal { exposure: t.grade.3, temperature: t.grade.0, post_saturation: t.grade.1, ..default() },
@@ -927,13 +927,13 @@ pub fn repaint(
         s.filter = false;
         *age = 0.0;
         if !filtering {
-            commands.entity(e).insert(GeneratedEnvironmentMapLight { environment_map: s.light.clone(), intensity: s.t.env, ..default() });
+            commands.entity(e).try_insert(GeneratedEnvironmentMapLight { environment_map: s.light.clone(), intensity: s.t.env, ..default() });
         }
     } else if filtering && has {
         // Shaders may still be building at first.
         *age += time.delta_secs().min(0.05);
         if *age > if time.elapsed_secs() < 20.0 { 5.0 } else { 0.25 } {
-            commands.entity(e).remove::<GeneratedEnvironmentMapLight>();
+            commands.entity(e).try_remove::<GeneratedEnvironmentMapLight>();
         }
     }
 }

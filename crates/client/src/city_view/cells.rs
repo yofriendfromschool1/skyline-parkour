@@ -200,11 +200,11 @@ fn shade(solids: &[Listed], fine: bool) -> Option<Mesh> {
 /// Put the material on that belongs to a look.
 pub fn dress(e: &mut EntityCommands, mats: &CityMaterials, look: Look) {
     if look.special() {
-        e.insert(MeshMaterial3d(mats.facades[&look].clone()));
+        e.try_insert(MeshMaterial3d(mats.facades[&look].clone()));
     } else if let Some(m) = mats.outdoor.get(&look) {
-        e.insert(MeshMaterial3d(m.clone()));
+        e.try_insert(MeshMaterial3d(m.clone()));
     } else {
-        e.insert(MeshMaterial3d(mats.plain[&look].clone()));
+        e.try_insert(MeshMaterial3d(mats.plain[&look].clone()));
     }
 }
 
@@ -317,12 +317,12 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &CityMate
             let mut e = commands.spawn((CityPart, Drawn, crate::rays::NotForRays, Mesh3d(meshes.add(mesh)), Transform::IDENTITY, NotShadowCaster));
             dress(&mut e, mats, look);
             if layer != Layer::Far {
-                e.insert(Plain { square, detail: layer == Layer::Detail });
+                e.try_insert(Plain { square, detail: layer == Layer::Detail });
             }
         }
         if let Some(mesh) = shade {
             let e = thrower(commands, mats, meshes.add(mesh));
-            commands.entity(e).insert(Plain { square, detail: false });
+            commands.entity(e).try_insert(Plain { square, detail: false });
         }
     }
     commands.insert_resource(Cells { all: squares, cleared });
@@ -406,8 +406,10 @@ pub fn refine(
         }
     }
     for (p, mut v) in &mut plain {
+        let Some(sq) = cells.all.get(p.square) else { continue };
+        let Some(&dist) = far.get(p.square) else { continue };
         // Both for a moment, until the finer one has arrived on the card.
-        let hidden = matches!(cells.all[p.square].near, Near::There(_, age) if age > 3) || (p.detail && far[p.square] > quality.detail);
+        let hidden = matches!(sq.near, Near::There(_, age) if age > 3) || (p.detail && dist > quality.detail);
         v.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
     }
 }

@@ -640,7 +640,7 @@ pub fn build(
     menu.dirty = false;
     menu.rows = want;
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     if matches!(menu.page, Page::Closed | Page::Loadout | Page::Board) {
         return;
@@ -703,7 +703,7 @@ pub fn build(
             let big = if main { 104.0 } else if binds { 50.0 } else { 62.0 };
             p.spawn((Text::new(title), text(big, 700, PALE), LetterSpacing::Px(if main { 7.0 } else { 1.5 }), Node { margin: UiRect::new(px(17), px(0), px(if main { -6.0 } else { 0.0 }), px(0)), ..default() }, ONE_LINE, Pickable::IGNORE));
             p.spawn((Text::new(sub), text(if binds { 17.0 } else { 20.0 }, 400, DIM), Node { margin: UiRect::left(px(20)), ..default() }, Pickable::IGNORE));
-            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(whole), margin: UiRect::vertical(px(if binds { 14 } else { 24 })), ..default() });
+            p.spawn((rule(false), Pickable::IGNORE)).try_insert(Node { height: px(1), width: px(whole), margin: UiRect::vertical(px(if binds { 14 } else { 24 })), ..default() });
             // --- the rows ---
             if binds {
                 let last = menu.rows.len() - 2;
@@ -717,7 +717,7 @@ pub fn build(
             } else {
                 (0..menu.rows.len()).for_each(|i| line(p, i, &menu, fit, &settings, &room, &icons));
             }
-            p.spawn((rule(false), Pickable::IGNORE)).insert(Node { height: px(1), width: px(whole), margin: UiRect::new(px(0), px(0), px(if binds { 14 } else { 22 }), px(16)), ..default() });
+            p.spawn((rule(false), Pickable::IGNORE)).try_insert(Node { height: px(1), width: px(whole), margin: UiRect::new(px(0), px(0), px(if binds { 14 } else { 22 }), px(16)), ..default() });
             // Always as high as its longest text: a page that grew and shrank with it would
             // slide away under the pointer.
             p.spawn((Node { width: px(fit.wide), height: px(if binds { 26 } else { 52 }), padding: UiRect::left(px(20)), align_items: AlignItems::Start, ..default() }, Pickable::IGNORE)).with_child((Note, Text::default(), text(18.0, 400, DIM), Pickable::IGNORE));
@@ -725,7 +725,7 @@ pub fn build(
                 for (keys, what) in [(&["\u{2191}", "\u{2193}"][..], "SELECT"), (&["\u{2190}", "\u{2192}"][..], "CHANGE"), (&["Enter"][..], "OPEN"), (&["Esc"][..], "BACK")] {
                     p.spawn((Node { column_gap: px(5), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE)).with_children(|p| {
                         keys.iter().for_each(|k| key_cap(p, k, 13.0, DIM));
-                        p.spawn((Text::new(what), micro(12.0, FAINT))).insert(Node { margin: UiRect::left(px(5)), ..default() });
+                        p.spawn((Text::new(what), micro(12.0, FAINT))).try_insert(Node { margin: UiRect::left(px(5)), ..default() });
                     });
                 }
             });
@@ -1220,7 +1220,14 @@ pub fn input(
         },
         Act::Resume => menu.open(Page::Closed),
         Act::SwitchMode => {
+            if let Some(a) = active_mode.as_deref_mut() {
+                a.leave(&mut commands, &mut session);
+            }
             trials.cancel();
+            contest.now = crate::contest::Now::Free;
+            *jobs = default();
+            racing.mine = None;
+            *school = default();
             settings.gameplay.mode = settings.gameplay.mode.toggle();
             save(&settings, &args);
             let launch = if session.label.starts_with("Hosting") { Launch::Host } else { Launch::Solo };

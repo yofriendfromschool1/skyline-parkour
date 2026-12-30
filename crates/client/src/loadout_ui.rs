@@ -407,7 +407,7 @@ pub fn build(
     if screen.built == open && !(open && (profile.is_changed() || other)) {
         // Only the pointer moved: only what is written about it changes.
         if open && mode == GameMode::Legacy && moved && let Ok(root) = old.single() {
-            notes.iter().for_each(|e| commands.entity(e).despawn());
+            notes.iter().for_each(|e| commands.entity(e).try_despawn());
             commands.entity(root).with_children(|r| detail(r, &screen, &profile.data, level));
         }
         return;
@@ -415,7 +415,7 @@ pub fn build(
     screen.built = open;
     *listed = (screen.only, screen.query.clone());
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     if !open {
         return;

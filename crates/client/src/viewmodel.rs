@@ -139,18 +139,18 @@ pub fn setup(
                 .id();
             let mut joint = |parent: Entity, at: Vec3| {
                 let e = commands.spawn((Transform::from_translation(Vec3::new(at.x * side, at.y, at.z)), Visibility::default())).id();
-                commands.entity(parent).add_child(e);
+                crate::safe_cmd::try_add_child(&mut commands, parent, e);
                 e
             };
             let wrist = joint(arm, Vec3::Y * models::WRIST);
             let knuckles = joint(wrist, bones::KNUCKLES);
             let joints = [wrist, knuckles, joint(knuckles, bones::MIDDLES - bones::KNUCKLES), joint(wrist, bones::THUMB)];
-            commands.entity(arm).insert(Arm { side, hand: Vec3::new(side * 0.3, -0.6, -0.3), elbow: Vec3::new(side * 0.4, -0.8, 0.0), kick: 0.0, kick_v: 0.0, grip: 0.1, joints });
-            commands.entity(cam).add_child(arm);
+            commands.entity(arm).try_insert(Arm { side, hand: Vec3::new(side * 0.3, -0.6, -0.3), elbow: Vec3::new(side * 0.4, -0.8, 0.0), kick: 0.0, kick_v: 0.0, grip: 0.1, joints });
+            crate::safe_cmd::try_add_child(&mut commands, cam, arm);
         }
     }
     let body = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Own(rig::accent(0)));
-    commands.entity(body).insert((OwnBody, rig::Dress::default()));
+    commands.entity(body).try_insert((OwnBody, rig::Dress::default()));
     let mut canvas = StandardMaterial { base_color: Color::srgb(0.92, 0.34, 0.08), perceptual_roughness: 0.72, double_sided: true, cull_mode: None, ..default() };
     rig_meshes.sailcloth(&mut canvas);
     let (cloth, frame) = rig_meshes.wing();
@@ -235,7 +235,7 @@ pub fn dress(
         }
     }
     for (e, _) in &arms {
-        commands.entity(e).insert(crate::rig::Shimmer { lit: lit.clone(), wash: fabric.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light, washed: look.wash });
+        commands.entity(e).try_insert(crate::rig::Shimmer { lit: lit.clone(), wash: fabric.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light, washed: look.wash });
     }
     let glow = &parts.glow;
     let glowing = |mats: &mut Assets<StandardMaterial>, c: [f32; 3], k: f32| mats.add(StandardMaterial { base_color: paint(c), emissive: LinearRgba::rgb(c[0], c[1], c[2]) * k, ..default() });
@@ -258,7 +258,7 @@ pub fn dress(
         let mut pull_on = |p: Part, c: &Handle<StandardMaterial>| {
             let (mesh, binds) = rig_meshes.own_arm(p, s > 0.0);
             let e = commands.spawn((Dressing, Mesh3d(mesh), MeshMaterial3d(c.clone()), SkinnedMesh { inverse_bindposes: binds, joints: skeleton.clone() }, NoFrustumCulling, Transform::IDENTITY, NotShadowCaster, NotForRays)).id();
-            commands.entity(arm).add_child(e);
+            crate::safe_cmd::try_add_child(&mut commands, arm, e);
         };
         pull_on(Part::Sleeve, &sleeve);
         let paint_of = |p: Paint| match p {
@@ -280,7 +280,7 @@ pub fn dress(
         }
         let mut put = |parent: Entity, form: Form, c: &Handle<StandardMaterial>, t: Transform| {
             let e = commands.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(c.clone()), t, NotShadowCaster, NotForRays)).id();
-            commands.entity(parent).add_child(e);
+            crate::safe_cmd::try_add_child(&mut commands, parent, e);
         };
         if !l.glove.is_tool() {
             for p in models::glove(l.glove, level) {
@@ -308,7 +308,7 @@ pub fn dress(
             }
         }
         let tools = commands.spawn((Dressing, snug, Visibility::default())).id();
-        commands.entity(arm).add_child(tools);
+        crate::safe_cmd::try_add_child(&mut commands, arm, tools);
         if s < 0.0 {
             // Left-arm gear on top of the forearm (distinct Reborn vs Legacy hardware!).
             let pieces = if reborn {
@@ -330,17 +330,17 @@ pub fn dress(
                 let e = commands.spawn((Dressing, Mesh3d(parts.form(form).clone()), MeshMaterial3d(m.clone()), tf, NotShadowCaster, NotForRays)).id();
                 // Everything of the axe but its straps goes with it.
                 if !reborn && l.left == LeftGear::IceAxe && paint != Paint::Dark {
-                    commands.entity(e).insert(Moving::Strapped);
+                    commands.entity(e).try_insert(Moving::Strapped);
                 }
-                commands.entity(tools).add_child(e);
+                crate::safe_cmd::try_add_child(&mut commands, tools, e);
             }
         }
         let mut hidden = |what: Moving, tf: Transform, bits: &[(&Handle<Mesh>, &Handle<StandardMaterial>, Transform)]| {
             let e = commands.spawn((Dressing, what, tf, Visibility::Hidden)).id();
-            commands.entity(arm).add_child(e);
+            crate::safe_cmd::try_add_child(&mut commands, arm, e);
             for (m, c, t) in bits {
                 let bit = commands.spawn((Mesh3d((*m).clone()), MeshMaterial3d((*c).clone()), *t, NotShadowCaster, NotForRays)).id();
-                commands.entity(e).add_child(bit);
+                crate::safe_cmd::try_add_child(&mut commands, e, bit);
             }
         };
         let bit = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
@@ -862,7 +862,7 @@ pub fn see_through(
             let solid = mats.get(&h.0).is_some_and(|m| m.alpha_mode != AlphaMode::Add);
             match (solid && (0.002..0.998).contains(&alpha), covered.get(&e)) {
                 (true, None) => cover(&mut commands, e, &mesh.0, skinned, &veil),
-                (false, Some(double)) => commands.entity(*double).despawn(),
+                (false, Some(double)) => commands.entity(*double).try_despawn(),
                 _ => {}
             }
             // What is only light stays as it is.

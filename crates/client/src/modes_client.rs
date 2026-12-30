@@ -145,7 +145,7 @@ impl ActiveMode {
             self.bots.push(ModeBot::new(id, name.clone(), pos, hide, city.city.mode));
             let c = rig::accent((i as u8 + 2) * 2);
             let root = rig::spawn(commands, meshes, mats, Skin::Solid(c));
-            commands.entity(root).insert((ModeBotRig(id), BotVisualYaw(player.sim.yaw), CityPart, rig::Dress::default()));
+            commands.entity(root).try_insert((ModeBotRig(id), BotVisualYaw(player.sim.yaw), CityPart, rig::Dress::default()));
             self.bot_entities.push(root);
             roster.push((id, name, pos));
         }
@@ -193,7 +193,7 @@ impl ActiveMode {
             self.bots.push(ModeBot::new(id, name.clone(), pos, hide, city.city.mode));
             let c = rig::accent((i as u8 + 4) * 2);
             let root = rig::spawn(commands, meshes, mats, Skin::Solid(c));
-            commands.entity(root).insert((ModeBotRig(id), BotVisualYaw(player.sim.yaw), CityPart, rig::Dress::default()));
+            commands.entity(root).try_insert((ModeBotRig(id), BotVisualYaw(player.sim.yaw), CityPart, rig::Dress::default()));
             self.bot_entities.push(root);
             roster.push((id, name, pos));
         }
@@ -219,7 +219,7 @@ impl Plugin for ModesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveMode>()
             .add_systems(Startup, spawn_hud)
-            .add_systems(Update, (tick_modes.before(rig::animate), enforce_ranked_fair_play, update_hud));
+            .add_systems(Update, (enforce_ranked_fair_play, update_hud));
     }
 }
 
@@ -283,7 +283,7 @@ fn enforce_ranked_fair_play(active: Res<ActiveMode>, mut player: ResMut<Player>)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn tick_modes(
+pub(crate) fn tick_modes(
     mut commands: Commands,
     time: Res<Time>,
     mut city: ResMut<CityRes>,
@@ -291,9 +291,12 @@ fn tick_modes(
     mut active: ResMut<ActiveMode>,
     mut session: ResMut<Session>,
     mut profile: ResMut<Profile>,
-    (trials, contest, settings, sounds, rig_meshes): (
-        Res<Trials>,
-        Res<Contest>,
+    (mut trials, mut contest, mut jobs, mut racing, mut school, settings, sounds, rig_meshes): (
+        ResMut<Trials>,
+        ResMut<Contest>,
+        ResMut<crate::missions::Jobs>,
+        ResMut<crate::races::Racing>,
+        ResMut<crate::school::School>,
         Res<Settings>,
         Option<Res<Sounds>>,
         Option<Res<rig::RigMeshes>>,
@@ -334,7 +337,12 @@ fn tick_modes(
                     for e in &city_parts {
                         commands.entity(e).try_despawn();
                     }
-                    *city = CityRes::new(City::generate_lava(seed, mode));
+                    trials.cancel();
+                    contest.now = Now::Free;
+                    *jobs = default();
+                    racing.mine = None;
+                    *school = default();
+                    city.replace(City::generate_lava(seed, mode));
                     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
                 }
                 active.mode = ActivityMode::FloorIsLava;
@@ -371,7 +379,7 @@ fn tick_modes(
                         if let Some(rm) = rig_meshes.as_ref() {
                             let c = rig::accent((i as u8 + 1) * 3);
                             let root = rig::spawn(&mut commands, rm, &mut std_mats, Skin::Solid(c));
-                            commands.entity(root).insert((
+                            commands.entity(root).try_insert((
                                 ModeBotRig(id),
                                 BotVisualYaw(sp.yaw),
                                 CityPart,
@@ -397,7 +405,12 @@ fn tick_modes(
                     for e in &city_parts {
                         commands.entity(e).try_despawn();
                     }
-                    *city = CityRes::new(City::generate_mode(seed, mode));
+                    trials.cancel();
+                    contest.now = Now::Free;
+                    *jobs = default();
+                    racing.mine = None;
+                    *school = default();
+                    city.replace(City::generate_mode(seed, mode));
                     spawn_city(&mut commands, &mut meshes, &city_mats, &city.city, settings.gameplay.disable_props);
                     let sp = city.city.spawn(District::Starter);
                     player.sim.mode = mode;

@@ -284,8 +284,13 @@ impl Plugin for RaysPlugin {
             .init_resource::<Scene>()
             .init_resource::<Strips>()
             .init_resource::<Moving>()
-            .add_plugins((RaytracingScenePlugin, AutoExposurePlugin, ExtractComponentPlugin::<Traced>::default()))
+            .add_plugins((AutoExposurePlugin, ExtractComponentPlugin::<Traced>::default()))
             .add_systems(PostUpdate, (furnish, follow).chain().after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
+        // The scene that rays run into lives on the card. Without one (the tests) there is
+        // nowhere to keep it, and Bevy's plugin takes a card for granted.
+        if app.get_sub_app(RenderApp).is_some() {
+            app.add_plugins(RaytracingScenePlugin);
+        }
     }
 
     fn finish(&self, app: &mut App) {
@@ -316,6 +321,8 @@ pub struct Scene {
     kept: usize,
     /// Whether that is a city without things that only stand about.
     cleared: bool,
+    /// Dynamic entity -> ray-double entity map; cleared atomically with `Scene::default()`.
+    has: HashMap<Entity, Entity>,
 }
 
 /// What marks the material of a neon strip for the shader, and that of a panel on a ceiling:
@@ -445,12 +452,11 @@ pub(crate) fn follow(
     mut scene: ResMut<Scene>,
     things: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<AlwaysForRays>, Option<&AsForRays>), (Or<(Without<CityPart>, With<AlsoForRays>)>, Without<NotForRays>)>,
     mut doubles: Query<(Entity, &Double, &mut Transform, &mut GlobalTransform), Without<Mesh3d>>,
-    mut has: Local<HashMap<Entity, Entity>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     if scene.city.is_empty() {
-        has.clear();
+        scene.has.clear();
         return;
     }
     // What was made for a mesh or a paint that is gone goes too.
@@ -468,7 +474,7 @@ pub(crate) fn follow(
             }
             _ => {
                 // Switched off in this very picture, it is gone already.
-                has.remove(&d.0);
+                scene.has.remove(&d.0);
                 commands.entity(e).try_despawn();
             }
         }
@@ -476,7 +482,7 @@ pub(crate) fn follow(
     let scene = &mut *scene;
     for (e, mesh, mat, at, seen, always, other) in &things {
         let mesh = other.map_or(&mesh.0, |o| &o.0);
-        if !(seen.get() || always) || has.contains_key(&e) {
+        if !(seen.get() || always) || scene.has.contains_key(&e) {
             continue;
         }
         let Some(m) = mats.get(&mat.0) else { continue };
@@ -510,7 +516,7 @@ pub(crate) fn follow(
                 .clone()
         };
         let d = commands.spawn((Double(e), RaytracingMesh3d(shape), MeshMaterial3d(material), at.compute_transform(), *at)).id();
-        has.insert(e, d);
+        scene.has.insert(e, d);
     }
 }
 
@@ -550,13 +556,13 @@ pub fn switch(
     let mode = lighting(&settings, &args, *able);
     if mode == Lighting::Standard {
         for (e, _) in lens.iter().filter(|l| l.1) {
-            commands.entity(e).remove::<AutoExposure>();
+            commands.entity(e).try_remove::<AutoExposure>();
         }
     }
     for (e, has) in &camera {
         if mode == Lighting::Standard {
             if has {
-                commands.entity(e).remove::<(Traced, CameraMainTextureUsages)>();
+                commands.entity(e).try_remove::<(Traced, CameraMainTextureUsages)>();
             }
             continue;
         }
@@ -600,13 +606,13 @@ pub fn switch(
             let h = curve.get_or_insert_with(|| curves.add(AutoExposureCompensationCurve::default())).clone();
             *bent = skies.eyes();
             let _ = curves.insert(&h, eyes(*bent));
-            commands.entity(e).insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: GETS_USED.0, speed_darken: GETS_USED.1, compensation_curve: h, ..default() });
+            commands.entity(e).try_insert(AutoExposure { range: -10.0..=4.0, filter: 0.08..=0.62, speed_brighten: GETS_USED.0, speed_darken: GETS_USED.1, compensation_curve: h, ..default() });
         }
         let now = Traced { uniform: u, sky_seen: seen, sky_light: light, raw: scale.0.rays };
         if let Ok(mut t) = traced.get_mut(e) {
             *t = now;
         } else {
-            commands.entity(e).insert((now, CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING)));
+            commands.entity(e).try_insert((now, CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING)));
         }
     }
 }
@@ -849,7 +855,7 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
         };
         let half = size.map(|v| v.div_ceil(2));
         let two = |name: &'static str, s: UVec2| [make(name, s), make(name, s)];
-        commands.entity(e).insert(Canvas {
+        commands.entity(e).try_insert(Canvas {
             size,
             scattered: make("rays_scattered", half),
             gathered: two("rays_gathered", half),

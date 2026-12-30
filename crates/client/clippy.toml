@@ -1,0 +1,10 @@
+# A Bevy command for an entity that is gone by the time it applies panics, and entities
+# go all the time here: one city makes way for the other, a garment comes off. These
+# forms are barred in this crate; see `src/safe_cmd.rs`.
+disallowed-methods = [
+    { path = "bevy::ecs::system::EntityCommands::insert", reason = "panics if the entity is gone; use try_insert" },
+    { path = "bevy::ecs::system::EntityCommands::remove", reason = "use try_remove" },
+    { path = "bevy::ecs::system::EntityCommands::despawn", reason = "use try_despawn" },
+    { path = "bevy::ecs::system::EntityCommands::add_child", reason = "panics if either is gone; use safe_cmd::try_add_child" },
+    { path = "bevy::ecs::system::EntityCommands::add_children", reason = "panics if any is gone; use safe_cmd::try_add_child" },
+]

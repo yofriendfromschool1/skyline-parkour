@@ -73,7 +73,7 @@ pub struct Veiled;
 pub fn cover(commands: &mut Commands, parent: Entity, mesh: &Handle<Mesh>, skin: Option<&SkinnedMesh>, veil: &Handle<Veil>) {
     let double = commands.spawn((Veiled, Mesh3d(mesh.clone()), MeshMaterial3d(veil.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver)).id();
     if let Some(s) = skin {
-        commands.entity(double).insert((s.clone(), NoFrustumCulling));
+        commands.entity(double).try_insert((s.clone(), NoFrustumCulling));
     }
-    commands.entity(parent).add_child(double);
+    crate::safe_cmd::try_add_child(commands, parent, double);
 }

@@ -243,7 +243,7 @@ pub fn update(
     let clear = |commands: &mut Commands, p: Part| {
         for (e, b) in &built {
             if b.0 == p {
-                commands.entity(e).despawn();
+                commands.entity(e).try_despawn();
             }
         }
     };
@@ -330,7 +330,7 @@ pub fn update(
 fn side(p: &mut ChildSpawnerCommands, title: &str, lines: &[Line]) {
     let (node, glass) = panel(18.0, 14.0, 4.0);
     p.spawn((Built(Part::Side), Node { width: percent(100), ..node }, glass)).with_children(|p| {
-        p.spawn((Text::new(title), micro(12.5, FAINT))).insert(Node { margin: UiRect::bottom(px(4)), ..default() });
+        p.spawn((Text::new(title), micro(12.5, FAINT))).try_insert(Node { margin: UiRect::bottom(px(4)), ..default() });
         for l in lines {
             p.spawn(Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, column_gap: px(8), ..default() }).with_children(|p| {
                 p.spawn((Text::new(&l.left), ONE_LINE, text(17.0, if l.bright { 700 } else { 500 }, if l.bright { PALE } else { DIM })));
@@ -391,7 +391,7 @@ fn result(p: &mut ChildSpawnerCommands, v: &crate::contest::Verdict, (board, to)
         if v.xp > 0 {
             p.spawn((Text::new(format!("+{} XP", v.xp)), ONE_LINE, text(21.0, 700, CYAN), Node { margin: UiRect::top(px(4)), ..default() }));
         }
-        p.spawn((rule(false), Pickable::IGNORE)).insert(Node { width: percent(100), height: px(1), margin: UiRect::new(px(0), px(0), px(14), px(10)), ..default() });
+        p.spawn((rule(false), Pickable::IGNORE)).try_insert(Node { width: percent(100), height: px(1), margin: UiRect::new(px(0), px(0), px(14), px(10)), ..default() });
         p.spawn(Node { column_gap: px(30), ..default() }).with_children(|p| {
             for (a, s) in [(Action::RestartTrial, "Again"), (board, to)] {
                 p.spawn(Node { column_gap: px(10), align_items: AlignItems::Center, ..default() }).with_children(|p| {

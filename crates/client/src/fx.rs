@@ -134,11 +134,11 @@ pub fn setup(
                 NotShadowReceiver,
             ))
             .id();
-        commands.entity(cam).add_child(l);
+        crate::safe_cmd::try_add_child(&mut commands, cam, l);
     }
 
     let shadow = rig::spawn(&mut commands, &rig_meshes, &mut mats, Skin::Shadow);
-    commands.entity(shadow).insert(OwnShadow);
+    commands.entity(shadow).try_insert(OwnShadow);
     commands.insert_resource(FxAssets {
         lines,
         arc: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
@@ -165,7 +165,7 @@ pub fn rope(
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let rope = assets.spawn_rope(&mut commands);
-    commands.entity(rope).insert(OwnRope);
+    commands.entity(rope).try_insert(OwnRope);
     let steel = mats.add(StandardMaterial {
         base_color: Color::srgb(0.46, 0.50, 0.56),
         perceptual_roughness: 0.28,
@@ -378,7 +378,7 @@ pub fn puffs(mut commands: Commands, mut q: Query<(Entity, &mut Puff, &mut Trans
     for (e, mut p, mut t) in &mut q {
         p.life -= dt;
         if p.life <= 0.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
             continue;
         }
         t.translation += p.vel * dt;
@@ -539,7 +539,7 @@ pub fn streaks(mut commands: Commands, mut q: Query<(Entity, &mut Streak, &mut T
     for (e, mut s, mut t) in &mut q {
         s.life -= dt;
         if s.life <= 0.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
             continue;
         }
         s.vel.y -= 13.0 * dt;
@@ -555,7 +555,7 @@ pub fn fade(mut commands: Commands, mut lights: Query<(Entity, &mut Flash, &mut 
     for (e, mut f, mut l) in &mut lights {
         f.life -= dt;
         if f.life <= 0.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         } else {
             l.intensity = f.power * (f.life / f.max).powi(2);
         }
@@ -563,7 +563,7 @@ pub fn fade(mut commands: Commands, mut lights: Query<(Entity, &mut Flash, &mut 
     for (e, mut a) in &mut arcs {
         a.0 -= dt;
         if a.0 <= 0.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         }
     }
 }

@@ -4,11 +4,12 @@
 use crate::args::Args;
 use crate::audio::Sounds;
 use crate::city_view::CityRes;
+use crate::graphics::Quality;
 use crate::menu::{Menu, Page};
 use crate::player::{MainCamera, Player};
 use crate::profile::Profile;
 use crate::session::Screen;
-use crate::settings::Settings;
+use crate::settings::{Preset, Settings};
 use crate::sky::Skies;
 use bevy::app::PluginGroupBuilder;
 use bevy::input::ButtonState;
@@ -73,6 +74,48 @@ impl Game {
         let mut g = Self { app, window };
         g.frames(30);
         g
+    }
+
+    /// The whole game as `main` wires it, every plugin and every system in its real
+    /// order, playing solo on a server of its own, started from the main menu.
+    pub fn whole() -> Self {
+        let city = City::generate(shared::DEFAULT_SEED);
+        let spawn = city.spawn(District::Starter);
+        let mut app = App::new();
+        app.add_plugins(plugins(UVec2::new(1600, 900)))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+            .init_asset::<bevy::audio::AudioSource>()
+            .insert_resource(Quality::of(Preset::Low))
+            .insert_resource(CityRes::new(city))
+            .insert_resource(Player::new(spawn.pos, spawn.yaw))
+            .insert_resource(Args::default())
+            .insert_resource(Settings::default())
+            .init_resource::<Profile>()
+            .add_plugins(crate::game);
+        app.finish();
+        app.cleanup();
+        let window = app.world_mut().query_filtered::<Entity, With<PrimaryWindow>>().single(app.world()).unwrap();
+        let mut g = Self { app, window };
+        // The first frames build the whole city. A session begun before them would have
+        // used up the client's patience before it had said its first word.
+        g.frames(10);
+        g.click("Play solo");
+        g.until("the solo session starts", |w| *w.resource::<State<Screen>>().get() == Screen::Playing);
+        g.frames(30);
+        g
+    }
+
+    /// Frames with real time between them, for what waits on the network.
+    pub fn until(&mut self, what: &str, done: impl Fn(&World) -> bool) {
+        for _ in 0..3000 {
+            self.app.update();
+            if done(self.app.world()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let why = self.app.world().get_resource::<crate::session::Session>().and_then(|s| s.problem.clone());
+        panic!("waited in vain: {what} (the session says: {why:?})");
     }
 
     pub fn frames(&mut self, n: usize) {

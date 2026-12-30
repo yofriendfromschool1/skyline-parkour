@@ -88,7 +88,7 @@ fn hang(mut commands: Commands) {
 
 fn lift(mut commands: Commands, building: Res<Building>, mut curtain: ResMut<Curtain>, time: Res<Time<Real>>, cloth: Query<Entity, With<Cloth>>, mut done: Query<&mut Node, With<Done>>) {
     if curtain.up {
-        cloth.iter().for_each(|e| commands.entity(e).despawn());
+        cloth.iter().for_each(|e| commands.entity(e).try_despawn());
         return;
     }
     let [left, all] = [0, 1].map(|k| building.0[k].load(Ordering::Relaxed));

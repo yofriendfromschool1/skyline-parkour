@@ -249,7 +249,7 @@ pub fn strike(
     for (e, b, h) in &bolts {
         let t = (now - b.strike.at) as f32;
         if !(0.0..0.55).contains(&t) {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         } else if let Some(mut m) = mats.get_mut(h) {
             m.base_color = Color::LinearRgba(LinearRgba::WHITE * (b.strike.glare(t) * 1.3));
         }

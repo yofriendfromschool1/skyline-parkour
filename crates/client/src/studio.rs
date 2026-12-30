@@ -93,7 +93,7 @@ pub fn attend(
     let Some(stage) = &player.showroom else {
         if *held {
             *held = false;
-            all.iter().for_each(|e| commands.entity(e).despawn());
+            all.iter().for_each(|e| commands.entity(e).try_despawn());
             // The eye may get used to the light again.
             for mut a in &mut eye {
                 (a.speed_brighten, a.speed_darken) = crate::rays::GETS_USED;

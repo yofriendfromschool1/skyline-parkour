@@ -136,16 +136,16 @@ pub fn run(
             (g.preset, g.lighting, g.upscaling) = ROUND[k];
             g.frame_warp = k.is_multiple_of(2);
             g.frame_gen = k.is_multiple_of(3);
-            // Exercise live Legacy <-> Reborn AND Free Roam <-> Floor Is Lava map rebuilds mid-lap
+            // Exercise live Legacy <-> Reborn AND Free Roam <-> Floor Is Lava <-> Tag <-> Hide & Seek swaps
             // while returning cleanly to Free Roam Legacy for each apples-to-apples lap check.
-            if k == 3
-                && let Some(a) = active.as_deref_mut()
-            {
-                a.pending = Some(crate::modes_client::PendingMode::FloorIsLava);
-            } else if k == 6
-                && let Some(a) = active.as_deref_mut()
-            {
-                a.pending = Some(crate::modes_client::PendingMode::Leave);
+            if let Some(a) = active.as_deref_mut() {
+                a.pending = match k {
+                    2 => Some(crate::modes_client::PendingMode::Tag(shared::modes::TagVariant::Classic)),
+                    3 => Some(crate::modes_client::PendingMode::FloorIsLava),
+                    6 => Some(crate::modes_client::PendingMode::HideSeek { player_seeker: false }),
+                    7 => Some(crate::modes_client::PendingMode::Leave),
+                    _ => a.pending,
+                };
             }
             settings.gameplay.mode = if (4..=5).contains(&k) { shared::GameMode::Reborn } else { shared::GameMode::Legacy };
             settings.environment.weather = match k % 4 {

@@ -440,7 +440,7 @@ fn note(main: Res<MainWorld>, mut began: ResMut<Began>) {
 fn requeue(mut commands: Commands, windows: Extract<Query<(bevy::render::sync_world::RenderEntity, &Window)>>, known: Query<&ExtractedWindow>) {
     for (e, w) in &windows {
         if known.get(e).is_ok_and(|k| k.desired_maximum_frame_latency != w.desired_maximum_frame_latency) {
-            commands.entity(e).remove::<(ExtractedWindow, SurfaceData)>();
+            commands.entity(e).try_remove::<(ExtractedWindow, SurfaceData)>();
         }
     }
 }

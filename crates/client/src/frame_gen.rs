@@ -188,7 +188,7 @@ pub fn fit(
         // Shut down cleanly and return window ownership to MainCamera / UpscalePresenter.
         if stats.active || !fg_cam.is_empty() || held.is_some() {
             for e in &fg_cam {
-                commands.entity(e).despawn();
+                commands.entity(e).try_despawn();
             }
             held.take();
             main_c.is_active = true;

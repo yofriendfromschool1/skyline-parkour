@@ -396,9 +396,9 @@ pub fn populate(
     old: Query<Entity, Or<(With<Car>, With<Body>, With<Glow>, With<Blades>, With<TramView>, With<SkyDrone>, With<SkyTraffic>, With<SkyHolo>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<(u64, shared::GameMode, bool, bool)>>,
+    mut last: Local<Option<(u64, bool)>>,
 ) {
-    let want = (city.city.seed, city.city.mode, city.city.is_lava_map, quality.fans);
+    let want = (city.generation, quality.fans);
     if *last == Some(want) {
         return;
     }
@@ -620,10 +620,11 @@ pub fn populate(
             let wheels = [0, 1].map(|k| commands.spawn((part(&axle, &body), Transform::from_translation(p.axles[k]), NotShadowCaster)).id());
             let brakes = commands.spawn((part(&tails, &red[0]), NotShadowCaster)).id();
             let signs = amber_side.each_ref().map(|s| commands.spawn((part(s, &amber), NotShadowCaster, Visibility::Hidden)).id());
-            commands
-                .spawn((CityPart, Body { model: m, lent: None, coat, wheels, radius: p.axles[0].y, brakes, signs }, Transform::default(), Visibility::Hidden))
-                .add_children(&[coat, wheels[0], wheels[1], brakes, signs[0], signs[1]])
-                .with_children(|c| {
+            let car = commands.spawn((CityPart, Body { model: m, lent: None, coat, wheels, radius: p.axles[0].y, brakes, signs }, Transform::default(), Visibility::Hidden)).id();
+            for child in [coat, wheels[0], wheels[1], brakes, signs[0], signs[1]] {
+                crate::safe_cmd::try_add_child(&mut commands, car, child);
+            }
+            commands.entity(car).with_children(|c| {
                     c.spawn((part(&glass, &pane), NotShadowCaster));
                     c.spawn((part(&bits, &trim), NotShadowCaster));
                     c.spawn((part(&lamps, &white), NotShadowCaster));

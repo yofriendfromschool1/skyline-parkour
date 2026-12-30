@@ -85,8 +85,8 @@ impl Material for LavaMaterial {
 }
 
 #[derive(Resource, Default)]
-struct LavaRig {
-    active_for: Option<(u64, shared::GameMode)>,
+pub(crate) struct LavaRig {
+    active_for: Option<u64>,
     mat: Option<Handle<LavaMaterial>>,
     rumble_cd: f32,
     clock: f32,
@@ -100,7 +100,7 @@ impl Plugin for LavaPlugin {
         app.add_plugins(MaterialPlugin::<LavaMaterial>::default())
             .init_resource::<LavaRig>()
             .add_systems(Startup, spawn_summit_dot_hud)
-            .add_systems(Update, (sync_lava_world, update_lava_and_beacon, update_summit_dot_hud));
+            .add_systems(Update, (update_lava_and_beacon, update_summit_dot_hud));
     }
 }
 
@@ -148,7 +148,7 @@ fn spawn_summit_dot_hud(mut commands: Commands) {
 
 /// Spawn or despawn the molten magma plane, embers, underglow light & 3D Summit Beacon
 /// whenever the city enters or leaves a Floor Is Lava map.
-fn sync_lava_world(
+pub(crate) fn sync_lava_world(
     mut commands: Commands,
     city: Res<CityRes>,
     mut rig: ResMut<LavaRig>,
@@ -157,7 +157,7 @@ fn sync_lava_world(
     mut lava_mats: ResMut<Assets<LavaMaterial>>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
 ) {
-    let want = city.city.is_lava_map.then_some((city.city.seed, city.city.mode));
+    let want = city.city.is_lava_map.then_some(city.generation);
     if rig.active_for == want {
         return;
     }

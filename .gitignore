@@ -1,4 +1,5 @@
 /target
+/target-portable
 *.log
 /captures
 # Per-player files and local QA captures

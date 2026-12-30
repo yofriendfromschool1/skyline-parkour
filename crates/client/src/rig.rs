@@ -385,7 +385,7 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
     for b in ALL {
         let at = Transform::from_translation(b.at()).with_rotation(Quat::IDENTITY);
         let e = commands.spawn((at, Visibility::default())).id();
-        commands.entity(b.parent().map_or(root, |p| joints[p as usize])).add_child(e);
+        crate::safe_cmd::try_add_child(commands, b.parent().map_or(root, |p| joints[p as usize]), e);
         joints[b as usize] = e;
     }
     // Whoever is solid has a body for the sun, and so has one's own shadow, which is that.
@@ -420,13 +420,13 @@ fn build(commands: &mut Commands, m: &RigMeshes, mats: &mut Assets<StandardMater
             let mat = m.stuff[p].clone();
             let mut e = commands.spawn((Stiff, Mesh3d(mesh.clone()), MeshMaterial3d(mat), Transform::IDENTITY, RenderLayers::layer(UNSEEN), NotShadowCaster));
             if matches!(skin, Skin::Own(_)) {
-                e.insert(AlwaysForRays);
+                e.try_insert(AlwaysForRays);
             }
             let e = e.id();
-            commands.entity(joints[*bone as usize]).add_child(e);
+            crate::safe_cmd::try_add_child(commands, joints[*bone as usize], e);
         }
     }
-    commands.entity(root).insert(Rig { joints, pose: Pose::default(), phase: 0.0, lean: 0.0, last_yaw: 0.0, dip: 0.0, dip_v: 0.0, fall: 0.0, skins, far: outline });
+    commands.entity(root).try_insert(Rig { joints, pose: Pose::default(), phase: 0.0, lean: 0.0, last_yaw: 0.0, dip: 0.0, dip_v: 0.0, fall: 0.0, skins, far: outline });
     root
 }
 
@@ -435,18 +435,18 @@ fn wear(commands: &mut Commands, root: Entity, joints: [Entity; BONES], mesh: &H
     let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), SkinnedMesh { inverse_bindposes: binds.clone(), joints: joints.to_vec() }, Transform::IDENTITY, roomy(), NoAutoAabb, NotForRays));
     match skin {
         Skin::Ghost => {
-            e.insert((NotShadowCaster, NotShadowReceiver));
+            e.try_insert((NotShadowCaster, NotShadowReceiver));
         }
         Skin::Shadow => {
-            e.insert(RenderLayers::layer(1));
+            e.try_insert(RenderLayers::layer(1));
         }
         // Their shadow is another body's.
         Skin::Own(_) | Skin::Solid(_) => {
-            e.insert(NotShadowCaster);
+            e.try_insert(NotShadowCaster);
         }
     }
     let id = e.id();
-    commands.entity(root).add_child(id);
+    crate::safe_cmd::try_add_child(commands, root, id);
     id
 }
 
@@ -610,7 +610,7 @@ pub fn trails(
     // Whoever left takes theirs along.
     for (e, of, ..) in &strips {
         if !q.contains(of.0) {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         }
     }
     for (root, rig, dress, seen, trail) in &mut q {
@@ -620,13 +620,13 @@ pub fn trails(
                 let ribbon = commands
                     .spawn((RibbonOf(root), Mesh3d(meshes.add(crate::session::empty_ribbon())), MeshMaterial3d(assets.ribbon_material()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, bevy::camera::visibility::NoCpuCulling))
                     .id();
-                commands.entity(root).insert(Trail { ribbon, points: default(), age: 0.0 });
+                commands.entity(root).try_insert(Trail { ribbon, points: default(), age: 0.0 });
             }
             continue;
         };
         if !l.glove.trails() {
-            commands.entity(t.ribbon).despawn();
-            commands.entity(root).remove::<Trail>();
+            commands.entity(t.ribbon).try_despawn();
+            commands.entity(root).try_remove::<Trail>();
             continue;
         }
         t.age += time.delta_secs();
@@ -714,9 +714,9 @@ impl Fitter<'_, '_, '_> {
     fn set(&mut self, j: Bone, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, tf: Transform) {
         let e = self.commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), tf)).id();
         if self.own {
-            self.commands.entity(e).insert(AlwaysForRays);
+            self.commands.entity(e).try_insert(AlwaysForRays);
         }
-        self.commands.entity(self.joints[j as usize]).add_child(e);
+        crate::safe_cmd::try_add_child(self.commands, self.joints[j as usize], e);
         self.parts.push(e);
     }
     /// A skin of the body: gloves, straps.
@@ -728,16 +728,16 @@ impl Fitter<'_, '_, '_> {
     /// Something that only shows in flight.
     fn cloth(&mut self, parent: Entity, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, tf: Transform) -> Entity {
         let e = self.commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), tf, Visibility::Hidden)).id();
-        self.commands.entity(parent).add_child(e);
+        crate::safe_cmd::try_add_child(self.commands, parent, e);
         e
     }
     /// The same for something made of several parts.
     fn group(&mut self, parent: Entity, tf: Transform, bits: &[(&Handle<Mesh>, &Handle<StandardMaterial>, [f32; 3], [f32; 3])]) -> Entity {
         let e = self.commands.spawn((tf, Visibility::Hidden)).id();
-        self.commands.entity(parent).add_child(e);
+        crate::safe_cmd::try_add_child(self.commands, parent, e);
         for (mesh, mat, at, size) in bits {
             let b = self.commands.spawn((Mesh3d((*mesh).clone()), MeshMaterial3d((*mat).clone()), Transform::from_translation((*at).into()).with_scale((*size).into()))).id();
-            self.commands.entity(e).add_child(b);
+            crate::safe_cmd::try_add_child(self.commands, e, b);
         }
         e
     }
@@ -759,7 +759,7 @@ pub fn attire(
         }
         // The body's own skins stay; what was worn with it goes.
         let (kept, gone): (Vec<_>, Vec<_>) = rig.skins.drain(..).partition(|s| of_the_body(s.1));
-        gone.iter().for_each(|s| commands.entity(s.0).despawn());
+        gone.iter().for_each(|s| commands.entity(s.0).try_despawn());
         rig.skins = kept;
         // Dressed in the finer set; `lod` changes that again.
         rig.far = false;
@@ -801,7 +801,7 @@ pub fn attire(
         });
         // Cloth is seen from both sides.
         let canvas = mats.add(StandardMaterial { base_color: c(ls.base).mix(&Color::WHITE, 0.08), perceptual_roughness: 0.75, double_sided: true, cull_mode: None, ..default() });
-        commands.entity(root).insert(Shimmer { lit: glove_glow.clone(), wash: glove.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light * 1.4, washed: look.wash });
+        commands.entity(root).try_insert(Shimmer { lit: glove_glow.clone(), wash: glove.clone(), cycle: if l.glove.takes_cycle() { l.cycle } else { 0 }, light: look.light * 1.4, washed: look.wash });
         let mut worn = Worn::default();
         let mut fit = Fitter { commands: &mut commands, root, joints: rig.joints, parts: Vec::new(), skins: Vec::new(), own };
         let of = |p: Paint| match p {
@@ -824,9 +824,9 @@ pub fn attire(
             if *p == Part::Hand {
                 let e = fit.commands.spawn((Stiff, Mesh3d(mesh.clone()), MeshMaterial3d(if whole { glove.clone() } else { bare.clone() }), Transform::IDENTITY, RenderLayers::layer(UNSEEN), NotShadowCaster)).id();
                 if own {
-                    fit.commands.entity(e).insert(AlwaysForRays);
+                    fit.commands.entity(e).try_insert(AlwaysForRays);
                 }
-                fit.commands.entity(fit.joints[*bone as usize]).add_child(e);
+                crate::safe_cmd::try_add_child(fit.commands, fit.joints[*bone as usize], e);
                 fit.parts.push(e);
             }
         }
@@ -1084,7 +1084,7 @@ pub fn attire(
         worn.parts = fit.parts;
         let new = fit.skins;
         rig.skins.extend(new);
-        commands.entity(root).insert(worn);
+        commands.entity(root).try_insert(worn);
     }
 }
 

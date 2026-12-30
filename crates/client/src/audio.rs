@@ -518,7 +518,14 @@ pub struct AudioFx;
 
 impl Plugin for AudioFx {
     fn build(&self, app: &mut App) {
-        app.add_audio_source::<Pcm>().add_systems(Startup, setup);
+        // Without speakers (the tests) there is nothing to play on, and Bevy's player
+        // takes speakers for granted. The sounds are still made.
+        if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
+            app.add_audio_source::<Pcm>();
+        } else {
+            app.init_asset::<Pcm>();
+        }
+        app.add_systems(Startup, setup);
     }
 }
 
@@ -1125,7 +1132,7 @@ pub fn radio(
     }
     tuner.on = want;
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     if let Some(h) = tuner.made.get(&want) {
         commands.spawn((RadioSet, AudioPlayer(h.clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume, ..default() }));

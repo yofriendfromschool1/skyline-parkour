@@ -265,7 +265,7 @@ pub fn build(
     if !open {
         if !board.built.is_empty() {
             board.bypass_change_detection().built.clear();
-            old.iter().for_each(|e| commands.entity(e).despawn());
+            old.iter().for_each(|e| commands.entity(e).try_despawn());
         }
         return;
     }
@@ -280,7 +280,7 @@ pub fn build(
         return;
     }
     board.bypass_change_detection().built = key;
-    old.iter().for_each(|e| commands.entity(e).despawn());
+    old.iter().for_each(|e| commands.entity(e).try_despawn());
     let b = &*board;
     let list = rows(b, c, &profile, &trials, &session);
     let dense = b.tab == Tab::Lessons;
@@ -329,7 +329,7 @@ pub fn build(
                     });
                 });
             });
-            p.spawn(rule(false)).insert(Node { width: px(WIDE), max_width: percent(100), height: px(1), margin: UiRect::new(px(0), px(0), px(12), px(18)), ..default() });
+            p.spawn(rule(false)).try_insert(Node { width: px(WIDE), max_width: percent(100), height: px(1), margin: UiRect::new(px(0), px(0), px(12), px(18)), ..default() });
             p.spawn(Node { width: px(WIDE), max_width: percent(100), flex_grow: 1.0, min_height: px(0), column_gap: px(30), align_items: AlignItems::FlexStart, ..default() }).with_children(|p| {
                 // The list.
                 p.spawn(Node { width: percent(56), flex_direction: FlexDirection::Column, row_gap: px(if dense { 2 } else { 3 }), ..default() }).with_children(|p| {
@@ -347,7 +347,7 @@ pub fn build(
                     let row_h = if compact { 33.0 } else if dense { 36.0 } else { 51.0 };
                     for (i, r) in list.iter().enumerate() {
                         if let Some(h) = &r.head {
-                            p.spawn((Text::new(h), micro(13.0, CYAN))).insert(Node { margin: UiRect::new(px(17), px(0), px(if i > 0 { 12 } else { 0 }), px(4)), ..default() });
+                            p.spawn((Text::new(h), micro(13.0, CYAN))).try_insert(Node { margin: UiRect::new(px(17), px(0), px(if i > 0 { 12 } else { 0 }), px(4)), ..default() });
                         }
                         row(p, i, r, i == b.at(), dense, compact, row_h, &icons);
                     }
@@ -451,7 +451,7 @@ impl Detail<'_> {
     fn part(&self, p: &mut ChildSpawnerCommands, name: &str) {
         p.spawn(Node { margin: UiRect::new(px(0), px(0), px(8), px(1)), column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|p| {
             p.spawn((Text::new(name), micro(12.5, FAINT)));
-            p.spawn(rule(false)).insert(Node { height: px(1), flex_grow: 1.0, ..default() });
+            p.spawn(rule(false)).try_insert(Node { height: px(1), flex_grow: 1.0, ..default() });
         });
     }
 

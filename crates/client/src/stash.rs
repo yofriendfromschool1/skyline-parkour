@@ -106,9 +106,9 @@ pub fn populate(
     old: Query<Entity, With<Bag>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<(u64, shared::GameMode, bool)>>,
+    mut last: Local<Option<u64>>,
 ) {
-    let want = (city.city.seed, city.city.mode, city.city.is_lava_map);
+    let want = city.generation;
     if *last == Some(want) {
         return;
     }
@@ -190,7 +190,7 @@ pub fn collect(
         let c = color(r);
         sparks.write(SparkAt { pos: bag.stash.pos + Vec3::Y * 0.7, color: [c.red, c.green, c.blue] });
         audio::play(&mut commands, &sounds, Sfx::Bag, 0.9 * settings.audio.master * settings.audio.sfx, [0.9, 1.0, 1.19][r as usize]);
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     nearest.0 = best;
 }

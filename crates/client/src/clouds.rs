@@ -201,7 +201,7 @@ pub fn follow(
         // The light itself comes from everywhere; only the picture on it has a place.
         (t.translation, t.scale) = (middle, Vec3::splat(REACH));
         if !has || s.settled == 4 {
-            commands.entity(e).insert(DirectionalLightTexture { image: used.clone(), tiled: true });
+            commands.entity(e).try_insert(DirectionalLightTexture { image: used.clone(), tiled: true });
         }
     }
     let next = 1 - s.used;
@@ -214,7 +214,7 @@ pub fn follow(
         match old {
             Some(mut o) => *o = now,
             None => {
-                commands.entity(e).insert(now);
+                commands.entity(e).try_insert(now);
             }
         }
     }

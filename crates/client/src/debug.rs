@@ -83,7 +83,7 @@ pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
         ))
         .with_child((PanelText, Text::default(), text(17.0, 500, Color::srgb(0.88, 0.95, 1.0))))
         .id();
-    commands.entity(root).add_child(panel);
+    crate::safe_cmd::try_add_child(&mut commands, root, panel);
 }
 
 #[allow(clippy::too_many_arguments)]

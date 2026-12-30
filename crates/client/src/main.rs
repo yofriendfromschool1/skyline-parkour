@@ -41,6 +41,7 @@ mod profile;
 mod rays;
 mod rig;
 mod room;
+mod safe_cmd;
 mod sculpt;
 mod session;
 mod settings;
@@ -61,6 +62,8 @@ mod races;
 mod school;
 mod ui;
 mod upscale;
+#[cfg(test)]
+mod v13_mode_swap;
 mod vehicles;
 mod veil;
 mod viewmodel;
@@ -138,17 +141,32 @@ fn main() {
     dlss::DlssPlugin::prepare_card(&mut app);
     app
         .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin { render_creation: card().into(), ..default() }))
-        .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
-        .add_plugins((pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_gen::FrameGenPlugin, frame_warp::FrameWarpPlugin))
-        .add_plugins((audio::AudioFx, laps::LapsPlugin, lava::LavaPlugin, city_view::CityMaterialsPlugin, modes_client::ModesPlugin, interface))
-        .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
         .insert_resource(graphics::Quality::of(graphics::wanted(&settings, &args)))
-        .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(CityRes::new(city))
         .insert_resource(player)
         .insert_resource(args)
         .insert_resource(settings)
         .insert_resource(profile::Profile::load())
+        .add_plugins(game);
+    // The mouse itself, read from Windows: no test listens to the real one.
+    app.add_systems(PreUpdate, hand::gather.after(bevy::input::InputSystems)).add_systems(Update, hand::keep.run_if(resource_changed::<Settings>));
+    app.insert_resource(corner::Hidden(clear));
+    if measured {
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
+    app.run();
+}
+
+/// The whole game, on top of Bevy's own plugins and what a run starts with. `main` adds
+/// a window and a graphics card; the tests add neither, and run exactly this, in exactly
+/// this order.
+fn game(app: &mut App) {
+    app
+        .add_plugins((FrameTimeDiagnosticsPlugin::default(), EntityCountDiagnosticsPlugin::default()))
+        .add_plugins((pace::PacePlugin, rays::RaysPlugin, dlss::DlssPlugin, upscale::UpscalePlugin, veil::VeilPlugin, clouds::CloudsPlugin, weather::WeatherPlugin, curtain::CurtainPlugin, glass::GlassPlugin, frame_gen::FrameGenPlugin, frame_warp::FrameWarpPlugin))
+        .add_plugins((audio::AudioFx, laps::LapsPlugin, lava::LavaPlugin, city_view::CityMaterialsPlugin, modes_client::ModesPlugin, interface))
+        .insert_resource(Time::<Fixed>::from_hz(shared::SIM_HZ))
+        .insert_resource(GlobalAmbientLight::NONE)
         .add_message::<fx::SparkAt>()
         .add_message::<kit_fx::Show>()
         .init_resource::<CityMaterials>()
@@ -165,18 +183,26 @@ fn main() {
         .add_systems(
             Update,
             (
-                (session::receive, session::sync_city_mode, room::tick, live_weather::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
+                (session::receive, session::sync_city_mode, modes_client::tick_modes, room::tick, live_weather::tick, session::send, session::present, contest::show, trials::ghost, (upscale::fit, frame_gen::fit, graphics::apply, city_view::make_materials, weather::strike, sky::follow, sky::apply, sky::repaint, clouds::follow, rays::switch).chain(), sky::drift, (menu::window, pace::window, graphics::calm_shaders)).chain().in_set(Phase::World),
                 (
                     (frame_warp::foresee, player::camera, frame_gen::capture_camera).chain().run_if(in_state(Screen::Playing)),
                     menu::backdrop.run_if(in_state(Screen::Menu)),
                 )
                     .in_set(Phase::Camera),
                 (
-                    (fx::speed_lines, fx::wisps, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, weather_fx::update, viewmodel::dress, viewmodel::animate, viewmodel::body, viewmodel::see_through).run_if(in_state(Screen::Playing)),
+                    (fx::speed_lines, fx::wisps, fx::bursts, fx::puffs, fx::own_body, fx::sparks, fx::hook, fx::streaks, fx::fade, weather_fx::update).run_if(in_state(Screen::Playing)),
+                    // Clothes change first, and only then is anything laid over them: a veil
+                    // hung on a garment that comes off in the same frame takes the game down.
+                    (
+                        (viewmodel::dress, viewmodel::animate, viewmodel::body).chain().run_if(in_state(Screen::Playing)),
+                        rig::attire,
+                        viewmodel::see_through.run_if(in_state(Screen::Playing)),
+                    )
+                        .chain(),
                     (toys::furnish, doors::hang, toys::near, (toys::orbs, doors::work, doors::shards, toys::cables, toys::preview, toys::can, toys::axes).run_if(in_state(Screen::Playing))).chain(),
                     (kit_fx::pads, kit_fx::show, kit_fx::fade, kit_fx::echoes, kit_fx::hologram, kit_fx::pulse_aim).run_if(in_state(Screen::Playing)),
-                    (rig::attire, rig::lod, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain(),
-                    (city_view::tidy, city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::throw, life::spin, life::lights).chain(),
+                    (rig::lod, rig::animate, rig::sometimes, rig::shimmer, rig::trails).chain().after(viewmodel::see_through),
+                    (city_view::tidy, city_view::lod, city_view::refine, city_view::furnish, city_view::prune, city_view::switch_signals, life::populate, life::drive, life::throw, life::spin, life::lights, lava::sync_lava_world).chain(),
                     (stash::populate, stash::collect.run_if(in_state(Screen::Playing)), profile::bank, profile::autosave).chain(),
                     (audio::floor, audio::react.run_if(resource_exists::<audio::Floor>), audio::interface).chain(),
                     audio::loops,
@@ -188,13 +214,7 @@ fn main() {
                     .in_set(Phase::Show),
             ),
         );
-    app.add_systems(PreUpdate, hand::gather.after(bevy::input::InputSystems)).add_systems(Update, hand::keep.run_if(resource_changed::<Settings>));
-    app.insert_resource(corner::Hidden(clear));
     app.add_systems(Update, (frame_warp::forget, soak::run).in_set(Phase::End));
-    if measured {
-        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
-    }
-    app.run();
 }
 
 /// Memory on the card is taken in pieces no larger than needed. The usual quarter of a
@@ -265,7 +285,7 @@ fn build_city(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Re
 /// casts a shadow without ever blocking the camera.
 fn light_layers(mut commands: Commands, sun: Query<Entity, With<sky::Sun>>) {
     for e in &sun {
-        commands.entity(e).insert(RenderLayers::from_layers(&[0, 1, city_view::SHADES]));
+        commands.entity(e).try_insert(RenderLayers::from_layers(&[0, 1, city_view::SHADES]));
     }
 }
 

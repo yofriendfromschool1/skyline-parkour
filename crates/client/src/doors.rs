@@ -157,9 +157,12 @@ fn splinter(k: u64) -> Mesh {
 }
 
 /// The doors of a new city.
-pub fn hang(mut commands: Commands, city: Res<CityRes>, a: Res<DoorAssets>, mut opened: ResMut<Opened>) {
+pub fn hang(mut commands: Commands, city: Res<CityRes>, a: Res<DoorAssets>, mut opened: ResMut<Opened>, shards: Query<Entity, With<Shard>>) {
     if !city.is_changed() {
         return;
+    }
+    for e in &shards {
+        commands.entity(e).try_despawn();
     }
     *opened = Opened::default();
     for (index, d) in city.city.features.doors.iter().enumerate() {
@@ -208,7 +211,7 @@ fn dress(p: &mut ChildSpawnerCommands, a: &DoorAssets, d: &Door, width: f32) {
     let mut put = |m: &Handle<Mesh>, c: &Handle<StandardMaterial>, at: [f32; 3], s: [f32; 3]| {
         let mut e = p.spawn((Mesh3d(m.clone()), MeshMaterial3d(c.clone()), Transform::from_translation(at.into()).with_scale(s.into())));
         if *c == a.glass {
-            e.insert(NotShadowCaster);
+            e.try_insert(NotShadowCaster);
         }
     };
     let m = w * 0.5;
@@ -492,7 +495,7 @@ pub fn shards(mut commands: Commands, city: Res<CityRes>, mut q: Query<(Entity, 
     for (e, mut s, mut t) in &mut q {
         s.life -= dt;
         if s.life <= 0.0 {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
             continue;
         }
         s.vel.y -= 14.0 * dt;

@@ -160,7 +160,7 @@ pub fn apply(
     *quality = q;
     commands.insert_resource(DirectionalLightShadowMap { size: q.shadow_map });
     for e in &sun {
-        commands.entity(e).insert(
+        commands.entity(e).try_insert(
             CascadeShadowConfigBuilder {
                 num_cascades: q.cascades,
                 minimum_distance: 0.1,
@@ -171,41 +171,41 @@ pub fn apply(
             .build(),
         );
         if q.shafts.is_some() {
-            commands.entity(e).insert(VolumetricLight);
+            commands.entity(e).try_insert(VolumetricLight);
         } else {
-            commands.entity(e).remove::<VolumetricLight>();
+            commands.entity(e).try_remove::<VolumetricLight>();
         }
     }
     for e in &camera {
         let mut c = commands.entity(e);
-        c.remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings, TemporalJitter, MipBias)>();
+        c.try_remove::<(Smaa, TemporalAntiAliasing, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, DeferredPrepass, VolumetricFog, AtmosphereSettings, TemporalJitter, MipBias)>();
         // Whoever needs these brings them along again.
-        c.remove::<(DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
+        c.try_remove::<(DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
         // Both screen-space passes and Frame Generation prepasses need single-sample buffers.
-        c.insert(if dlss || fg || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
+        c.try_insert(if dlss || fg || q.taa || q.ssao || q.preset == Preset::Low { Msaa::Off } else { Msaa::Sample4 });
         if dlss {
             // As fine as the large picture needs its textures.
-            c.insert((TemporalJitter::default(), MipBias(scale.0.share.log2()), DepthPrepass, MotionVectorPrepass));
+            c.try_insert((TemporalJitter::default(), MipBias(scale.0.share.log2()), DepthPrepass, MotionVectorPrepass));
         } else if q.taa {
             // The usual bias for a small picture too: with a finer one, the windows of
             // far towers fall between its pixels and take pieces of the tower along.
-            c.insert((TemporalAntiAliasing::default(), MipBias::default()));
+            c.try_insert((TemporalAntiAliasing::default(), MipBias::default()));
             if scale.0.kind == Upscaling::Off {
                 // What blending frames softens, sharpening brings back. The upscaler has
                 // a pass of its own for it.
-                c.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false });
+                c.try_insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.45, denoise: false });
             }
         } else if q.preset == Preset::Low {
-            c.insert(Smaa { preset: SmaaPreset::Low });
+            c.try_insert(Smaa { preset: SmaaPreset::Low });
         }
         if traced || fg {
-            c.insert((DepthPrepass, MotionVectorPrepass));
+            c.try_insert((DepthPrepass, MotionVectorPrepass));
         }
         if traced {
-            c.insert(DeferredPrepass);
+            c.try_insert(DeferredPrepass);
         }
         if let Some(steps) = q.ssr {
-            c.insert(ScreenSpaceReflections {
+            c.try_insert(ScreenSpaceReflections {
                 // High-detail screen-space reflections across glass, wet streets, and glossy metal.
                 min_perceptual_roughness: 0.0..0.0,
                 max_perceptual_roughness: 0.36..0.52,
@@ -218,7 +218,7 @@ pub fn apply(
             });
         }
         if q.ssao {
-            c.insert(ScreenSpaceAmbientOcclusion {
+            c.try_insert(ScreenSpaceAmbientOcclusion {
                 quality_level: Ssao::Medium,
                 // Close corners rather than whole rooms: more looks for each hand of space.
                 radius: 1.25,
@@ -226,7 +226,7 @@ pub fn apply(
             });
         }
         if q.atmosphere {
-            c.insert(AtmosphereSettings {
+            c.try_insert(AtmosphereSettings {
                 // The city is a kilometre wide: spend the haze volume there.
                 aerial_view_lut_max_distance: 4000.0,
                 // Worked out anew each frame, for a sky without sharp edges.

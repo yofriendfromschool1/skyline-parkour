@@ -214,12 +214,12 @@ pub fn fit(
             Upscaling::Dlss => rebuild.is_none(),
         }
     {
-        commands.entity(*e).despawn();
+        commands.entity(*e).try_despawn();
         have = None;
     }
     if want.kind == Upscaling::Off {
         if held.take().is_some() {
-            commands.entity(eye).insert(RenderTarget::default()).remove::<Small>();
+            commands.entity(eye).try_insert(RenderTarget::default()).try_remove::<Small>();
         }
     } else {
         let source = match &*held {
@@ -233,7 +233,7 @@ pub fn fit(
             None => {
                 let source = images.add(canvas(from));
                 *held = Some(source.clone());
-                commands.entity(eye).insert(RenderTarget::from(source.clone()));
+                commands.entity(eye).try_insert(RenderTarget::from(source.clone()));
                 source
             }
         };
@@ -247,10 +247,10 @@ pub fn fit(
             _ => {
                 let c = Camera { order: 10, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() };
                 if want.kind == Upscaling::Fsr {
-                    commands.entity(eye).remove::<Small>();
+                    commands.entity(eye).try_remove::<Small>();
                             commands.spawn((Presenter, Camera2d, c, Msaa::Off, Enlarge { source, from, to }));
                 } else {
-                    commands.entity(eye).insert(Small);
+                    commands.entity(eye).try_insert(Small);
                     commands.spawn((
                         ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.25, denoise: false },
                         (Presenter, Lens, Camera3d::default(), c, Msaa::Off, Hdr, crate::sky::TONE, RenderLayers::layer(NOTHING), ClusterConfig::Single),
@@ -265,9 +265,9 @@ pub fn fit(
     let own = want.kind != Upscaling::Dlss;
     if lens != own {
         if own {
-            commands.entity(eye).insert((Lens, crate::sky::TONE));
+            commands.entity(eye).try_insert((Lens, crate::sky::TONE));
         } else {
-            commands.entity(eye).remove::<(Lens, Bloom, ColorGrading, AutoExposure)>().insert(Tonemapping::None);
+            commands.entity(eye).try_remove::<(Lens, Bloom, ColorGrading, AutoExposure)>().try_insert(Tonemapping::None);
         }
     }
     if before != want {
@@ -339,7 +339,7 @@ fn prepare(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQ
         } else {
             let mut uniform = UniformBuffer::from(now);
             uniform.write_buffer(&device, &queue);
-            commands.entity(e).insert(Ready { uniform });
+            commands.entity(e).try_insert(Ready { uniform });
         }
     }
 }

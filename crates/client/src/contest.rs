@@ -571,7 +571,7 @@ pub fn show(
         return;
     }
     for e in &old {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
     for (k, m) in want.iter().enumerate() {
         let look = SORTS.iter().position(|s| *s == m.sort).expect("every sort has a look");
