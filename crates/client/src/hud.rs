@@ -834,7 +834,12 @@ pub fn update(
     let dt = time.delta_secs();
     let p = &player.sim;
     let world = &city.world;
-    let near = p.senses(world, &city.city.features, &player.tune);
+    let mut near = p.senses(world, &city.city.features, &player.tune);
+    if city.city.is_lava_map {
+        // Gear is stowed up the lava tower: no lock-on, nothing to attach to, nothing to
+        // promise that the key would not do.
+        (near.target, near.grip, near.anchor, near.lock_point, near.line) = (None, false, None, None, false);
+    }
     sensed.0 = near;
     let tip = if player.bot.is_none() { tips.update(&player.events, dt) } else { "" };
     let feed = &mut *feed;
@@ -1384,6 +1389,7 @@ pub fn update(
                     };
                     let (k, nm, on) = match i {
                         0 => ("GLOVE".into(), rl.glove.short().to_string(), true),
+                        1..=3 if city.city.is_lava_map => (["", "PRIMARY", "CABLE", "UTILITY"][*i as usize].into(), "Stowed".into(), false),
                         1 => (settings.binds.short(Action::UseLeftArmGear).to_string(), primary_lbl, true),
                         2 => (settings.binds.short(Action::UseBackGear).to_string(), rl.cable.short().to_string(), true),
                         3 => (format!("{}/{}", settings.binds.short(Action::UseRightLeg), settings.binds.short(Action::UseLeftLeg)), util_lbl.to_string(), rl.binoculars || rl.surge),
@@ -1394,7 +1400,7 @@ pub fn update(
                         paint(color, if on { CYAN } else { FAINT });
                     } else {
                         // Keep `Grappler` substring present for Yank/Swing clarity & HUD isolation test.
-                        let disp = if *i == 1 && matches!(rl.primary, shared::loadout::RebornPrimary::SwingGrappler | shared::loadout::RebornPrimary::YankGrappler) {
+                        let disp = if *i == 1 && on && matches!(rl.primary, shared::loadout::RebornPrimary::SwingGrappler | shared::loadout::RebornPrimary::YankGrappler) {
                             format!("{} Grappler", nm.split(' ').next().unwrap_or(&nm))
                         } else {
                             nm

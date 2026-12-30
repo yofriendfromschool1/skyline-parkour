@@ -1830,6 +1830,30 @@ mod tests {
         assert_eq!(g.player().sim.state, MoveState::Tether);
     }
 
+    /// Up the lava tower in Reborn the grappler is stowed, and the screen says so: no lock
+    /// on a wall, no prompt to attach, no grappler on the gear bar.
+    #[test]
+    fn the_reborn_gear_bar_says_stowed_up_the_lava_tower() {
+        let city = shared::city::City::generate_lava(shared::DEFAULT_SEED, shared::GameMode::Reborn);
+        let mut g = Game::playing();
+        g.app.world_mut().resource_mut::<Settings>().gameplay.mode = shared::GameMode::Reborn;
+        g.app.insert_resource(CityRes::new(city));
+        g.frames(2);
+        // In the air beside the first tier's wall, looking up it, where a swing would lock.
+        {
+            let mut p = g.app.world_mut().resource_mut::<Player>();
+            p.teleport(Vec3::new(0.0, 12.0, 76.0), 0.0);
+            p.pitch = 0.5;
+            p.sim.vel = Vec3::new(0.0, 3.0, -4.0);
+        }
+        g.frames(3);
+        let texts: Vec<String> = g.texts().iter().map(|t| t.1.clone()).collect();
+        assert!(g.player().sim.is_reborn(), "the runner is in Reborn");
+        assert_eq!(texts.iter().filter(|t| *t == "Stowed").count(), 3, "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("Grappler") || t.contains("[ATTACH]")), "{texts:?}");
+        assert!(g.app.world().resource::<crate::hud::Sensed>().0.lock_point.is_none());
+    }
+
     #[test]
     fn thrusters_and_wallruns_follow_the_gameplay_page() {
         use shared::loadout::{LegGear, Loadout};
